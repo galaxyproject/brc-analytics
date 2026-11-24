@@ -73,8 +73,8 @@ def _check_accession(accession: str) -> None:
 
 
 def stable_url(bundle_id: str, filename: str) -> str:
-    """The immutable resolver URL of a file in a bundle, relative to the API
-    root."""
+    """The stable resolver URL of a file in a bundle, relative to the
+    host."""
     return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
 
 

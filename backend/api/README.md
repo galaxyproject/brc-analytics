@@ -94,7 +94,7 @@ Bundles of files Galaxy workflows made for an assembly, read from the manifests 
 
 - `GET /api/v1/assets/assemblies/{accession}` - The assembly's bundles, by producer, latest first; an empty list if it has none
 - `GET /api/v1/assets/bundles/{bundle_id}` - One bundle's manifest, with a stable URL for each file
-- `GET /api/v1/assets/files/bundles/{bundle_id}/{filename}` - 302 to a file, index or RO-Crate of one bundle; cached for a year
+- `GET /api/v1/assets/files/bundles/{bundle_id}/{filename}` - 302 to a file, index or RO-Crate of one bundle; cached for a day
 - `GET /api/v1/assets/files/{accession}/{producer}/v{version}/{filename}` - 302 to a file of that producer version's newest bundle; cached for an hour
 - `GET /api/v1/assets/files/{accession}/{producer}/latest/{filename}` - 302 to a file of the producer's latest bundle; cached for 5 minutes
 
