@@ -115,6 +115,7 @@ class FakeGalaxy:
         self.head_length = None
         self.corrupt_crate_upload = False
         self.input_step_parameters = {}
+        self.step_parameters = {}
         self.on_workflow_lookup = None
 
     def new_id(self) -> str:
@@ -208,6 +209,13 @@ class FakeGalaxy:
             },
             "input_step_parameters": dict(self.input_step_parameters),
             "messages": [],
+            # What /request answers: the run's saved invocation request.
+            "request": {
+                "parameters": dict(self.step_parameters) or None,
+                "preferred_outputs_object_store_id": payload.get(
+                    "preferred_outputs_object_store_id"
+                ),
+            },
             "outputs": outputs,
             "workflow_id": workflow_instance,
         }
@@ -311,10 +319,14 @@ class FakeGalaxy:
             return httpx.Response(200, json=[invocation])
 
         match = re.fullmatch(
-            r"/api/invocations/(\w+)(?:/(prepare_store_download))?", path
+            r"/api/invocations/(\w+)(?:/(prepare_store_download|request))?", path
         )
         if match:
             invocation_id, action = match.groups()
+            if action == "request":
+                return httpx.Response(
+                    200, json=self.invocations[invocation_id]["request"]
+                )
             if action:
                 assert json.loads(request.content) == {
                     "include_files": False,
@@ -324,6 +336,7 @@ class FakeGalaxy:
                 self.storage[storage_id] = 0
                 return httpx.Response(200, json={"storage_request_id": storage_id})
             invocation = dict(self.invocations[invocation_id])
+            del invocation["request"]
             invocation["state"] = self.invocation_state
             return httpx.Response(200, json=invocation)
         if (method, path) == ("GET", "/api/jobs"):
@@ -602,6 +615,11 @@ def test_publish_refuses_an_edited_workflows_invocation(
             "input_step_parameters",
             {"0": {"label": "min_quality", "parameter_value": 20}},
             "input parameters min_quality",
+        ),
+        (
+            "step_parameters",
+            {"2": {"binSize": 50}},
+            "tool parameters for steps 2",
         ),
     ],
 )

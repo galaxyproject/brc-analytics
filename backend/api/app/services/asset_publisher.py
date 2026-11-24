@@ -913,9 +913,10 @@ class AssetPublisher:
     ) -> Dict[str, InputDigest]:
         """The invocation's input digests, by the producer's input labels.
 
-        The invocation must have been given exactly the producer's inputs:
-        an extra (optional) input or an input parameter would change the
-        outputs without changing the recipe.
+        The invocation must have been given exactly the producer's inputs
+        and nothing else: an extra (optional) input, an input parameter or
+        a tool parameter set at invocation would change the outputs without
+        changing the recipe.
         """
         entries = list((invocation.get("inputs") or {}).values())
         refs = {entry.get("label"): entry for entry in entries}
@@ -936,6 +937,16 @@ class AssetPublisher:
             raise InputError(
                 f"invocation {invocation['id']} was given input parameters "
                 f"{', '.join(labels)}; {producer.id} v{producer.version} takes none"
+            )
+        # Tool parameters set at invocation time (Galaxy's step
+        # `parameters`) aren't on the invocation, only on its saved request.
+        request = self.client.get(f"/api/invocations/{invocation['id']}/request")
+        overridden = (request or {}).get("parameters") or {}
+        if overridden:
+            raise InputError(
+                f"invocation {invocation['id']} was given tool parameters for "
+                f"steps {', '.join(sorted(map(str, overridden)))}; "
+                f"{producer.id} v{producer.version} runs its workflow as pinned"
             )
         digests = {}
         for spec in producer.inputs:
