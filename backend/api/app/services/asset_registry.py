@@ -53,8 +53,12 @@ class UnknownProducer(LookupError):
 
 
 def _read_yaml(path: Path) -> Any:
+    # UnicodeError too: it isn't a YAMLError, and the catalog only falls back
+    # to empty on a RegistryError.
     try:
         return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except UnicodeError as exc:
+        raise RegistryError(f"{path}: not UTF-8: {exc}") from exc
     except yaml.YAMLError as exc:
         raise RegistryError(f"{path}: not valid YAML: {exc}") from exc
 
@@ -221,7 +225,7 @@ def load_manifest(path: Path) -> BundleManifest:
     """Load and check one manifest file, which must be named for its bundle."""
     try:
         manifest = BundleManifest.model_validate_json(path.read_bytes())
-    except ValidationError as exc:
+    except (ValidationError, UnicodeError) as exc:
         raise RegistryError(f"{path}: {exc}") from exc
     if path.name != f"{manifest.bundle_id}.json":
         raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")

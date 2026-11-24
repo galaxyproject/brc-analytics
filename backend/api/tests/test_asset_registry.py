@@ -133,6 +133,28 @@ def test_workflow_labels_rejects_bad_yaml(assets):
         workflow_labels(path)
 
 
+def test_workflow_labels_rejects_bad_utf8(assets):
+    path = assets / "workflows" / "bad.gxwf.yml"
+    path.write_bytes(b"class: GalaxyWorkflow\nlabel: caf\xe9\n")
+    with pytest.raises(RegistryError, match="not UTF-8"):
+        workflow_labels(path)
+
+
+def test_producer_with_bad_utf8_is_a_registry_error(assets):
+    (assets / "producers" / "phix-coverage-v1.yml").write_bytes(
+        b"id: phix-coverage\ntitle: caf\xe9\n"
+    )
+    with pytest.raises(RegistryError, match="not UTF-8"):
+        ProducerRegistry.load(assets)
+
+
+def test_manifest_with_bad_utf8_is_a_registry_error(tmp_path, manifest):
+    path = tmp_path / f"{manifest.bundle_id}.json"
+    path.write_bytes(b'{"schema_version": 1, "bundle_id": "caf\xe9"}')
+    with pytest.raises(RegistryError):
+        load_manifest(path)
+
+
 # Loading producers
 
 

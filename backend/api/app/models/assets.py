@@ -38,8 +38,10 @@ Label = Annotated[str, Field(min_length=1, max_length=255)]
 # Galaxy encodes ids in 16-character blocks: 16 or 32 characters in practice.
 GalaxyId = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{16})+$")]
 # Kept a string rather than HttpUrl, which would rewrite it (e.g. add a
-# trailing slash) and so change the manifest on a round trip.
-Url = Annotated[str, Field(pattern=r"^https?://[^\s/]+\S*$")]
+# trailing slash) and so change the manifest on a round trip. No "@" (or
+# backslash) before the path: a URL carrying user:password would publish the
+# password, and would let a client authenticate where anyone else can't.
+Url = Annotated[str, Field(pattern=r"^https?://[^\s/?#@\\]+(?:[/?#]\S*)?$")]
 Size = Annotated[StrictInt, Field(ge=0)]
 Version = Annotated[StrictInt, Field(gt=0)]
 

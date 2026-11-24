@@ -82,7 +82,7 @@ Running the same producer version on the same inputs again is refused as already
 
 ## Publishing
 
-`scripts/publish_assets.py` runs a producer and publishes the result. From `backend/api`, with `GALAXY_URL` (Galaxy's base URL, without `/api`; not the backend's `GALAXY_API_URL`) and `GALAXY_API_KEY` set to the publishing account's:
+`scripts/publish_assets.py` runs a producer and publishes the result. From `backend/api`, with `GALAXY_URL` (Galaxy's base URL, without `/api`; not the backend's `GALAXY_API_URL`) and `GALAXY_API_KEY` set to the publishing account's. `GALAXY_URL` can't carry a `user:password@`: it would end up in every file URL in the manifest, and would let the anonymous checks authenticate. Manifest URLs are refused with one too, and the anonymous client won't follow a redirect to one.
 
 ```bash
 uv run python -m scripts.publish_assets run --producer phix-coverage --version 1 \
@@ -100,7 +100,7 @@ Publishing checks, in order:
 2. **It's the producer's workflow.** An invocation of a workflow without the tag for this producer version and workflow file, or of a tagged workflow edited in Galaxy since it was imported, is refused.
 3. **The recipe.** The invocation must have been given exactly the producer's inputs: an extra input (an optional one the producer doesn't declare) or any input parameter is refused, since either could change the outputs without changing the recipe. The bundle id is computed from the inputs' hashes and the invocation. A manifest for this run stops the publish (exit status 3), always; one for the same recipe from another run stops it unless `--force`.
 4. **The outputs.** Every declared output label is present, ok, of the declared datatype, and has its index metadata file. All of them are checked before any is made public.
-5. **Public, as anyone sees it.** Each output gets `remove_restrictions`. A history's default permissions don't reliably reach workflow outputs (outputs inherit their inputs' restrictions; that's from reading Galaxy's source, not tested), so each dataset is opened explicitly. Then, with a client that carries no key or cookie, each file and index must answer HEAD with 200 and Content-Length equal to its size, and a `Range: bytes=0-0` GET with 206.
+5. **Public, as anyone sees it.** Each output gets `remove_restrictions`. A history's default permissions don't reliably reach workflow outputs (outputs inherit their inputs' restrictions; that's from reading Galaxy's source, not tested), so each dataset is opened explicitly. Then, with a client that carries no key or cookie, each file and index must answer HEAD with 200 and Content-Length equal to its size, and a `Range: bytes=0-0` GET with 206 and `Content-Range: bytes 0-0/<size>`. That GET is streamed: its body is read only on a 206, and then only a few bytes of it, so a server that ignores the range can't make the publisher download the file.
 6. **Checksums.** A file's sha256 comes from Galaxy's dataset hash API, which the publisher asks Galaxy to compute if it hasn't. Galaxy keeps no hash of metadata files, so an index is downloaded anonymously and hashed.
 7. **The RO-Crate.** The invocation is exported as a Workflow Run RO-Crate (`prepare_store_download` with `rocrate.zip`), metadata only: with the files included it repeats every dataset's bytes, inputs and intermediates too (54 MB for a 23 MB BAM run), and each published file already has its own URL and checksum in the manifest. The crate is uploaded back into the run's history, made public and checked like any other file, and must match the exported bytes.
 
@@ -110,7 +110,7 @@ Both commands write to `app/data/assets/bundles/` unless `--bundles-dir` names a
 
 ## Serving
 
-The API reads every manifest at startup. A manifest that fails to load is logged and skipped, so one bad bundle can't take the API down; `test_shipped_manifests_are_all_valid` loads the shipped ones strictly, so CI catches it first. Routes are under `/api/v1/assets`:
+The API reads every manifest at startup. A manifest that fails to load (invalid JSON, not UTF-8, or failing any check) is logged and skipped, and a producer file that fails leaves the catalog empty rather than stopping startup, so one bad file can't take the API down; `test_shipped_manifests_are_all_valid` loads the shipped ones strictly, so CI catches it first. Routes are under `/api/v1/assets`:
 
 - `GET /assemblies/{accession}`: the assembly's bundles, by producer, each with its latest bundle id and all its bundles, latest first.
 - `GET /bundles/{bundle_id}`: one manifest.

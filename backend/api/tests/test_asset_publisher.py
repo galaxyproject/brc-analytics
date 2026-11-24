@@ -16,8 +16,10 @@ import yaml
 from app.services import asset_publisher
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_publisher import (
+    PROBE_MAX_BYTES,
     AlreadyPublished,
     AnonymousAccessError,
+    AnonymousClient,
     AssetPublisher,
     GalaxyClient,
     GalaxyTimeout,
@@ -86,6 +88,7 @@ class FakeGalaxy:
         self.ignore_range = False
         self.crate_ready_after = 1
         self.extra_invocation_inputs = {}
+        self.content_range = None
         self.input_step_parameters = {}
 
     def new_id(self) -> str:
@@ -152,7 +155,9 @@ class FakeGalaxy:
             return httpx.Response(
                 206,
                 content=content[:1],
-                headers={"content-range": f"bytes 0-0/{len(content)}"},
+                headers={
+                    "content-range": self.content_range or f"bytes 0-0/{len(content)}"
+                },
             )
         return httpx.Response(200, content=content)
 
@@ -740,6 +745,122 @@ def test_bad_inputs_fail_before_galaxy(
     with pytest.raises(InputError, match=message):
         make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
     assert galaxy.requests == []
+
+
+def test_content_range_must_be_the_first_byte_of_the_file(
+    galaxy, producer, inputs, bundles_dir
+):
+    galaxy.content_range = "bytes 0-0/*"
+    with pytest.raises(AnonymousAccessError, match="Content-Range bytes 0-0/\\*"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+
+
+# The anonymous probe and credentials in URLs
+
+
+class CountingStream(httpx.SyncByteStream):
+    """A large body that records how much of it was read, and whether it
+    was closed."""
+
+    def __init__(self, chunks=10_000, chunk=b"x" * 65536):
+        self.chunks = chunks
+        self.chunk = chunk
+        self.read = 0
+        self.closed = False
+
+    def __iter__(self):
+        for _ in range(self.chunks):
+            self.read += len(self.chunk)
+            yield self.chunk
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("status", [200, 206])
+def test_first_byte_probe_never_downloads_the_file(status):
+    stream = CountingStream()
+
+    def handler(request):
+        assert request.headers["range"] == "bytes=0-0"
+        headers = {"content-range": "bytes 0-0/655360000"} if status == 206 else {}
+        return httpx.Response(status, headers=headers, stream=stream)
+
+    with AnonymousClient(transport=httpx.MockTransport(handler)) as client:
+        probe = client.first_byte(f"{GALAXY}/api/datasets/1/display")
+    assert probe.status_code == status
+    assert stream.closed
+    if status == 200:
+        # Not even one chunk: the status alone settles it.
+        assert stream.read == 0 and probe.content == b""
+    else:
+        assert stream.read == len(stream.chunk)
+        assert probe.content == b"x" * PROBE_MAX_BYTES
+        assert probe.content_range == "bytes 0-0/655360000"
+
+
+def test_first_byte_probe_is_bounded_in_time():
+    stream = CountingStream(chunk=b"x")
+    clock = itertools.chain([0.0], itertools.repeat(1000.0))
+
+    def handler(request):
+        return httpx.Response(
+            206, headers={"content-range": "bytes 0-0/9"}, stream=stream
+        )
+
+    client = AnonymousClient(
+        transport=httpx.MockTransport(handler),
+        timeout=60,
+        clock=functools.partial(next, clock),
+    )
+    with client, pytest.raises(AnonymousAccessError, match="longer than 60s"):
+        client.first_byte(f"{GALAXY}/api/datasets/1/display")
+    assert stream.read == 1 and stream.closed
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:secret@galaxy.test",
+        "https://user@galaxy.test",
+        "https://@galaxy.test",
+        "https://galaxy.test\\@evil.test",
+        "ftp://galaxy.test",
+        "galaxy.test",
+    ],
+)
+def test_galaxy_url_with_credentials_is_refused(galaxy, url):
+    with pytest.raises(ValueError) as raised:
+        GalaxyClient(url, KEY, transport=httpx.MockTransport(galaxy.handler))
+    assert "secret" not in str(raised.value)
+    assert galaxy.requests == []
+
+
+def test_anonymous_client_wont_follow_a_redirect_to_credentials():
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(
+            302, headers={"location": "https://user:secret@galaxy.test/x"}
+        )
+
+    with AnonymousClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(AnonymousAccessError, match="user name or password"):
+            client.head(f"{GALAXY}/api/datasets/1/display")
+    assert seen == [f"{GALAXY}/api/datasets/1/display"]
+
+
+def test_cli_refuses_galaxy_url_with_credentials(galaxy, monkeypatch, capsys):
+    monkeypatch.setenv("GALAXY_URL", "https://user:secret@galaxy.test")
+    monkeypatch.setenv("GALAXY_API_KEY", KEY)
+    argv = ["publish", "--producer", "phix-coverage", "--version", "1"]
+    argv += ["--assembly", ACCESSION, "--invocation", "0" * 16]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    out = capsys.readouterr()
+    assert "user name or password" in out.err
+    assert "secret" not in out.out + out.err
 
 
 # CLI

@@ -42,6 +42,7 @@ from app.services.asset_publisher import (
     GalaxyClient,
     PublishError,
     PublishResult,
+    check_galaxy_url,
 )
 from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
 
@@ -209,6 +210,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return EXIT_FAILED
 
     try:
+        check_galaxy_url(galaxy_url)
         inputs = parse_inputs(args.input) if args.command == "run" else {}
         producer = ProducerRegistry.load().get(args.producer, args.version)
     except (ValueError, RegistryError, UnknownProducer) as exc:

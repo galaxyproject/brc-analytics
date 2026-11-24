@@ -288,6 +288,21 @@ def test_manifest_accepts_local_galaxy_urls():
     BundleManifest.model_validate(entry)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://usegalaxy.org/api/datasets/1/display?to_ext=bam",
+        "https://usegalaxy.org?x=1",
+        "https://usegalaxy.org/path/with@sign",
+        "https://usegalaxy.org/x?q=a@b",
+    ],
+)
+def test_manifest_accepts_urls_with_at_signs_past_the_host(url):
+    entry = manifest_entry()
+    set_file(entry, 1, url=url)
+    BundleManifest.model_validate(entry)
+
+
 def set_file(entry, position, **changes):
     entry["files"][position].update(changes)
     return entry
@@ -317,6 +332,12 @@ def set_file(entry, position, **changes):
         lambda e: set_file(e, 1, sha256="c" * 65),
         lambda e: set_file(e, 1, size=1.5),
         lambda e: set_file(e, 1, url="not a url"),
+        lambda e: set_file(e, 1, url="https://user:secret@usegalaxy.org/api/x"),
+        lambda e: set_file(e, 1, url="https://user@usegalaxy.org/api/x"),
+        lambda e: set_file(e, 1, url="https://@usegalaxy.org/api/x"),
+        lambda e: set_file(e, 1, url="https://usegalaxy.org\\@evil.test/x"),
+        lambda e: e["files"][0]["index"].update(url="http://u:p@localhost:8080/x"),
+        lambda e: e["galaxy"].update(base_url="https://user:secret@usegalaxy.org"),
         lambda e: set_file(e, 1, filename="a/b.bw"),
         lambda e: set_file(e, 1, filename=".."),
         lambda e: set_file(e, 1, filename="coverage.bw\n"),

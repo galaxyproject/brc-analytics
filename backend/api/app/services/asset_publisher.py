@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import httpx
 import yaml
@@ -142,6 +142,43 @@ class AlreadyPublished(PublishError):
         self.same_run = same_run
 
 
+# How much of a ranged response's body the probe reads: one byte asked for,
+# a little slack for a server that sends more.
+PROBE_MAX_BYTES = 16
+
+
+def check_galaxy_url(url: str) -> str:
+    """A Galaxy base URL fit to publish under: http(s), a host, and no
+    user:password, which would end up in every file URL in the manifest and
+    let probes authenticate where anyone else can't. The URL isn't echoed in
+    the error, since it may hold a password."""
+    parts = urlsplit(url)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise ValueError("GALAXY_URL must be an http(s) URL with a host")
+    if "@" in parts.netloc or "\\" in url:
+        raise ValueError("GALAXY_URL must not carry a user name or password")
+    return url
+
+
+def _no_credentials(request: httpx.Request) -> None:
+    # Every request, redirects included: a redirect to user:password@host
+    # would otherwise be followed with those credentials.
+    if request.url.userinfo:
+        raise AnonymousAccessError(
+            "refusing an anonymous request to a URL carrying a user name or password"
+        )
+
+
+@dataclass(frozen=True)
+class RangeProbe:
+    """What a ranged GET answered: status, Content-Range, and the first few
+    bytes of the body (none unless the status is 206)."""
+
+    status_code: int
+    content_range: Optional[str]
+    content: bytes
+
+
 def _error_detail(response: httpx.Response) -> str:
     try:
         body = response.json()
@@ -164,7 +201,10 @@ class AnonymousClient:
         self,
         transport: Optional[httpx.BaseTransport] = None,
         timeout: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
     ):
+        self._timeout = timeout
+        self._clock = clock
         # identity, so sizes from HEAD are the stored file's even behind a
         # proxy that would compress the response.
         self._client = httpx.Client(
@@ -172,6 +212,7 @@ class AnonymousClient:
             transport=transport,
             timeout=timeout,
             follow_redirects=True,
+            event_hooks={"request": [_no_credentials]},
         )
 
     def close(self) -> None:
@@ -194,8 +235,32 @@ class AnonymousClient:
     def head(self, url: str) -> httpx.Response:
         return self._request("HEAD", url)
 
-    def first_byte(self, url: str) -> httpx.Response:
-        return self._request("GET", url, headers={"Range": "bytes=0-0"})
+    def first_byte(self, url: str) -> RangeProbe:
+        """GET with Range: bytes=0-0, streamed so a server that ignores the
+        range can't make this download the file: the body is read only on a
+        206, and then at most PROBE_MAX_BYTES of it, within the timeout
+        overall. (Until the headers arrive, httpx's own timeouts bound it.)"""
+        deadline = self._clock() + self._timeout
+        try:
+            with self._client.stream(
+                "GET", url, headers={"Range": "bytes=0-0"}
+            ) as response:
+                content_range = response.headers.get("content-range")
+                if response.status_code != 206:
+                    return RangeProbe(response.status_code, content_range, b"")
+                content = b""
+                for chunk in response.iter_bytes():
+                    content += chunk[: PROBE_MAX_BYTES - len(content)]
+                    if len(content) >= PROBE_MAX_BYTES or self._clock() > deadline:
+                        break
+                if self._clock() > deadline:
+                    raise AnonymousAccessError(
+                        f"anonymous ranged GET {url} took longer than "
+                        f"{self._timeout:.0f}s"
+                    )
+                return RangeProbe(206, content_range, content)
+        except httpx.TransportError as exc:
+            raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
 
     def digest(self, url: str) -> Tuple[str, int]:
         """The sha256 and size of a file, downloaded with no key."""
@@ -230,7 +295,7 @@ class GalaxyClient:
         transport: Optional[httpx.BaseTransport] = None,
         timeout: float = 60.0,
     ):
-        self.base_url = base_url.rstrip("/")
+        self.base_url = check_galaxy_url(base_url).rstrip("/")
         self._user = httpx.Client(
             base_url=self.base_url,
             headers={"x-api-key": api_key},
@@ -321,7 +386,7 @@ class GalaxyClient:
     def anonymous_head(self, url: str) -> httpx.Response:
         return self._anonymous.head(url)
 
-    def anonymous_first_byte(self, url: str) -> httpx.Response:
+    def anonymous_first_byte(self, url: str) -> RangeProbe:
         return self._anonymous.first_byte(url)
 
     def anonymous_digest(self, url: str) -> Tuple[str, int]:
@@ -781,6 +846,13 @@ class AssetPublisher:
             raise AnonymousAccessError(
                 f"anonymous GET {url} with Range: bytes=0-0 -> {ranged.status_code}, "
                 "not 206"
+            )
+        expected_range = f"bytes 0-0/{size}"
+        if ranged.content_range != expected_range or len(ranged.content) != 1:
+            raise AnonymousAccessError(
+                f"anonymous GET {url} with Range: bytes=0-0 gives Content-Range "
+                f"{ranged.content_range} and {len(ranged.content)} bytes, "
+                f"not {expected_range} and 1 byte"
             )
 
     def _display_url(self, dataset_id: str, datatype: str) -> str:

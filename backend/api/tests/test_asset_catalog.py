@@ -192,6 +192,31 @@ def test_broken_registry_leaves_catalog_empty(tmp_path, monkeypatch, caplog):
         AssetCatalog.load(tmp_path, strict=True)
 
 
+def test_registry_with_bad_utf8_leaves_catalog_empty(tmp_path, monkeypatch, caplog):
+    assets = tmp_path / "assets"
+    (assets / "producers").mkdir(parents=True)
+    (assets / "producers" / "phix-coverage-v1.yml").write_bytes(b"title: caf\xe9\n")
+    real_load = ProducerRegistry.load.__func__
+    monkeypatch.setattr(
+        ProducerRegistry, "load", classmethod(lambda cls: real_load(cls, assets))
+    )
+    write_all(tmp_path / "bundles", make_manifest())
+    with caplog.at_level(logging.ERROR, logger="app.services.asset_catalog"):
+        assert len(AssetCatalog.load(tmp_path / "bundles")) == 0
+    assert "not UTF-8" in caplog.text
+
+
+def test_manifest_with_bad_utf8_is_skipped(tmp_path, caplog):
+    good = make_manifest()
+    write_all(tmp_path, good)
+    bad = tmp_path / ACCESSION / "bad.json"
+    bad.write_bytes(b'{"bundle_id": "caf\xe9"}')
+    with caplog.at_level(logging.ERROR, logger="app.services.asset_catalog"):
+        catalog = AssetCatalog.load(tmp_path, make_registry())
+    assert len(catalog) == 1
+    assert "bad.json" in caplog.text
+
+
 def test_duplicate_bundle_ids_are_rejected():
     manifest = make_manifest()
     with pytest.raises(RegistryError, match="listed twice"):
