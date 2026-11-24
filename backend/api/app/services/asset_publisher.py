@@ -308,7 +308,8 @@ class AnonymousClient:
     def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         try:
             return self._client.request(method, url, **kwargs)
-        except httpx.TransportError as exc:
+        # RequestError, not just TransportError: a redirect loop is neither.
+        except httpx.RequestError as exc:
             raise AnonymousAccessError(
                 f"anonymous {method} {url} failed: {exc}"
             ) from exc
@@ -345,7 +346,7 @@ class AnonymousClient:
             raise AnonymousAccessError(
                 f"anonymous ranged GET {url} took longer than {self._timeout:.0f}s"
             ) from exc
-        except httpx.TransportError as exc:
+        except httpx.RequestError as exc:
             raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
 
     def digest(self, url: str) -> Tuple[str, int]:
@@ -361,7 +362,7 @@ class AnonymousClient:
                 for chunk in response.iter_bytes():
                     digest.update(chunk)
                     size += len(chunk)
-        except httpx.TransportError as exc:
+        except httpx.RequestError as exc:
             raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
         return digest.hexdigest(), size
 
@@ -977,9 +978,13 @@ class AssetPublisher:
         if head.status_code != 200:
             raise AnonymousAccessError(f"anonymous HEAD {url} -> {head.status_code}")
         length = head.headers.get("content-length")
-        if length is None or int(length) != size:
+        if (
+            length is None
+            or not (length.isascii() and length.isdigit())
+            or int(length) != size
+        ):
             raise AnonymousAccessError(
-                f"anonymous HEAD {url} gives Content-Length {length}, not {size}"
+                f"anonymous HEAD {url} gives Content-Length {length!r}, not {size}"
             )
         if size == 0:
             return

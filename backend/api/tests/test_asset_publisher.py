@@ -112,6 +112,7 @@ class FakeGalaxy:
         self.crate_ready_after = 1
         self.extra_invocation_inputs = {}
         self.content_range = None
+        self.head_length = None
         self.corrupt_crate_upload = False
         self.input_step_parameters = {}
         self.on_workflow_lookup = None
@@ -172,7 +173,8 @@ class FakeGalaxy:
             return httpx.Response(403, json={"err_msg": "not accessible"})
         content = content_of(dataset)
         if request.method == "HEAD":
-            return httpx.Response(200, headers={"content-length": str(len(content))})
+            length = self.head_length or str(len(content))
+            return httpx.Response(200, headers={"content-length": length})
         if request.headers.get("range") == "bytes=0-0" and not self.ignore_range:
             return httpx.Response(
                 206,
@@ -734,6 +736,15 @@ def test_anonymous_access_refused(galaxy, producer, inputs, bundles_dir):
     assert len(galaxy.made_public) == 4
 
 
+def test_unreadable_content_length_is_a_publish_error(
+    galaxy, producer, inputs, bundles_dir
+):
+    galaxy.head_length = "lots"
+    with pytest.raises(AnonymousAccessError, match="Content-Length 'lots'"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+
+
 def test_range_requests_must_work(galaxy, producer, inputs, bundles_dir):
     galaxy.ignore_range = True
     with pytest.raises(AnonymousAccessError, match="-> 200, not 206"):
@@ -1127,6 +1138,16 @@ def test_anonymous_client_wont_follow_a_redirect_to_credentials():
         with pytest.raises(AnonymousAccessError, match="user name or password"):
             client.head(f"{GALAXY}/api/datasets/1/display")
     assert seen == [f"{GALAXY}/api/datasets/1/display"]
+
+
+@pytest.mark.parametrize("method", ["head", "first_byte", "digest"])
+def test_anonymous_redirect_loop_is_an_access_error(method):
+    def handler(request):
+        return httpx.Response(302, headers={"location": str(request.url)})
+
+    with AnonymousClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(AnonymousAccessError):
+            getattr(client, method)(f"{GALAXY}/api/datasets/1/display")
 
 
 def test_cli_refuses_galaxy_url_with_credentials(galaxy, monkeypatch, capsys):
