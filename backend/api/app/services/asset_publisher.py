@@ -332,15 +332,24 @@ class AnonymousClient:
                 content_range = response.headers.get("content-range")
                 if response.status_code != 206:
                     return RangeProbe(response.status_code, content_range, b"")
+                # A body as long as the server says it is is complete, even
+                # if the deadline passed as its last byte came in. (It's
+                # still read to its end, which takes no more reads, so the
+                # connection can go back to the pool.)
+                length = response.headers.get("content-length", "")
+                whole = int(length) if length.isascii() and length.isdigit() else None
                 content = b""
+
+                def late() -> bool:
+                    complete = whole is not None and len(content) >= whole
+                    return not complete and self._clock() > deadline
+
                 with _reads_until(response, deadline, self._clock):
                     for chunk in response.iter_raw():
                         content += chunk[: PROBE_MAX_BYTES - len(content)]
-                        if len(content) >= PROBE_MAX_BYTES:
+                        if len(content) >= PROBE_MAX_BYTES or late():
                             break
-                        if self._clock() > deadline:
-                            break
-                if self._clock() > deadline:
+                if late():
                     raise httpx.ReadTimeout("past the deadline")
                 return RangeProbe(206, content_range, content)
         except httpx.TimeoutException as exc:

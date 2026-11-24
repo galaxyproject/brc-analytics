@@ -1092,6 +1092,26 @@ def test_first_byte_probe_is_bounded_in_time():
     assert stream.read == 1 and stream.closed
 
 
+def test_first_byte_probe_keeps_a_byte_that_arrived_at_the_deadline():
+    clock = itertools.chain([0.0], itertools.repeat(1000.0))
+
+    def handler(request):
+        return httpx.Response(
+            206,
+            headers={"content-length": "1", "content-range": "bytes 0-0/9"},
+            stream=Body(b"x"),
+        )
+
+    client = AnonymousClient(
+        transport=httpx.MockTransport(handler),
+        timeout=60,
+        clock=functools.partial(next, clock),
+    )
+    with client:
+        probe = client.first_byte(f"{GALAXY}/api/datasets/1/display")
+    assert probe.content == b"x"
+
+
 def test_first_byte_probe_reads_raw_bytes():
     """A body sent compressed despite Accept-Encoding: identity is counted
     as sent, not inflated."""
