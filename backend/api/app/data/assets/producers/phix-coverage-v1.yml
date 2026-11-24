@@ -22,5 +22,5 @@ outputs:
     datatype: bigwig
   - label: mapping_stats
     role: mapping-stats
-    filename: mapping-stats.txt
-    datatype: txt
+    filename: mapping-stats.tsv
+    datatype: tabular

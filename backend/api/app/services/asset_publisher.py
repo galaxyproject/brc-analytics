@@ -1,0 +1,839 @@
+"""Publishing bundles: running a producer's workflow in Galaxy, checking what
+it made, and writing the bundle's manifest.
+
+Three steps, each usable on its own:
+
+- `run` uploads the inputs to a new history, works out the bundle id from
+  Galaxy's sha256 of each, and invokes the producer's workflow.
+- `wait` polls the invocation until every job has finished, and fails
+  unless every job and output is ok. Galaxy reports an invocation
+  `completed` even when one of its jobs errored, so the jobs are checked
+  one by one.
+- `publish` checks each declared output, makes it public, hashes it,
+  confirms that anyone can fetch it (HEAD and a ranged GET, with no key),
+  exports the invocation's RO-Crate back into the history, and only then
+  writes the manifest. A failure at any point leaves no manifest behind.
+"""
+
+import hashlib
+import json
+import logging
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar
+from urllib.parse import urlparse
+
+import httpx
+import yaml
+
+from app.models.assets import (
+    BundleFile,
+    BundleIndexFile,
+    BundleManifest,
+    GalaxyRun,
+    InputDigest,
+    ManifestProducer,
+    Producer,
+    Recipe,
+    Subject,
+    bundle_id,
+    recipe_hash,
+)
+from app.services.asset_catalog import BUNDLES_DIR
+from app.services.asset_registry import (
+    ASSETS_DIR,
+    check_bundle,
+    write_manifest,
+)
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+RO_CRATE_ROLE = "ro-crate"
+RO_CRATE_FILENAME = "ro-crate.zip"
+RO_CRATE_DATATYPE = "zip"
+
+# Dataset states that will never become ok.
+FAILED_DATASET_STATES = {"error", "failed_metadata", "discarded", "deleted", "paused"}
+# Job states that won't change on their own. A paused job is waiting on an
+# upstream job that failed, so it never runs.
+TERMINAL_JOB_STATES = {
+    "ok",
+    "error",
+    "failed",
+    "deleted",
+    "deleted_new",
+    "paused",
+    "skipped",
+    "stopped",
+}
+JOBS_PAGE = 500
+FAILED_INVOCATION_STATES = {"failed", "cancelled", "cancelling"}
+SCHEDULED_INVOCATION_STATES = {"scheduled", "completed"}
+
+
+class PublishError(RuntimeError):
+    """Publishing failed; no manifest was written."""
+
+
+class GalaxyRequestError(PublishError):
+    """Galaxy answered an API request with an error."""
+
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class GalaxyTimeout(PublishError):
+    """Galaxy didn't reach the expected state in time."""
+
+
+class InputError(PublishError):
+    """The inputs given don't match the producer's."""
+
+
+class DatasetError(PublishError):
+    """A dataset failed, or never became ok."""
+
+
+class InvocationFailed(PublishError):
+    """The invocation failed, or one of its jobs or outputs isn't ok."""
+
+    def __init__(self, message: str, job_ids: Optional[List[str]] = None):
+        super().__init__(message)
+        self.job_ids = job_ids or []
+
+
+class OutputMismatch(PublishError):
+    """The invocation's outputs aren't what the producer declares."""
+
+
+class AnonymousAccessError(PublishError):
+    """A file to be published can't be fetched without a key."""
+
+
+class AlreadyPublished(PublishError):
+    """A manifest for this bundle id already exists."""
+
+    def __init__(self, path: Path):
+        super().__init__(
+            f"{path.stem} is already published at {path}; pass --force to replace it"
+        )
+        self.path = path
+
+
+def _error_detail(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text[:300]
+    if isinstance(body, dict):
+        return str(body.get("err_msg") or body.get("detail") or body)[:300]
+    return str(body)[:300]
+
+
+class GalaxyClient:
+    """Galaxy's API as one user, by API key, and as anyone, with no key.
+
+    The key travels only in a header on the user's client, so it never
+    appears in a URL, a log line or an error message. The anonymous client
+    is a separate client so that no header or cookie of the user's can make
+    a file look public when it isn't.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        transport: Optional[httpx.BaseTransport] = None,
+        timeout: float = 60.0,
+    ):
+        self.base_url = base_url.rstrip("/")
+        self._user = httpx.Client(
+            base_url=self.base_url,
+            headers={"x-api-key": api_key},
+            transport=transport,
+            timeout=timeout,
+        )
+        # identity, so sizes from HEAD are the stored file's even behind a
+        # proxy that would compress the response.
+        self._anonymous = httpx.Client(
+            headers={"Accept-Encoding": "identity"},
+            transport=transport,
+            timeout=timeout,
+            follow_redirects=True,
+        )
+
+    def close(self) -> None:
+        self._user.close()
+        self._anonymous.close()
+
+    def __enter__(self) -> "GalaxyClient":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _check(self, response: httpx.Response, method: str, path: str) -> None:
+        if response.is_error:
+            raise GalaxyRequestError(
+                f"Galaxy: {method} {path} -> {response.status_code}: "
+                f"{_error_detail(response)}",
+                response.status_code,
+            )
+
+    def request(self, method: str, path: str, **kwargs: Any) -> Any:
+        """An authenticated API call; its JSON response, or None if empty."""
+        try:
+            response = self._user.request(method, path, **kwargs)
+        except httpx.TransportError as exc:
+            raise GalaxyRequestError(
+                f"Galaxy: {method} {path} failed: {exc}", 0
+            ) from exc
+        self._check(response, method, path)
+        return response.json() if response.content else None
+
+    def get(self, path: str, **kwargs: Any) -> Any:
+        return self.request("GET", path, **kwargs)
+
+    def post(self, path: str, **kwargs: Any) -> Any:
+        return self.request("POST", path, **kwargs)
+
+    def put(self, path: str, **kwargs: Any) -> Any:
+        return self.request("PUT", path, **kwargs)
+
+    def fetch(
+        self, history_id: str, element: Dict[str, Any], file: Optional[Path] = None
+    ) -> Any:
+        """Upload one dataset through the fetch API: from element's URL, or
+        from a local file sent with the request."""
+        targets = [{"destination": {"type": "hdas"}, "elements": [element]}]
+        if file is None:
+            return self.post(
+                "/api/tools/fetch", json={"history_id": history_id, "targets": targets}
+            )
+        with file.open("rb") as handle:
+            return self.post(
+                "/api/tools/fetch",
+                data={"history_id": history_id, "targets": json.dumps(targets)},
+                files={
+                    "files_0|file_data": (
+                        file.name,
+                        handle,
+                        "application/octet-stream",
+                    )
+                },
+            )
+
+    def download(self, path: str, destination: Path) -> Tuple[str, int]:
+        """Stream an authenticated download to a file; its sha256 and size."""
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with self._user.stream("GET", path) as response:
+                if response.is_error:
+                    response.read()
+                self._check(response, "GET", path)
+                with destination.open("wb") as out:
+                    for chunk in response.iter_bytes():
+                        digest.update(chunk)
+                        size += len(chunk)
+                        out.write(chunk)
+        except httpx.TransportError as exc:
+            raise GalaxyRequestError(f"Galaxy: GET {path} failed: {exc}", 0) from exc
+        return digest.hexdigest(), size
+
+    def _anonymous_request(
+        self, method: str, url: str, **kwargs: Any
+    ) -> httpx.Response:
+        try:
+            return self._anonymous.request(method, url, **kwargs)
+        except httpx.TransportError as exc:
+            raise AnonymousAccessError(
+                f"anonymous {method} {url} failed: {exc}"
+            ) from exc
+
+    def anonymous_head(self, url: str) -> httpx.Response:
+        return self._anonymous_request("HEAD", url)
+
+    def anonymous_first_byte(self, url: str) -> httpx.Response:
+        return self._anonymous_request("GET", url, headers={"Range": "bytes=0-0"})
+
+    def anonymous_digest(self, url: str) -> Tuple[str, int]:
+        """The sha256 and size of a file, downloaded with no key."""
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with self._anonymous.stream("GET", url) as response:
+                if response.status_code != 200:
+                    raise AnonymousAccessError(
+                        f"anonymous GET {url} -> {response.status_code}"
+                    )
+                for chunk in response.iter_bytes():
+                    digest.update(chunk)
+                    size += len(chunk)
+        except httpx.TransportError as exc:
+            raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
+        return digest.hexdigest(), size
+
+
+@dataclass(frozen=True)
+class RunResult:
+    """A started run of a producer: where it runs, and the bundle it makes."""
+
+    bundle_id: str
+    history_id: str
+    invocation_id: str
+    # The stored workflow invoked; manifests record the invocation's
+    # workflow version id instead.
+    stored_workflow_id: str
+    inputs: Dict[str, InputDigest]
+
+
+@dataclass(frozen=True)
+class PublishResult:
+    manifest: BundleManifest
+    path: Path
+
+
+def workflow_tag(producer: Producer) -> str:
+    """The tag marking a Galaxy workflow imported for a producer version."""
+    return f"brc-asset-{producer.id}-v{producer.version}"
+
+
+def _is_url(source: str) -> bool:
+    return urlparse(source).scheme in {"http", "https", "ftp"}
+
+
+def _source_name(source: str) -> str:
+    if _is_url(source):
+        return PurePosixPath(urlparse(source).path).name or "input"
+    return Path(source).name
+
+
+def _sha256_of(dataset: Mapping[str, Any]) -> Optional[str]:
+    for entry in dataset.get("hashes") or []:
+        # An entry with extra_files_path hashes one of the dataset's extra
+        # files, not the dataset.
+        if entry.get("hash_function") == "SHA-256" and not entry.get(
+            "extra_files_path"
+        ):
+            return str(entry["hash_value"]).lower()
+    return None
+
+
+class AssetPublisher:
+    """Runs producers in one Galaxy and publishes their bundles."""
+
+    def __init__(
+        self,
+        client: GalaxyClient,
+        bundles_dir: Path = BUNDLES_DIR,
+        assets_dir: Path = ASSETS_DIR,
+        poll_interval: float = 5.0,
+        upload_timeout: float = 3600.0,
+        invocation_timeout: float = 24 * 3600.0,
+        hash_timeout: float = 600.0,
+        export_timeout: float = 1800.0,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.client = client
+        self.bundles_dir = bundles_dir
+        self.assets_dir = assets_dir
+        self.poll_interval = poll_interval
+        self.upload_timeout = upload_timeout
+        self.invocation_timeout = invocation_timeout
+        self.hash_timeout = hash_timeout
+        self.export_timeout = export_timeout
+        self._sleep = sleep
+        self._clock = clock
+
+    # Polling and datasets
+
+    def _poll(self, check: Callable[[], Optional[T]], timeout: float, what: str) -> T:
+        """Call check until it returns something other than None."""
+        deadline = self._clock() + timeout
+        while True:
+            result = check()
+            if result is not None:
+                return result
+            if self._clock() >= deadline:
+                raise GalaxyTimeout(f"gave up after {timeout:.0f}s waiting for {what}")
+            self._sleep(self.poll_interval)
+
+    def _dataset(self, dataset_id: str) -> Dict[str, Any]:
+        return self.client.get(f"/api/datasets/{dataset_id}")
+
+    def _wait_dataset(self, dataset_id: str, what: str) -> Dict[str, Any]:
+        def check() -> Optional[Dict[str, Any]]:
+            dataset = self._dataset(dataset_id)
+            state = dataset.get("state")
+            if state == "ok":
+                return dataset
+            if state in FAILED_DATASET_STATES:
+                info = dataset.get("misc_info") or ""
+                raise DatasetError(f"{what} ({dataset_id}) is {state}: {info}".strip())
+            return None
+
+        return self._poll(check, self.upload_timeout, f"{what} ({dataset_id})")
+
+    def _sha256(self, dataset_id: str) -> str:
+        """Galaxy's sha256 of a dataset, asking Galaxy to compute it if it
+        hasn't."""
+        existing = _sha256_of(self._dataset(dataset_id))
+        if existing:
+            return existing
+        self.client.put(
+            f"/api/datasets/{dataset_id}/hash", json={"hash_function": "SHA-256"}
+        )
+        return self._poll(
+            lambda: _sha256_of(self._dataset(dataset_id)),
+            self.hash_timeout,
+            f"the sha256 of dataset {dataset_id}",
+        )
+
+    def _digest(self, dataset_id: str) -> InputDigest:
+        sha256 = self._sha256(dataset_id)
+        size = self._dataset(dataset_id).get("file_size")
+        if not isinstance(size, int):
+            raise DatasetError(f"dataset {dataset_id} has no file size")
+        return InputDigest(sha256=sha256, size=size)
+
+    def _make_public(self, dataset_id: str) -> None:
+        self.client.put(
+            f"/api/datasets/{dataset_id}/permissions",
+            json={"action": "remove_restrictions"},
+        )
+
+    def _upload(
+        self, history_id: str, source: str, datatype: str, binary: bool = False
+    ) -> Dict[str, Any]:
+        """Upload a local file or URL as one dataset and wait until it's ok."""
+        name = _source_name(source)
+        # The declared datatype is authoritative: no sniffing, no unpacking.
+        element: Dict[str, Any] = {
+            "auto_decompress": False,
+            "dbkey": "?",
+            "ext": datatype,
+            "name": name,
+        }
+        if binary:
+            element["to_posix_lines"] = False
+        if _is_url(source):
+            element.update(src="url", url=source)
+            response = self.client.fetch(history_id, element)
+        else:
+            element["src"] = "files"
+            response = self.client.fetch(history_id, element, Path(source))
+        outputs = (response or {}).get("outputs") or []
+        if len(outputs) != 1:
+            raise DatasetError(f"uploading {name} made {len(outputs)} datasets, not 1")
+        dataset = self._wait_dataset(outputs[0]["id"], f"upload of {name}")
+        if dataset.get("extension") != datatype:
+            raise DatasetError(
+                f"{name} uploaded as {dataset.get('extension')}, not {datatype}"
+            )
+        return dataset
+
+    def _existing_manifest(self, accession: str, bundle: str, force: bool) -> Path:
+        path = self.bundles_dir / accession / f"{bundle}.json"
+        if path.exists() and not force:
+            raise AlreadyPublished(path)
+        return path
+
+    # Workflows
+
+    def workflow(self, producer: Producer) -> str:
+        """The id of the producer's workflow in Galaxy, imported only if no
+        workflow already carries the producer version's tag."""
+        tag = workflow_tag(producer)
+        # search narrows the listing; the exact tag is checked here because
+        # Galaxy's tag search matches prefixes.
+        listed = self.client.get("/api/workflows", params={"search": f"tag:{tag}"})
+        tagged = [
+            w
+            for w in listed or []
+            if tag in (w.get("tags") or []) and not w.get("deleted")
+        ]
+        if tagged:
+            chosen = max(tagged, key=lambda w: w.get("update_time") or "")
+            logger.info("Reusing workflow %s (tagged %s)", chosen["id"], tag)
+            return chosen["id"]
+
+        path = self.assets_dir / producer.workflow.file
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        document["tags"] = sorted(set(document.get("tags") or []) | {tag})
+        created = self.client.post("/api/workflows", json={"workflow": document})
+        logger.info("Imported workflow %s (tagged %s)", created["id"], tag)
+        return created["id"]
+
+    # run
+
+    def run(
+        self,
+        producer: Producer,
+        accession: str,
+        inputs: Mapping[str, str],
+        force: bool = False,
+        intermediate_object_store_id: Optional[str] = None,
+        outputs_object_store_id: Optional[str] = None,
+    ) -> RunResult:
+        """Upload the inputs (by label, each a local path or URL) and invoke
+        the producer's workflow on them.
+
+        The bundle id comes from Galaxy's hashes of the uploaded inputs, so
+        nothing is decided until they're in Galaxy. If that bundle is
+        already published this stops before invoking anything, unless
+        force.
+        """
+        expected = {i.label for i in producer.inputs}
+        if set(inputs) != expected:
+            missing = sorted(expected - set(inputs))
+            extra = sorted(set(inputs) - expected)
+            raise InputError(
+                f"{producer.id} v{producer.version} takes inputs "
+                f"{', '.join(sorted(expected))}"
+                + (f"; missing {', '.join(missing)}" if missing else "")
+                + (f"; unknown {', '.join(extra)}" if extra else "")
+            )
+        for label, source in inputs.items():
+            if not _is_url(source) and not Path(source).is_file():
+                raise InputError(f"input {label}: {source} is neither a file nor a URL")
+
+        history = self.client.post(
+            "/api/histories",
+            json={"name": f"BRC assets: {producer.id} v{producer.version} {accession}"},
+        )
+        history_id = history["id"]
+        logger.info("Created history %s", history_id)
+
+        datasets: Dict[str, str] = {}
+        for spec in producer.inputs:
+            dataset = self._upload(history_id, inputs[spec.label], spec.datatype)
+            datasets[spec.label] = dataset["id"]
+            logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
+        digests = {label: self._digest(id_) for label, id_ in datasets.items()}
+        recipe = recipe_hash(producer.id, producer.version, digests)
+        bundle = bundle_id(producer.id, producer.version, accession, recipe)
+        self._existing_manifest(accession, bundle, force)
+
+        workflow_id = self.workflow(producer)
+        payload: Dict[str, Any] = {
+            "history_id": history_id,
+            "inputs": {
+                label: {"id": id_, "src": "hda"} for label, id_ in datasets.items()
+            },
+            "inputs_by": "name",
+        }
+        if intermediate_object_store_id:
+            payload["preferred_intermediate_object_store_id"] = (
+                intermediate_object_store_id
+            )
+        if outputs_object_store_id:
+            payload["preferred_outputs_object_store_id"] = outputs_object_store_id
+        invoked = self.client.post(
+            f"/api/workflows/{workflow_id}/invocations", json=payload
+        )
+        invocation = invoked[0] if isinstance(invoked, list) else invoked
+        logger.info("Invoked %s as invocation %s", bundle, invocation["id"])
+        return RunResult(
+            bundle_id=bundle,
+            history_id=history_id,
+            invocation_id=invocation["id"],
+            stored_workflow_id=workflow_id,
+            inputs=digests,
+        )
+
+    # wait
+
+    def _invocation_jobs(self, invocation_id: str) -> List[Dict[str, Any]]:
+        # Galaxy returns at most `limit` jobs per call.
+        jobs: List[Dict[str, Any]] = []
+        while True:
+            page = self.client.get(
+                "/api/jobs",
+                params={
+                    "invocation_id": invocation_id,
+                    "limit": JOBS_PAGE,
+                    "offset": len(jobs),
+                },
+            )
+            jobs.extend(page or [])
+            if len(page or []) < JOBS_PAGE:
+                return jobs
+
+    def wait(self, invocation_id: str) -> Dict[str, Any]:
+        """Wait for every job of an invocation to finish; the invocation.
+
+        Raises InvocationFailed, naming the jobs, unless every job and every
+        output dataset is ok.
+        """
+
+        def check() -> Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
+            invocation = self.client.get(f"/api/invocations/{invocation_id}")
+            state = invocation.get("state")
+            if state in FAILED_INVOCATION_STATES:
+                messages = "; ".join(
+                    str(m.get("reason") or m) for m in invocation.get("messages") or []
+                )
+                raise InvocationFailed(
+                    f"invocation {invocation_id} is {state}"
+                    + (f": {messages}" if messages else "")
+                )
+            if state not in SCHEDULED_INVOCATION_STATES:
+                return None
+            jobs = self._invocation_jobs(invocation_id)
+            if not jobs or any(j.get("state") not in TERMINAL_JOB_STATES for j in jobs):
+                return None
+            return invocation, jobs
+
+        invocation, jobs = self._poll(
+            check, self.invocation_timeout, f"invocation {invocation_id}"
+        )
+        failed = [j for j in jobs if j.get("state") != "ok"]
+        if failed:
+            raise InvocationFailed(
+                f"invocation {invocation_id} is {invocation.get('state')}, but "
+                + ", ".join(f"job {j['id']} is {j.get('state')}" for j in failed),
+                job_ids=[j["id"] for j in failed],
+            )
+        for label, ref in sorted((invocation.get("outputs") or {}).items()):
+            dataset = self._dataset(ref["id"])
+            if dataset.get("state") != "ok":
+                raise InvocationFailed(
+                    f"invocation {invocation_id}: output {label} ({ref['id']}) "
+                    f"is {dataset.get('state')}"
+                )
+        logger.info("Invocation %s finished: %d jobs ok", invocation_id, len(jobs))
+        return invocation
+
+    # publish
+
+    def _invocation_digests(
+        self, producer: Producer, invocation: Mapping[str, Any]
+    ) -> Dict[str, InputDigest]:
+        """The invocation's input digests, by the producer's input labels."""
+        refs = {
+            entry.get("label"): entry
+            for entry in (invocation.get("inputs") or {}).values()
+        }
+        expected = {i.label for i in producer.inputs}
+        if not expected <= set(refs):
+            raise InputError(
+                f"invocation {invocation['id']} has inputs "
+                f"{', '.join(sorted(str(k) for k in refs))}, but "
+                f"{producer.id} v{producer.version} takes {', '.join(sorted(expected))}"
+            )
+        digests = {}
+        for spec in producer.inputs:
+            ref = refs[spec.label]
+            if ref.get("src") != "hda":
+                raise InputError(
+                    f"input {spec.label} is a {ref.get('src')}, not a dataset"
+                )
+            digests[spec.label] = self._digest(ref["id"])
+        return digests
+
+    def _check_workflow(
+        self, producer: Producer, invocation: Mapping[str, Any]
+    ) -> None:
+        """Refuse an invocation of anything but the producer's workflow."""
+        workflow = self.client.get(
+            f"/api/workflows/{invocation['workflow_id']}", params={"instance": "true"}
+        )
+        tag = workflow_tag(producer)
+        if tag not in (workflow.get("tags") or []):
+            raise OutputMismatch(
+                f"invocation {invocation['id']} ran workflow {workflow.get('id')}, "
+                f"which isn't tagged {tag}"
+            )
+
+    def _check_anonymous(self, url: str, size: int) -> None:
+        """Anyone can HEAD the file, at its size, and fetch a byte range."""
+        head = self.client.anonymous_head(url)
+        if head.status_code != 200:
+            raise AnonymousAccessError(f"anonymous HEAD {url} -> {head.status_code}")
+        length = head.headers.get("content-length")
+        if length is None or int(length) != size:
+            raise AnonymousAccessError(
+                f"anonymous HEAD {url} gives Content-Length {length}, not {size}"
+            )
+        if size == 0:
+            return
+        ranged = self.client.anonymous_first_byte(url)
+        if ranged.status_code != 206:
+            raise AnonymousAccessError(
+                f"anonymous GET {url} with Range: bytes=0-0 -> {ranged.status_code}, "
+                "not 206"
+            )
+
+    def _display_url(self, dataset_id: str, datatype: str) -> str:
+        base = self.client.base_url
+        return f"{base}/api/datasets/{dataset_id}/display?to_ext={datatype}"
+
+    def _publish_dataset(
+        self,
+        dataset_id: str,
+        role: str,
+        filename: str,
+        datatype: str,
+        index: Optional[BundleIndexFile] = None,
+    ) -> BundleFile:
+        """Record a dataset already made public, once anyone can fetch it."""
+        digest = self._digest(dataset_id)
+        url = self._display_url(dataset_id, datatype)
+        self._check_anonymous(url, digest.size)
+        return BundleFile(
+            role=role,
+            filename=filename,
+            datatype=datatype,
+            dataset_id=dataset_id,
+            url=url,
+            size=digest.size,
+            sha256=digest.sha256,
+            index=index,
+        )
+
+    def _publish_index(
+        self, dataset_id: str, metadata_file: str, filename: str
+    ) -> BundleIndexFile:
+        # Galaxy keeps no hash of metadata files, so this one is downloaded.
+        url = (
+            f"{self.client.base_url}/api/datasets/{dataset_id}"
+            f"/metadata_file?metadata_file={metadata_file}"
+        )
+        sha256, size = self.client.anonymous_digest(url)
+        self._check_anonymous(url, size)
+        return BundleIndexFile(filename=filename, url=url, size=size, sha256=sha256)
+
+    def _publish_ro_crate(self, invocation: Mapping[str, Any]) -> BundleFile:
+        """Export the invocation's Workflow Run RO-Crate and upload it back
+        into its history as a public dataset."""
+        invocation_id = invocation["id"]
+        request = self.client.post(
+            f"/api/invocations/{invocation_id}/prepare_store_download",
+            json={"model_store_format": "rocrate.zip"},
+        )
+        storage_id = request["storage_request_id"]
+        self._poll(
+            lambda: (
+                True
+                if self.client.get(f"/api/short_term_storage/{storage_id}/ready")
+                is True
+                else None
+            ),
+            self.export_timeout,
+            f"the RO-Crate of invocation {invocation_id}",
+        )
+        with tempfile.TemporaryDirectory(prefix="brc-ro-crate-") as workdir:
+            local = Path(workdir) / RO_CRATE_FILENAME
+            sha256, size = self.client.download(
+                f"/api/short_term_storage/{storage_id}", local
+            )
+            dataset = self._upload(
+                invocation["history_id"], str(local), RO_CRATE_DATATYPE, binary=True
+            )
+        self._make_public(dataset["id"])
+        published = self._publish_dataset(
+            dataset["id"], RO_CRATE_ROLE, RO_CRATE_FILENAME, RO_CRATE_DATATYPE
+        )
+        if (published.sha256, published.size) != (sha256, size):
+            raise DatasetError(
+                f"the RO-Crate changed on upload: exported {size} bytes "
+                f"{sha256}, Galaxy has {published.size} bytes {published.sha256}"
+            )
+        logger.info("Uploaded the RO-Crate as dataset %s", dataset["id"])
+        return published
+
+    def publish(
+        self,
+        producer: Producer,
+        accession: str,
+        invocation_id: str,
+        force: bool = False,
+    ) -> PublishResult:
+        """Check, make public and record an invocation's outputs, and write
+        the bundle's manifest.
+
+        Waits for the invocation first, so it works the same on one just
+        started and one long finished. Every check runs before the manifest
+        is written; if any fails, nothing is.
+        """
+        invocation = self.wait(invocation_id)
+        self._check_workflow(producer, invocation)
+        digests = self._invocation_digests(producer, invocation)
+        recipe = recipe_hash(producer.id, producer.version, digests)
+        bundle = bundle_id(producer.id, producer.version, accession, recipe)
+        path = self._existing_manifest(accession, bundle, force)
+
+        # Every output is checked before any is made public.
+        outputs = invocation.get("outputs") or {}
+        datasets = {}
+        for output in producer.outputs:
+            ref = outputs.get(output.label)
+            if ref is None or ref.get("src") != "hda":
+                raise OutputMismatch(
+                    f"invocation {invocation_id} has no output dataset "
+                    f"labelled {output.label}"
+                )
+            dataset = self._dataset(ref["id"])
+            if dataset.get("state") != "ok":
+                raise DatasetError(
+                    f"output {output.label} ({ref['id']}) is {dataset.get('state')}"
+                )
+            if dataset.get("extension") != output.datatype:
+                raise OutputMismatch(
+                    f"output {output.label} ({ref['id']}) is "
+                    f"{dataset.get('extension')}, not {output.datatype}"
+                )
+            if output.index is not None:
+                kinds = {m.get("file_type") for m in dataset.get("meta_files") or []}
+                if output.index.metadata_file not in kinds:
+                    raise OutputMismatch(
+                        f"output {output.label} ({ref['id']}) has no "
+                        f"{output.index.metadata_file} metadata file"
+                    )
+            datasets[output.label] = dataset
+
+        files = []
+        for output in producer.outputs:
+            dataset_id = datasets[output.label]["id"]
+            self._make_public(dataset_id)
+            index = None
+            if output.index is not None:
+                index = self._publish_index(
+                    dataset_id, output.index.metadata_file, output.index.filename
+                )
+            files.append(
+                self._publish_dataset(
+                    dataset_id, output.role, output.filename, output.datatype, index
+                )
+            )
+            logger.info("Checked %s (%s)", output.filename, dataset_id)
+
+        ro_crate = self._publish_ro_crate(invocation)
+        manifest = BundleManifest(
+            schema_version=1,
+            bundle_id=bundle,
+            published_at=datetime.now(timezone.utc),
+            producer=ManifestProducer(id=producer.id, version=producer.version),
+            subject=Subject(assembly=accession),
+            recipe=Recipe(inputs=digests, recipe_hash=recipe),
+            galaxy=GalaxyRun(
+                base_url=self.client.base_url,
+                invocation_id=invocation_id,
+                history_id=invocation["history_id"],
+                workflow_id=invocation["workflow_id"],
+            ),
+            files=files,
+            ro_crate=ro_crate,
+        )
+        check_bundle(manifest, producer)
+        write_manifest(manifest, path)
+        logger.info("Wrote %s", path)
+        return PublishResult(manifest=manifest, path=path)

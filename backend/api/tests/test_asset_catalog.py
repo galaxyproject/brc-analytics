@@ -3,6 +3,7 @@ picking a producer's latest and per-version bundles."""
 
 import json
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -65,6 +66,19 @@ def write_all(bundles_dir, *manifests):
 def test_shipped_manifests_are_all_valid():
     # Strict, so CI fails on any shipped manifest the API would skip.
     AssetCatalog.load(BUNDLES_DIR, strict=True)
+
+
+PILOT_BUNDLES_DIR = Path(__file__).parent / "data" / "assets" / "bundles"
+
+
+def test_pilot_bundle_loads_against_the_shipped_registry():
+    # A real publisher run against a local Galaxy, checked against the
+    # shipped phiX producer, so the two can't drift apart.
+    catalog = AssetCatalog.load(PILOT_BUNDLES_DIR, strict=True)
+    assert len(catalog) == 1
+    assert catalog.producers("GCF_000819615.1") == ["phix-coverage"]
+    latest = catalog.latest("GCF_000819615.1", "phix-coverage")
+    assert latest is not None and latest.galaxy.invocation_id == "417e33144b294c21"
 
 
 @pytest.mark.parametrize("strict", [False, True])

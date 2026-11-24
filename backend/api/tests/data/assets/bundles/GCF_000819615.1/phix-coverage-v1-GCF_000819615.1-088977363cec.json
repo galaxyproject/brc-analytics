@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "bundle_id": "phix-coverage-v1-GCF_000819615.1-088977363cec",
+  "published_at": "2026-11-24T05:25:00.445522Z",
+  "producer": {
+    "id": "phix-coverage",
+    "version": 1
+  },
+  "subject": {
+    "assembly": "GCF_000819615.1"
+  },
+  "recipe": {
+    "inputs": {
+      "genome": {
+        "sha256": "caa155c83967cc080f4f188f14f1f28c18d77448e87c3d00d3579ed348f4de2a",
+        "size": 5520
+      },
+      "reads": {
+        "sha256": "a33048b648257dcacc918448ddebcef140da7d4874883eae1dfca35aae999c25",
+        "size": 474459
+      }
+    },
+    "recipe_hash": "088977363cecf4f33eed442528ac895a8b363785ae585334462f5457b06716aa"
+  },
+  "galaxy": {
+    "base_url": "http://localhost:8080",
+    "invocation_id": "417e33144b294c21",
+    "history_id": "9fc09fe7b5ac6411",
+    "workflow_id": "ff5476bcf6c921fa"
+  },
+  "files": [
+    {
+      "role": "alignments",
+      "filename": "alignments.bam",
+      "datatype": "bam",
+      "dataset_id": "fec6d5ef1e40e9d8",
+      "url": "http://localhost:8080/api/datasets/fec6d5ef1e40e9d8/display?to_ext=bam",
+      "size": 166480,
+      "sha256": "897652ccbda75452f3354e456f0301d2c3e9ef3c1434e4f54149329696fa9f9f",
+      "index": {
+        "filename": "alignments.bam.bai",
+        "url": "http://localhost:8080/api/datasets/fec6d5ef1e40e9d8/metadata_file?metadata_file=bam_index",
+        "size": 96,
+        "sha256": "2b197a3cb5980c725269c0d92de99a4f3880604244c1b433d7b3b6d661510639"
+      }
+    },
+    {
+      "role": "coverage",
+      "filename": "coverage.bw",
+      "datatype": "bigwig",
+      "dataset_id": "a4128fc2307c4024",
+      "url": "http://localhost:8080/api/datasets/a4128fc2307c4024/display?to_ext=bigwig",
+      "size": 2922,
+      "sha256": "1fd50c0de130606ad21fe52d2becce0c3b67d52376af7efd5a058a33337c469e",
+      "index": null
+    },
+    {
+      "role": "mapping-stats",
+      "filename": "mapping-stats.tsv",
+      "datatype": "tabular",
+      "dataset_id": "f859b014c7018380",
+      "url": "http://localhost:8080/api/datasets/f859b014c7018380/display?to_ext=tabular",
+      "size": 32,
+      "sha256": "fde4fdba6dcbfb43e689cb220f6e56d7fbe3380f2211269a40010193770f1b33",
+      "index": null
+    }
+  ],
+  "ro_crate": {
+    "role": "ro-crate",
+    "filename": "ro-crate.zip",
+    "datatype": "zip",
+    "dataset_id": "361c92dded6463d5",
+    "url": "http://localhost:8080/api/datasets/361c92dded6463d5/display?to_ext=zip",
+    "size": 399701,
+    "sha256": "63da8c7edf58e61ceb1912aaf5525eb8a57784ef62a0bd29cc8413fb6b1cfd0a",
+    "index": null
+  }
+}

@@ -68,7 +68,7 @@ def test_shipped_registry_loads():
     assert [o.filename for o in producer.outputs] == [
         "alignments.bam",
         "coverage.bw",
-        "mapping-stats.txt",
+        "mapping-stats.tsv",
     ]
     assert producer.outputs[0].index.filename == "alignments.bam.bai"
 

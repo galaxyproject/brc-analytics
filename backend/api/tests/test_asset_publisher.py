@@ -1,0 +1,643 @@
+"""Tests for the asset publisher and its CLI, against a fake Galaxy served
+through httpx.MockTransport."""
+
+import functools
+import hashlib
+import itertools
+import json
+import re
+from email.parser import BytesParser
+from email.policy import HTTP
+
+import httpx
+import pytest
+
+from app.services.asset_publisher import (
+    AlreadyPublished,
+    AnonymousAccessError,
+    AssetPublisher,
+    GalaxyClient,
+    GalaxyTimeout,
+    InputError,
+    InvocationFailed,
+    OutputMismatch,
+    workflow_tag,
+)
+from app.services.asset_registry import ProducerRegistry, check_bundle, load_manifest
+from scripts import publish_assets
+
+GALAXY = "https://galaxy.test"
+KEY = "not-a-real-key-0123456789"
+ACCESSION = "GCF_000819615.1"
+
+GENOME = b">NC_001422.1\nGAGTTTTATCGCTTCCATGAC\n"
+READS = b"@r1\nGAGTTTTATC\n+\nIIIIIIIIII\n"
+OUTPUT_CONTENT = {
+    "alignments": (b"BAM\x01 alignments", "bam"),
+    "coverage": (b"bigwig coverage", "bigwig"),
+    "mapping_stats": (b"NC_001422.1\t5386\t2000\t0\n", "tabular"),
+}
+INDEX = b"BAI\x01 index"
+CRATE = b"PK\x03\x04 a workflow run crate"
+
+
+def _multipart(request: httpx.Request):
+    """The form fields and files of a multipart request."""
+    head = b"Content-Type: " + request.headers["content-type"].encode() + b"\r\n\r\n"
+    message = BytesParser(policy=HTTP).parsebytes(head + request.read())
+    fields, files = {}, {}
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if part.get_filename():
+            files[name] = part.get_payload(decode=True)
+        else:
+            fields[name] = part.get_content()
+    return fields, files
+
+
+class FakeGalaxy:
+    """Just enough of Galaxy's API for the publisher, with knobs for each
+    way a run can go wrong. Datasets start private, as on a Galaxy that
+    doesn't make new datasets public, so publishing must open them up."""
+
+    def __init__(self):
+        self._ids = itertools.count(1)
+        self.datasets = {}
+        self.workflows = []
+        self.invocations = {}
+        self.jobs = {}
+        self.storage = {}
+        self.requests = []
+        self.invoke_payloads = []
+        self.made_public = []
+        self.history_names = []
+        # Knobs.
+        self.invocation_state = "scheduled"
+        self.job_states = ["ok", "ok", "ok"]
+        self.output_extensions = {}
+        self.missing_outputs = set()
+        self.with_index = True
+        self.forbidden = set()
+        self.ignore_range = False
+        self.crate_ready_after = 1
+
+    def new_id(self) -> str:
+        return f"{next(self._ids):016x}"
+
+    def add_dataset(self, content, extension, history_id, index=None) -> str:
+        dataset_id = self.new_id()
+        self.datasets[dataset_id] = {
+            "content": content,
+            "extension": extension,
+            "hash_requested": False,
+            "hashes": [],
+            "history_id": history_id,
+            "index": index,
+            "public": False,
+            "state": "queued",
+        }
+        return dataset_id
+
+    def output(self, label: str, history_id: str) -> str:
+        content, extension = OUTPUT_CONTENT[label]
+        index = INDEX if label == "alignments" and self.with_index else None
+        dataset_id = self.add_dataset(
+            content, self.output_extensions.get(label, extension), history_id, index
+        )
+        self.datasets[dataset_id]["state"] = "ok"
+        return dataset_id
+
+    def show_dataset(self, dataset_id: str) -> dict:
+        dataset = self.datasets[dataset_id]
+        # Uploads become ok, and requested hashes appear, one poll later.
+        if dataset["state"] == "queued":
+            dataset["state"] = "ok"
+        elif dataset["hash_requested"] and not dataset["hashes"]:
+            dataset["hashes"] = [
+                {
+                    "hash_function": "SHA-256",
+                    "hash_value": hashlib.sha256(dataset["content"]).hexdigest(),
+                }
+            ]
+        meta_files = []
+        if dataset["index"] is not None:
+            meta_files = [{"file_type": "bam_index", "download_url": "unused"}]
+        return {
+            "id": dataset_id,
+            "extension": dataset["extension"],
+            "file_size": len(dataset["content"]),
+            "hashes": dataset["hashes"],
+            "meta_files": meta_files,
+            "state": dataset["state"],
+        }
+
+    def anonymous_file(self, request, dataset_id, content_of) -> httpx.Response:
+        assert "x-api-key" not in request.headers, (
+            "a public file was fetched with a key"
+        )
+        dataset = self.datasets.get(dataset_id)
+        if dataset is None or not dataset["public"] or dataset_id in self.forbidden:
+            return httpx.Response(403, json={"err_msg": "not accessible"})
+        content = content_of(dataset)
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"content-length": str(len(content))})
+        if request.headers.get("range") == "bytes=0-0" and not self.ignore_range:
+            return httpx.Response(
+                206,
+                content=content[:1],
+                headers={"content-range": f"bytes 0-0/{len(content)}"},
+            )
+        return httpx.Response(200, content=content)
+
+    def invoke(self, workflow_instance: str, payload: dict) -> dict:
+        self.invoke_payloads.append(payload)
+        history_id = payload["history_id"]
+        invocation_id = self.new_id()
+        outputs = {
+            label: {"id": self.output(label, history_id), "src": "hda"}
+            for label in OUTPUT_CONTENT
+            if label not in self.missing_outputs
+        }
+        self.invocations[invocation_id] = {
+            "history_id": history_id,
+            "id": invocation_id,
+            "inputs": {
+                str(n): {"id": ref["id"], "label": label, "src": "hda"}
+                for n, (label, ref) in enumerate(sorted(payload["inputs"].items()))
+            },
+            "messages": [],
+            "outputs": outputs,
+            "workflow_id": workflow_instance,
+        }
+        self.jobs[invocation_id] = [
+            {"id": self.new_id(), "state": state} for state in self.job_states
+        ]
+        return self.invocations[invocation_id]
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        method = request.method
+        self.requests.append(str(request.url))
+
+        match = re.fullmatch(r"/api/datasets/(\w+)/(display|metadata_file)", path)
+        if match:
+            dataset_id, kind = match.groups()
+            if kind == "display":
+                return self.anonymous_file(request, dataset_id, lambda d: d["content"])
+            assert request.url.params["metadata_file"] == "bam_index"
+            return self.anonymous_file(request, dataset_id, lambda d: d["index"])
+
+        if request.headers.get("x-api-key") != KEY:
+            return httpx.Response(403, json={"err_msg": "needs a key"})
+
+        if (method, path) == ("POST", "/api/histories"):
+            self.history_names.append(json.loads(request.content)["name"])
+            return httpx.Response(200, json={"id": self.new_id()})
+
+        if (method, path) == ("POST", "/api/tools/fetch"):
+            if request.headers["content-type"].startswith("multipart/form-data"):
+                fields, files = _multipart(request)
+                history_id = fields["history_id"]
+                element = json.loads(fields["targets"])[0]["elements"][0]
+                content = files["files_0|file_data"]
+            else:
+                body = json.loads(request.content)
+                history_id = body["history_id"]
+                element = body["targets"][0]["elements"][0]
+                content = element["url"].encode()
+            dataset_id = self.add_dataset(content, element["ext"], history_id)
+            return httpx.Response(200, json={"outputs": [{"id": dataset_id}]})
+
+        match = re.fullmatch(r"/api/datasets/(\w+)(?:/(hash|permissions))?", path)
+        if match:
+            dataset_id, action = match.groups()
+            if action == "hash":
+                self.datasets[dataset_id]["hash_requested"] = True
+                return httpx.Response(200, json={"id": "task"})
+            if action == "permissions":
+                assert json.loads(request.content) == {"action": "remove_restrictions"}
+                self.datasets[dataset_id]["public"] = True
+                self.made_public.append(dataset_id)
+                return httpx.Response(200, json={})
+            return httpx.Response(200, json=self.show_dataset(dataset_id))
+
+        if (method, path) == ("GET", "/api/workflows"):
+            return httpx.Response(200, json=self.workflows)
+        if (method, path) == ("POST", "/api/workflows"):
+            document = json.loads(request.content)["workflow"]
+            stored = {"deleted": False, "id": self.new_id(), "tags": document["tags"]}
+            stored["instance"] = self.new_id()
+            self.workflows.append(stored)
+            return httpx.Response(200, json=stored)
+        match = re.fullmatch(r"/api/workflows/(\w+)", path)
+        if match and request.url.params.get("instance") == "true":
+            for stored in self.workflows:
+                if stored["instance"] == match.group(1):
+                    return httpx.Response(200, json=stored)
+            return httpx.Response(404, json={"err_msg": "no such workflow"})
+        match = re.fullmatch(r"/api/workflows/(\w+)/invocations", path)
+        if match:
+            stored = next(w for w in self.workflows if w["id"] == match.group(1))
+            invocation = self.invoke(stored["instance"], json.loads(request.content))
+            return httpx.Response(200, json=[invocation])
+
+        match = re.fullmatch(
+            r"/api/invocations/(\w+)(?:/(prepare_store_download))?", path
+        )
+        if match:
+            invocation_id, action = match.groups()
+            if action:
+                assert json.loads(request.content) == {
+                    "model_store_format": "rocrate.zip"
+                }
+                storage_id = self.new_id()
+                self.storage[storage_id] = 0
+                return httpx.Response(200, json={"storage_request_id": storage_id})
+            invocation = dict(self.invocations[invocation_id])
+            invocation["state"] = self.invocation_state
+            return httpx.Response(200, json=invocation)
+        if (method, path) == ("GET", "/api/jobs"):
+            invocation_id = request.url.params["invocation_id"]
+            return httpx.Response(200, json=self.jobs[invocation_id])
+
+        match = re.fullmatch(r"/api/short_term_storage/(\w+)(/ready)?", path)
+        if match:
+            storage_id, ready = match.groups()
+            if ready:
+                self.storage[storage_id] += 1
+                return httpx.Response(
+                    200, json=self.storage[storage_id] > self.crate_ready_after
+                )
+            return httpx.Response(200, content=CRATE)
+
+        return httpx.Response(404, json={"err_msg": f"no route {method} {path}"})
+
+
+@pytest.fixture
+def galaxy():
+    return FakeGalaxy()
+
+
+@pytest.fixture
+def producer():
+    return ProducerRegistry.load().get("phix-coverage", 1)
+
+
+@pytest.fixture
+def inputs(tmp_path):
+    genome = tmp_path / "phix174.fasta"
+    genome.write_bytes(GENOME)
+    reads = tmp_path / "phix_reads.fastqsanger"
+    reads.write_bytes(READS)
+    return {"genome": str(genome), "reads": str(reads)}
+
+
+@pytest.fixture
+def bundles_dir(tmp_path):
+    return tmp_path / "bundles"
+
+
+def make_publisher(galaxy, bundles_dir, **kwargs) -> AssetPublisher:
+    client = GalaxyClient(GALAXY, KEY, transport=httpx.MockTransport(galaxy.handler))
+    return AssetPublisher(
+        client, bundles_dir=bundles_dir, poll_interval=0, sleep=lambda _: None, **kwargs
+    )
+
+
+def run_and_publish(publisher, producer, inputs, force=False, **kwargs):
+    started = publisher.run(producer, ACCESSION, inputs, force=force, **kwargs)
+    return publisher.publish(producer, ACCESSION, started.invocation_id, force=force)
+
+
+def written(bundles_dir):
+    return sorted(bundles_dir.rglob("*.json")) if bundles_dir.exists() else []
+
+
+def sha(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+# Happy path
+
+
+def test_run_and_publish(galaxy, producer, inputs, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    result = publisher.publish(producer, ACCESSION, started.invocation_id)
+
+    assert result.path == bundles_dir / ACCESSION / f"{started.bundle_id}.json"
+    assert written(bundles_dir) == [result.path]
+    manifest = load_manifest(result.path)
+    check_bundle(manifest, producer)
+    assert manifest == result.manifest
+    assert manifest.bundle_id == started.bundle_id
+
+    assert manifest.recipe.inputs["genome"].sha256 == sha(GENOME)
+    assert manifest.recipe.inputs["genome"].size == len(GENOME)
+    assert manifest.recipe.inputs["reads"].sha256 == sha(READS)
+    invocation = galaxy.invocations[started.invocation_id]
+    assert manifest.galaxy.model_dump() == {
+        "base_url": GALAXY,
+        "history_id": started.history_id,
+        "invocation_id": started.invocation_id,
+        "workflow_id": invocation["workflow_id"],
+    }
+
+    files = {f.role: f for f in manifest.files}
+    alignments = files["alignments"]
+    dataset_id = invocation["outputs"]["alignments"]["id"]
+    assert alignments.dataset_id == dataset_id
+    assert alignments.url == f"{GALAXY}/api/datasets/{dataset_id}/display?to_ext=bam"
+    assert (alignments.sha256, alignments.size) == (
+        sha(OUTPUT_CONTENT["alignments"][0]),
+        len(OUTPUT_CONTENT["alignments"][0]),
+    )
+    assert alignments.index.url == (
+        f"{GALAXY}/api/datasets/{dataset_id}/metadata_file?metadata_file=bam_index"
+    )
+    assert (alignments.index.sha256, alignments.index.size) == (sha(INDEX), len(INDEX))
+    assert files["mapping-stats"].datatype == "tabular"
+    assert files["mapping-stats"].filename == "mapping-stats.tsv"
+
+    crate = manifest.ro_crate
+    assert (crate.role, crate.filename, crate.datatype) == (
+        "ro-crate",
+        "ro-crate.zip",
+        "zip",
+    )
+    assert (crate.sha256, crate.size) == (sha(CRATE), len(CRATE))
+    crate_dataset = galaxy.datasets[crate.dataset_id]
+    assert crate_dataset["history_id"] == started.history_id
+    assert crate_dataset["public"]
+    for file in manifest.files:
+        assert galaxy.datasets[file.dataset_id]["public"]
+
+
+def test_run_invokes_by_label_in_a_named_history(galaxy, producer, inputs, bundles_dir):
+    make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    assert galaxy.history_names == [f"BRC assets: phix-coverage v1 {ACCESSION}"]
+    [payload] = galaxy.invoke_payloads
+    assert payload["inputs_by"] == "name"
+    assert set(payload["inputs"]) == {"genome", "reads"}
+    assert "preferred_intermediate_object_store_id" not in payload
+    assert "preferred_outputs_object_store_id" not in payload
+
+
+def test_run_passes_object_stores_through(galaxy, producer, inputs, bundles_dir):
+    make_publisher(galaxy, bundles_dir).run(
+        producer,
+        ACCESSION,
+        inputs,
+        intermediate_object_store_id="scratch",
+        outputs_object_store_id="permanent",
+    )
+    [payload] = galaxy.invoke_payloads
+    assert payload["preferred_intermediate_object_store_id"] == "scratch"
+    assert payload["preferred_outputs_object_store_id"] == "permanent"
+
+
+def test_url_inputs_are_fetched_by_galaxy(galaxy, producer, inputs, bundles_dir):
+    inputs["reads"] = "https://example.org/reads/phix_reads.fastqsanger"
+    started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    assert started.inputs["reads"].sha256 == sha(inputs["reads"].encode())
+
+
+def test_workflow_is_imported_once_and_reused(galaxy, producer, inputs, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    publisher.run(producer, ACCESSION, inputs)
+    publisher.run(producer, ACCESSION, inputs)
+    assert len(galaxy.workflows) == 1
+    assert galaxy.workflows[0]["tags"] == [workflow_tag(producer)]
+    assert len(galaxy.invoke_payloads) == 2
+
+
+def test_key_is_never_in_a_url(galaxy, producer, inputs, bundles_dir):
+    run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert galaxy.requests
+    assert not [url for url in galaxy.requests if KEY in url]
+
+
+def test_publish_an_existing_invocation(galaxy, producer, inputs, bundles_dir):
+    started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    # A fresh publisher, as `publish --invocation` would use: the digests
+    # come from the invocation's inputs.
+    result = make_publisher(galaxy, bundles_dir).publish(
+        producer, ACCESSION, started.invocation_id
+    )
+    assert result.manifest.bundle_id == started.bundle_id
+    assert result.manifest.recipe.inputs == started.inputs
+
+
+def test_publish_refuses_another_workflows_invocation(
+    galaxy, producer, inputs, bundles_dir
+):
+    started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    galaxy.workflows[0]["tags"] = []
+    with pytest.raises(OutputMismatch, match="isn't tagged brc-asset-phix-coverage-v1"):
+        make_publisher(galaxy, bundles_dir).publish(
+            producer, ACCESSION, started.invocation_id
+        )
+    assert written(bundles_dir) == []
+
+
+# Failures: nothing is written
+
+
+def test_completed_invocation_with_an_errored_job(
+    galaxy, producer, inputs, bundles_dir
+):
+    galaxy.invocation_state = "completed"
+    galaxy.job_states = ["ok", "error", "ok"]
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    with pytest.raises(InvocationFailed) as raised:
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    errored = galaxy.jobs[started.invocation_id][1]["id"]
+    assert raised.value.job_ids == [errored]
+    assert f"job {errored} is error" in str(raised.value)
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
+def test_paused_jobs_fail_rather_than_wait(galaxy, producer, inputs, bundles_dir):
+    galaxy.job_states = ["error", "paused", "paused"]
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    with pytest.raises(InvocationFailed) as raised:
+        publisher.wait(started.invocation_id)
+    assert len(raised.value.job_ids) == 3
+
+
+def test_failed_invocation(galaxy, producer, inputs, bundles_dir):
+    galaxy.invocation_state = "failed"
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    with pytest.raises(InvocationFailed, match="is failed"):
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert written(bundles_dir) == []
+
+
+def test_wait_times_out(galaxy, producer, inputs, bundles_dir):
+    galaxy.invocation_state = "ready"
+    clock = itertools.count(0, 100)
+    publisher = make_publisher(
+        galaxy,
+        bundles_dir,
+        invocation_timeout=250,
+        clock=functools.partial(next, clock),
+    )
+    started = publisher.run(producer, ACCESSION, inputs)
+    with pytest.raises(GalaxyTimeout, match="250s"):
+        publisher.wait(started.invocation_id)
+
+
+def test_wrong_extension(galaxy, producer, inputs, bundles_dir):
+    galaxy.output_extensions["coverage"] = "bedgraph"
+    with pytest.raises(OutputMismatch, match="is bedgraph, not bigwig"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+    # Every output is checked before any is made public.
+    assert galaxy.made_public == []
+
+
+def test_missing_output_label(galaxy, producer, inputs, bundles_dir):
+    galaxy.missing_outputs.add("mapping_stats")
+    with pytest.raises(OutputMismatch, match="labelled mapping_stats"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+
+
+def test_index_missing_from_meta_files(galaxy, producer, inputs, bundles_dir):
+    galaxy.with_index = False
+    with pytest.raises(OutputMismatch, match="no bam_index metadata file"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+
+
+def test_anonymous_access_refused(galaxy, producer, inputs, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    coverage = galaxy.invocations[started.invocation_id]["outputs"]["coverage"]["id"]
+    galaxy.forbidden.add(coverage)
+    with pytest.raises(AnonymousAccessError, match="-> 403"):
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert written(bundles_dir) == []
+
+
+def test_range_requests_must_work(galaxy, producer, inputs, bundles_dir):
+    galaxy.ignore_range = True
+    with pytest.raises(AnonymousAccessError, match="-> 200, not 206"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+
+
+def test_ro_crate_export_failing(galaxy, producer, inputs, bundles_dir):
+    galaxy.crate_ready_after = 10**6
+    clock = itertools.count(0, 100)
+    publisher = make_publisher(
+        galaxy, bundles_dir, export_timeout=250, clock=functools.partial(next, clock)
+    )
+    with pytest.raises(GalaxyTimeout, match="RO-Crate"):
+        run_and_publish(publisher, producer, inputs)
+    assert written(bundles_dir) == []
+
+
+# Already published
+
+
+def test_already_published_is_refused(galaxy, producer, inputs, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    first = run_and_publish(publisher, producer, inputs)
+    before = first.path.read_bytes()
+
+    with pytest.raises(AlreadyPublished, match="--force"):
+        publisher.run(producer, ACCESSION, inputs)
+    # Stopped after hashing the inputs, before invoking anything.
+    assert len(galaxy.invoke_payloads) == 1
+    with pytest.raises(AlreadyPublished):
+        publisher.publish(producer, ACCESSION, first.manifest.galaxy.invocation_id)
+    assert first.path.read_bytes() == before
+
+
+def test_force_replaces_the_manifest(galaxy, producer, inputs, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    first = run_and_publish(publisher, producer, inputs)
+    second = run_and_publish(publisher, producer, inputs, force=True)
+    assert second.path == first.path
+    assert written(bundles_dir) == [first.path]
+    assert second.manifest.bundle_id == first.manifest.bundle_id
+    assert second.manifest.galaxy.invocation_id != first.manifest.galaxy.invocation_id
+    assert load_manifest(first.path) == second.manifest
+
+
+# Inputs
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda i: i.pop("reads"), "missing reads"),
+        (lambda i: i.update(extra="x.fasta"), "unknown extra"),
+        (lambda i: i.update(reads="/no/such/file.fastqsanger"), "neither a file"),
+    ],
+)
+def test_bad_inputs_fail_before_galaxy(
+    galaxy, producer, inputs, bundles_dir, change, message
+):
+    change(inputs)
+    with pytest.raises(InputError, match=message):
+        make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    assert galaxy.requests == []
+
+
+# CLI
+
+
+def test_parse_inputs():
+    assert publish_assets.parse_inputs(["genome=a.fasta", "reads=https://x/y?z=1"]) == {
+        "genome": "a.fasta",
+        "reads": "https://x/y?z=1",
+    }
+    for bad in (["genome"], ["=a.fasta"], ["genome="], ["a=1", "a=2"]):
+        with pytest.raises(ValueError):
+            publish_assets.parse_inputs(bad)
+
+
+def test_cli_needs_galaxy_env(monkeypatch, capsys):
+    monkeypatch.delenv("GALAXY_URL", raising=False)
+    monkeypatch.delenv("GALAXY_API_KEY", raising=False)
+    argv = ["publish", "--producer", "phix-coverage", "--version", "1"]
+    argv += ["--assembly", ACCESSION, "--invocation", "0" * 16]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    assert "GALAXY_URL" in capsys.readouterr().err
+
+
+def test_cli_run(galaxy, inputs, bundles_dir, monkeypatch, capsys):
+    monkeypatch.setenv("GALAXY_URL", GALAXY + "/")
+    monkeypatch.setenv("GALAXY_API_KEY", KEY)
+    transport = httpx.MockTransport(galaxy.handler)
+    monkeypatch.setattr(
+        publish_assets,
+        "GalaxyClient",
+        functools.partial(GalaxyClient, transport=transport),
+    )
+    monkeypatch.setattr(
+        publish_assets,
+        "AssetPublisher",
+        functools.partial(
+            AssetPublisher, bundles_dir=bundles_dir, sleep=lambda _: None
+        ),
+    )
+    argv = ["run", "--producer", "phix-coverage", "--version", "1"]
+    argv += ["--assembly", ACCESSION, "--poll-interval", "0"]
+    argv += [f"--input=genome={inputs['genome']}", f"--input=reads={inputs['reads']}"]
+
+    assert publish_assets.main(argv) == 0
+    out = capsys.readouterr()
+    [path] = written(bundles_dir)
+    assert f"bundle:     {path.stem}" in out.out
+    assert str(path) in out.out
+    assert KEY not in out.out + out.err
+
+    assert publish_assets.main(argv) == publish_assets.EXIT_ALREADY_PUBLISHED
+    assert "already published" in capsys.readouterr().err

@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Run producers in Galaxy and publish their bundles to the asset catalog.
+
+    python -m scripts.publish_assets run --producer phix-coverage --version 1 \\
+        --assembly GCF_000819615.1 \\
+        --input genome=phix174.fasta --input reads=phix_reads.fastqsanger
+    python -m scripts.publish_assets publish --producer phix-coverage \\
+        --version 1 --assembly GCF_000819615.1 --invocation 1e8ab44153008be8
+
+`run` uploads the inputs, invokes the producer's workflow, waits for it and
+publishes the bundle; `publish` publishes an invocation that already ran.
+Either writes app/data/assets/bundles/<accession>/<bundle_id>.json, and
+nothing at all if any check fails. Reads GALAXY_URL and GALAXY_API_KEY from
+the environment.
+"""
+
+import argparse
+import logging
+import os
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from pydantic import TypeAdapter, ValidationError
+
+from app.models.assets import Accession, GalaxyId
+from app.services.asset_publisher import (
+    AlreadyPublished,
+    AssetPublisher,
+    GalaxyClient,
+    PublishError,
+    PublishResult,
+)
+from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
+
+logger = logging.getLogger("publish_assets")
+
+EXIT_FAILED = 1
+EXIT_ALREADY_PUBLISHED = 3
+
+
+def _accession(value: str) -> str:
+    try:
+        return TypeAdapter(Accession).validate_python(value)
+    except ValidationError:
+        raise argparse.ArgumentTypeError(
+            f"not an assembly accession: {value}"
+        ) from None
+
+
+def _galaxy_id(value: str) -> str:
+    try:
+        return TypeAdapter(GalaxyId).validate_python(value)
+    except ValidationError:
+        raise argparse.ArgumentTypeError(f"not a Galaxy id: {value}") from None
+
+
+def parse_inputs(values: List[str]) -> Dict[str, str]:
+    """LABEL=PATH_OR_URL arguments, by label."""
+    inputs: Dict[str, str] = {}
+    for value in values:
+        label, sep, source = value.partition("=")
+        if not sep or not label or not source:
+            raise ValueError(f"--input {value}: expected LABEL=PATH_OR_URL")
+        if label in inputs:
+            raise ValueError(f"--input {label} is given twice")
+        inputs[label] = source
+    return inputs
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def producer_args(command: argparse.ArgumentParser) -> None:
+        command.add_argument("--producer", required=True, help="producer id")
+        command.add_argument(
+            "--version", required=True, type=int, help="producer version"
+        )
+        command.add_argument(
+            "--assembly", required=True, type=_accession, help="assembly accession"
+        )
+        command.add_argument(
+            "--force",
+            action="store_true",
+            help="replace the bundle's manifest if it's already published",
+        )
+        command.add_argument(
+            "--poll-interval", type=float, default=5.0, help="seconds between polls"
+        )
+        command.add_argument(
+            "--timeout",
+            type=float,
+            default=24 * 3600.0,
+            help="seconds to wait for the invocation",
+        )
+
+    run = commands.add_parser(
+        "run", help="upload inputs, invoke the workflow, wait and publish"
+    )
+    producer_args(run)
+    run.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        metavar="LABEL=PATH_OR_URL",
+        help="a workflow input, by label; repeat for each",
+    )
+    run.add_argument(
+        "--intermediate-object-store",
+        help="preferred object store for intermediate datasets",
+    )
+    run.add_argument(
+        "--outputs-object-store", help="preferred object store for workflow outputs"
+    )
+
+    publish = commands.add_parser(
+        "publish", help="publish an invocation that already ran"
+    )
+    producer_args(publish)
+    publish.add_argument("--invocation", required=True, type=_galaxy_id)
+    # Piece 4 adds `check`.
+    return parser
+
+
+def _summary(result: PublishResult) -> str:
+    manifest = result.manifest
+    try:
+        path = result.path.relative_to(Path.cwd())
+    except ValueError:
+        path = result.path
+    lines = [
+        f"bundle:     {manifest.bundle_id}",
+        f"manifest:   {path}",
+        f"invocation: {manifest.galaxy.invocation_id} "
+        f"(history {manifest.galaxy.history_id})",
+    ]
+    for file in [*manifest.files, manifest.ro_crate]:
+        lines.append(f"  {file.filename}: {file.size} bytes")
+        if file.index is not None:
+            lines.append(f"  {file.index.filename}: {file.index.size} bytes")
+    return "\n".join(lines)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Run the command; the process exit status."""
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    # httpx logs every request line; the publisher logs what matters.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    galaxy_url = os.environ.get("GALAXY_URL")
+    api_key = os.environ.get("GALAXY_API_KEY")
+    if not galaxy_url or not api_key:
+        print("error: set GALAXY_URL and GALAXY_API_KEY", file=sys.stderr)
+        return EXIT_FAILED
+
+    try:
+        inputs = parse_inputs(args.input) if args.command == "run" else {}
+        producer = ProducerRegistry.load().get(args.producer, args.version)
+    except (ValueError, RegistryError, UnknownProducer) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+
+    with GalaxyClient(galaxy_url, api_key) as client:
+        publisher = AssetPublisher(
+            client, poll_interval=args.poll_interval, invocation_timeout=args.timeout
+        )
+        try:
+            if args.command == "run":
+                started = publisher.run(
+                    producer,
+                    args.assembly,
+                    inputs,
+                    force=args.force,
+                    intermediate_object_store_id=args.intermediate_object_store,
+                    outputs_object_store_id=args.outputs_object_store,
+                )
+                invocation_id = started.invocation_id
+            else:
+                invocation_id = args.invocation
+            result = publisher.publish(
+                producer, args.assembly, invocation_id, force=args.force
+            )
+        except AlreadyPublished as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_ALREADY_PUBLISHED
+        except PublishError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_FAILED
+
+    print(_summary(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
