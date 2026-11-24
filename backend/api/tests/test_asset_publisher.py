@@ -130,6 +130,7 @@ class FakeGalaxy:
             "hashes": [],
             "history_id": history_id,
             "index": index,
+            "object_store_id": None,
             "public": False,
             "state": "queued",
         }
@@ -257,6 +258,7 @@ class FakeGalaxy:
             if request.headers["content-type"].startswith("multipart/form-data"):
                 fields, files = _multipart(request)
                 history_id = fields["history_id"]
+                object_store_id = fields.get("preferred_object_store_id")
                 element = json.loads(fields["targets"])[0]["elements"][0]
                 content = files["files_0|file_data"]
                 if element["ext"] == "zip" and self.corrupt_crate_upload:
@@ -264,9 +266,11 @@ class FakeGalaxy:
             else:
                 body = json.loads(request.content)
                 history_id = body["history_id"]
+                object_store_id = body.get("preferred_object_store_id")
                 element = body["targets"][0]["elements"][0]
                 content = element["url"].encode()
             dataset_id = self.add_dataset(content, element["ext"], history_id)
+            self.datasets[dataset_id]["object_store_id"] = object_store_id
             return httpx.Response(200, json={"outputs": [{"id": dataset_id}]})
 
         match = re.fullmatch(r"/api/datasets/(\w+)(?:/(hash|permissions))?", path)
@@ -467,9 +471,9 @@ def test_run_invokes_by_label_in_a_named_history(galaxy, producer, inputs, bundl
 
 
 def test_run_passes_object_stores_through(galaxy, producer, inputs, bundles_dir):
-    make_publisher(galaxy, bundles_dir).run(
+    result = run_and_publish(
+        make_publisher(galaxy, bundles_dir),
         producer,
-        ACCESSION,
         inputs,
         intermediate_object_store_id="scratch",
         outputs_object_store_id="permanent",
@@ -477,6 +481,17 @@ def test_run_passes_object_stores_through(galaxy, producer, inputs, bundles_dir)
     [payload] = galaxy.invoke_payloads
     assert payload["preferred_intermediate_object_store_id"] == "scratch"
     assert payload["preferred_outputs_object_store_id"] == "permanent"
+    # The crate is published with the outputs, so it's stored with them.
+    crate = galaxy.datasets[result.manifest.ro_crate.dataset_id]
+    assert crate["object_store_id"] == "permanent"
+
+
+def test_ro_crate_goes_to_the_default_store_without_one(
+    galaxy, producer, inputs, bundles_dir
+):
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    crate = galaxy.datasets[result.manifest.ro_crate.dataset_id]
+    assert crate["object_store_id"] is None
 
 
 def test_url_inputs_are_fetched_by_galaxy(galaxy, producer, inputs, bundles_dir):

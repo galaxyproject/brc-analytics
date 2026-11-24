@@ -430,19 +430,31 @@ class GalaxyClient:
         return self.request("PUT", path, **kwargs)
 
     def fetch(
-        self, history_id: str, element: Dict[str, Any], file: Optional[Path] = None
+        self,
+        history_id: str,
+        element: Dict[str, Any],
+        file: Optional[Path] = None,
+        object_store_id: Optional[str] = None,
     ) -> Any:
         """Upload one dataset through the fetch API: from element's URL, or
         from a local file sent with the request."""
         targets = [{"destination": {"type": "hdas"}, "elements": [element]}]
+        store = (
+            {"preferred_object_store_id": object_store_id} if object_store_id else {}
+        )
         if file is None:
             return self.post(
-                "/api/tools/fetch", json={"history_id": history_id, "targets": targets}
+                "/api/tools/fetch",
+                json={"history_id": history_id, "targets": targets, **store},
             )
         with file.open("rb") as handle:
             return self.post(
                 "/api/tools/fetch",
-                data={"history_id": history_id, "targets": json.dumps(targets)},
+                data={
+                    "history_id": history_id,
+                    "targets": json.dumps(targets),
+                    **store,
+                },
                 files={
                     "files_0|file_data": (
                         file.name,
@@ -640,7 +652,12 @@ class AssetPublisher:
         )
 
     def _upload(
-        self, history_id: str, source: str, datatype: str, binary: bool = False
+        self,
+        history_id: str,
+        source: str,
+        datatype: str,
+        binary: bool = False,
+        object_store_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Upload a local file or URL as one dataset and wait until it's ok."""
         name = _source_name(source)
@@ -655,10 +672,14 @@ class AssetPublisher:
             element["to_posix_lines"] = False
         if _is_url(source):
             element.update(src="url", url=source)
-            response = self.client.fetch(history_id, element)
+            response = self.client.fetch(
+                history_id, element, object_store_id=object_store_id
+            )
         else:
             element["src"] = "files"
-            response = self.client.fetch(history_id, element, Path(source))
+            response = self.client.fetch(
+                history_id, element, Path(source), object_store_id=object_store_id
+            )
         outputs = (response or {}).get("outputs") or []
         if len(outputs) != 1:
             raise DatasetError(f"uploading {name} made {len(outputs)} datasets, not 1")
@@ -1073,13 +1094,21 @@ class AssetPublisher:
             self.export_timeout,
             f"the RO-Crate of invocation {invocation_id}",
         )
+        # Published beside the outputs, so stored where they were asked to
+        # be, not in the history's default (maybe scratch) store.
+        request = self.client.get(f"/api/invocations/{invocation_id}/request") or {}
         with tempfile.TemporaryDirectory(prefix="brc-ro-crate-") as workdir:
             local = Path(workdir) / RO_CRATE_FILENAME
             sha256, size = self.client.download(
                 f"/api/short_term_storage/{storage_id}", local
             )
             dataset = self._upload(
-                invocation["history_id"], str(local), RO_CRATE_DATATYPE, binary=True
+                invocation["history_id"],
+                str(local),
+                RO_CRATE_DATATYPE,
+                binary=True,
+                object_store_id=request.get("preferred_outputs_object_store_id")
+                or request.get("preferred_object_store_id"),
             )
         crate = self._bundle_file(
             dataset["id"], RO_CRATE_ROLE, RO_CRATE_FILENAME, RO_CRATE_DATATYPE
