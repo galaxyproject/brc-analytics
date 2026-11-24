@@ -136,13 +136,75 @@ def _error_detail(response: httpx.Response) -> str:
     return str(body)[:300]
 
 
+class AnonymousClient:
+    """Fetching files as anyone: no key, no cookies, nothing of a user's.
+
+    Kept apart from the user's client so that no header or cookie of the
+    user's can make a file look public when it isn't. URLs are absolute, so
+    one client can fetch from any Galaxy.
+    """
+
+    def __init__(
+        self,
+        transport: Optional[httpx.BaseTransport] = None,
+        timeout: float = 60.0,
+    ):
+        # identity, so sizes from HEAD are the stored file's even behind a
+        # proxy that would compress the response.
+        self._client = httpx.Client(
+            headers={"Accept-Encoding": "identity"},
+            transport=transport,
+            timeout=timeout,
+            follow_redirects=True,
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> "AnonymousClient":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        try:
+            return self._client.request(method, url, **kwargs)
+        except httpx.TransportError as exc:
+            raise AnonymousAccessError(
+                f"anonymous {method} {url} failed: {exc}"
+            ) from exc
+
+    def head(self, url: str) -> httpx.Response:
+        return self._request("HEAD", url)
+
+    def first_byte(self, url: str) -> httpx.Response:
+        return self._request("GET", url, headers={"Range": "bytes=0-0"})
+
+    def digest(self, url: str) -> Tuple[str, int]:
+        """The sha256 and size of a file, downloaded with no key."""
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with self._client.stream("GET", url) as response:
+                if response.status_code != 200:
+                    raise AnonymousAccessError(
+                        f"anonymous GET {url} -> {response.status_code}"
+                    )
+                for chunk in response.iter_bytes():
+                    digest.update(chunk)
+                    size += len(chunk)
+        except httpx.TransportError as exc:
+            raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
+        return digest.hexdigest(), size
+
+
 class GalaxyClient:
     """Galaxy's API as one user, by API key, and as anyone, with no key.
 
     The key travels only in a header on the user's client, so it never
-    appears in a URL, a log line or an error message. The anonymous client
-    is a separate client so that no header or cookie of the user's can make
-    a file look public when it isn't.
+    appears in a URL, a log line or an error message. Anonymous requests go
+    through a separate AnonymousClient.
     """
 
     def __init__(
@@ -159,14 +221,7 @@ class GalaxyClient:
             transport=transport,
             timeout=timeout,
         )
-        # identity, so sizes from HEAD are the stored file's even behind a
-        # proxy that would compress the response.
-        self._anonymous = httpx.Client(
-            headers={"Accept-Encoding": "identity"},
-            transport=transport,
-            timeout=timeout,
-            follow_redirects=True,
-        )
+        self._anonymous = AnonymousClient(transport=transport, timeout=timeout)
 
     def close(self) -> None:
         self._user.close()
@@ -247,38 +302,15 @@ class GalaxyClient:
             raise GalaxyRequestError(f"Galaxy: GET {path} failed: {exc}", 0) from exc
         return digest.hexdigest(), size
 
-    def _anonymous_request(
-        self, method: str, url: str, **kwargs: Any
-    ) -> httpx.Response:
-        try:
-            return self._anonymous.request(method, url, **kwargs)
-        except httpx.TransportError as exc:
-            raise AnonymousAccessError(
-                f"anonymous {method} {url} failed: {exc}"
-            ) from exc
-
     def anonymous_head(self, url: str) -> httpx.Response:
-        return self._anonymous_request("HEAD", url)
+        return self._anonymous.head(url)
 
     def anonymous_first_byte(self, url: str) -> httpx.Response:
-        return self._anonymous_request("GET", url, headers={"Range": "bytes=0-0"})
+        return self._anonymous.first_byte(url)
 
     def anonymous_digest(self, url: str) -> Tuple[str, int]:
         """The sha256 and size of a file, downloaded with no key."""
-        digest = hashlib.sha256()
-        size = 0
-        try:
-            with self._anonymous.stream("GET", url) as response:
-                if response.status_code != 200:
-                    raise AnonymousAccessError(
-                        f"anonymous GET {url} -> {response.status_code}"
-                    )
-                for chunk in response.iter_bytes():
-                    digest.update(chunk)
-                    size += len(chunk)
-        except httpx.TransportError as exc:
-            raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
-        return digest.hexdigest(), size
+        return self._anonymous.digest(url)
 
 
 @dataclass(frozen=True)

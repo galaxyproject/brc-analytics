@@ -51,6 +51,25 @@ def _file_urls(manifest: BundleManifest) -> Dict[str, str]:
     return urls
 
 
+# What load_bundle raises for a manifest that fails.
+BUNDLE_ERRORS = (RegistryError, UnknownProducer, OSError)
+
+
+def load_bundle(
+    path: Path, bundles_dir: Path, registry: ProducerRegistry
+) -> BundleManifest:
+    """Load one manifest under bundles_dir and check it's where it belongs and
+    publishes what its producer declares; raises one of BUNDLE_ERRORS."""
+    manifest = load_manifest(path)
+    expected = manifest_path(bundles_dir, manifest)
+    if path != expected:
+        raise RegistryError(f"{path}: should be at {expected}")
+    check_bundle(
+        manifest, registry.get(manifest.producer.id, manifest.producer.version)
+    )
+    return manifest
+
+
 class AssetCatalog:
     """Published bundles, by bundle id, by assembly, and by producer."""
 
@@ -115,15 +134,8 @@ class AssetCatalog:
         paths = sorted(bundles_dir.rglob("*.json")) if bundles_dir.is_dir() else []
         for path in paths:
             try:
-                manifest = load_manifest(path)
-                expected = manifest_path(bundles_dir, manifest)
-                if path != expected:
-                    raise RegistryError(f"{path}: should be at {expected}")
-                check_bundle(
-                    manifest,
-                    registry.get(manifest.producer.id, manifest.producer.version),
-                )
-            except (RegistryError, UnknownProducer, OSError) as exc:
+                manifest = load_bundle(path, bundles_dir, registry)
+            except BUNDLE_ERRORS as exc:
                 failures.append(f"{path}: {exc}")
                 continue
             manifests.append(manifest)

@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Run producers in Galaxy and publish their bundles to the asset catalog.
+"""Run producers in Galaxy, publish their bundles to the asset catalog, and
+check published bundles.
 
     python -m scripts.publish_assets run --producer phix-coverage --version 1 \\
         --assembly GCF_000819615.1 \\
         --input genome=phix174.fasta --input reads=phix_reads.fastqsanger
     python -m scripts.publish_assets publish --producer phix-coverage \\
         --version 1 --assembly GCF_000819615.1 --invocation 1e8ab44153008be8
+    python -m scripts.publish_assets check [--deep] [--bundle ID]
 
 `run` uploads the inputs, invokes the producer's workflow, waits for it and
 publishes the bundle; `publish` publishes an invocation that already ran.
 Either writes app/data/assets/bundles/<accession>/<bundle_id>.json, and
-nothing at all if any check fails. Reads GALAXY_URL and GALAXY_API_KEY from
-the environment.
+nothing at all if any check fails. Both read GALAXY_URL and GALAXY_API_KEY
+from the environment.
+
+`check` confirms that every published file, index and RO-Crate can still be
+fetched by anyone at its recorded size (and, with --deep, sha256), and that
+each manifest still matches its producer. It uses no key, and exits non-zero
+if anything is wrong.
 """
 
 import argparse
@@ -24,8 +31,11 @@ from typing import Dict, List, Optional
 from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import Accession, GalaxyId
+from app.services.asset_catalog import BUNDLES_DIR
+from app.services.asset_check import check_bundles
 from app.services.asset_publisher import (
     AlreadyPublished,
+    AnonymousClient,
     AssetPublisher,
     GalaxyClient,
     PublishError,
@@ -119,7 +129,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     producer_args(publish)
     publish.add_argument("--invocation", required=True, type=_galaxy_id)
-    # Piece 4 adds `check`.
+
+    check = commands.add_parser(
+        "check",
+        help="check published files are still public and unchanged (no key needed)",
+    )
+    check.add_argument(
+        "--bundles-dir",
+        type=Path,
+        default=BUNDLES_DIR,
+        help="where the manifests are (default: the shipped bundles)",
+    )
+    check.add_argument("--bundle", metavar="ID", help="check only this bundle")
+    check.add_argument(
+        "--deep",
+        action="store_true",
+        help="also download every file and compare its sha256",
+    )
+    check.add_argument(
+        "--timeout", type=float, default=60.0, help="seconds allowed per request"
+    )
     return parser
 
 
@@ -142,12 +171,27 @@ def _summary(result: PublishResult) -> str:
     return "\n".join(lines)
 
 
+def check(args: argparse.Namespace) -> int:
+    """The check command: one line per problem, then a summary."""
+    with AnonymousClient(timeout=args.timeout) as client:
+        report = check_bundles(
+            client, bundles_dir=args.bundles_dir, bundle_id=args.bundle, deep=args.deep
+        )
+    for problem in report.problems:
+        print(problem)
+    print(report.summary())
+    return 0 if report.ok else EXIT_FAILED
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Run the command; the process exit status."""
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # httpx logs every request line; the publisher logs what matters.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    if args.command == "check":
+        return check(args)
 
     galaxy_url = os.environ.get("GALAXY_URL")
     api_key = os.environ.get("GALAXY_API_KEY")
