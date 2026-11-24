@@ -56,7 +56,7 @@ outputs:
     datatype: tabular
 ```
 
-The workflow is a gxformat2 file in the repo, with tool ids and versions pinned. Loading the registry checks that the file is there and declares every input and output label the producer names. Inputs and outputs are matched by workflow label, never by step position. An index comes from one of the output dataset's metadata files (a BAM's `bam_index`), so it needs no step of its own.
+The workflow is a gxformat2 file in the repo, with tool ids and versions pinned. Loading the registry checks that the file is there, declares every input and output label the producer names, and has no subworkflow steps: Galaxy doesn't list a subworkflow's jobs under the top-level invocation, so the publisher couldn't wait on them or see them fail. Inputs and outputs are matched by workflow label, never by step position. An index comes from one of the output dataset's metadata files (a BAM's `bam_index`), so it needs no step of its own.
 
 Bump `version`, as a new file, whenever the workflow, its tools or its parameters change. The version is what stands for all of those in the recipe hash, so a change without a bump would publish different outputs under the same identity.
 

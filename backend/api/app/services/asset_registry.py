@@ -92,15 +92,33 @@ def _labels(section: Any, path: Path, name: str) -> Set[str]:
     raise RegistryError(f"{path}: {name} is neither a mapping nor a list")
 
 
+def _steps(document: Dict[str, Any], path: Path) -> List[Any]:
+    steps = document.get("steps")
+    if steps is None:
+        return []
+    if isinstance(steps, dict):
+        return list(steps.values())
+    if isinstance(steps, list):
+        return steps
+    raise RegistryError(f"{path}: steps is neither a mapping nor a list")
+
+
 def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:
     """The input and output labels a gxformat2 workflow declares.
 
     Only top-level `inputs` and `outputs` count: in gxformat2 that's where
-    workflow outputs are declared.
+    workflow outputs are declared. Subworkflow steps are refused: the
+    publisher waits on and checks only the top-level invocation's jobs, and
+    Galaxy doesn't list a subworkflow's jobs under its parent invocation.
     """
     document = _read_yaml(path)
     if not isinstance(document, dict) or document.get("class") != "GalaxyWorkflow":
         raise RegistryError(f"{path}: not a gxformat2 workflow")
+    for step in _steps(document, path):
+        if isinstance(step, dict) and (
+            "run" in step or step.get("type") == "subworkflow"
+        ):
+            raise RegistryError(f"{path}: subworkflow steps aren't supported")
     return (
         _labels(document.get("inputs"), path, "inputs"),
         _labels(document.get("outputs"), path, "outputs"),

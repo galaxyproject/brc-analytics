@@ -118,6 +118,15 @@ def test_workflow_labels_entry_label_overrides_key(assets):
         (["class", "GalaxyWorkflow"], "not a gxformat2 workflow"),
         ({"class": "GalaxyWorkflow", "outputs": "coverage"}, "neither a mapping"),
         ({"class": "GalaxyWorkflow", "outputs": [{"outputSource": "x"}]}, "no label"),
+        (
+            {"class": "GalaxyWorkflow", "steps": {"inner": {"run": "inner.gxwf.yml"}}},
+            "subworkflow",
+        ),
+        (
+            {"class": "GalaxyWorkflow", "steps": [{"type": "subworkflow"}]},
+            "subworkflow",
+        ),
+        ({"class": "GalaxyWorkflow", "steps": "minimap2"}, "steps is neither"),
     ],
 )
 def test_workflow_labels_rejects(assets, document, message):
