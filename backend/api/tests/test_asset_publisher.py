@@ -59,18 +59,19 @@ OUTPUT_CONTENT = {
 }
 INDEX = b"BAI\x01 index"
 MINIMAP2 = "toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.31+galaxy1"
-# The tools the pilot workflow pins, in step order, as Galaxy's jobs name them.
+# The tools the pilot workflow pins, in step order, as Galaxy's jobs name
+# them. Its job API gives no tool_version (None here leaves it out).
 PILOT_TOOLS = [
-    (MINIMAP2, "2.31+galaxy1"),
+    (MINIMAP2, None),
     (
         "toolshed.g2.bx.psu.edu/repos/bgruening/deeptools_bam_coverage/"
         "deeptools_bam_coverage/3.5.4+galaxy0",
-        "3.5.4+galaxy0",
+        None,
     ),
     (
         "toolshed.g2.bx.psu.edu/repos/devteam/samtools_idxstats/"
         "samtools_idxstats/2.0.8",
-        "2.0.8",
+        None,
     ),
 ]
 CRATE = b"PK\x03\x04 a workflow run crate"
@@ -271,7 +272,8 @@ class FakeGalaxy:
                 "id": self.new_id(),
                 "state": state,
                 "tool_id": tool_id,
-                "tool_version": tool_version,
+                # Galaxy's job API leaves tool_version out.
+                **({} if tool_version is None else {"tool_version": tool_version}),
             }
             for state, (tool_id, tool_version) in zip(
                 self.job_states, self.job_tools, strict=True
@@ -786,23 +788,61 @@ def test_an_extra_files_hash_isnt_the_datasets(galaxy, producer, inputs, bundles
 
 
 @pytest.mark.parametrize(
-    "tool",
+    "tool, shown",
     [
-        # Galaxy ran an installed version in place of the pinned one.
+        # Galaxy ran an installed version in place of the pinned one; the
+        # job's tool id is the one that ran, version and all.
         (
-            "toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.30+galaxy0",
+            ("toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.30+galaxy0", None),
             "2.30+galaxy0",
         ),
-        (MINIMAP2, "2.30+galaxy0"),
-        ("some_other_tool", "1.0"),
+        # A Galaxy that does report tool_version is held to it.
+        ((MINIMAP2, "2.30+galaxy0"), "2.30+galaxy0"),
+        (("some_other_tool", None), "None"),
+        (("some_other_tool", "1.0"), "1.0"),
     ],
 )
-def test_jobs_must_run_the_pinned_tools(galaxy, producer, inputs, bundles_dir, tool):
+def test_jobs_must_run_the_pinned_tools(
+    galaxy, producer, inputs, bundles_dir, tool, shown
+):
     galaxy.job_tools[0] = tool
-    with pytest.raises(OutputMismatch, match=re.escape(f"{tool[0]} {tool[1]}")):
+    with pytest.raises(OutputMismatch, match=re.escape(f"{tool[0]} {shown}")):
         run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
     assert written(bundles_dir) == []
     assert galaxy.made_public == []
+
+
+def test_a_reported_tool_version_that_matches_passes(
+    galaxy, producer, inputs, bundles_dir
+):
+    galaxy.job_tools[0] = (MINIMAP2, "2.31+galaxy1")
+    run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+
+
+@pytest.mark.parametrize("pinned_version", ["1.0", None])
+def test_a_non_toolshed_tool_needs_a_version_to_match_a_pin(
+    galaxy, producer, inputs, bundles_dir, tmp_path, pinned_version
+):
+    # Built-in tools carry no version in their id; with none from Galaxy a
+    # pinned version can't be confirmed, so it's refused, never assumed.
+    assets_dir = tmp_path / "assets"
+    shutil.copytree(asset_publisher.ASSETS_DIR, assets_dir)
+    path = assets_dir / producer.workflow.file
+    document = yaml.safe_load(path.read_text())
+    step = document["steps"]["idxstats"]
+    step["tool_id"] = "cat1"
+    if pinned_version is None:
+        del step["tool_version"]
+    else:
+        step["tool_version"] = pinned_version
+    path.write_text(yaml.safe_dump(document))
+    galaxy.job_tools[2] = ("cat1", None)
+    publisher = make_publisher(galaxy, bundles_dir, assets_dir=assets_dir)
+    if pinned_version is None:
+        run_and_publish(publisher, producer, inputs)
+    else:
+        with pytest.raises(OutputMismatch, match="ran cat1 None"):
+            run_and_publish(publisher, producer, inputs)
 
 
 def test_completed_invocation_with_an_errored_job(

@@ -20,6 +20,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import socket
 import tempfile
 import time
@@ -587,6 +588,24 @@ def _sha256_of(dataset: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+# A tool shed tool's id: <shed>/repos/<owner>/<repository>/<tool>/<version>.
+_TOOLSHED_ID = re.compile(r"^[^/]+/repos/[^/]+/[^/]+/[^/]+/(?P<version>[^/]+)$")
+
+
+def _job_tool_version(job: Mapping[str, Any]) -> Optional[str]:
+    """The version of the tool a job ran, or None if it can't be told.
+
+    Galaxy's job API doesn't return tool_version, so for a tool shed tool
+    it's read from the tool id, which Galaxy sets from the tool that
+    actually ran, so another installed version shows up as another id.
+    """
+    version = job.get("tool_version")
+    if version is not None:
+        return str(version)
+    match = _TOOLSHED_ID.match(str(job.get("tool_id") or ""))
+    return match.group("version") if match else None
+
+
 def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
     """The URIs Galaxy fetched a dataset from, leaving out any of its extra
     files'. Empty for a dataset uploaded as a file."""
@@ -1148,7 +1167,7 @@ class AssetPublisher:
             yaml.safe_load(_workflow_bytes(producer, self.assets_dir)), path
         )
         for job in self._invocation_jobs(invocation_id):
-            tool_id, version = job.get("tool_id"), job.get("tool_version")
+            tool_id, version = job.get("tool_id"), _job_tool_version(job)
             if tool_id not in pinned or pinned[tool_id] not in (None, version):
                 raise OutputMismatch(
                     f"invocation {invocation_id}: job {job.get('id')} ran "
