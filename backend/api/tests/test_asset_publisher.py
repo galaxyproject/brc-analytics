@@ -132,6 +132,8 @@ class FakeGalaxy:
         self.extra_invocation_inputs = {}
         self.content_range = None
         self.head_length = None
+        self.range_body = None
+        self.empty_outputs = set()
         self.corrupt_crate_upload = False
         self.input_step_parameters = {}
         self.step_parameters = {}
@@ -157,6 +159,8 @@ class FakeGalaxy:
 
     def output(self, label: str, history_id: str) -> str:
         content, extension = OUTPUT_CONTENT[label]
+        if label in self.empty_outputs:
+            content = b""
         index = INDEX if label == "alignments" and self.with_index else None
         dataset_id = self.add_dataset(
             content, self.output_extensions.get(label, extension), history_id, index
@@ -199,7 +203,9 @@ class FakeGalaxy:
         if request.headers.get("range") == "bytes=0-0" and not self.ignore_range:
             return httpx.Response(
                 206,
-                stream=Body(content[:1]),
+                stream=Body(
+                    content[:1] if self.range_body is None else self.range_body
+                ),
                 headers={
                     "content-length": "1",
                     "content-range": self.content_range or f"bytes 0-0/{len(content)}",
@@ -834,6 +840,35 @@ def test_unreadable_content_length_is_a_publish_error(
     with pytest.raises(AnonymousAccessError, match="Content-Length 'lots'"):
         run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
     assert written(bundles_dir) == []
+
+
+def test_public_size_must_match_the_recorded_size(
+    galaxy, producer, inputs, bundles_dir
+):
+    galaxy.head_length = "3"
+    with pytest.raises(AnonymousAccessError, match="Content-Length '3'"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+
+
+@pytest.mark.parametrize("body", [b"", b"xy"])
+def test_ranged_probe_must_get_one_byte(galaxy, producer, inputs, bundles_dir, body):
+    galaxy.range_body = body
+    with pytest.raises(AnonymousAccessError, match=f"{len(body)} bytes"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+
+
+def test_empty_output_is_published_without_a_range_probe(
+    galaxy, producer, inputs, bundles_dir
+):
+    """There's no first byte of an empty file to ask for."""
+    galaxy.empty_outputs = {"mapping_stats"}
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    [stats] = [f for f in result.manifest.files if f.role == "mapping-stats"]
+    assert stats.size == 0
+    probes = [e for e in galaxy.events if e[1:] == ("GET", stats.dataset_id)]
+    assert probes == []
 
 
 def test_range_requests_must_work(galaxy, producer, inputs, bundles_dir):
