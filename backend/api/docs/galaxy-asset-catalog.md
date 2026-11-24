@@ -28,14 +28,15 @@ Code: models in `app/models/assets.py`; the registry and manifest I/O in `app/se
 Each producer version is a YAML file in `app/data/assets/producers/`, named `<id>-v<version>.yml`:
 
 ```yaml
-id: phix-coverage
+id: read-coverage
 version: 1
-title: phiX read alignments and coverage
+title: Read alignments and coverage
 workflow:
-  file: workflows/phix-coverage.gxwf.yml # relative to app/data/assets/
+  file: workflows/read-coverage.gxwf.yml # relative to app/data/assets/
 inputs:
   - label: genome
     datatype: fasta
+    source: assembly_fasta # the bundle's assembly's genome; see below
   - label: reads
     datatype: fastqsanger
 outputs:
@@ -71,12 +72,12 @@ A manifest lives at `app/data/assets/bundles/<accession>/<bundle_id>.json`. Nobo
 - `schema_version` (1), `bundle_id`, `published_at`.
 - `producer`: `id` and `version`.
 - `subject`: the `assembly` accession.
-- `recipe`: per input label, the dataset's `sha256`, `size` and `source`, and the `recipe_hash`. The source is the URI Galaxy fetched the input from (its `sources[].source_uri`), or for an uploaded file, the dataset's name, which `run` sets to the file's name: never a local path. A URI with a user name or password is refused, at `run` for one given as an `--input`. The source isn't part of the recipe hash, so the same bytes from another place are the same recipe; for an assembly's genome the URL check above is what ties the input to its accession.
+- `recipe`: per input label, the dataset's `sha256`, `size` and `source`, and the `recipe_hash`. The source is the URI Galaxy fetched the input from (its `sources[].source_uri`), or for an uploaded file, the dataset's name, which `run` sets to the file's name: never a local path. A URI with a user name or password is refused, at `run` for one given as an `--input`. The source isn't part of the recipe hash, so the same bytes from another place are the same recipe; for an assembly's genome the URL check under Publishing is what ties the input to its accession.
 - `galaxy`: the `base_url`, and the `invocation_id`, `history_id` and `workflow_id` (the invocation's workflow version) of the run.
 - `files`: per output, its `role`, `filename`, `datatype`, `dataset_id`, `url` (Galaxy's anonymous display URL), `size` and `sha256`, and an optional `index` with its own `filename`, `url`, `size` and `sha256`.
 - `ro_crate`: the run's RO-Crate, in the same shape as a file, kept in the run's history as a public dataset.
 
-The bundle id is `<producer>-v<version>-<accession>-<first 12 hex digits of the recipe hash>-<first 8 hex digits of the run hash>`, for example `phix-coverage-v1-GCF_000819615.1-088977363cec-6e863e83`. The recipe hash is the sha256 of the canonical JSON of the producer id and version and each input's sha256 and size. The run hash is the sha256 of the canonical JSON of the manifest's Galaxy `base_url` and `invocation_id`. Bundle ids are persisted and cited, so those canonical forms never change. Loading a manifest recomputes all of them and refuses one that doesn't match, and checks it against its producer: the same inputs, and for each output the same role, filename, datatype and index.
+The bundle id is `<producer>-v<version>-<accession>-<first 12 hex digits of the recipe hash>-<first 8 hex digits of the run hash>`, for example `read-coverage-v1-GCF_009858895.2-7de8c9abc64d-b70aae62`. The recipe hash is the sha256 of the canonical JSON of the producer id and version and each input's sha256 and size. The run hash is the sha256 of the canonical JSON of the manifest's Galaxy `base_url` and `invocation_id`. Bundle ids are persisted and cited, so those canonical forms never change. Loading a manifest recomputes all of them and refuses one that doesn't match, and checks it against its producer: the same inputs, and for each output the same role, filename, datatype and index.
 
 A bundle is immutable once released. Its id names its inputs and the run that made them, its files are Galaxy datasets, which Galaxy doesn't rewrite once finished, and its manifest records each file's size and sha256. A bundle id is never reused: the publisher refuses to publish a run whose manifest already exists, `--force` or not, and writes each manifest so that it can't land on top of another (it writes a temporary file and hard-links it into place, which fails if the name is taken, so of two publishers racing on one run, the second fails rather than replacing the first). That matters because the site and RO-Crates cite bundle-id URLs.
 
@@ -87,11 +88,10 @@ Running the same producer version on the same inputs again is refused as already
 `scripts/publish_assets.py` runs a producer and publishes the result. From `backend/api`, with `GALAXY_URL` (Galaxy's base URL, without `/api`; not the backend's `GALAXY_API_URL`) and `GALAXY_API_KEY` set to the publishing account's. `GALAXY_URL` can't carry a `user:password@`: it would end up in every file URL in the manifest, and would let the anonymous checks authenticate. Manifest URLs are refused with one too, and the anonymous client won't follow a redirect to one.
 
 ```bash
-uv run python -m scripts.publish_assets run --producer phix-coverage --version 1 \
-  --assembly GCF_000819615.1 \
-  --input genome=phix174.fasta --input reads=phix_reads.fastqsanger
-uv run python -m scripts.publish_assets publish --producer phix-coverage --version 1 \
-  --assembly GCF_000819615.1 --invocation <invocation id>
+uv run python -m scripts.publish_assets run --producer read-coverage --version 1 \
+  --assembly GCF_009858895.2 --input reads=sars2_reads.fastqsanger
+uv run python -m scripts.publish_assets publish --producer read-coverage --version 1 \
+  --assembly GCF_009858895.2 --invocation <invocation id>
 ```
 
 Both commands refuse an accession that isn't in the BRC assembly catalog, read the way the backend reads it from `CATALOG_PATH`, or from the repo's `catalog/output/` when that isn't set.
@@ -148,19 +148,20 @@ Without a key, as anyone would, it checks every file, index and RO-Crate in ever
 
 ## Running it locally
 
-The pilot producer, `phix-coverage` v1, maps reads to a genome with minimap2, then makes a bigWig coverage track (deepTools bamCoverage) and per-contig mapping stats (samtools idxstats). It runs against a local Galaxy in about half a minute. It needs:
+The pilot producer, `read-coverage` v1, maps reads to the assembly's genome with minimap2, then makes a bigWig coverage track (deepTools bamCoverage) and per-contig mapping stats (samtools idxstats). The pilot runs it on SARS-CoV-2 (`GCF_009858895.2`, one 29,903 bp sequence), which is in the BRC catalog, small, and on the UCSC hub; it runs against a local Galaxy in about half a minute. It needs:
 
 - A local Galaxy with the three tools at the versions the workflow pins: minimap2 2.31+galaxy1, deeptools_bam_coverage 3.5.4+galaxy0 and samtools_idxstats 2.0.8. (bamCoverage 4.0.0+galaxy1 fails in Docker on macOS: it writes a temp file under the host's temp directory inside the container.)
 - `allowed_origin_hostnames: localhost` in `galaxy.yml`, to load tracks in a browser.
-- Inputs: phiX174 (`NC_001422.1`, 5,386 bp) as FASTA, and a few thousand simulated 100 bp single-end reads from it as fastqsanger. Neither is in the repo. The assembly is `GCF_000819615.1`.
+- Reads: the pilot used 2,000 simulated 100 bp single-end reads as fastqsanger, drawn (seeded, with up to three substitutions each, either strand) from the hub's FASTA, uppercased since the hub soft-masks it. They aren't in the repo. The genome isn't an input: Galaxy fetches it from the hub.
+- Internet access from Galaxy, to fetch the genome.
 
 From `backend/api`, with a key for your local Galaxy:
 
 ```bash
 export GALAXY_URL=http://localhost:8080 GALAXY_API_KEY=<your local key>
-uv run python -m scripts.publish_assets run --producer phix-coverage --version 1 \
-  --assembly GCF_000819615.1 --bundles-dir /tmp/brc-bundles \
-  --input genome=phix174.fasta --input reads=phix_reads.fastqsanger
+uv run python -m scripts.publish_assets run --producer read-coverage --version 1 \
+  --assembly GCF_009858895.2 --bundles-dir /tmp/brc-bundles \
+  --input reads=sars2_reads.fastqsanger
 uv run python -m scripts.publish_assets check --bundles-dir /tmp/brc-bundles --deep
 ```
 

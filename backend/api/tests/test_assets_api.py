@@ -63,7 +63,7 @@ def test_assembly(client, versions):
     body = response.json()
     assert body["accession"] == ACCESSION
     [producer] = body["producers"]
-    assert producer["producer"] == "phix-coverage"
+    assert producer["producer"] == "read-coverage"
     assert producer["latest"] == versions["v2-new"].bundle_id
     assert [b["bundle_id"] for b in producer["bundles"]] == [
         versions[name].bundle_id for name in ("v2-new", "v2-old", "v1-new", "v1-old")
@@ -93,7 +93,7 @@ def test_assembly_with_nothing_published(client):
 
 @pytest.mark.parametrize(
     "accession",
-    ["GCF_12345.1", "gcf_000819615.1", "GCF_000819615.1%0A", "<script>"],
+    ["GCF_12345.1", "gcf_009858895.2", "GCF_009858895.2%0A", "<script>"],
 )
 def test_assembly_malformed_accession(client, accession):
     response = client.get(f"{PREFIX}/assemblies/{accession}")
@@ -127,7 +127,7 @@ def test_bundle_without_stable_urls_is_the_manifest(client, versions):
 
 def test_unknown_bundle(client):
     response = client.get(
-        f"{PREFIX}/bundles/phix-coverage-v1-{ACCESSION}-000000000000-00000000"
+        f"{PREFIX}/bundles/read-coverage-v1-{ACCESSION}-000000000000-00000000"
     )
     assert response.status_code == 404
     assert response.json() == {"detail": "No such bundle"}
@@ -146,17 +146,17 @@ def resolver_cases(versions):
             "public, max-age=86400",
         ),
         (
-            f"files/{ACCESSION}/phix-coverage/v1",
+            f"files/{ACCESSION}/read-coverage/v1",
             versions["v1-new"],
             "public, max-age=3600",
         ),
         (
-            f"files/{ACCESSION}/phix-coverage/v2",
+            f"files/{ACCESSION}/read-coverage/v2",
             versions["v2-new"],
             "public, max-age=3600",
         ),
         (
-            f"files/{ACCESSION}/phix-coverage/latest",
+            f"files/{ACCESSION}/read-coverage/latest",
             versions["v2-new"],
             "public, max-age=300",
         ),
@@ -182,21 +182,21 @@ def test_resolver_redirects(client, versions, case, filename, method):
     "path",
     [
         # Unknown bundle, file, assembly, producer or version.
-        f"files/bundles/phix-coverage-v1-{ACCESSION}-000000000000-00000000/coverage.bw",
+        f"files/bundles/read-coverage-v1-{ACCESSION}-000000000000-00000000/coverage.bw",
         "files/bundles/{bundle}/other.bw",
         "files/bundles/{bundle}/mapping_stats",
-        f"files/{OTHER_ACCESSION}/phix-coverage/latest/coverage.bw",
+        f"files/{OTHER_ACCESSION}/read-coverage/latest/coverage.bw",
         f"files/{ACCESSION}/other/latest/coverage.bw",
-        f"files/{ACCESSION}/phix-coverage/v3/coverage.bw",
-        f"files/{ACCESSION}/phix-coverage/latest/other.bw",
+        f"files/{ACCESSION}/read-coverage/v3/coverage.bw",
+        f"files/{ACCESSION}/read-coverage/latest/other.bw",
         # Malformed.
-        "files/GCF_1.1/phix-coverage/latest/coverage.bw",
+        "files/GCF_1.1/read-coverage/latest/coverage.bw",
         f"files/{ACCESSION}/Phix/latest/coverage.bw",
-        f"files/{ACCESSION}/phix-coverage/v0/coverage.bw",
-        f"files/{ACCESSION}/phix-coverage/v01/coverage.bw",
-        f"files/{ACCESSION}/phix-coverage/vx/coverage.bw",
-        f"files/{ACCESSION}/phix-coverage/v1234567890/coverage.bw",
-        f"files/{ACCESSION}/phix-coverage/latest/.coverage.bw",
+        f"files/{ACCESSION}/read-coverage/v0/coverage.bw",
+        f"files/{ACCESSION}/read-coverage/v01/coverage.bw",
+        f"files/{ACCESSION}/read-coverage/vx/coverage.bw",
+        f"files/{ACCESSION}/read-coverage/v1234567890/coverage.bw",
+        f"files/{ACCESSION}/read-coverage/latest/.coverage.bw",
         "files/bundles/{bundle}/coverage.bw%0A",
     ],
 )

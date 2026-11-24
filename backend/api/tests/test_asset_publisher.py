@@ -46,16 +46,16 @@ from scripts import publish_assets
 
 GALAXY = "https://galaxy.test"
 KEY = "not-a-real-key-0123456789"
-ACCESSION = "GCF_000819615.1"
+ACCESSION = "GCF_009858895.2"
 # Another assembly in the catalog, whose genome isn't ACCESSION's.
 OTHER_ACCESSION = "GCF_000001405.40"
 
-GENOME = b">NC_001422.1\nGAGTTTTATCGCTTCCATGAC\n"
+GENOME = b">NC_045512.2\nATTAAAGGTTTATACCTTCC\n"
 READS = b"@r1\nGAGTTTTATC\n+\nIIIIIIIIII\n"
 OUTPUT_CONTENT = {
     "alignments": (b"BAM\x01 alignments", "bam"),
     "coverage": (b"bigwig coverage", "bigwig"),
-    "mapping_stats": (b"NC_001422.1\t5386\t2000\t0\n", "tabular"),
+    "mapping_stats": (b"NC_045512.2\t29903\t2000\t0\n", "tabular"),
 }
 INDEX = b"BAI\x01 index"
 MINIMAP2 = "toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.31+galaxy1"
@@ -438,32 +438,40 @@ def galaxy():
 
 @pytest.fixture
 def producer():
-    return ProducerRegistry.load().get("phix-coverage", 1)
+    """The pilot producer, whose genome comes from the bundle's assembly."""
+    return ProducerRegistry.load().get("read-coverage", 1)
+
+
+@pytest.fixture
+def unbound_producer(producer):
+    """The pilot producer with its genome given by the operator."""
+    data = producer.model_dump()
+    data["inputs"] = [
+        {**i, "source": "operator"} if i["label"] == "genome" else i
+        for i in data["inputs"]
+    ]
+    return Producer.model_validate(data)
 
 
 @pytest.fixture
 def inputs(tmp_path):
-    genome = tmp_path / "phix174.fasta"
-    genome.write_bytes(GENOME)
-    reads = tmp_path / "phix_reads.fastqsanger"
+    """What the pilot producer takes: the reads."""
+    reads = tmp_path / "sars2_reads.fastqsanger"
     reads.write_bytes(READS)
-    return {"genome": str(genome), "reads": str(reads)}
+    return {"reads": str(reads)}
+
+
+@pytest.fixture
+def uploaded_inputs(tmp_path, inputs):
+    """What the unbound producer takes: a genome file too."""
+    genome = tmp_path / "sars2.fasta"
+    genome.write_bytes(GENOME)
+    return {"genome": str(genome), **inputs}
 
 
 @pytest.fixture
 def bundles_dir(tmp_path):
     return tmp_path / "bundles"
-
-
-@pytest.fixture
-def bound_producer(producer):
-    """The producer, with its genome taken from the bundle's assembly."""
-    data = producer.model_dump()
-    data["inputs"] = [
-        {**i, "source": "assembly_fasta"} if i["label"] == "genome" else i
-        for i in data["inputs"]
-    ]
-    return Producer.model_validate(data)
 
 
 CATALOG = frozenset({ACCESSION, OTHER_ACCESSION})
@@ -505,8 +513,10 @@ def test_run_and_publish(galaxy, producer, inputs, bundles_dir):
     assert manifest == result.manifest
     assert manifest.bundle_id == started.bundle_id
 
-    assert manifest.recipe.inputs["genome"].sha256 == sha(GENOME)
-    assert manifest.recipe.inputs["genome"].size == len(GENOME)
+    # The fake Galaxy's fetched datasets hold their URL.
+    genome_url = assembly_fasta_url(ACCESSION).encode()
+    assert manifest.recipe.inputs["genome"].sha256 == sha(genome_url)
+    assert manifest.recipe.inputs["genome"].size == len(genome_url)
     assert manifest.recipe.inputs["reads"].sha256 == sha(READS)
     invocation = galaxy.invocations[started.invocation_id]
     assert manifest.galaxy.model_dump() == {
@@ -548,7 +558,7 @@ def test_run_and_publish(galaxy, producer, inputs, bundles_dir):
 
 def test_run_invokes_by_label_in_a_named_history(galaxy, producer, inputs, bundles_dir):
     make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
-    assert galaxy.history_names == [f"BRC assets: phix-coverage v1 {ACCESSION}"]
+    assert galaxy.history_names == [f"BRC assets: read-coverage v1 {ACCESSION}"]
     [payload] = galaxy.invoke_payloads
     assert payload["inputs_by"] == "name"
     assert set(payload["inputs"]) == {"genome", "reads"}
@@ -581,7 +591,7 @@ def test_ro_crate_goes_to_the_default_store_without_one(
 
 
 def test_url_inputs_are_fetched_by_galaxy(galaxy, producer, inputs, bundles_dir):
-    inputs["reads"] = "https://example.org/reads/phix_reads.fastqsanger"
+    inputs["reads"] = "https://example.org/reads/sars2_reads.fastqsanger"
     started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
     assert started.inputs["reads"].sha256 == sha(inputs["reads"].encode())
 
@@ -617,7 +627,7 @@ def test_publish_refuses_another_workflows_invocation(
 ):
     started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
     galaxy.workflows[0]["tags"] = []
-    with pytest.raises(OutputMismatch, match="isn't tagged brc-asset-phix-coverage-v1"):
+    with pytest.raises(OutputMismatch, match="isn't tagged brc-asset-read-coverage-v1"):
         make_publisher(galaxy, bundles_dir).publish(
             producer, ACCESSION, started.invocation_id
         )
@@ -627,7 +637,7 @@ def test_publish_refuses_another_workflows_invocation(
 def test_workflow_tag_carries_the_file_hash(producer):
     path = asset_publisher.ASSETS_DIR / producer.workflow.file
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    assert workflow_tag(producer) == f"brc-asset-phix-coverage-v1-{digest[:12]}"
+    assert workflow_tag(producer) == f"brc-asset-read-coverage-v1-{digest[:12]}"
 
 
 def test_workflow_imported_from_the_hashed_file(galaxy, producer, inputs, bundles_dir):
@@ -648,14 +658,14 @@ def test_workflow_tag_and_import_share_one_read(
     original = path.read_bytes()
 
     def edit():
-        path.write_bytes(original.replace(b"label: phiX", b"label: edited phiX", 1))
+        path.write_bytes(original.replace(b"label: Read", b"label: Edited", 1))
 
     galaxy.on_workflow_lookup = edit
     publisher = make_publisher(galaxy, bundles_dir, assets_dir=assets_dir)
     publisher.run(producer, ACCESSION, inputs)
     [document] = galaxy.imported
     digest = hashlib.sha256(original).hexdigest()
-    assert document["tags"] == [f"brc-asset-phix-coverage-v1-{digest[:12]}"]
+    assert document["tags"] == [f"brc-asset-read-coverage-v1-{digest[:12]}"]
     assert document == {**yaml.safe_load(original), "tags": document["tags"]}
     assert path.read_bytes() != original
 
@@ -1138,7 +1148,7 @@ def test_a_held_lock_is_refused(
     invocation = galaxy.invocations[started.invocation_id]
     digests = publisher._invocation_digests(producer, ACCESSION, invocation)
     recipe = asset_publisher.recipe_hash(producer.id, producer.version, digests)
-    lock = bundles_dir / ACCESSION / f".phix-coverage-v1-{recipe}.lock"
+    lock = bundles_dir / ACCESSION / f".read-coverage-v1-{recipe}.lock"
     lock.parent.mkdir(parents=True)
     lock.write_text("someone else's")
     then = time.time() - age - 1
@@ -1209,32 +1219,33 @@ def test_bad_inputs_fail_before_galaxy(
 
 
 def test_manifest_records_uploaded_files_by_name_only(
-    galaxy, producer, inputs, bundles_dir, tmp_path
+    galaxy, unbound_producer, uploaded_inputs, bundles_dir, tmp_path
 ):
-    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    result = run_and_publish(
+        make_publisher(galaxy, bundles_dir), unbound_producer, uploaded_inputs
+    )
     recorded = result.manifest.recipe.inputs
     assert (recorded["genome"].source, recorded["reads"].source) == (
-        "phix174.fasta",
-        "phix_reads.fastqsanger",
+        "sars2.fasta",
+        "sars2_reads.fastqsanger",
     )
     # Not even the directory the files were in.
     assert str(tmp_path) not in result.path.read_text()
 
 
 def test_manifest_records_a_fetched_inputs_url(galaxy, producer, inputs, bundles_dir):
-    inputs["reads"] = "https://example.org/reads/phix_reads.fastqsanger"
+    inputs["reads"] = "https://example.org/reads/sars2_reads.fastqsanger"
     result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
     assert result.manifest.recipe.inputs["reads"].source == inputs["reads"]
 
 
 def test_manifest_records_the_assemblys_genome_url(
-    galaxy, bound_producer, inputs, bundles_dir
+    galaxy, producer, inputs, bundles_dir
 ):
-    del inputs["genome"]
     publisher = make_publisher(galaxy, bundles_dir)
-    started = publisher.run(bound_producer, ACCESSION, inputs)
+    started = publisher.run(producer, ACCESSION, inputs)
     assert started.inputs["genome"].source == assembly_fasta_url(ACCESSION)
-    result = publisher.publish(bound_producer, ACCESSION, started.invocation_id)
+    result = publisher.publish(producer, ACCESSION, started.invocation_id)
     assert result.manifest.recipe.inputs == started.inputs
 
 
@@ -1290,7 +1301,7 @@ def test_an_extra_files_source_isnt_the_datasets(galaxy, producer, inputs, bundl
         }
     ]
     result = publisher.publish(producer, ACCESSION, started.invocation_id)
-    assert result.manifest.recipe.inputs["reads"].source == "phix_reads.fastqsanger"
+    assert result.manifest.recipe.inputs["reads"].source == "sars2_reads.fastqsanger"
 
 
 # Assembly binding
@@ -1304,18 +1315,17 @@ def test_assembly_genome_url_is_the_sites():
     )
 
 
-def test_assembly_inputs(producer, bound_producer):
-    assert assembly_inputs(producer, ACCESSION) == {}
-    assert assembly_inputs(bound_producer, ACCESSION) == {
+def test_assembly_inputs(producer, unbound_producer):
+    assert assembly_inputs(unbound_producer, ACCESSION) == {}
+    assert assembly_inputs(producer, ACCESSION) == {
         "genome": assembly_fasta_url(ACCESSION)
     }
 
 
-def test_genome_comes_from_the_assembly(galaxy, bound_producer, inputs, bundles_dir):
-    del inputs["genome"]
+def test_genome_comes_from_the_assembly(galaxy, producer, inputs, bundles_dir):
     publisher = make_publisher(galaxy, bundles_dir)
-    started = publisher.run(bound_producer, ACCESSION, inputs)
-    result = publisher.publish(bound_producer, ACCESSION, started.invocation_id)
+    started = publisher.run(producer, ACCESSION, inputs)
+    result = publisher.publish(producer, ACCESSION, started.invocation_id)
 
     invocation = galaxy.invocations[started.invocation_id]
     refs = {ref["label"]: ref["id"] for ref in invocation["inputs"].values()}
@@ -1331,20 +1341,19 @@ def test_genome_comes_from_the_assembly(galaxy, bound_producer, inputs, bundles_
 
 
 def test_run_refuses_the_assembly_genome_as_an_input(
-    galaxy, bound_producer, inputs, bundles_dir
+    galaxy, producer, uploaded_inputs, bundles_dir
 ):
     with pytest.raises(InputError, match="genome .* fetched from the assembly"):
-        make_publisher(galaxy, bundles_dir).run(bound_producer, ACCESSION, inputs)
+        make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, uploaded_inputs)
     assert galaxy.requests == []
 
 
 @pytest.mark.parametrize("bound", [False, True])
 def test_run_refuses_an_accession_not_in_the_catalog(
-    galaxy, producer, bound_producer, inputs, bundles_dir, bound
+    galaxy, producer, unbound_producer, inputs, uploaded_inputs, bundles_dir, bound
 ):
-    if bound:
-        producer = bound_producer
-        del inputs["genome"]
+    if not bound:
+        producer, inputs = unbound_producer, uploaded_inputs
     with pytest.raises(UnknownAssembly, match="GCF_999999999.1 isn't an assembly"):
         make_publisher(galaxy, bundles_dir).run(producer, "GCF_999999999.1", inputs)
     assert galaxy.requests == []
@@ -1361,26 +1370,27 @@ def test_publish_refuses_an_accession_not_in_the_catalog(
 
 
 def test_publish_refuses_another_assemblys_genome(
-    galaxy, bound_producer, inputs, bundles_dir
+    galaxy, producer, inputs, bundles_dir
 ):
     # A run for one assembly published under another's accession: the
     # mistyped-accession case the binding is there to stop.
-    del inputs["genome"]
     publisher = make_publisher(galaxy, bundles_dir)
-    started = publisher.run(bound_producer, OTHER_ACCESSION, inputs)
+    started = publisher.run(producer, OTHER_ACCESSION, inputs)
     with pytest.raises(InputError, match=re.escape(assembly_fasta_url(ACCESSION))):
-        publisher.publish(bound_producer, ACCESSION, started.invocation_id)
+        publisher.publish(producer, ACCESSION, started.invocation_id)
     assert written(bundles_dir) == []
     assert galaxy.made_public == []
 
 
 def test_publish_refuses_an_uploaded_genome(
-    galaxy, producer, bound_producer, inputs, bundles_dir
+    galaxy, producer, unbound_producer, uploaded_inputs, bundles_dir
 ):
-    started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    started = make_publisher(galaxy, bundles_dir).run(
+        unbound_producer, ACCESSION, uploaded_inputs
+    )
     with pytest.raises(InputError, match="has it from an uploaded file"):
         make_publisher(galaxy, bundles_dir).publish(
-            bound_producer, ACCESSION, started.invocation_id
+            producer, ACCESSION, started.invocation_id
         )
     assert written(bundles_dir) == []
 
@@ -1394,11 +1404,10 @@ def test_publish_refuses_an_uploaded_genome(
     ],
 )
 def test_publish_wants_exactly_the_assembly_url(
-    galaxy, bound_producer, inputs, bundles_dir, sources
+    galaxy, producer, inputs, bundles_dir, sources
 ):
-    del inputs["genome"]
     publisher = make_publisher(galaxy, bundles_dir)
-    started = publisher.run(bound_producer, ACCESSION, inputs)
+    started = publisher.run(producer, ACCESSION, inputs)
     invocation = galaxy.invocations[started.invocation_id]
     [genome_id] = [
         r["id"] for r in invocation["inputs"].values() if r["label"] == "genome"
@@ -1408,7 +1417,7 @@ def test_publish_wants_exactly_the_assembly_url(
         for uri in sources(assembly_fasta_url(ACCESSION))
     ]
     with pytest.raises(InputError, match="should have been fetched from"):
-        publisher.publish(bound_producer, ACCESSION, started.invocation_id)
+        publisher.publish(producer, ACCESSION, started.invocation_id)
     assert written(bundles_dir) == []
 
 
@@ -1642,7 +1651,7 @@ def test_anonymous_redirect_loop_is_an_access_error(method):
 def test_cli_refuses_galaxy_url_with_credentials(galaxy, monkeypatch, capsys):
     monkeypatch.setenv("GALAXY_URL", "https://user:secret@galaxy.test")
     monkeypatch.setenv("GALAXY_API_KEY", KEY)
-    argv = ["publish", "--producer", "phix-coverage", "--version", "1"]
+    argv = ["publish", "--producer", "read-coverage", "--version", "1"]
     argv += ["--assembly", ACCESSION, "--invocation", "0" * 16]
     assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
     out = capsys.readouterr()
@@ -1666,7 +1675,7 @@ def test_parse_inputs():
 def test_cli_needs_galaxy_env(monkeypatch, capsys):
     monkeypatch.delenv("GALAXY_URL", raising=False)
     monkeypatch.delenv("GALAXY_API_KEY", raising=False)
-    argv = ["publish", "--producer", "phix-coverage", "--version", "1"]
+    argv = ["publish", "--producer", "read-coverage", "--version", "1"]
     argv += ["--assembly", ACCESSION, "--invocation", "0" * 16]
     assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
     assert "GALAXY_URL" in capsys.readouterr().err
@@ -1699,7 +1708,7 @@ def cli_galaxy(galaxy, monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("command", ["run", "publish"])
 def test_cli_bundles_dir_defaults_to_the_shipped_bundles(command):
-    argv = [command, "--producer", "phix-coverage", "--version", "1"]
+    argv = [command, "--producer", "read-coverage", "--version", "1"]
     argv += ["--assembly", ACCESSION]
     if command == "publish":
         argv += ["--invocation", "0" * 16]
@@ -1708,10 +1717,10 @@ def test_cli_bundles_dir_defaults_to_the_shipped_bundles(command):
 
 
 def test_cli_run(cli_galaxy, inputs, bundles_dir, capsys):
-    argv = ["run", "--producer", "phix-coverage", "--version", "1"]
+    argv = ["run", "--producer", "read-coverage", "--version", "1"]
     argv += ["--assembly", ACCESSION, "--poll-interval", "0"]
     argv += ["--bundles-dir", str(bundles_dir)]
-    argv += [f"--input=genome={inputs['genome']}", f"--input=reads={inputs['reads']}"]
+    argv += [f"--input=reads={inputs['reads']}"]
 
     assert publish_assets.main(argv) == 0
     out = capsys.readouterr()
@@ -1733,7 +1742,7 @@ def test_cli_publish_writes_to_bundles_dir(
     first, second = tmp_path / "first", tmp_path / "second"
 
     def publish(bundles_dir):
-        argv = ["publish", "--producer", "phix-coverage", "--version", "1"]
+        argv = ["publish", "--producer", "read-coverage", "--version", "1"]
         argv += ["--assembly", ACCESSION, "--poll-interval", "0"]
         argv += ["--invocation", started.invocation_id]
         return publish_assets.main(argv + ["--bundles-dir", str(bundles_dir)])
@@ -1749,9 +1758,9 @@ def test_cli_publish_writes_to_bundles_dir(
 
 
 def test_cli_refuses_an_accession_not_in_the_catalog(cli_galaxy, inputs, capsys):
-    argv = ["run", "--producer", "phix-coverage", "--version", "1"]
+    argv = ["run", "--producer", "read-coverage", "--version", "1"]
     argv += ["--assembly", "GCF_999999999.1", "--poll-interval", "0"]
-    argv += [f"--input=genome={inputs['genome']}", f"--input=reads={inputs['reads']}"]
+    argv += [f"--input=reads={inputs['reads']}"]
     assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
     assert "isn't an assembly in the BRC catalog" in capsys.readouterr().err
     assert cli_galaxy.requests == []
@@ -1759,7 +1768,7 @@ def test_cli_refuses_an_accession_not_in_the_catalog(cli_galaxy, inputs, capsys)
 
 def test_cli_needs_the_assembly_catalog(cli_galaxy, monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("CATALOG_PATH", str(tmp_path / "no-catalog"))
-    argv = ["publish", "--producer", "phix-coverage", "--version", "1"]
+    argv = ["publish", "--producer", "read-coverage", "--version", "1"]
     argv += ["--assembly", ACCESSION, "--invocation", "0" * 16]
     assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
     assert "set CATALOG_PATH" in capsys.readouterr().err

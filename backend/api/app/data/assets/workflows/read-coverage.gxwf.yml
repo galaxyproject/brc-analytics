@@ -1,7 +1,7 @@
 class: GalaxyWorkflow
-label: phiX coverage (BRC asset pilot)
+label: Read coverage (BRC asset)
 doc: |
-  Map short reads to a reference genome from history with minimap2, then
+  Map short reads to the assembly's genome with minimap2, then
   produce a bigWig coverage track (deepTools bamCoverage) and per-contig
   mapping stats (samtools idxstats).
 inputs:

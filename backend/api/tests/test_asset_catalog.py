@@ -28,7 +28,7 @@ def make_manifest(
     version=1,
     published_at="2026-11-23T12:00:00Z",
     reads_sha="b" * 64,
-    producer_id="phix-coverage",
+    producer_id="read-coverage",
 ) -> BundleManifest:
     """A valid manifest; bundles differing in reads_sha get different ids."""
     entry = manifest_entry()
@@ -51,7 +51,7 @@ def make_manifest(
     return BundleManifest.model_validate(entry)
 
 
-def make_registry(*versions, producer_id="phix-coverage") -> ProducerRegistry:
+def make_registry(*versions, producer_id="read-coverage") -> ProducerRegistry:
     producers = []
     for version in versions or (1,):
         entry = producer_entry()
@@ -79,12 +79,12 @@ PILOT_BUNDLES_DIR = Path(__file__).parent / "data" / "assets" / "bundles"
 
 def test_pilot_bundle_loads_against_the_shipped_registry():
     # A real publisher run against a local Galaxy, checked against the
-    # shipped phiX producer, so the two can't drift apart.
+    # shipped read-coverage producer, so the two can't drift apart.
     catalog = AssetCatalog.load(PILOT_BUNDLES_DIR, strict=True)
     assert len(catalog) == 1
-    assert catalog.producers("GCF_000819615.1") == ["phix-coverage"]
-    latest = catalog.latest("GCF_000819615.1", "phix-coverage")
-    assert latest is not None and latest.galaxy.invocation_id == "5a1cff6882ddb5b2"
+    assert catalog.producers("GCF_009858895.2") == ["read-coverage"]
+    latest = catalog.latest("GCF_009858895.2", "read-coverage")
+    assert latest is not None and latest.galaxy.invocation_id == "f09437b8822035f7"
 
 
 @pytest.mark.parametrize("strict", [False, True])
@@ -100,9 +100,9 @@ def test_load(tmp_path):
     catalog = AssetCatalog.load(tmp_path, make_registry())
     assert len(catalog) == 1
     assert catalog.bundle(manifest.bundle_id) == manifest
-    assert catalog.producers(ACCESSION) == ["phix-coverage"]
+    assert catalog.producers(ACCESSION) == ["read-coverage"]
     assert catalog.producers(OTHER_ACCESSION) == []
-    assert catalog.bundles(ACCESSION, "phix-coverage") == [manifest]
+    assert catalog.bundles(ACCESSION, "read-coverage") == [manifest]
 
 
 def test_file_url_covers_files_indexes_and_ro_crate(tmp_path):
@@ -165,7 +165,7 @@ def test_bad_manifests_are_logged_and_skipped(tmp_path, caplog):
     assert "not-json.json" in text
     assert "recipe_hash is" in text
     assert "should be at" in text
-    assert "no producer phix-coverage v9" in text
+    assert "no producer read-coverage v9" in text
     assert "its roles are" in text
 
 
@@ -176,7 +176,7 @@ def test_strict_load_raises_naming_every_bad_manifest(tmp_path):
     with pytest.raises(RegistryError, match=f"{count} invalid manifest") as info:
         AssetCatalog.load(tmp_path, make_registry(), strict=True)
     assert "not-json.json" in str(info.value)
-    assert "no producer phix-coverage v9" in str(info.value)
+    assert "no producer read-coverage v9" in str(info.value)
 
 
 def test_broken_registry_leaves_catalog_empty(tmp_path, monkeypatch, caplog):
@@ -195,7 +195,7 @@ def test_broken_registry_leaves_catalog_empty(tmp_path, monkeypatch, caplog):
 def test_registry_with_bad_utf8_leaves_catalog_empty(tmp_path, monkeypatch, caplog):
     assets = tmp_path / "assets"
     (assets / "producers").mkdir(parents=True)
-    (assets / "producers" / "phix-coverage-v1.yml").write_bytes(b"title: caf\xe9\n")
+    (assets / "producers" / "read-coverage-v1.yml").write_bytes(b"title: caf\xe9\n")
     real_load = ProducerRegistry.load.__func__
     monkeypatch.setattr(
         ProducerRegistry, "load", classmethod(lambda cls: real_load(cls, assets))
@@ -253,25 +253,25 @@ def catalog(tmp_path, versions):
 
 def test_latest_is_highest_version_then_newest(catalog, versions):
     # v1-new is the newest overall, but v2 outranks it.
-    assert catalog.latest(ACCESSION, "phix-coverage") == versions["v2-new"]
+    assert catalog.latest(ACCESSION, "read-coverage") == versions["v2-new"]
 
 
 def test_bundles_are_latest_first(catalog, versions):
-    assert catalog.bundles(ACCESSION, "phix-coverage") == [
+    assert catalog.bundles(ACCESSION, "read-coverage") == [
         versions[name] for name in ("v2-new", "v2-old", "v1-new", "v1-old")
     ]
 
 
 def test_version_bundles_are_newest_first(catalog, versions):
-    assert catalog.version_bundles(ACCESSION, "phix-coverage", 1) == [
+    assert catalog.version_bundles(ACCESSION, "read-coverage", 1) == [
         versions["v1-new"],
         versions["v1-old"],
     ]
-    assert catalog.version_bundles(ACCESSION, "phix-coverage", 2) == [
+    assert catalog.version_bundles(ACCESSION, "read-coverage", 2) == [
         versions["v2-new"],
         versions["v2-old"],
     ]
-    assert catalog.version_bundles(ACCESSION, "phix-coverage", 3) == []
+    assert catalog.version_bundles(ACCESSION, "read-coverage", 3) == []
 
 
 def test_published_at_compares_across_time_zones():
@@ -281,29 +281,29 @@ def test_published_at_compares_across_time_zones():
     )
     later = make_manifest(published_at="2026-05-31T23:30:00Z", reads_sha="2" * 64)
     catalog = AssetCatalog([earlier, later])
-    assert catalog.latest(ACCESSION, "phix-coverage") == later
+    assert catalog.latest(ACCESSION, "read-coverage") == later
 
 
 def test_same_published_at_orders_by_bundle_id():
     a = make_manifest(reads_sha="1" * 64)
     b = make_manifest(reads_sha="2" * 64)
-    first = AssetCatalog([a, b]).bundles(ACCESSION, "phix-coverage")
-    second = AssetCatalog([b, a]).bundles(ACCESSION, "phix-coverage")
+    first = AssetCatalog([a, b]).bundles(ACCESSION, "read-coverage")
+    second = AssetCatalog([b, a]).bundles(ACCESSION, "read-coverage")
     assert first == second
 
 
 def test_unknown_lookups_are_empty(catalog):
     assert catalog.bundle("nope") is None
-    assert catalog.latest(OTHER_ACCESSION, "phix-coverage") is None
+    assert catalog.latest(OTHER_ACCESSION, "read-coverage") is None
     assert catalog.latest(ACCESSION, "other") is None
     assert catalog.bundles(ACCESSION, "other") == []
-    assert catalog.version_bundles(OTHER_ACCESSION, "phix-coverage", 1) == []
+    assert catalog.version_bundles(OTHER_ACCESSION, "read-coverage", 1) == []
 
 
 def test_producers_are_kept_apart(tmp_path):
-    phix = make_manifest()
+    pilot = make_manifest()
     other = make_manifest(producer_id="other-coverage")
-    write_all(tmp_path, phix, other)
+    write_all(tmp_path, pilot, other)
     registry = ProducerRegistry(
         [
             *make_registry().producers(),
@@ -311,6 +311,6 @@ def test_producers_are_kept_apart(tmp_path):
         ]
     )
     catalog = AssetCatalog.load(tmp_path, registry, strict=True)
-    assert catalog.producers(ACCESSION) == ["other-coverage", "phix-coverage"]
+    assert catalog.producers(ACCESSION) == ["other-coverage", "read-coverage"]
     assert catalog.latest(ACCESSION, "other-coverage") == other
-    assert catalog.latest(ACCESSION, "phix-coverage") == phix
+    assert catalog.latest(ACCESSION, "read-coverage") == pilot

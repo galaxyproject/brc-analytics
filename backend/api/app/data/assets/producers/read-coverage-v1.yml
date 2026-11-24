@@ -1,11 +1,12 @@
-id: phix-coverage
+id: read-coverage
 version: 1
-title: phiX read alignments and coverage
+title: Read alignments and coverage
 workflow:
-  file: workflows/phix-coverage.gxwf.yml
+  file: workflows/read-coverage.gxwf.yml
 inputs:
   - label: genome
     datatype: fasta
+    source: assembly_fasta
   - label: reads
     datatype: fastqsanger
 outputs:

@@ -22,7 +22,7 @@ from scripts import publish_assets
 from tests.test_asset_catalog import PILOT_BUNDLES_DIR, make_registry
 from tests.test_asset_models import manifest_entry
 
-PILOT_BUNDLE = "phix-coverage-v1-GCF_000819615.1-088977363cec-6e863e83"
+PILOT_BUNDLE = "read-coverage-v1-GCF_009858895.2-7de8c9abc64d-b70aae62"
 
 
 def _with_real_content(entry: dict) -> tuple:
@@ -193,7 +193,7 @@ def test_manifest_that_no_longer_matches_its_producer(published):
     with galaxy.client() as client:
         report = check_bundles(client, bundles_dir, make_registry(2))
     [problem] = report.problems
-    assert "no producer phix-coverage v1 is registered" in problem.message
+    assert "no producer read-coverage v1 is registered" in problem.message
 
 
 def test_one_bundle(published):

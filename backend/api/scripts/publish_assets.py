@@ -2,11 +2,10 @@
 """Run producers in Galaxy, publish their bundles to the asset catalog, and
 check published bundles.
 
-    python -m scripts.publish_assets run --producer phix-coverage --version 1 \\
-        --assembly GCF_000819615.1 \\
-        --input genome=phix174.fasta --input reads=phix_reads.fastqsanger
-    python -m scripts.publish_assets publish --producer phix-coverage \\
-        --version 1 --assembly GCF_000819615.1 --invocation 1e8ab44153008be8
+    python -m scripts.publish_assets run --producer read-coverage --version 1 \\
+        --assembly GCF_009858895.2 --input reads=sars2_reads.fastqsanger
+    python -m scripts.publish_assets publish --producer read-coverage \\
+        --version 1 --assembly GCF_009858895.2 --invocation f09437b8822035f7
     python -m scripts.publish_assets check [--deep] [--bundle ID]
 
 `run` uploads the inputs, invokes the producer's workflow, waits for it and

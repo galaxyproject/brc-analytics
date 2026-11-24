@@ -45,7 +45,7 @@ def assets(tmp_path):
     return tmp_path
 
 
-def write_workflow(assets_dir, document, name="phix-coverage.gxwf.yml"):
+def write_workflow(assets_dir, document, name="read-coverage.gxwf.yml"):
     path = assets_dir / "workflows" / name
     path.write_text(yaml.safe_dump(document))
     return path
@@ -65,7 +65,7 @@ def test_shipped_registry_loads():
     """The registered producers and their workflows agree, so a workflow
     rewritten with different labels fails here."""
     registry = ProducerRegistry.load()
-    producer = registry.get("phix-coverage", 1)
+    producer = registry.get("read-coverage", 1)
     assert [o.filename for o in producer.outputs] == [
         "alignments.bam",
         "coverage.bw",
@@ -78,7 +78,7 @@ def test_shipped_registry_loads():
 
 
 def test_workflow_labels_mapping_form(assets):
-    inputs, outputs = workflow_labels(assets / "workflows" / "phix-coverage.gxwf.yml")
+    inputs, outputs = workflow_labels(assets / "workflows" / "read-coverage.gxwf.yml")
     assert inputs == {"genome", "reads"}
     assert outputs == {"alignments", "coverage", "mapping_stats"}
 
@@ -150,8 +150,8 @@ def test_workflow_labels_rejects_bad_utf8(assets):
 
 
 def test_producer_with_bad_utf8_is_a_registry_error(assets):
-    (assets / "producers" / "phix-coverage-v1.yml").write_bytes(
-        b"id: phix-coverage\ntitle: caf\xe9\n"
+    (assets / "producers" / "read-coverage-v1.yml").write_bytes(
+        b"id: read-coverage\ntitle: caf\xe9\n"
     )
     with pytest.raises(RegistryError, match="not UTF-8"):
         ProducerRegistry.load(assets)
@@ -169,7 +169,7 @@ def test_manifest_with_bad_utf8_is_a_registry_error(tmp_path, manifest):
 
 def test_load_producer(assets):
     producer = load_producer(write_producer(assets, producer_entry()), assets)
-    assert (producer.id, producer.version) == ("phix-coverage", 1)
+    assert (producer.id, producer.version) == ("read-coverage", 1)
 
 
 def test_load_producer_allows_extra_workflow_outputs(assets):
@@ -183,13 +183,13 @@ def test_load_producer_allows_extra_workflow_outputs(assets):
 def test_load_producer_rejects_invalid_entry(assets):
     entry = producer_entry()
     entry["outputs"][0]["filename"] = "../alignments.bam"
-    with pytest.raises(RegistryError, match="phix-coverage-v1.yml"):
+    with pytest.raises(RegistryError, match="read-coverage-v1.yml"):
         load_producer(write_producer(assets, entry), assets)
 
 
 def test_load_producer_rejects_misnamed_file(assets):
-    path = write_producer(assets, producer_entry(), name="phix-coverage.yml")
-    with pytest.raises(RegistryError, match="must be named phix-coverage-v1"):
+    path = write_producer(assets, producer_entry(), name="read-coverage.yml")
+    with pytest.raises(RegistryError, match="must be named read-coverage-v1"):
         load_producer(path, assets)
 
 
@@ -231,10 +231,10 @@ def test_registry_lookup(assets):
     write_producer(assets, producer_entry())
     write_producer(assets, {**producer_entry(), "version": 2})
     registry = ProducerRegistry.load(assets)
-    assert registry.get("phix-coverage", 2).version == 2
+    assert registry.get("read-coverage", 2).version == 2
     assert [p.version for p in registry.producers()] == [1, 2]
     with pytest.raises(UnknownProducer):
-        registry.get("phix-coverage", 3)
+        registry.get("read-coverage", 3)
     with pytest.raises(UnknownProducer):
         registry.get("other", 1)
 
@@ -304,12 +304,12 @@ def test_check_bundle_rejects_other_inputs(producer):
     entry = manifest_entry()
     entry["recipe"]["inputs"]["extra"] = {"sha256": "0" * 64, "size": 1, "source": "x"}
     entry["recipe"]["recipe_hash"] = asset_registry.recipe_hash(
-        "phix-coverage",
+        "read-coverage",
         1,
         {k: RecipeInput(**v) for k, v in entry["recipe"]["inputs"].items()},
     )
     entry["bundle_id"] = asset_registry.bundle_id(
-        "phix-coverage",
+        "read-coverage",
         1,
         entry["subject"]["assembly"],
         entry["recipe"]["recipe_hash"],
@@ -332,7 +332,7 @@ def manifest():
 def test_write_then_load(tmp_path, manifest):
     path = manifest_path(tmp_path / "bundles", manifest)
     assert path == (
-        tmp_path / "bundles" / "GCF_000819615.1" / f"{manifest.bundle_id}.json"
+        tmp_path / "bundles" / "GCF_009858895.2" / f"{manifest.bundle_id}.json"
     )
     assert write_manifest(manifest, path) == path
     assert load_manifest(path) == manifest

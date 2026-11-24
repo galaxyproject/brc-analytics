@@ -16,36 +16,36 @@ from app.models.assets import (
     run_hash,
 )
 
-ACCESSION = "GCF_000819615.1"
+ACCESSION = "GCF_009858895.2"
 GENOME_SHA = "a" * 64
 READS_SHA = "b" * 64
 # recipe_hash of PRODUCER v1 on the two inputs below. Bundle ids embed it, so
 # this must never change.
-GOLDEN_RECIPE_HASH = "af56b1854f680d82cd53554eafa0fd8d07ec5fcad0228c7fb9bb0c7058e24943"
+GOLDEN_RECIPE_HASH = "5a07d3177a78b412f82a6022260e502b0e964fe56180bfcf33113966ea1e5ebc"
 INPUTS = {
     "genome": {
         "sha256": GENOME_SHA,
-        "size": 5386,
-        "source": "https://example.org/genomes/phix174.fa.gz",
+        "size": 30515,
+        "source": "https://example.org/genomes/GCF_009858895.2.fa.gz",
     },
-    "reads": {"sha256": READS_SHA, "size": 1000, "source": "phix_reads.fastqsanger"},
+    "reads": {"sha256": READS_SHA, "size": 1000, "source": "sars2_reads.fastqsanger"},
 }
 GALAXY = "https://usegalaxy.org"
 INVOCATION_ID = "f" * 16
 # run_hash of GALAXY and INVOCATION_ID; like the recipe hash, never changes.
 GOLDEN_RUN_HASH = "ca96297f4955bda66efb74285811ceeb60d8c9ba76921dfcd39bf74323f1c66d"
 GOLDEN_BUNDLE_ID = (
-    f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-{GOLDEN_RUN_HASH[:8]}"
+    f"read-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-{GOLDEN_RUN_HASH[:8]}"
 )
 DATASET_IDS = [f"{n:016x}" for n in range(1, 6)]
 
 
 def producer_entry():
     return {
-        "id": "phix-coverage",
+        "id": "read-coverage",
         "version": 1,
-        "title": "phiX coverage",
-        "workflow": {"file": "workflows/phix-coverage.gxwf.yml"},
+        "title": "Read coverage",
+        "workflow": {"file": "workflows/read-coverage.gxwf.yml"},
         "inputs": [
             {"label": "genome", "datatype": "fasta"},
             {"label": "reads", "datatype": "fastqsanger"},
@@ -98,7 +98,7 @@ def manifest_entry():
         "schema_version": 1,
         "bundle_id": GOLDEN_BUNDLE_ID,
         "published_at": "2026-11-23T12:00:00Z",
-        "producer": {"id": "phix-coverage", "version": 1},
+        "producer": {"id": "read-coverage", "version": 1},
         "subject": {"assembly": ACCESSION},
         "recipe": {"inputs": copy.deepcopy(INPUTS), "recipe_hash": GOLDEN_RECIPE_HASH},
         "galaxy": {
@@ -136,17 +136,17 @@ def digests(inputs):
 
 
 def test_recipe_hash_is_pinned():
-    assert recipe_hash("phix-coverage", 1, digests(INPUTS)) == GOLDEN_RECIPE_HASH
+    assert recipe_hash("read-coverage", 1, digests(INPUTS)) == GOLDEN_RECIPE_HASH
 
 
 def test_recipe_hash_is_sha256_of_canonical_json():
     canonical = (
-        '{"inputs":{"genome":{"sha256":"' + GENOME_SHA + '","size":5386},'
+        '{"inputs":{"genome":{"sha256":"' + GENOME_SHA + '","size":30515},'
         '"reads":{"sha256":"' + READS_SHA + '","size":1000}},'
-        '"producer":{"id":"phix-coverage","version":1}}'
+        '"producer":{"id":"read-coverage","version":1}}'
     )
     expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    assert recipe_hash("phix-coverage", 1, digests(INPUTS)) == expected
+    assert recipe_hash("read-coverage", 1, digests(INPUTS)) == expected
 
 
 def test_recipe_hash_ignores_input_sources():
@@ -156,26 +156,26 @@ def test_recipe_hash_ignores_input_sources():
         label: {**digest, "source": f"https://elsewhere.example/{label}"}
         for label, digest in INPUTS.items()
     }
-    assert recipe_hash("phix-coverage", 1, digests(moved)) == GOLDEN_RECIPE_HASH
+    assert recipe_hash("read-coverage", 1, digests(moved)) == GOLDEN_RECIPE_HASH
 
 
 def test_recipe_hash_ignores_input_order():
     reordered = {"reads": INPUTS["reads"], "genome": INPUTS["genome"]}
-    assert recipe_hash("phix-coverage", 1, digests(reordered)) == GOLDEN_RECIPE_HASH
+    assert recipe_hash("read-coverage", 1, digests(reordered)) == GOLDEN_RECIPE_HASH
 
 
 @pytest.mark.parametrize(
     "producer_id, version, inputs",
     [
-        ("phix-coverage", 2, INPUTS),
+        ("read-coverage", 2, INPUTS),
         ("other", 1, INPUTS),
         (
-            "phix-coverage",
+            "read-coverage",
             1,
             {**INPUTS, "reads": {**INPUTS["reads"], "sha256": "0" * 64}},
         ),
-        ("phix-coverage", 1, {**INPUTS, "reads": {**INPUTS["reads"], "size": 1001}}),
-        ("phix-coverage", 1, {"genome": INPUTS["genome"], "reads2": INPUTS["reads"]}),
+        ("read-coverage", 1, {**INPUTS, "reads": {**INPUTS["reads"], "size": 1001}}),
+        ("read-coverage", 1, {"genome": INPUTS["genome"], "reads2": INPUTS["reads"]}),
     ],
 )
 def test_recipe_hash_changes_with_any_part(producer_id, version, inputs):
@@ -184,8 +184,8 @@ def test_recipe_hash_changes_with_any_part(producer_id, version, inputs):
 
 def test_bundle_id():
     assert (
-        bundle_id("phix-coverage", 1, ACCESSION, GOLDEN_RECIPE_HASH, GOLDEN_RUN_HASH)
-        == "phix-coverage-v1-GCF_000819615.1-af56b1854f68-ca96297f"
+        bundle_id("read-coverage", 1, ACCESSION, GOLDEN_RECIPE_HASH, GOLDEN_RUN_HASH)
+        == "read-coverage-v1-GCF_009858895.2-5a07d3177a78-ca96297f"
     )
 
 
@@ -420,9 +420,9 @@ def set_file(entry, position, **changes):
         lambda e: e["subject"].update(assembly="GCF_819615.1"),
         lambda e: e["subject"].update(assembly="GCX_000819615.1"),
         lambda e: e["subject"].update(assembly="GCF_000819615"),
-        lambda e: e["subject"].update(assembly="xGCF_000819615.1"),
+        lambda e: e["subject"].update(assembly="xGCF_009858895.2"),
         lambda e: e["subject"].update(assembly="GCF_" + "\u0660" * 9 + ".1"),
-        lambda e: e["subject"].update(assembly="GCF_000819615.1\n"),
+        lambda e: e["subject"].update(assembly="GCF_009858895.2\n"),
         lambda e: e["recipe"].update(inputs={}),
         lambda e: e["recipe"].update(recipe_hash=GOLDEN_RECIPE_HASH.upper()),
         lambda e: e["recipe"]["inputs"]["reads"].update(sha256="b" * 63),
@@ -469,11 +469,11 @@ def test_manifest_recipe_hash_must_match_inputs():
     [
         GOLDEN_BUNDLE_ID.replace("-v1-", "-v2-"),
         GOLDEN_BUNDLE_ID.replace("GCF_", "GCA_"),
-        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}",
-        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:11]}-{GOLDEN_RUN_HASH[:8]}",
-        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-{GOLDEN_RUN_HASH[:7]}",
-        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-{GOLDEN_RUN_HASH}",
-        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-00000000",
+        f"read-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}",
+        f"read-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:11]}-{GOLDEN_RUN_HASH[:8]}",
+        f"read-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-{GOLDEN_RUN_HASH[:7]}",
+        f"read-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-{GOLDEN_RUN_HASH}",
+        f"read-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-00000000",
     ],
 )
 def test_manifest_bundle_id_must_match_parts(bad_id):
