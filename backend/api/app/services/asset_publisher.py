@@ -43,6 +43,7 @@ from urllib.parse import urlparse, urlsplit
 
 import httpx
 import yaml
+from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import (
     ASSEMBLY_FASTA_SOURCE,
@@ -53,9 +54,11 @@ from app.models.assets import (
     BundleManifest,
     GalaxyRun,
     InputDigest,
+    InputSource,
     ManifestProducer,
     Producer,
     Recipe,
+    RecipeInput,
     Subject,
     bundle_id,
     recipe_hash,
@@ -535,7 +538,7 @@ class RunResult:
     # The stored workflow invoked; manifests record the invocation's
     # workflow version id instead.
     stored_workflow_id: str
-    inputs: Dict[str, InputDigest]
+    inputs: Dict[str, RecipeInput]
 
 
 @dataclass(frozen=True)
@@ -592,6 +595,40 @@ def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
         for entry in dataset.get("sources") or []
         if not entry.get("extra_files_path")
     ]
+
+
+_SOURCE = TypeAdapter(InputSource)
+
+
+def _recordable(source: str) -> bool:
+    """Whether a manifest can record source: a URI with no user name or
+    password, or a bare file name."""
+    try:
+        _SOURCE.validate_python(source)
+    except ValidationError:
+        return False
+    return True
+
+
+def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
+    """Where an input dataset came from, as its manifest records it: the
+    URI Galaxy fetched it from, or for an uploaded file, the dataset's name,
+    which run sets to the file's name. Never a local path."""
+    sources = _primary_sources(dataset)
+    if len(sources) > 1:
+        raise InputError(
+            f"input {label} ({dataset.get('id')}) was fetched from "
+            f"{len(sources)} places; a manifest records one"
+        )
+    source = sources[0] if sources else str(dataset.get("name") or "")
+    # Not echoed: a URI that fails may carry a password.
+    if not _recordable(source):
+        raise InputError(
+            f"input {label} ({dataset.get('id')}): its source can't be "
+            "recorded; it must be a URI with no user name or password, or a "
+            "bare file name"
+        )
+    return source
 
 
 def assembly_inputs(producer: Producer, accession: str) -> Dict[str, str]:
@@ -678,6 +715,12 @@ class AssetPublisher:
             self.hash_timeout,
             f"the sha256 of dataset {dataset_id}",
         )
+
+    def _recipe_input(self, label: str, dataset: Mapping[str, Any]) -> RecipeInput:
+        """An input dataset's digest and source, as its manifest records it."""
+        source = _input_source(label, dataset)
+        digest = self._digest(dataset["id"])
+        return RecipeInput(sha256=digest.sha256, size=digest.size, source=source)
 
     def _digest(self, dataset_id: str) -> InputDigest:
         sha256 = self._sha256(dataset_id)
@@ -873,7 +916,14 @@ class AssetPublisher:
                 + (f"; unknown {', '.join(extra)}" if extra else "")
             )
         for label, source in inputs.items():
-            if not _is_url(source) and not Path(source).is_file():
+            if _is_url(source):
+                # Caught here rather than once the run is done, when the
+                # manifest records it.
+                if not _recordable(source):
+                    raise InputError(
+                        f"input {label}: a URL can't carry a user name or password"
+                    )
+            elif not Path(source).is_file():
                 raise InputError(f"input {label}: {source} is neither a file nor a URL")
 
         history = self.client.post(
@@ -883,7 +933,7 @@ class AssetPublisher:
         history_id = history["id"]
         logger.info("Created history %s", history_id)
 
-        datasets: Dict[str, str] = {}
+        datasets: Dict[str, Dict[str, Any]] = {}
         for spec in producer.inputs:
             if spec.label in bound:
                 dataset = self._upload(
@@ -891,9 +941,12 @@ class AssetPublisher:
                 )
             else:
                 dataset = self._upload(history_id, inputs[spec.label], spec.datatype)
-            datasets[spec.label] = dataset["id"]
+            datasets[spec.label] = dataset
             logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
-        digests = {label: self._digest(id_) for label, id_ in datasets.items()}
+        digests = {
+            label: self._recipe_input(label, dataset)
+            for label, dataset in datasets.items()
+        }
         recipe = recipe_hash(producer.id, producer.version, digests)
         if not force:
             self._refuse_published_recipe(producer, accession, recipe)
@@ -902,7 +955,8 @@ class AssetPublisher:
         payload: Dict[str, Any] = {
             "history_id": history_id,
             "inputs": {
-                label: {"id": id_, "src": "hda"} for label, id_ in datasets.items()
+                label: {"id": dataset["id"], "src": "hda"}
+                for label, dataset in datasets.items()
             },
             "inputs_by": "name",
         }
@@ -999,7 +1053,7 @@ class AssetPublisher:
 
     def _invocation_digests(
         self, producer: Producer, accession: str, invocation: Mapping[str, Any]
-    ) -> Dict[str, InputDigest]:
+    ) -> Dict[str, RecipeInput]:
         """The invocation's input digests, by the producer's input labels.
 
         The invocation must have been given exactly the producer's inputs
@@ -1046,8 +1100,9 @@ class AssetPublisher:
                 raise InputError(
                     f"input {spec.label} is a {ref.get('src')}, not a dataset"
                 )
+            dataset = self._dataset(ref["id"])
             if spec.label in bound:
-                sources = _primary_sources(self._dataset(ref["id"]))
+                sources = _primary_sources(dataset)
                 if sources != [bound[spec.label]]:
                     raise InputError(
                         f"input {spec.label} ({ref['id']}) of invocation "
@@ -1055,7 +1110,7 @@ class AssetPublisher:
                         f"{bound[spec.label]}, {accession}'s genome, but Galaxy "
                         f"has it from {', '.join(sources) or 'an uploaded file'}"
                     )
-            digests[spec.label] = self._digest(ref["id"])
+            digests[spec.label] = self._recipe_input(spec.label, dataset)
         return digests
 
     def _check_workflow(
@@ -1267,7 +1322,7 @@ class AssetPublisher:
         producer: Producer,
         accession: str,
         invocation: Mapping[str, Any],
-        digests: Dict[str, InputDigest],
+        digests: Dict[str, RecipeInput],
         recipe: str,
         bundle: str,
         force: bool,

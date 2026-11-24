@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.models.assets import BundleManifest, InputDigest, Producer
+from app.models.assets import BundleManifest, Producer, RecipeInput
 from app.services.asset_catalog import BUNDLES_DIR, AssetCatalog
 from app.services.asset_registry import (
     ProducerRegistry,
@@ -38,7 +38,7 @@ def make_manifest(
     inputs = entry["recipe"]["inputs"]
     inputs["reads"]["sha256"] = reads_sha
     entry["recipe"]["recipe_hash"] = recipe_hash(
-        producer_id, version, {k: InputDigest(**v) for k, v in inputs.items()}
+        producer_id, version, {k: RecipeInput(**v) for k, v in inputs.items()}
     )
     galaxy = entry["galaxy"]
     entry["bundle_id"] = bundle_id(

@@ -13,11 +13,13 @@
     "inputs": {
       "genome": {
         "sha256": "caa155c83967cc080f4f188f14f1f28c18d77448e87c3d00d3579ed348f4de2a",
-        "size": 5520
+        "size": 5520,
+        "source": "phix174.fasta"
       },
       "reads": {
         "sha256": "a33048b648257dcacc918448ddebcef140da7d4874883eae1dfca35aae999c25",
-        "size": 474459
+        "size": 474459,
+        "source": "phix_reads.fastqsanger"
       }
     },
     "recipe_hash": "088977363cecf4f33eed442528ac895a8b363785ae585334462f5457b06716aa"

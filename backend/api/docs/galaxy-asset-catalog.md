@@ -71,7 +71,7 @@ A manifest lives at `app/data/assets/bundles/<accession>/<bundle_id>.json`. Nobo
 - `schema_version` (1), `bundle_id`, `published_at`.
 - `producer`: `id` and `version`.
 - `subject`: the `assembly` accession.
-- `recipe`: per input label, the dataset's `sha256` and `size`, and the `recipe_hash`.
+- `recipe`: per input label, the dataset's `sha256`, `size` and `source`, and the `recipe_hash`. The source is the URI Galaxy fetched the input from (its `sources[].source_uri`), or for an uploaded file, the dataset's name, which `run` sets to the file's name: never a local path. A URI with a user name or password is refused, at `run` for one given as an `--input`. The source isn't part of the recipe hash, so the same bytes from another place are the same recipe; for an assembly's genome the URL check above is what ties the input to its accession.
 - `galaxy`: the `base_url`, and the `invocation_id`, `history_id` and `workflow_id` (the invocation's workflow version) of the run.
 - `files`: per output, its `role`, `filename`, `datatype`, `dataset_id`, `url` (Galaxy's anonymous display URL), `size` and `sha256`, and an optional `index` with its own `filename`, `url`, `size` and `sha256`.
 - `ro_crate`: the run's RO-Crate, in the same shape as a file, kept in the run's history as a public dataset.

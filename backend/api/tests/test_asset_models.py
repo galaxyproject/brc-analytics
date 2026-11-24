@@ -9,8 +9,8 @@ from pydantic import ValidationError
 
 from app.models.assets import (
     BundleManifest,
-    InputDigest,
     Producer,
+    RecipeInput,
     bundle_id,
     recipe_hash,
     run_hash,
@@ -23,8 +23,12 @@ READS_SHA = "b" * 64
 # this must never change.
 GOLDEN_RECIPE_HASH = "af56b1854f680d82cd53554eafa0fd8d07ec5fcad0228c7fb9bb0c7058e24943"
 INPUTS = {
-    "genome": {"sha256": GENOME_SHA, "size": 5386},
-    "reads": {"sha256": READS_SHA, "size": 1000},
+    "genome": {
+        "sha256": GENOME_SHA,
+        "size": 5386,
+        "source": "https://example.org/genomes/phix174.fa.gz",
+    },
+    "reads": {"sha256": READS_SHA, "size": 1000, "source": "phix_reads.fastqsanger"},
 }
 GALAXY = "https://usegalaxy.org"
 INVOCATION_ID = "f" * 16
@@ -125,7 +129,7 @@ def manifest_entry():
 
 
 def digests(inputs):
-    return {label: InputDigest(**digest) for label, digest in inputs.items()}
+    return {label: RecipeInput(**digest) for label, digest in inputs.items()}
 
 
 # Recipe hash and bundle id
@@ -145,6 +149,16 @@ def test_recipe_hash_is_sha256_of_canonical_json():
     assert recipe_hash("phix-coverage", 1, digests(INPUTS)) == expected
 
 
+def test_recipe_hash_ignores_input_sources():
+    # Only the digests name a recipe; where an input came from is recorded
+    # beside them, and the hash's canonical form never changes.
+    moved = {
+        label: {**digest, "source": f"https://elsewhere.example/{label}"}
+        for label, digest in INPUTS.items()
+    }
+    assert recipe_hash("phix-coverage", 1, digests(moved)) == GOLDEN_RECIPE_HASH
+
+
 def test_recipe_hash_ignores_input_order():
     reordered = {"reads": INPUTS["reads"], "genome": INPUTS["genome"]}
     assert recipe_hash("phix-coverage", 1, digests(reordered)) == GOLDEN_RECIPE_HASH
@@ -155,8 +169,12 @@ def test_recipe_hash_ignores_input_order():
     [
         ("phix-coverage", 2, INPUTS),
         ("other", 1, INPUTS),
-        ("phix-coverage", 1, {**INPUTS, "reads": {"sha256": "0" * 64, "size": 1000}}),
-        ("phix-coverage", 1, {**INPUTS, "reads": {"sha256": READS_SHA, "size": 1001}}),
+        (
+            "phix-coverage",
+            1,
+            {**INPUTS, "reads": {**INPUTS["reads"], "sha256": "0" * 64}},
+        ),
+        ("phix-coverage", 1, {**INPUTS, "reads": {**INPUTS["reads"], "size": 1001}}),
         ("phix-coverage", 1, {"genome": INPUTS["genome"], "reads2": INPUTS["reads"]}),
     ],
 )
@@ -310,6 +328,51 @@ def test_producer_duplicates(change, message):
 
 
 # Bundle manifests
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://hgdownload.soe.ucsc.edu/hubs/GCF/x.fa.gz",
+        "ftp://ftp.ncbi.nlm.nih.gov/genomes/x.fa.gz",
+        "s3://bucket/reads.fq.gz",
+        "reads.fastqsanger",
+        "my reads (run 2).fq",
+    ],
+)
+def test_manifest_records_an_input_source(source):
+    entry = manifest_entry()
+    entry["recipe"]["inputs"]["reads"]["source"] = source
+    manifest = BundleManifest.model_validate(entry)
+    assert manifest.recipe.inputs["reads"].source == source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "",
+        "/home/someone/data/reads.fastqsanger",
+        "data/reads.fastqsanger",
+        "C:\\data\\reads.fq",
+        "..",
+        "https://user:secret@example.org/reads.fq",
+        "file:///home/someone/reads.fq",
+        "https://example.org/a b.fq",
+        "reads\n.fq",
+    ],
+)
+def test_manifest_refuses_an_input_source(source):
+    entry = manifest_entry()
+    entry["recipe"]["inputs"]["reads"]["source"] = source
+    with pytest.raises(ValidationError):
+        BundleManifest.model_validate(entry)
+
+
+def test_manifest_needs_an_input_source():
+    entry = manifest_entry()
+    del entry["recipe"]["inputs"]["reads"]["source"]
+    with pytest.raises(ValidationError):
+        BundleManifest.model_validate(entry)
 
 
 def test_manifest_valid_and_round_trips():

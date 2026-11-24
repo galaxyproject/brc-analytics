@@ -9,6 +9,7 @@ ran, and every published file's URL, size and sha256.
 
 import hashlib
 import json
+import re
 from pathlib import PurePosixPath
 from typing import Annotated, Dict, Iterable, List, Literal, Mapping, Optional
 
@@ -192,6 +193,43 @@ class InputDigest(_Record):
     size: Size
 
 
+# Any scheme Galaxy fetched from (https, ftp, s3, drs, ...), with Url's rule
+# against user:password before the path.
+_SOURCE_URI_PATTERN = r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#@\\]+(?:[/?#]\S*)?"
+
+
+def _check_source(source: str) -> str:
+    if "://" in source:
+        if not re.fullmatch(_SOURCE_URI_PATTERN, source):
+            raise ValueError(
+                "a source URI needs a host and no user name or password, "
+                "and may not contain whitespace"
+            )
+    elif (
+        "/" in source
+        or "\\" in source
+        or source in {".", ".."}
+        or any(ord(c) < 32 or ord(c) == 127 for c in source)
+    ):
+        # A local path would publish the layout of someone's machine.
+        raise ValueError("a source is a URI or a bare file name, not a path")
+    return source
+
+
+# Where an input came from: the URI Galaxy fetched it from, or, for a file
+# someone uploaded, the file's name only.
+InputSource = Annotated[
+    str, Field(min_length=1, max_length=2048), AfterValidator(_check_source)
+]
+
+
+class RecipeInput(InputDigest):
+    """An input as a manifest records it: its digest, and its source. The
+    source isn't part of the recipe hash, which covers only the digest."""
+
+    source: InputSource
+
+
 def recipe_hash(
     producer_id: str, version: int, inputs: Mapping[str, InputDigest]
 ) -> str:
@@ -249,7 +287,7 @@ class Subject(_Record):
 class Recipe(_Record):
     """The inputs a bundle was made from, by workflow input label."""
 
-    inputs: Annotated[Dict[Label, InputDigest], Field(min_length=1)]
+    inputs: Annotated[Dict[Label, RecipeInput], Field(min_length=1)]
     recipe_hash: Sha256
 
 

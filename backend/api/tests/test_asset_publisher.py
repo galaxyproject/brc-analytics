@@ -1165,6 +1165,94 @@ def test_bad_inputs_fail_before_galaxy(
     assert galaxy.requests == []
 
 
+# Input sources
+
+
+def test_manifest_records_uploaded_files_by_name_only(
+    galaxy, producer, inputs, bundles_dir, tmp_path
+):
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    recorded = result.manifest.recipe.inputs
+    assert (recorded["genome"].source, recorded["reads"].source) == (
+        "phix174.fasta",
+        "phix_reads.fastqsanger",
+    )
+    # Not even the directory the files were in.
+    assert str(tmp_path) not in result.path.read_text()
+
+
+def test_manifest_records_a_fetched_inputs_url(galaxy, producer, inputs, bundles_dir):
+    inputs["reads"] = "https://example.org/reads/phix_reads.fastqsanger"
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert result.manifest.recipe.inputs["reads"].source == inputs["reads"]
+
+
+def test_manifest_records_the_assemblys_genome_url(
+    galaxy, bound_producer, inputs, bundles_dir
+):
+    del inputs["genome"]
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(bound_producer, ACCESSION, inputs)
+    assert started.inputs["genome"].source == assembly_fasta_url(ACCESSION)
+    result = publisher.publish(bound_producer, ACCESSION, started.invocation_id)
+    assert result.manifest.recipe.inputs == started.inputs
+
+
+def test_run_refuses_a_url_with_credentials(galaxy, producer, inputs, bundles_dir):
+    inputs["reads"] = "https://user:secret@example.org/reads.fastqsanger"
+    with pytest.raises(InputError, match="user name or password") as caught:
+        make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    assert "secret" not in str(caught.value)
+    assert galaxy.requests == []
+
+
+@pytest.mark.parametrize(
+    "sources, message",
+    [
+        (
+            ["https://example.org/a.fq", "https://example.org/b.fq"],
+            "fetched from 2 places",
+        ),
+        (["https://user:secret@example.org/a.fq"], "source can't be recorded"),
+    ],
+)
+def test_publish_refuses_a_source_it_cant_record(
+    galaxy, producer, inputs, bundles_dir, sources, message
+):
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    invocation = galaxy.invocations[started.invocation_id]
+    [reads_id] = [
+        r["id"] for r in invocation["inputs"].values() if r["label"] == "reads"
+    ]
+    galaxy.datasets[reads_id]["sources"] = [
+        {"extra_files_path": None, "source_uri": uri, "transform": []}
+        for uri in sources
+    ]
+    with pytest.raises(InputError, match=message) as caught:
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert "secret" not in str(caught.value)
+    assert written(bundles_dir) == []
+
+
+def test_an_extra_files_source_isnt_the_datasets(galaxy, producer, inputs, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    invocation = galaxy.invocations[started.invocation_id]
+    [reads_id] = [
+        r["id"] for r in invocation["inputs"].values() if r["label"] == "reads"
+    ]
+    galaxy.datasets[reads_id]["sources"] = [
+        {
+            "extra_files_path": "x",
+            "source_uri": "https://example.org/x",
+            "transform": [],
+        }
+    ]
+    result = publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert result.manifest.recipe.inputs["reads"].source == "phix_reads.fastqsanger"
+
+
 # Assembly binding
 
 
