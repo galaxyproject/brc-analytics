@@ -9,10 +9,11 @@ Three steps, each usable on its own:
   unless every job and output is ok. Galaxy reports an invocation
   `completed` even when one of its jobs errored, so the jobs are checked
   one by one.
-- `publish` checks each declared output, makes it public, hashes it,
-  confirms that anyone can fetch it (HEAD and a ranged GET, with no key),
-  exports the invocation's RO-Crate back into the history, and only then
-  writes the manifest. A failure at any point leaves no manifest behind.
+- `publish` checks each declared output, hashes it, exports the
+  invocation's RO-Crate back into the history, and only then makes them
+  all public and confirms that anyone can fetch them (HEAD and a ranged
+  GET, with no key) before writing the manifest. A failure at any point
+  leaves no manifest behind.
 """
 
 import hashlib
@@ -365,16 +366,22 @@ class GalaxyClient:
                 },
             )
 
-    def download(self, path: str, destination: Path) -> Tuple[str, int]:
-        """Stream an authenticated download to a file; its sha256 and size."""
+    def download(
+        self,
+        path: str,
+        destination: Optional[Path] = None,
+        params: Optional[Mapping[str, str]] = None,
+    ) -> Tuple[str, int]:
+        """Stream an authenticated download, to a file if destination is
+        given; its sha256 and size."""
         digest = hashlib.sha256()
         size = 0
         try:
-            with self._user.stream("GET", path) as response:
+            with self._user.stream("GET", path, params=params) as response:
                 if response.is_error:
                     response.read()
                 self._check(response, "GET", path)
-                with destination.open("wb") as out:
+                with destination.open("wb") if destination else _Discard() as out:
                     for chunk in response.iter_bytes():
                         digest.update(chunk)
                         size += len(chunk)
@@ -389,9 +396,18 @@ class GalaxyClient:
     def anonymous_first_byte(self, url: str) -> RangeProbe:
         return self._anonymous.first_byte(url)
 
-    def anonymous_digest(self, url: str) -> Tuple[str, int]:
-        """The sha256 and size of a file, downloaded with no key."""
-        return self._anonymous.digest(url)
+
+class _Discard:
+    """A file that throws its writes away."""
+
+    def __enter__(self) -> "_Discard":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        pass
+
+    def write(self, data: bytes) -> int:
+        return len(data)
 
 
 @dataclass(frozen=True)
@@ -859,7 +875,7 @@ class AssetPublisher:
         base = self.client.base_url
         return f"{base}/api/datasets/{dataset_id}/display?to_ext={datatype}"
 
-    def _publish_dataset(
+    def _bundle_file(
         self,
         dataset_id: str,
         role: str,
@@ -867,36 +883,36 @@ class AssetPublisher:
         datatype: str,
         index: Optional[BundleIndexFile] = None,
     ) -> BundleFile:
-        """Record a dataset already made public, once anyone can fetch it."""
+        """Record a dataset by its sha256 and size, as Galaxy has them. It
+        needn't be public yet; that's checked once everything is."""
         digest = self._digest(dataset_id)
-        url = self._display_url(dataset_id, datatype)
-        self._check_anonymous(url, digest.size)
         return BundleFile(
             role=role,
             filename=filename,
             datatype=datatype,
             dataset_id=dataset_id,
-            url=url,
+            url=self._display_url(dataset_id, datatype),
             size=digest.size,
             sha256=digest.sha256,
             index=index,
         )
 
-    def _publish_index(
+    def _index_file(
         self, dataset_id: str, metadata_file: str, filename: str
     ) -> BundleIndexFile:
-        # Galaxy keeps no hash of metadata files, so this one is downloaded.
-        url = (
-            f"{self.client.base_url}/api/datasets/{dataset_id}"
-            f"/metadata_file?metadata_file={metadata_file}"
+        # Galaxy keeps no hash of metadata files, so this one is downloaded,
+        # with the key, since the dataset may not be public yet.
+        path = f"/api/datasets/{dataset_id}/metadata_file"
+        sha256, size = self.client.download(
+            path, params={"metadata_file": metadata_file}
         )
-        sha256, size = self.client.anonymous_digest(url)
-        self._check_anonymous(url, size)
+        url = f"{self.client.base_url}{path}?metadata_file={metadata_file}"
         return BundleIndexFile(filename=filename, url=url, size=size, sha256=sha256)
 
-    def _publish_ro_crate(self, invocation: Mapping[str, Any]) -> BundleFile:
-        """Export the invocation's Workflow Run RO-Crate and upload it back
-        into its history as a public dataset."""
+    def _ro_crate(self, invocation: Mapping[str, Any]) -> BundleFile:
+        """Export the invocation's Workflow Run RO-Crate, upload it back into
+        its history, and check Galaxy has the bytes exported. Making it
+        public is left to the caller, with everything else."""
         invocation_id = invocation["id"]
         request = self.client.post(
             f"/api/invocations/{invocation_id}/prepare_store_download",
@@ -923,17 +939,16 @@ class AssetPublisher:
             dataset = self._upload(
                 invocation["history_id"], str(local), RO_CRATE_DATATYPE, binary=True
             )
-        self._make_public(dataset["id"])
-        published = self._publish_dataset(
+        crate = self._bundle_file(
             dataset["id"], RO_CRATE_ROLE, RO_CRATE_FILENAME, RO_CRATE_DATATYPE
         )
-        if (published.sha256, published.size) != (sha256, size):
+        if (crate.sha256, crate.size) != (sha256, size):
             raise DatasetError(
                 f"the RO-Crate changed on upload: exported {size} bytes "
-                f"{sha256}, Galaxy has {published.size} bytes {published.sha256}"
+                f"{sha256}, Galaxy has {crate.size} bytes {crate.sha256}"
             )
         logger.info("Uploaded the RO-Crate as dataset %s", dataset["id"])
-        return published
+        return crate
 
     def publish(
         self,
@@ -947,7 +962,10 @@ class AssetPublisher:
 
         Waits for the invocation first, so it works the same on one just
         started and one long finished. Every check runs before the manifest
-        is written; if any fails, nothing is.
+        is written; if any fails, nothing is. Everything that doesn't need
+        public access (states, datatypes, indexes, hashes, the RO-Crate)
+        runs before anything is made public; only the anonymous probes come
+        after. Permissions aren't restored if a probe then fails.
 
         A run already published is always refused. Another run of the same
         recipe is refused unless force, which publishes this one as a new
@@ -970,7 +988,6 @@ class AssetPublisher:
         if not force:
             self._refuse_published_recipe(producer, accession, recipe)
 
-        # Every output is checked before any is made public.
         outputs = invocation.get("outputs") or {}
         datasets = {}
         for output in producer.outputs:
@@ -1002,20 +1019,19 @@ class AssetPublisher:
         files = []
         for output in producer.outputs:
             dataset_id = datasets[output.label]["id"]
-            self._make_public(dataset_id)
             index = None
             if output.index is not None:
-                index = self._publish_index(
+                index = self._index_file(
                     dataset_id, output.index.metadata_file, output.index.filename
                 )
             files.append(
-                self._publish_dataset(
+                self._bundle_file(
                     dataset_id, output.role, output.filename, output.datatype, index
                 )
             )
-            logger.info("Checked %s (%s)", output.filename, dataset_id)
+            logger.info("Hashed %s (%s)", output.filename, dataset_id)
 
-        ro_crate = self._publish_ro_crate(invocation)
+        ro_crate = self._ro_crate(invocation)
         manifest = BundleManifest(
             schema_version=1,
             bundle_id=bundle,
@@ -1032,6 +1048,19 @@ class AssetPublisher:
             files=files,
             ro_crate=ro_crate,
         )
+        check_bundle(manifest, producer)
+
+        # Only now, with nothing left that could fail on its own, is
+        # anything made public; then everything is checked as anyone sees it.
+        published = [*files, ro_crate]
+        for file in published:
+            self._make_public(file.dataset_id)
+        for file in published:
+            self._check_anonymous(file.url, file.size)
+            if file.index is not None:
+                self._check_anonymous(file.index.url, file.index.size)
+            logger.info("Checked %s (%s)", file.filename, file.dataset_id)
+
         check_bundle(manifest, producer)
         try:
             write_manifest(manifest, path)

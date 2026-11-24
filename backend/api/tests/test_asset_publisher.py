@@ -21,6 +21,7 @@ from app.services.asset_publisher import (
     AnonymousAccessError,
     AnonymousClient,
     AssetPublisher,
+    DatasetError,
     GalaxyClient,
     GalaxyTimeout,
     InputError,
@@ -78,6 +79,9 @@ class FakeGalaxy:
         self.history_names = []
         self.imported = []
         self.invoked_workflows = []
+        # (kind, method, dataset id) for every file read and permission
+        # change, in order.
+        self.events = []
         # Knobs.
         self.invocation_state = "scheduled"
         self.job_states = ["ok", "ok", "ok"]
@@ -89,6 +93,7 @@ class FakeGalaxy:
         self.crate_ready_after = 1
         self.extra_invocation_inputs = {}
         self.content_range = None
+        self.corrupt_crate_upload = False
         self.input_step_parameters = {}
 
     def new_id(self) -> str:
@@ -142,9 +147,6 @@ class FakeGalaxy:
         }
 
     def anonymous_file(self, request, dataset_id, content_of) -> httpx.Response:
-        assert "x-api-key" not in request.headers, (
-            "a public file was fetched with a key"
-        )
         dataset = self.datasets.get(dataset_id)
         if dataset is None or not dataset["public"] or dataset_id in self.forbidden:
             return httpx.Response(403, json={"err_msg": "not accessible"})
@@ -200,9 +202,18 @@ class FakeGalaxy:
         if match:
             dataset_id, kind = match.groups()
             if kind == "display":
-                return self.anonymous_file(request, dataset_id, lambda d: d["content"])
-            assert request.url.params["metadata_file"] == "bam_index"
-            return self.anonymous_file(request, dataset_id, lambda d: d["index"])
+                content_of = lambda d: d["content"]  # noqa: E731
+            else:
+                assert request.url.params["metadata_file"] == "bam_index"
+                content_of = lambda d: d["index"]  # noqa: E731
+            if request.headers.get("x-api-key") == KEY:
+                # The owner can read a dataset whether it's public or not.
+                self.events.append(("keyed", request.method, dataset_id))
+                return httpx.Response(
+                    200, content=content_of(self.datasets[dataset_id])
+                )
+            self.events.append(("anonymous", request.method, dataset_id))
+            return self.anonymous_file(request, dataset_id, content_of)
 
         if request.headers.get("x-api-key") != KEY:
             return httpx.Response(403, json={"err_msg": "needs a key"})
@@ -217,6 +228,8 @@ class FakeGalaxy:
                 history_id = fields["history_id"]
                 element = json.loads(fields["targets"])[0]["elements"][0]
                 content = files["files_0|file_data"]
+                if element["ext"] == "zip" and self.corrupt_crate_upload:
+                    content += b"!"
             else:
                 body = json.loads(request.content)
                 history_id = body["history_id"]
@@ -235,6 +248,7 @@ class FakeGalaxy:
                 assert json.loads(request.content) == {"action": "remove_restrictions"}
                 self.datasets[dataset_id]["public"] = True
                 self.made_public.append(dataset_id)
+                self.events.append(("public", "PUT", dataset_id))
                 return httpx.Response(200, json={})
             return httpx.Response(200, json=self.show_dataset(dataset_id))
 
@@ -556,6 +570,35 @@ def test_publish_refuses_inputs_beyond_the_producers(
     assert galaxy.made_public == []
 
 
+def test_nothing_is_public_until_everything_else_checks_out(
+    galaxy, producer, inputs, bundles_dir
+):
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    manifest = result.manifest
+    published = [f.dataset_id for f in [*manifest.files, manifest.ro_crate]]
+    assert sorted(galaxy.made_public) == sorted(published)
+
+    kinds = [kind for kind, _, _ in galaxy.events]
+    first_public = kinds.index("public")
+    # The index was hashed with the key, before anything was public...
+    assert ("keyed", "GET", manifest.files[0].dataset_id) in galaxy.events[
+        :first_public
+    ]
+    # ...and nothing was fetched anonymously until everything was.
+    assert kinds[first_public : first_public + len(published)] == ["public"] * len(
+        published
+    )
+    assert "anonymous" not in kinds[:first_public]
+    assert set(kinds[first_public + len(published) :]) == {"anonymous"}
+    # Every file and the index, by HEAD and ranged GET, with no key.
+    probed = {(m, d) for kind, m, d in galaxy.events if kind == "anonymous"}
+    assert probed == {(m, d) for d in published for m in ("HEAD", "GET")}
+    anonymous_gets = [
+        e for e in galaxy.events if e == ("anonymous", "GET", published[0])
+    ]
+    assert len(anonymous_gets) == 2  # the BAM and its index
+
+
 # Failures: nothing is written
 
 
@@ -621,6 +664,7 @@ def test_missing_output_label(galaxy, producer, inputs, bundles_dir):
     with pytest.raises(OutputMismatch, match="labelled mapping_stats"):
         run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
     assert written(bundles_dir) == []
+    assert galaxy.made_public == []
 
 
 def test_index_missing_from_meta_files(galaxy, producer, inputs, bundles_dir):
@@ -628,6 +672,7 @@ def test_index_missing_from_meta_files(galaxy, producer, inputs, bundles_dir):
     with pytest.raises(OutputMismatch, match="no bam_index metadata file"):
         run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
     assert written(bundles_dir) == []
+    assert galaxy.made_public == []
 
 
 def test_anonymous_access_refused(galaxy, producer, inputs, bundles_dir):
@@ -638,6 +683,9 @@ def test_anonymous_access_refused(galaxy, producer, inputs, bundles_dir):
     with pytest.raises(AnonymousAccessError, match="-> 403"):
         publisher.publish(producer, ACCESSION, started.invocation_id)
     assert written(bundles_dir) == []
+    # The probes come last, so by then every file was made public, and stays
+    # so: permissions aren't rolled back.
+    assert len(galaxy.made_public) == 4
 
 
 def test_range_requests_must_work(galaxy, producer, inputs, bundles_dir):
@@ -656,6 +704,15 @@ def test_ro_crate_export_failing(galaxy, producer, inputs, bundles_dir):
     with pytest.raises(GalaxyTimeout, match="RO-Crate"):
         run_and_publish(publisher, producer, inputs)
     assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
+def test_ro_crate_changed_on_upload(galaxy, producer, inputs, bundles_dir):
+    galaxy.corrupt_crate_upload = True
+    with pytest.raises(DatasetError, match="RO-Crate changed on upload"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
 
 
 # Already published
