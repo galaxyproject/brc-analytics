@@ -10,7 +10,7 @@ at app/data/assets/bundles/<accession>/<bundle_id>.json.
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import yaml
 from pydantic import ValidationError
@@ -37,6 +37,7 @@ __all__ = [
     "manifests_for_recipe",
     "load_producer",
     "manifest_path",
+    "pinned_tools",
     "recipe_hash",
     "run_hash",
     "workflow_labels",
@@ -92,7 +93,7 @@ def _labels(section: Any, path: Path, name: str) -> Set[str]:
     raise RegistryError(f"{path}: {name} is neither a mapping nor a list")
 
 
-def _steps(document: Dict[str, Any], path: Path) -> List[Any]:
+def _steps(document: Any, path: Path) -> List[Any]:
     steps = document.get("steps")
     if steps is None:
         return []
@@ -101,6 +102,17 @@ def _steps(document: Dict[str, Any], path: Path) -> List[Any]:
     if isinstance(steps, list):
         return steps
     raise RegistryError(f"{path}: steps is neither a mapping nor a list")
+
+
+def pinned_tools(document: Any, path: Path) -> Dict[str, Optional[str]]:
+    """The tool ids a gxformat2 workflow's steps run, each with the version
+    it pins (None if it pins none)."""
+    tools: Dict[str, Optional[str]] = {}
+    for step in _steps(document, path):
+        if isinstance(step, dict) and step.get("tool_id"):
+            version = step.get("tool_version")
+            tools[str(step["tool_id"])] = None if version is None else str(version)
+    return tools
 
 
 def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:

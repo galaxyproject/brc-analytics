@@ -52,6 +52,21 @@ OUTPUT_CONTENT = {
     "mapping_stats": (b"NC_001422.1\t5386\t2000\t0\n", "tabular"),
 }
 INDEX = b"BAI\x01 index"
+MINIMAP2 = "toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.31+galaxy1"
+# The tools the pilot workflow pins, in step order, as Galaxy's jobs name them.
+PILOT_TOOLS = [
+    (MINIMAP2, "2.31+galaxy1"),
+    (
+        "toolshed.g2.bx.psu.edu/repos/bgruening/deeptools_bam_coverage/"
+        "deeptools_bam_coverage/3.5.4+galaxy0",
+        "3.5.4+galaxy0",
+    ),
+    (
+        "toolshed.g2.bx.psu.edu/repos/devteam/samtools_idxstats/"
+        "samtools_idxstats/2.0.8",
+        "2.0.8",
+    ),
+]
 CRATE = b"PK\x03\x04 a workflow run crate"
 
 
@@ -104,6 +119,7 @@ class FakeGalaxy:
         # Knobs.
         self.invocation_state = "scheduled"
         self.job_states = ["ok", "ok", "ok"]
+        self.job_tools = list(PILOT_TOOLS)
         self.output_extensions = {}
         self.missing_outputs = set()
         self.with_index = True
@@ -221,7 +237,15 @@ class FakeGalaxy:
             "workflow_id": workflow_instance,
         }
         self.jobs[invocation_id] = [
-            {"id": self.new_id(), "state": state} for state in self.job_states
+            {
+                "id": self.new_id(),
+                "state": state,
+                "tool_id": tool_id,
+                "tool_version": tool_version,
+            }
+            for state, (tool_id, tool_version) in zip(
+                self.job_states, self.job_tools, strict=True
+            )
         ]
         return self.invocations[invocation_id]
 
@@ -681,6 +705,26 @@ def test_nothing_is_public_until_everything_else_checks_out(
 
 
 # Failures: nothing is written
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        # Galaxy ran an installed version in place of the pinned one.
+        (
+            "toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.30+galaxy0",
+            "2.30+galaxy0",
+        ),
+        (MINIMAP2, "2.30+galaxy0"),
+        ("some_other_tool", "1.0"),
+    ],
+)
+def test_jobs_must_run_the_pinned_tools(galaxy, producer, inputs, bundles_dir, tool):
+    galaxy.job_tools[0] = tool
+    with pytest.raises(OutputMismatch, match=re.escape(f"{tool[0]} {tool[1]}")):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
 
 
 def test_completed_invocation_with_an_errored_job(

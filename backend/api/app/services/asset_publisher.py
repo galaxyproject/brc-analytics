@@ -62,6 +62,7 @@ from app.services.asset_registry import (
     ASSETS_DIR,
     check_bundle,
     manifests_for_recipe,
+    pinned_tools,
     write_manifest,
 )
 
@@ -1004,6 +1005,24 @@ class AssetPublisher:
                 "which has been edited in Galaxy since it was imported"
             )
 
+    def _check_tools(self, producer: Producer, invocation_id: str) -> None:
+        """Refuse a run whose jobs didn't all run a tool the workflow file
+        pins, at the version it pins. Galaxy can run another installed
+        version of a step's tool when the pinned one isn't there, and
+        neither the workflow's tag nor its version count changes."""
+        path = self.assets_dir / producer.workflow.file
+        pinned = pinned_tools(
+            yaml.safe_load(_workflow_bytes(producer, self.assets_dir)), path
+        )
+        for job in self._invocation_jobs(invocation_id):
+            tool_id, version = job.get("tool_id"), job.get("tool_version")
+            if tool_id not in pinned or pinned[tool_id] not in (None, version):
+                raise OutputMismatch(
+                    f"invocation {invocation_id}: job {job.get('id')} ran "
+                    f"{tool_id} {version}, which the workflow of "
+                    f"{producer.id} v{producer.version} doesn't pin"
+                )
+
     def _check_anonymous(self, url: str, size: int) -> None:
         """Anyone can HEAD the file, at its size, and fetch a byte range."""
         head = self.client.anonymous_head(url)
@@ -1147,6 +1166,7 @@ class AssetPublisher:
         """
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
+        self._check_tools(producer, invocation_id)
         digests = self._invocation_digests(producer, invocation)
         recipe = recipe_hash(producer.id, producer.version, digests)
         bundle = bundle_id(
