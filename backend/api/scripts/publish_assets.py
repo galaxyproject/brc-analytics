@@ -11,9 +11,11 @@ check published bundles.
 
 `run` uploads the inputs, invokes the producer's workflow, waits for it and
 publishes the bundle; `publish` publishes an invocation that already ran.
-Either writes app/data/assets/bundles/<accession>/<bundle_id>.json, and
-nothing at all if any check fails. Both read GALAXY_URL and GALAXY_API_KEY
-from the environment.
+Either writes <bundles dir>/<accession>/<bundle_id>.json, and nothing at
+all if any check fails. The bundles dir is app/data/assets/bundles unless
+--bundles-dir names another, as for a run against a local Galaxy, whose
+URLs don't belong in the shipped catalog. Both read GALAXY_URL and
+GALAXY_API_KEY from the environment.
 
 `check` confirms that every published file, index and RO-Crate can still be
 fetched by anyone at its recorded size (and, with --deep, sha256), and that
@@ -89,6 +91,12 @@ def build_parser() -> argparse.ArgumentParser:
         )
         command.add_argument(
             "--assembly", required=True, type=_accession, help="assembly accession"
+        )
+        command.add_argument(
+            "--bundles-dir",
+            type=Path,
+            default=BUNDLES_DIR,
+            help="where to write the manifest (default: the shipped bundles)",
         )
         command.add_argument(
             "--force",
@@ -208,7 +216,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     with GalaxyClient(galaxy_url, api_key) as client:
         publisher = AssetPublisher(
-            client, poll_interval=args.poll_interval, invocation_timeout=args.timeout
+            client,
+            bundles_dir=args.bundles_dir,
+            poll_interval=args.poll_interval,
+            invocation_timeout=args.timeout,
         )
         try:
             if args.command == "run":

@@ -613,7 +613,8 @@ def test_cli_needs_galaxy_env(monkeypatch, capsys):
     assert "GALAXY_URL" in capsys.readouterr().err
 
 
-def test_cli_run(galaxy, inputs, bundles_dir, monkeypatch, capsys):
+@pytest.fixture
+def cli_galaxy(galaxy, monkeypatch):
     monkeypatch.setenv("GALAXY_URL", GALAXY + "/")
     monkeypatch.setenv("GALAXY_API_KEY", KEY)
     transport = httpx.MockTransport(galaxy.handler)
@@ -622,15 +623,29 @@ def test_cli_run(galaxy, inputs, bundles_dir, monkeypatch, capsys):
         "GalaxyClient",
         functools.partial(GalaxyClient, transport=transport),
     )
+    # No bundles_dir here: the CLI passes its own, which would win anyway.
     monkeypatch.setattr(
         publish_assets,
         "AssetPublisher",
-        functools.partial(
-            AssetPublisher, bundles_dir=bundles_dir, sleep=lambda _: None
-        ),
+        functools.partial(AssetPublisher, sleep=lambda _: None),
     )
+    return galaxy
+
+
+@pytest.mark.parametrize("command", ["run", "publish"])
+def test_cli_bundles_dir_defaults_to_the_shipped_bundles(command):
+    argv = [command, "--producer", "phix-coverage", "--version", "1"]
+    argv += ["--assembly", ACCESSION]
+    if command == "publish":
+        argv += ["--invocation", "0" * 16]
+    args = publish_assets.build_parser().parse_args(argv)
+    assert args.bundles_dir == publish_assets.BUNDLES_DIR
+
+
+def test_cli_run(cli_galaxy, inputs, bundles_dir, capsys):
     argv = ["run", "--producer", "phix-coverage", "--version", "1"]
     argv += ["--assembly", ACCESSION, "--poll-interval", "0"]
+    argv += ["--bundles-dir", str(bundles_dir)]
     argv += [f"--input=genome={inputs['genome']}", f"--input=reads={inputs['reads']}"]
 
     assert publish_assets.main(argv) == 0
@@ -642,3 +657,27 @@ def test_cli_run(galaxy, inputs, bundles_dir, monkeypatch, capsys):
 
     assert publish_assets.main(argv) == publish_assets.EXIT_ALREADY_PUBLISHED
     assert "already published" in capsys.readouterr().err
+
+
+def test_cli_publish_writes_to_bundles_dir(
+    cli_galaxy, producer, inputs, tmp_path, capsys
+):
+    started = make_publisher(cli_galaxy, tmp_path / "elsewhere").run(
+        producer, ACCESSION, inputs
+    )
+    first, second = tmp_path / "first", tmp_path / "second"
+
+    def publish(bundles_dir):
+        argv = ["publish", "--producer", "phix-coverage", "--version", "1"]
+        argv += ["--assembly", ACCESSION, "--poll-interval", "0"]
+        argv += ["--invocation", started.invocation_id]
+        return publish_assets.main(argv + ["--bundles-dir", str(bundles_dir)])
+
+    assert publish(first) == 0
+    assert written(first) == [first / ACCESSION / f"{started.bundle_id}.json"]
+    capsys.readouterr()
+    # Already published is judged by the directory given, not another one.
+    assert publish(first) == publish_assets.EXIT_ALREADY_PUBLISHED
+    assert "already published" in capsys.readouterr().err
+    assert publish(second) == 0
+    assert [p.name for p in written(second)] == [f"{started.bundle_id}.json"]
