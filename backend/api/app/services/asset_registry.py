@@ -254,8 +254,9 @@ def manifest_path(bundles_dir: Path, manifest: BundleManifest) -> Path:
 def load_manifest(path: Path) -> BundleManifest:
     """Load and check one manifest file, which must be named for its bundle."""
     try:
+        # Bytes, not text: pydantic reports invalid UTF-8 as a ValidationError.
         manifest = BundleManifest.model_validate_json(path.read_bytes())
-    except (ValidationError, UnicodeError) as exc:
+    except ValidationError as exc:
         raise RegistryError(f"{path}: {exc}") from exc
     if path.name != f"{manifest.bundle_id}.json":
         raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")
