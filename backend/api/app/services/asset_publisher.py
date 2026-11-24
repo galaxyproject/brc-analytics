@@ -749,7 +749,9 @@ class AssetPublisher:
         invocation_id = invocation["id"]
         request = self.client.post(
             f"/api/invocations/{invocation_id}/prepare_store_download",
-            json={"model_store_format": "rocrate.zip"},
+            # The files are published on their own; with them the crate
+            # repeats every dataset's bytes (54 MB for a 23 MB BAM run).
+            json={"model_store_format": "rocrate.zip", "include_files": False},
         )
         storage_id = request["storage_request_id"]
         self._poll(

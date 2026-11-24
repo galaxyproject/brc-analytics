@@ -248,7 +248,8 @@ class FakeGalaxy:
             invocation_id, action = match.groups()
             if action:
                 assert json.loads(request.content) == {
-                    "model_store_format": "rocrate.zip"
+                    "include_files": False,
+                    "model_store_format": "rocrate.zip",
                 }
                 storage_id = self.new_id()
                 self.storage[storage_id] = 0

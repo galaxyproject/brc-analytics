@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "bundle_id": "phix-coverage-v1-GCF_000819615.1-088977363cec",
-  "published_at": "2026-11-24T05:25:00.445522Z",
+  "published_at": "2026-11-24T05:43:12.704388Z",
   "producer": {
     "id": "phix-coverage",
     "version": 1
@@ -69,10 +69,10 @@
     "role": "ro-crate",
     "filename": "ro-crate.zip",
     "datatype": "zip",
-    "dataset_id": "361c92dded6463d5",
-    "url": "http://localhost:8080/api/datasets/361c92dded6463d5/display?to_ext=zip",
-    "size": 399701,
-    "sha256": "63da8c7edf58e61ceb1912aaf5525eb8a57784ef62a0bd29cc8413fb6b1cfd0a",
+    "dataset_id": "f15fb41624c6bd1f",
+    "url": "http://localhost:8080/api/datasets/f15fb41624c6bd1f/display?to_ext=zip",
+    "size": 17700,
+    "sha256": "2ee05971b20cd3577395050761c6db5f70ff7b56a217fee041777f0c5ac09ce6",
     "index": null
   }
 }
