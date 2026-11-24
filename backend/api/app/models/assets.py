@@ -102,11 +102,34 @@ class ProducerWorkflow(_Record):
     file: Annotated[str, AfterValidator(_check_workflow_file)]
 
 
+# Where a producer input comes from: given by whoever runs the producer, or
+# the bundle's own assembly's genome, fetched from the URL the site uses.
+OPERATOR_SOURCE = "operator"
+ASSEMBLY_FASTA_SOURCE = "assembly_fasta"
+# What an assembly_fasta input is stored as. The hub serves gzipped FASTA;
+# the publisher has Galaxy decompress it, since tools take plain FASTA and
+# an implicit conversion would run a job the workflow doesn't pin.
+ASSEMBLY_FASTA_DATATYPE = "fasta"
+
+
 class ProducerInput(_Record):
     """A workflow input the publisher must supply."""
 
     label: Label
     datatype: Datatype
+    source: Literal["operator", "assembly_fasta"] = OPERATOR_SOURCE
+
+    @model_validator(mode="after")
+    def _assembly_fasta_is_fasta(self) -> "ProducerInput":
+        if (
+            self.source == ASSEMBLY_FASTA_SOURCE
+            and self.datatype != ASSEMBLY_FASTA_DATATYPE
+        ):
+            raise ValueError(
+                f"input {self.label}: an {ASSEMBLY_FASTA_SOURCE} input is "
+                f"{ASSEMBLY_FASTA_DATATYPE}, not {self.datatype}"
+            )
+        return self
 
 
 class ProducerOutputIndex(_Record):

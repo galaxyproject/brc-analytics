@@ -19,6 +19,7 @@ import httpx
 import pytest
 import yaml
 
+from app.models.assets import Producer
 from app.services import asset_publisher
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_publisher import (
@@ -35,14 +36,19 @@ from app.services.asset_publisher import (
     InvocationFailed,
     OutputMismatch,
     PublishInProgress,
+    UnknownAssembly,
+    assembly_inputs,
     workflow_tag,
 )
 from app.services.asset_registry import ProducerRegistry, check_bundle, load_manifest
+from app.services.catalog_data import assembly_fasta_url
 from scripts import publish_assets
 
 GALAXY = "https://galaxy.test"
 KEY = "not-a-real-key-0123456789"
 ACCESSION = "GCF_000819615.1"
+# Another assembly in the catalog, whose genome isn't ACCESSION's.
+OTHER_ACCESSION = "GCF_000001405.40"
 
 GENOME = b">NC_001422.1\nGAGTTTTATCGCTTCCATGAC\n"
 READS = b"@r1\nGAGTTTTATC\n+\nIIIIIIIIII\n"
@@ -142,17 +148,27 @@ class FakeGalaxy:
     def new_id(self) -> str:
         return f"{next(self._ids):016x}"
 
-    def add_dataset(self, content, extension, history_id, index=None) -> str:
+    def add_dataset(
+        self, content, extension, history_id, index=None, name="dataset", sources=()
+    ) -> str:
         dataset_id = self.new_id()
         self.datasets[dataset_id] = {
+            "auto_decompress": None,
             "content": content,
             "extension": extension,
             "hash_requested": False,
             "hashes": [],
             "history_id": history_id,
             "index": index,
+            "name": name,
             "object_store_id": None,
             "public": False,
+            # As Galaxy records them: one entry per URI the dataset was
+            # fetched from, none for an uploaded file.
+            "sources": [
+                {"extra_files_path": None, "source_uri": uri, "transform": []}
+                for uri in sources
+            ],
             "state": "queued",
         }
         return dataset_id
@@ -192,6 +208,8 @@ class FakeGalaxy:
             "file_size": len(dataset["content"]),
             "hashes": dataset["hashes"],
             "meta_files": meta_files,
+            "name": dataset["name"],
+            "sources": dataset["sources"],
             "state": dataset["state"],
         }
 
@@ -305,8 +323,15 @@ class FakeGalaxy:
                 object_store_id = body.get("preferred_object_store_id")
                 element = body["targets"][0]["elements"][0]
                 content = element["url"].encode()
-            dataset_id = self.add_dataset(content, element["ext"], history_id)
+            dataset_id = self.add_dataset(
+                content,
+                element["ext"],
+                history_id,
+                name=element["name"],
+                sources=[element["url"]] if element["src"] == "url" else [],
+            )
             self.datasets[dataset_id]["object_store_id"] = object_store_id
+            self.datasets[dataset_id]["auto_decompress"] = element["auto_decompress"]
             return httpx.Response(200, json={"outputs": [{"id": dataset_id}]})
 
         match = re.fullmatch(r"/api/datasets/(\w+)(?:/(hash|permissions))?", path)
@@ -428,8 +453,23 @@ def bundles_dir(tmp_path):
     return tmp_path / "bundles"
 
 
+@pytest.fixture
+def bound_producer(producer):
+    """The producer, with its genome taken from the bundle's assembly."""
+    data = producer.model_dump()
+    data["inputs"] = [
+        {**i, "source": "assembly_fasta"} if i["label"] == "genome" else i
+        for i in data["inputs"]
+    ]
+    return Producer.model_validate(data)
+
+
+CATALOG = frozenset({ACCESSION, OTHER_ACCESSION})
+
+
 def make_publisher(galaxy, bundles_dir, **kwargs) -> AssetPublisher:
     client = GalaxyClient(GALAXY, KEY, transport=httpx.MockTransport(galaxy.handler))
+    kwargs.setdefault("assemblies", CATALOG)
     return AssetPublisher(
         client, bundles_dir=bundles_dir, poll_interval=0, sleep=lambda _: None, **kwargs
     )
@@ -1056,7 +1096,7 @@ def test_a_held_lock_is_refused(
     publisher = make_publisher(galaxy, bundles_dir)
     started = publisher.run(producer, ACCESSION, inputs)
     invocation = galaxy.invocations[started.invocation_id]
-    digests = publisher._invocation_digests(producer, invocation)
+    digests = publisher._invocation_digests(producer, ACCESSION, invocation)
     recipe = asset_publisher.recipe_hash(producer.id, producer.version, digests)
     lock = bundles_dir / ACCESSION / f".phix-coverage-v1-{recipe}.lock"
     lock.parent.mkdir(parents=True)
@@ -1123,6 +1163,125 @@ def test_bad_inputs_fail_before_galaxy(
     with pytest.raises(InputError, match=message):
         make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
     assert galaxy.requests == []
+
+
+# Assembly binding
+
+
+def test_assembly_genome_url_is_the_sites():
+    # The same UCSC hub URL the site fills in for ASSEMBLY_FASTA_URL.
+    assert assembly_fasta_url("GCF_009858895.2") == (
+        "https://hgdownload.soe.ucsc.edu/hubs/GCF/009/858/895/"
+        "GCF_009858895.2/GCF_009858895.2.fa.gz"
+    )
+
+
+def test_assembly_inputs(producer, bound_producer):
+    assert assembly_inputs(producer, ACCESSION) == {}
+    assert assembly_inputs(bound_producer, ACCESSION) == {
+        "genome": assembly_fasta_url(ACCESSION)
+    }
+
+
+def test_genome_comes_from_the_assembly(galaxy, bound_producer, inputs, bundles_dir):
+    del inputs["genome"]
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(bound_producer, ACCESSION, inputs)
+    result = publisher.publish(bound_producer, ACCESSION, started.invocation_id)
+
+    invocation = galaxy.invocations[started.invocation_id]
+    refs = {ref["label"]: ref["id"] for ref in invocation["inputs"].values()}
+    genome = galaxy.datasets[refs["genome"]]
+    url = assembly_fasta_url(ACCESSION)
+    assert [s["source_uri"] for s in genome["sources"]] == [url]
+    # The hub serves gzip; Galaxy unpacks it to the fasta the tools take.
+    assert (genome["extension"], genome["auto_decompress"]) == ("fasta", True)
+    # Nothing the operator gives is unpacked.
+    assert galaxy.datasets[refs["reads"]]["auto_decompress"] is False
+    assert result.manifest.recipe.inputs["genome"].sha256 == sha(url.encode())
+    assert result.manifest.subject.assembly == ACCESSION
+
+
+def test_run_refuses_the_assembly_genome_as_an_input(
+    galaxy, bound_producer, inputs, bundles_dir
+):
+    with pytest.raises(InputError, match="genome .* fetched from the assembly"):
+        make_publisher(galaxy, bundles_dir).run(bound_producer, ACCESSION, inputs)
+    assert galaxy.requests == []
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_run_refuses_an_accession_not_in_the_catalog(
+    galaxy, producer, bound_producer, inputs, bundles_dir, bound
+):
+    if bound:
+        producer = bound_producer
+        del inputs["genome"]
+    with pytest.raises(UnknownAssembly, match="GCF_999999999.1 isn't an assembly"):
+        make_publisher(galaxy, bundles_dir).run(producer, "GCF_999999999.1", inputs)
+    assert galaxy.requests == []
+
+
+def test_publish_refuses_an_accession_not_in_the_catalog(
+    galaxy, producer, inputs, bundles_dir
+):
+    started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    publisher = make_publisher(galaxy, bundles_dir, assemblies={OTHER_ACCESSION})
+    with pytest.raises(UnknownAssembly):
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert written(bundles_dir) == []
+
+
+def test_publish_refuses_another_assemblys_genome(
+    galaxy, bound_producer, inputs, bundles_dir
+):
+    # A run for one assembly published under another's accession: the
+    # mistyped-accession case the binding is there to stop.
+    del inputs["genome"]
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(bound_producer, OTHER_ACCESSION, inputs)
+    with pytest.raises(InputError, match=re.escape(assembly_fasta_url(ACCESSION))):
+        publisher.publish(bound_producer, ACCESSION, started.invocation_id)
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
+def test_publish_refuses_an_uploaded_genome(
+    galaxy, producer, bound_producer, inputs, bundles_dir
+):
+    started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    with pytest.raises(InputError, match="has it from an uploaded file"):
+        make_publisher(galaxy, bundles_dir).publish(
+            bound_producer, ACCESSION, started.invocation_id
+        )
+    assert written(bundles_dir) == []
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [
+        lambda url: [url, url],
+        lambda url: [url + "?again"],
+        lambda url: [url.replace("https://", "http://")],
+    ],
+)
+def test_publish_wants_exactly_the_assembly_url(
+    galaxy, bound_producer, inputs, bundles_dir, sources
+):
+    del inputs["genome"]
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(bound_producer, ACCESSION, inputs)
+    invocation = galaxy.invocations[started.invocation_id]
+    [genome_id] = [
+        r["id"] for r in invocation["inputs"].values() if r["label"] == "genome"
+    ]
+    galaxy.datasets[genome_id]["sources"] = [
+        {"extra_files_path": None, "source_uri": uri, "transform": []}
+        for uri in sources(assembly_fasta_url(ACCESSION))
+    ]
+    with pytest.raises(InputError, match="should have been fetched from"):
+        publisher.publish(bound_producer, ACCESSION, started.invocation_id)
+    assert written(bundles_dir) == []
 
 
 def test_content_range_must_be_the_first_byte_of_the_file(
@@ -1386,7 +1545,13 @@ def test_cli_needs_galaxy_env(monkeypatch, capsys):
 
 
 @pytest.fixture
-def cli_galaxy(galaxy, monkeypatch):
+def cli_galaxy(galaxy, monkeypatch, tmp_path):
+    catalog = tmp_path / "catalog"
+    catalog.mkdir()
+    (catalog / "assemblies.json").write_text(
+        json.dumps([{"accession": a} for a in sorted(CATALOG)])
+    )
+    monkeypatch.setenv("CATALOG_PATH", str(catalog))
     monkeypatch.setenv("GALAXY_URL", GALAXY + "/")
     monkeypatch.setenv("GALAXY_API_KEY", KEY)
     transport = httpx.MockTransport(galaxy.handler)
@@ -1453,3 +1618,26 @@ def test_cli_publish_writes_to_bundles_dir(
     assert "already published" in capsys.readouterr().err
     assert publish(second) == 0
     assert [p.name for p in written(second)] == [f"{started.bundle_id}.json"]
+
+
+def test_cli_refuses_an_accession_not_in_the_catalog(cli_galaxy, inputs, capsys):
+    argv = ["run", "--producer", "phix-coverage", "--version", "1"]
+    argv += ["--assembly", "GCF_999999999.1", "--poll-interval", "0"]
+    argv += [f"--input=genome={inputs['genome']}", f"--input=reads={inputs['reads']}"]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    assert "isn't an assembly in the BRC catalog" in capsys.readouterr().err
+    assert cli_galaxy.requests == []
+
+
+def test_cli_needs_the_assembly_catalog(cli_galaxy, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("CATALOG_PATH", str(tmp_path / "no-catalog"))
+    argv = ["publish", "--producer", "phix-coverage", "--version", "1"]
+    argv += ["--assembly", ACCESSION, "--invocation", "0" * 16]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    assert "set CATALOG_PATH" in capsys.readouterr().err
+    assert cli_galaxy.requests == []
+
+
+def test_cli_reads_the_repos_catalog_by_default(monkeypatch):
+    monkeypatch.delenv("CATALOG_PATH", raising=False)
+    assert "GCF_009858895.2" in publish_assets.catalog_assemblies()

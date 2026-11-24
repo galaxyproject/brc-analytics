@@ -204,6 +204,35 @@ def test_producer_valid():
     assert producer.outputs[1].index is None
 
 
+def test_producer_inputs_come_from_the_operator_by_default():
+    producer = Producer.model_validate(producer_entry())
+    assert [i.source for i in producer.inputs] == ["operator", "operator"]
+
+
+def test_producer_input_from_the_assembly():
+    entry = producer_entry()
+    entry["inputs"][0]["source"] = "assembly_fasta"
+    producer = Producer.model_validate(entry)
+    assert producer.inputs[0].source == "assembly_fasta"
+
+
+@pytest.mark.parametrize("datatype", ["fasta.gz", "fastqsanger", "txt"])
+def test_assembly_input_must_be_fasta(datatype):
+    # The publisher has Galaxy unpack the hub's gzipped FASTA, so nothing
+    # else could be what it stores.
+    entry = producer_entry()
+    entry["inputs"][0].update(source="assembly_fasta", datatype=datatype)
+    with pytest.raises(ValidationError, match="an assembly_fasta input is fasta"):
+        Producer.model_validate(entry)
+
+
+def test_unknown_input_source():
+    entry = producer_entry()
+    entry["inputs"][0]["source"] = "url"
+    with pytest.raises(ValidationError):
+        Producer.model_validate(entry)
+
+
 def set_output(entry, position, **changes):
     entry["outputs"][position].update(changes)
     return entry

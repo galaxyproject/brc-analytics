@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 from typing import (
     Any,
     Callable,
+    Collection,
     Dict,
     Iterator,
     List,
@@ -44,6 +45,7 @@ import httpx
 import yaml
 
 from app.models.assets import (
+    ASSEMBLY_FASTA_SOURCE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
     BundleFile,
@@ -67,6 +69,7 @@ from app.services.asset_registry import (
     pinned_tools,
     write_manifest,
 )
+from app.services.catalog_data import assembly_fasta_url
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +114,10 @@ class GalaxyTimeout(PublishError):
 
 class InputError(PublishError):
     """The inputs given don't match the producer's."""
+
+
+class UnknownAssembly(PublishError):
+    """The accession isn't an assembly in the BRC catalog."""
 
 
 class DatasetError(PublishError):
@@ -577,12 +584,33 @@ def _sha256_of(dataset: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
+    """The URIs Galaxy fetched a dataset from, leaving out any of its extra
+    files'. Empty for a dataset uploaded as a file."""
+    return [
+        str(entry.get("source_uri"))
+        for entry in dataset.get("sources") or []
+        if not entry.get("extra_files_path")
+    ]
+
+
+def assembly_inputs(producer: Producer, accession: str) -> Dict[str, str]:
+    """The producer's inputs that come from the assembly itself, by label,
+    each with the URL Galaxy fetches it from."""
+    return {
+        spec.label: assembly_fasta_url(accession)
+        for spec in producer.inputs
+        if spec.source == ASSEMBLY_FASTA_SOURCE
+    }
+
+
 class AssetPublisher:
     """Runs producers in one Galaxy and publishes their bundles."""
 
     def __init__(
         self,
         client: GalaxyClient,
+        assemblies: Collection[str],
         bundles_dir: Path = BUNDLES_DIR,
         assets_dir: Path = ASSETS_DIR,
         poll_interval: float = 5.0,
@@ -594,6 +622,9 @@ class AssetPublisher:
         clock: Callable[[], float] = time.monotonic,
     ):
         self.client = client
+        # The BRC catalog's accessions: a bundle is only ever published for
+        # one of them, so a mistyped accession can't land on another page.
+        self.assemblies = assemblies
         self.bundles_dir = bundles_dir
         self.assets_dir = assets_dir
         self.poll_interval = poll_interval
@@ -668,12 +699,15 @@ class AssetPublisher:
         datatype: str,
         binary: bool = False,
         object_store_id: Optional[str] = None,
+        decompress: bool = False,
     ) -> Dict[str, Any]:
-        """Upload a local file or URL as one dataset and wait until it's ok."""
+        """Upload a local file or URL as one dataset and wait until it's ok.
+
+        The declared datatype is authoritative: no sniffing, and no
+        unpacking unless decompress, for an assembly's gzipped genome."""
         name = _source_name(source)
-        # The declared datatype is authoritative: no sniffing, no unpacking.
         element: Dict[str, Any] = {
-            "auto_decompress": False,
+            "auto_decompress": decompress,
             "dbkey": "?",
             "ext": datatype,
             "name": name,
@@ -747,6 +781,13 @@ class AssetPublisher:
         finally:
             path.unlink(missing_ok=True)
 
+    def _check_assembly(self, accession: str) -> None:
+        if accession not in self.assemblies:
+            raise UnknownAssembly(
+                f"{accession} isn't an assembly in the BRC catalog; "
+                "a bundle is only published for one that is"
+            )
+
     # Workflows
 
     def _unedited(self, stored_workflow_id: str) -> bool:
@@ -808,8 +849,20 @@ class AssetPublisher:
         already published this stops before invoking anything, unless
         force. The bundle id also names the invocation, so it's only known
         once the workflow is invoked.
+
+        Inputs bound to the assembly (source: assembly_fasta) aren't given:
+        Galaxy fetches each from the URL the accession names.
         """
-        expected = {i.label for i in producer.inputs}
+        self._check_assembly(accession)
+        bound = assembly_inputs(producer, accession)
+        given_bound = sorted(set(inputs) & set(bound))
+        if given_bound:
+            raise InputError(
+                f"input {', '.join(given_bound)} of {producer.id} "
+                f"v{producer.version} is {accession}'s own genome, fetched "
+                "from the assembly; don't pass it"
+            )
+        expected = {i.label for i in producer.inputs} - set(bound)
         if set(inputs) != expected:
             missing = sorted(expected - set(inputs))
             extra = sorted(set(inputs) - expected)
@@ -832,7 +885,12 @@ class AssetPublisher:
 
         datasets: Dict[str, str] = {}
         for spec in producer.inputs:
-            dataset = self._upload(history_id, inputs[spec.label], spec.datatype)
+            if spec.label in bound:
+                dataset = self._upload(
+                    history_id, bound[spec.label], spec.datatype, decompress=True
+                )
+            else:
+                dataset = self._upload(history_id, inputs[spec.label], spec.datatype)
             datasets[spec.label] = dataset["id"]
             logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
         digests = {label: self._digest(id_) for label, id_ in datasets.items()}
@@ -940,14 +998,15 @@ class AssetPublisher:
     # publish
 
     def _invocation_digests(
-        self, producer: Producer, invocation: Mapping[str, Any]
+        self, producer: Producer, accession: str, invocation: Mapping[str, Any]
     ) -> Dict[str, InputDigest]:
         """The invocation's input digests, by the producer's input labels.
 
         The invocation must have been given exactly the producer's inputs
         and nothing else: an extra (optional) input, an input parameter or
         a tool parameter set at invocation would change the outputs without
-        changing the recipe.
+        changing the recipe. An input bound to the assembly must have been
+        fetched from exactly the URL the accession names.
         """
         entries = list((invocation.get("inputs") or {}).values())
         refs = {entry.get("label"): entry for entry in entries}
@@ -979,6 +1038,7 @@ class AssetPublisher:
                 f"steps {', '.join(sorted(map(str, overridden)))}; "
                 f"{producer.id} v{producer.version} runs its workflow as pinned"
             )
+        bound = assembly_inputs(producer, accession)
         digests = {}
         for spec in producer.inputs:
             ref = refs[spec.label]
@@ -986,6 +1046,15 @@ class AssetPublisher:
                 raise InputError(
                     f"input {spec.label} is a {ref.get('src')}, not a dataset"
                 )
+            if spec.label in bound:
+                sources = _primary_sources(self._dataset(ref["id"]))
+                if sources != [bound[spec.label]]:
+                    raise InputError(
+                        f"input {spec.label} ({ref['id']}) of invocation "
+                        f"{invocation['id']} should have been fetched from "
+                        f"{bound[spec.label]}, {accession}'s genome, but Galaxy "
+                        f"has it from {', '.join(sources) or 'an uploaded file'}"
+                    )
             digests[spec.label] = self._digest(ref["id"])
         return digests
 
@@ -1173,10 +1242,11 @@ class AssetPublisher:
         is held from the recipe check to the manifest, and a second publish
         is refused with PublishInProgress while it's held.
         """
+        self._check_assembly(accession)
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
         self._check_tools(producer, invocation_id)
-        digests = self._invocation_digests(producer, invocation)
+        digests = self._invocation_digests(producer, accession, invocation)
         recipe = recipe_hash(producer.id, producer.version, digests)
         bundle = bundle_id(
             producer.id,

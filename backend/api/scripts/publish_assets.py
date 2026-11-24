@@ -15,7 +15,10 @@ Either writes <bundles dir>/<accession>/<bundle_id>.json, and nothing at
 all if any check fails. The bundles dir is app/data/assets/bundles unless
 --bundles-dir names another, as for a run against a local Galaxy, whose
 URLs don't belong in the shipped catalog. Both read GALAXY_URL and
-GALAXY_API_KEY from the environment.
+GALAXY_API_KEY from the environment, and refuse an accession that isn't in
+the BRC assembly catalog, read from CATALOG_PATH (default: the repo's
+catalog/output). An input the producer binds to the assembly, like its
+genome, isn't passed: Galaxy fetches it from the URL the accession names.
 
 `check` confirms that every published file, index and RO-Crate can still be
 fetched by anyone at its recorded size (and, with --deep, sha256), and that
@@ -28,7 +31,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, FrozenSet, List, Optional
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -45,11 +48,35 @@ from app.services.asset_publisher import (
     check_galaxy_url,
 )
 from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
+from app.services.catalog_data import CatalogData
 
 logger = logging.getLogger("publish_assets")
 
 EXIT_FAILED = 1
 EXIT_ALREADY_PUBLISHED = 3
+
+# The repo's built catalog, for a run from a checkout. The backend's own
+# default (/catalog/output) is where Docker mounts it.
+REPO_CATALOG = Path(__file__).resolve().parents[3] / "catalog" / "output"
+
+
+def catalog_assemblies() -> FrozenSet[str]:
+    """The accessions in the BRC assembly catalog, loaded as the backend
+    loads it, from CATALOG_PATH, else the repo's catalog."""
+    directory = os.environ.get("CATALOG_PATH") or str(REPO_CATALOG)
+    accessions = frozenset(
+        str(a["accession"])
+        for a in CatalogData(directory).assemblies
+        if a.get("accession")
+    )
+    # CatalogData only logs a missing file; without this every accession
+    # would read as unknown.
+    if not accessions:
+        raise ValueError(
+            f"no assemblies in {directory}/assemblies.json; set CATALOG_PATH "
+            "to the built catalog"
+        )
+    return accessions
 
 
 def _accession(value: str) -> str:
@@ -213,6 +240,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         check_galaxy_url(galaxy_url)
         inputs = parse_inputs(args.input) if args.command == "run" else {}
         producer = ProducerRegistry.load().get(args.producer, args.version)
+        assemblies = catalog_assemblies()
     except (ValueError, RegistryError, UnknownProducer) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
@@ -220,6 +248,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     with GalaxyClient(galaxy_url, api_key) as client:
         publisher = AssetPublisher(
             client,
+            assemblies,
             bundles_dir=args.bundles_dir,
             poll_interval=args.poll_interval,
             invocation_timeout=args.timeout,
