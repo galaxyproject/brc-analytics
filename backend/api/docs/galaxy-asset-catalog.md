@@ -1,0 +1,187 @@
+# Galaxy asset catalog
+
+How files that Galaxy workflows make for an assembly -- alignments, coverage tracks, stats -- get listed on brc-analytics.org and served to viewers and downloads.
+
+## Why
+
+We want Galaxy to be the engine that generates the data the site shows. A curated set of workflows runs as a BRC service account and produces files per assembly; eventually a user can ask for "X for genome Y", which queues a run, and the result shows up on that assembly's page.
+
+Galaxy already stores those outputs, keeps them, serves them with range requests, and records how each one was made. So the bytes stay in Galaxy. What the site adds is a catalog over them: which runs we stand behind, for which assembly, under which stable names, with sizes and checksums to hold Galaxy to. It is a veneer over Galaxy-managed data, not a second data store, and the backend never downloads or proxies the files.
+
+The gene snapshot ([release design](../../../catalog/docs/gene-catalog/gene-snapshot-release-design.md)) solves a different problem. It is one DuckDB file per release, built on a developer's machine, put in an S3 store that guarantees it is never overwritten, and named by a pin in the repo that the servers download at startup. That fits one file the API itself reads. Per-assembly assets are many files across many assemblies and producers, made by Galaxy rather than a build step, and read by browsers rather than the API. A pin per file would not scale, and the site needs to list what exists for an assembly. So assets get a catalog of manifests instead.
+
+The catalog borrows the release model for now: manifests live in the repo and are released with the code, so a new bundle goes through a pull request and dev before production, and rollback brings its manifests with it. That is fine for a handful of curated bundles. When runs come from user requests, the same records move to a runtime catalog (Postgres) that doesn't need a redeploy.
+
+## Terms
+
+- **Producer:** one version of a pinned Galaxy workflow, with the inputs it takes and the outputs it publishes, each under a fixed role and filename.
+- **Bundle:** one run of a producer for one assembly: every file it publishes, plus the run's Workflow Run RO-Crate. A bundle is published all at once or not at all.
+- **Manifest:** the JSON record of one bundle, written by the publisher.
+- **Recipe hash:** the sha256 identifying a producer version run on particular inputs. It is part of the bundle id.
+- **Resolver:** the API routes that redirect stable file URLs to the files' Galaxy URLs.
+
+Code: models in `app/models/assets.py`; the registry and manifest I/O in `app/services/asset_registry.py`; the catalog in `asset_catalog.py`, the publisher in `asset_publisher.py` and the check in `asset_check.py` beside it; routes in `app/api/v1/assets.py`; the CLI in `scripts/publish_assets.py`. Data is under `app/data/assets/`.
+
+## Producers and the registry
+
+Each producer version is a YAML file in `app/data/assets/producers/`, named `<id>-v<version>.yml`:
+
+```yaml
+id: phix-coverage
+version: 1
+title: phiX read alignments and coverage
+workflow:
+  file: workflows/phix-coverage.gxwf.yml # relative to app/data/assets/
+inputs:
+  - label: genome
+    datatype: fasta
+  - label: reads
+    datatype: fastqsanger
+outputs:
+  - label: alignments
+    role: alignments
+    filename: alignments.bam
+    datatype: bam
+    index:
+      metadata_file: bam_index
+      filename: alignments.bam.bai
+  - label: coverage
+    role: coverage
+    filename: coverage.bw
+    datatype: bigwig
+  - label: mapping_stats
+    role: mapping-stats
+    filename: mapping-stats.tsv
+    datatype: tabular
+```
+
+The workflow is a gxformat2 file in the repo, with tool ids and versions pinned. Loading the registry checks that the file is there and declares every input and output label the producer names. Inputs and outputs are matched by workflow label, never by step position. An index comes from one of the output dataset's metadata files (a BAM's `bam_index`), so it needs no step of its own.
+
+Bump `version`, as a new file, whenever the workflow, its tools or its parameters change. The version is what stands for all of those in the recipe hash, so a change without a bump would publish different outputs under the same identity.
+
+In Galaxy, the publisher finds the producer's workflow by the tag `brc-asset-<id>-v<version>`, and imports the file with that tag if no workflow carries it. The tag is trusted: nothing compares a tagged workflow's steps with the file, so don't edit a tagged workflow in Galaxy.
+
+## Bundles and manifests
+
+A manifest lives at `app/data/assets/bundles/<accession>/<bundle_id>.json`. Nobody edits one by hand. The fields:
+
+- `schema_version` (1), `bundle_id`, `published_at`.
+- `producer`: `id` and `version`.
+- `subject`: the `assembly` accession.
+- `recipe`: per input label, the dataset's `sha256` and `size`, and the `recipe_hash`.
+- `galaxy`: the `base_url`, and the `invocation_id`, `history_id` and `workflow_id` (the invocation's workflow version) of the run.
+- `files`: per output, its `role`, `filename`, `datatype`, `dataset_id`, `url` (Galaxy's anonymous display URL), `size` and `sha256`, and an optional `index` with its own `filename`, `url`, `size` and `sha256`.
+- `ro_crate`: the run's RO-Crate, in the same shape as a file, kept in the run's history as a public dataset.
+
+The bundle id is `<producer>-v<version>-<accession>-<first 12 hex digits of the recipe hash>`, for example `phix-coverage-v1-GCF_000819615.1-088977363cec`. The recipe hash is the sha256 of the canonical JSON of the producer id and version and each input's sha256 and size. Bundle ids are persisted and cited, so that canonical form never changes. Loading a manifest recomputes both and refuses one that doesn't match, and checks it against its producer: the same inputs, and for each output the same role, filename, datatype and index.
+
+A bundle is immutable once released. Its id names its inputs, its files are Galaxy datasets, which Galaxy doesn't rewrite once finished, and its manifest records each file's size and sha256. Running the same producer version on the same inputs again makes the same bundle id, and the publisher refuses it as already published. `--force` replaces a manifest under the same bundle id: `publish --force` exports a new RO-Crate dataset, and `run --force` makes a new history and invocation, so every file's URL changes. Use it only on a manifest that has never been released: browsers cache bundle-id URLs for a year. A producer version re-run on other inputs (a newer read set, say) is a new bundle beside the old one.
+
+## Publishing
+
+`scripts/publish_assets.py` runs a producer and publishes the result. From `backend/api`, with `GALAXY_URL` (Galaxy's base URL, without `/api`; not the backend's `GALAXY_API_URL`) and `GALAXY_API_KEY` set to the publishing account's:
+
+```bash
+uv run python -m scripts.publish_assets run --producer phix-coverage --version 1 \
+  --assembly GCF_000819615.1 \
+  --input genome=phix174.fasta --input reads=phix_reads.fastqsanger
+uv run python -m scripts.publish_assets publish --producer phix-coverage --version 1 \
+  --assembly GCF_000819615.1 --invocation <invocation id>
+```
+
+`run` creates a history named for the run, uploads each input (a local file or a URL Galaxy fetches) with its declared datatype and no sniffing, gets Galaxy's sha256 of each, and works out the bundle id. If that bundle is already published it stops there, before invoking anything. Otherwise it invokes the workflow, by input label, passing `--intermediate-object-store` and `--outputs-object-store` through as Galaxy's `preferred_intermediate_object_store_id` and `preferred_outputs_object_store_id`, then publishes as below. `publish` does the same for an invocation that already ran.
+
+Publishing checks, in order:
+
+1. **Every job is ok.** Galaxy reports an invocation `completed` even when one of its jobs errored, so the publisher waits for the invocation to be scheduled and every job to finish, then fails, naming the jobs, unless every job and every output dataset is ok. A paused job counts as failed: it is waiting on one that failed and will never run.
+2. **It's the producer's workflow.** An invocation of a workflow without the producer version's tag is refused.
+3. **The recipe.** The bundle id is recomputed from the invocation's inputs, and an existing manifest stops the publish (exit status 3) unless `--force`.
+4. **The outputs.** Every declared output label is present, ok, of the declared datatype, and has its index metadata file. All of them are checked before any is made public.
+5. **Public, as anyone sees it.** Each output gets `remove_restrictions`. A history's default permissions don't reliably reach workflow outputs (outputs inherit their inputs' restrictions; that's from reading Galaxy's source, not tested), so each dataset is opened explicitly. Then, with a client that carries no key or cookie, each file and index must answer HEAD with 200 and Content-Length equal to its size, and a `Range: bytes=0-0` GET with 206.
+6. **Checksums.** A file's sha256 comes from Galaxy's dataset hash API, which the publisher asks Galaxy to compute if it hasn't. Galaxy keeps no hash of metadata files, so an index is downloaded anonymously and hashed.
+7. **The RO-Crate.** The invocation is exported as a Workflow Run RO-Crate (`prepare_store_download` with `rocrate.zip`), metadata only: with the files included it repeats every dataset's bytes, inputs and intermediates too (54 MB for a 23 MB BAM run), and each published file already has its own URL and checksum in the manifest. The crate is uploaded back into the run's history, made public and checked like any other file, and must match the exported bytes.
+
+Only then is the manifest written, atomically. A failure at any step writes nothing, though outputs already made public stay public; once the cause is fixed, `publish` on the same invocation runs every step again. Then commit the manifest in a pull request.
+
+Both commands write to `app/data/assets/bundles/` unless `--bundles-dir` names another directory. The already-published check looks in the same directory.
+
+## Serving
+
+The API reads every manifest at startup. A manifest that fails to load is logged and skipped, so one bad bundle can't take the API down; `test_shipped_manifests_are_all_valid` loads the shipped ones strictly, so CI catches it first. Routes are under `/api/v1/assets`:
+
+- `GET /assemblies/{accession}`: the assembly's bundles, by producer, each with its latest bundle id and all its bundles, latest first.
+- `GET /bundles/{bundle_id}`: one manifest.
+- `GET` and `HEAD` on the three resolver forms below.
+
+Latest means the highest producer version, then the newest `published_at`. Each file in a response carries both `url`, the direct Galaxy URL, and `stable_url`, the bundle-id resolver path relative to the host. Anything malformed or not published is a 404, never a 422 echoing the input back.
+
+The resolver answers 302 to the file's, index's or RO-Crate's Galaxy URL, by filename, cached for as long as each form can't change:
+
+| Form                                                  | Resolves to                         | Cache-Control                         |
+| ----------------------------------------------------- | ----------------------------------- | ------------------------------------- |
+| `/files/bundles/{bundle_id}/{filename}`               | that bundle                         | `public, max-age=31536000, immutable` |
+| `/files/{accession}/{producer}/v{version}/{filename}` | that version's newest bundle        | `public, max-age=3600`                |
+| `/files/{accession}/{producer}/latest/{filename}`     | the highest version's newest bundle | `public, max-age=300`                 |
+
+The bundle-id form is the one the site and RO-Crates cite. The `v<N>` form isn't immutable, because a re-run on other inputs makes a newer bundle of the same version. HEAD is there because UCSC and other clients probe with it first; UCSC through the resolver hasn't been tried yet.
+
+**The resolver must be on the site's own host.** In the browser test (igv.js 3.8.8 in Chromium against a local Galaxy), tracks addressed through the resolver on the page's own origin loaded, and the same tracks through a resolver on another origin failed with `status: 0`. A redirect from one cross-origin URL to another makes the browser send `Origin: null` on the second request, and Galaxy allows no CORS for `Origin: null`. That's inferred from the failure and Galaxy's origin check; the request headers weren't captured. The resolver is mounted under the site's own `/api/`, behind the same nginx as the frontend, so production is the working case. Don't link viewers to the resolver on another host.
+
+Viewers can also skip the resolver and use `url` and `index.url` directly; the API returns them beside `stable_url` for that. Either way Galaxy needs CORS configured (below). Galaxy also doesn't send `Access-Control-Expose-Headers`, so `Content-Range` isn't readable cross-origin. That didn't stop igv.js: it read a 23 MB BAM through its index and rendered coverage. Other viewers may differ.
+
+The browser caches the bundle-id redirect too. Over the whole test session the backend logged a single request for `alignments.bam`; every later range read went straight to Galaxy. So the resolver isn't a per-chunk hop for the bundle-id form. The `v<N>` and `latest` forms redirect again once their cache expires.
+
+## Checking
+
+```bash
+uv run python -m scripts.publish_assets check [--deep] [--bundle ID] [--bundles-dir DIR]
+```
+
+Without a key, as anyone would, it checks every file, index and RO-Crate in every manifest: an anonymous HEAD must answer 200 with Content-Length equal to the recorded size. `--deep` also downloads each one and compares its sha256. Each manifest is also loaded and checked against the producer registry, as the API does at startup. It prints one line per problem and a summary, and exits 1 if there are any. A file made private, purged or changed shows up here before a viewer hits it. Nothing runs it on a schedule yet.
+
+## Running it locally
+
+The pilot producer, `phix-coverage` v1, maps reads to a genome with minimap2, then makes a bigWig coverage track (deepTools bamCoverage) and per-contig mapping stats (samtools idxstats). It runs against a local Galaxy in about half a minute. It needs:
+
+- A local Galaxy with the three tools at the versions the workflow pins: minimap2 2.31+galaxy1, deeptools_bam_coverage 3.5.4+galaxy0 and samtools_idxstats 2.0.8. (bamCoverage 4.0.0+galaxy1 fails in Docker on macOS: it writes a temp file under the host's temp directory inside the container.)
+- `allowed_origin_hostnames: localhost` in `galaxy.yml`, to load tracks in a browser.
+- Inputs: phiX174 (`NC_001422.1`, 5,386 bp) as FASTA, and a few thousand simulated 100 bp single-end reads from it as fastqsanger. Neither is in the repo. The assembly is `GCF_000819615.1`.
+
+From `backend/api`, with a key for your local Galaxy:
+
+```bash
+export GALAXY_URL=http://localhost:8080 GALAXY_API_KEY=<your local key>
+uv run python -m scripts.publish_assets run --producer phix-coverage --version 1 \
+  --assembly GCF_000819615.1 --bundles-dir /tmp/brc-bundles \
+  --input genome=phix174.fasta --input reads=phix_reads.fastqsanger
+uv run python -m scripts.publish_assets check --bundles-dir /tmp/brc-bundles --deep
+```
+
+Use `--bundles-dir`: a local bundle's URLs point at localhost, so it doesn't belong in the shipped `app/data/assets/bundles/`, which the API serves on every deployment. No setting points the API at another directory; to serve local bundles, override the dependency, as the browser test did:
+
+```python
+app.dependency_overrides[get_asset_catalog] = lambda: AssetCatalog.load(
+    Path("/tmp/brc-bundles"), strict=True
+)
+```
+
+The pilot run's manifest is kept as a test fixture in `tests/data/assets/bundles/`. The catalog and check tests read it, and its URLs only resolve against the local Galaxy that made it. The publisher's tests run against a fake Galaxy and need neither.
+
+## Before this runs on a real server
+
+The code is done through the pilot; the Galaxy side isn't set up yet. On usegalaxy.org (try test.galaxyproject.org first):
+
+- **CORS.** usegalaxy.org sends no CORS headers for any origin today, so no in-browser viewer can read from it. Set `allowed_origin_hostnames` to include `brc-analytics.org` (and the dev host). Check the headers survive nginx's X-Accel-Redirect, which may drop them. Exposing `Content-Range` would help viewers other than igv.js.
+- **A publishing account.** Separate from Logan's brc-bot, so asset runs and Logan searches don't share a quota, with unlimited quota (an admin quota on that user).
+- **Object stores.** Outputs on `corral4`, which nothing age-purges; intermediates on `corral4-scratch`, which purges datasets older than 30 days, via `--outputs-object-store` and `--intermediate-object-store`. The local Galaxy has one object store, so these haven't been tried. The cleanup facts come from a local checkout of the usegalaxy.org playbook and should be confirmed against the deployed one.
+- **The RO-Crate's known gaps.** It has no entry for the `.bai`; its FormalParameter names are dataset names rather than output labels; and its File entries carry no sha256. The manifest covers all three for now, but a crate meant to stand on its own needs them fixed in Galaxy's export.
+- **Tools.** Each producer's tools at the pinned versions on that Galaxy.
+
+## Open questions
+
+- Which workflows go first, for which assemblies, with which outputs (formats, sizes, indexes), and who uses them. This blocks the first real bundle.
+- Whether producers run on usegalaxy.org or another instance.
+- Recipe identity. Today it is the producer version plus input digests. Parameters and reference versions only count through a version bump, and for nondeterministic (LLM-based) producers a request's identity and its output's aren't the same thing.
+- Withdrawing or replacing a published bundle, and what `latest` means then.
+- Adopting runs that already exist rather than re-running them, and whether their provenance comes along.
+- When to move from manifests in the repo to a runtime catalog: when user requests arrive, or when bundles outgrow a pull request each.
