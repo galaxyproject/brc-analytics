@@ -382,7 +382,11 @@ class FakeGalaxy:
             jobs = self.jobs[invocation_id]
             if self.job_polls <= self.jobs_running_for:
                 jobs = [{**job, "state": "running"} for job in jobs]
-            return httpx.Response(200, json=jobs)
+            offset = int(request.url.params["offset"])
+            limit = int(request.url.params["limit"])
+            # A pager stuck on one page would otherwise poll forever.
+            assert self.job_polls < 100, "too many /api/jobs requests"
+            return httpx.Response(200, json=jobs[offset : offset + limit])
 
         match = re.fullmatch(r"/api/short_term_storage/(\w+)(/ready)?", path)
         if match:
@@ -786,6 +790,17 @@ def test_wait_times_out(galaxy, producer, inputs, bundles_dir):
     started = publisher.run(producer, ACCESSION, inputs)
     with pytest.raises(GalaxyTimeout, match="250s"):
         publisher.wait(started.invocation_id)
+
+
+def test_jobs_are_read_page_by_page(galaxy, producer, inputs, bundles_dir, monkeypatch):
+    monkeypatch.setattr(asset_publisher, "JOBS_PAGE", 2)
+    galaxy.job_states = ["ok", "ok", "error"]
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    errored = galaxy.jobs[started.invocation_id][2]["id"]
+    with pytest.raises(InvocationFailed, match=f"job {errored} is error"):
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert written(bundles_dir) == []
 
 
 def test_wait_waits_for_running_jobs(galaxy, producer, inputs, bundles_dir):
