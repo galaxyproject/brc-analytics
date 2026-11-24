@@ -270,3 +270,43 @@ def _bundle_filenames(files: Iterable[BundleFile]) -> Iterable[str]:
         yield file.filename
         if file.index is not None:
             yield file.index.filename
+
+
+# API responses
+
+
+class ResolvedIndexFile(BundleIndexFile):
+    """An index, with the resolver URL that redirects to it."""
+
+    stable_url: str
+
+
+class ResolvedFile(BundleFile):
+    """A published file with its resolver URL. `url` stays the direct Galaxy
+    URL, which in-browser viewers fetch without a redirect."""
+
+    stable_url: str
+    index: Optional[ResolvedIndexFile] = None
+
+
+class BundleResponse(BundleManifest):
+    """A bundle's manifest, with resolver URLs for its files."""
+
+    files: List[ResolvedFile]
+    ro_crate: ResolvedFile
+
+
+class ProducerBundles(_Record):
+    """One producer's bundles for an assembly, latest first: highest producer
+    version, then newest published."""
+
+    producer: Slug
+    latest: str
+    bundles: List[BundleResponse]
+
+
+class AssemblyAssetsResponse(_Record):
+    """The bundles published for an assembly, by producer."""
+
+    accession: Accession
+    producers: List[ProducerBundles]
