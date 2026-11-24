@@ -143,7 +143,7 @@ def resolver_cases(versions):
         (
             f"files/bundles/{pinned.bundle_id}",
             pinned,
-            "public, max-age=31536000, immutable",
+            "public, max-age=86400",
         ),
         (
             f"files/{ACCESSION}/phix-coverage/v1",

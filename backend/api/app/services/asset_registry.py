@@ -270,7 +270,7 @@ def write_manifest(manifest: BundleManifest, path: Path) -> Path:
     Readers see no file or the whole file. If a manifest is already at path,
     even one written by another publisher a moment ago, this raises
     FileExistsError and leaves it alone: a bundle id names one publication,
-    and its URLs are cached as immutable.
+    and the site and RO-Crates cite its URLs.
     """
     if path.name != f"{manifest.bundle_id}.json":
         raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")

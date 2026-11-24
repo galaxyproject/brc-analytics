@@ -38,7 +38,10 @@ from app.services.asset_catalog import AssetCatalog
 
 ASSETS_PREFIX = "/api/v1/assets"
 
-IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
+# A bundle's content never changes, but where its files are served from can:
+# a day, not a year, so moving them off Galaxy later doesn't strand cached
+# redirects. Long enough that a viewer's range reads skip the resolver.
+BUNDLE_CACHE = "public, max-age=86400"
 VERSION_CACHE = "public, max-age=3600"
 LATEST_CACHE = "public, max-age=300"
 
@@ -155,7 +158,7 @@ def resolve_bundle_file(
     catalog: AssetCatalog = Depends(get_asset_catalog),
 ) -> RedirectResponse:
     """Redirect to a file, index or RO-Crate of one bundle, by filename."""
-    return _redirect(catalog, catalog.bundle(bundle_id), filename, IMMUTABLE_CACHE)
+    return _redirect(catalog, catalog.bundle(bundle_id), filename, BUNDLE_CACHE)
 
 
 def _producer_bundle(
