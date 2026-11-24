@@ -54,15 +54,18 @@ logger = logging.getLogger("publish_assets")
 EXIT_FAILED = 1
 EXIT_ALREADY_PUBLISHED = 3
 
-# The repo's built catalog, for a run from a checkout. The backend's own
-# default (/catalog/output) is where Docker mounts it.
-REPO_CATALOG = Path(__file__).resolve().parents[3] / "catalog" / "output"
+
+def _repo_catalog() -> str:
+    """The repo's built catalog, for a run from a checkout. Worked out only
+    when CATALOG_PATH isn't set: in the Docker image, where the backend's
+    own default (/catalog/output) applies, scripts/ is too shallow for it."""
+    return str(Path(__file__).resolve().parents[3] / "catalog" / "output")
 
 
 def catalog_assemblies() -> FrozenSet[str]:
     """The accessions in the BRC assembly catalog, loaded as the backend
     loads it, from CATALOG_PATH, else the repo's catalog."""
-    directory = os.environ.get("CATALOG_PATH") or str(REPO_CATALOG)
+    directory = os.environ.get("CATALOG_PATH") or _repo_catalog()
     accessions = frozenset(
         str(a["accession"])
         for a in CatalogData(directory).assemblies
