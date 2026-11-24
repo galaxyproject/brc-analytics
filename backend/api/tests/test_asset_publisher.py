@@ -865,6 +865,23 @@ def test_already_published_is_refused(galaxy, producer, inputs, bundles_dir):
     assert first.path.read_bytes() == before
 
 
+def test_publish_refuses_another_run_of_a_published_recipe(
+    galaxy, producer, inputs, bundles_dir
+):
+    """The check publish repeats under the recipe lock, not run's early one:
+    both runs start before either is published."""
+    publisher = make_publisher(galaxy, bundles_dir)
+    a = publisher.run(producer, ACCESSION, inputs)
+    b = publisher.run(producer, ACCESSION, inputs)
+    first = publisher.publish(producer, ACCESSION, a.invocation_id)
+    published = list(galaxy.made_public)
+    with pytest.raises(AlreadyPublished, match="--force") as raised:
+        publisher.publish(producer, ACCESSION, b.invocation_id)
+    assert raised.value.path == first.path and not raised.value.same_run
+    assert written(bundles_dir) == [first.path]
+    assert galaxy.made_public == published
+
+
 @pytest.mark.parametrize("force", [False, True])
 def test_a_run_is_never_published_twice(galaxy, producer, inputs, bundles_dir, force):
     publisher = make_publisher(galaxy, bundles_dir)
