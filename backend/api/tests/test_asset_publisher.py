@@ -11,7 +11,10 @@ from email.policy import HTTP
 
 import httpx
 import pytest
+import yaml
 
+from app.services import asset_publisher
+from app.services.asset_catalog import AssetCatalog
 from app.services.asset_publisher import (
     AlreadyPublished,
     AnonymousAccessError,
@@ -71,6 +74,8 @@ class FakeGalaxy:
         self.invoke_payloads = []
         self.made_public = []
         self.history_names = []
+        self.imported = []
+        self.invoked_workflows = []
         # Knobs.
         self.invocation_state = "scheduled"
         self.job_states = ["ok", "ok", "ok"]
@@ -80,6 +85,8 @@ class FakeGalaxy:
         self.forbidden = set()
         self.ignore_range = False
         self.crate_ready_after = 1
+        self.extra_invocation_inputs = {}
+        self.input_step_parameters = {}
 
     def new_id(self) -> str:
         return f"{next(self._ids):016x}"
@@ -163,8 +170,13 @@ class FakeGalaxy:
             "id": invocation_id,
             "inputs": {
                 str(n): {"id": ref["id"], "label": label, "src": "hda"}
-                for n, (label, ref) in enumerate(sorted(payload["inputs"].items()))
+                for n, (label, ref) in enumerate(
+                    sorted(
+                        {**payload["inputs"], **self.extra_invocation_inputs}.items()
+                    )
+                )
             },
+            "input_step_parameters": dict(self.input_step_parameters),
             "messages": [],
             "outputs": outputs,
             "workflow_id": workflow_instance,
@@ -227,8 +239,20 @@ class FakeGalaxy:
             document = json.loads(request.content)["workflow"]
             stored = {"deleted": False, "id": self.new_id(), "tags": document["tags"]}
             stored["instance"] = self.new_id()
+            stored["versions"] = 1
+            self.imported.append(document)
             self.workflows.append(stored)
             return httpx.Response(200, json=stored)
+        match = re.fullmatch(r"/api/workflows/(\w+)/versions", path)
+        if match:
+            stored = next(w for w in self.workflows if w["id"] == match.group(1))
+            return httpx.Response(
+                200,
+                json=[
+                    {"steps": 5, "update_time": "", "version": n}
+                    for n in range(stored["versions"])
+                ],
+            )
         match = re.fullmatch(r"/api/workflows/(\w+)", path)
         if match and request.url.params.get("instance") == "true":
             for stored in self.workflows:
@@ -238,6 +262,7 @@ class FakeGalaxy:
         match = re.fullmatch(r"/api/workflows/(\w+)/invocations", path)
         if match:
             stored = next(w for w in self.workflows if w["id"] == match.group(1))
+            self.invoked_workflows.append(stored["id"])
             invocation = self.invoke(stored["instance"], json.loads(request.content))
             return httpx.Response(200, json=[invocation])
 
@@ -441,6 +466,91 @@ def test_publish_refuses_another_workflows_invocation(
     assert written(bundles_dir) == []
 
 
+def test_workflow_tag_carries_the_file_hash(producer):
+    path = asset_publisher.ASSETS_DIR / producer.workflow.file
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert workflow_tag(producer) == f"brc-asset-phix-coverage-v1-{digest[:12]}"
+
+
+def test_workflow_imported_from_the_hashed_file(galaxy, producer, inputs, bundles_dir):
+    make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    [document] = galaxy.imported
+    path = asset_publisher.ASSETS_DIR / producer.workflow.file
+    assert document == {**yaml.safe_load(path.read_bytes()), "tags": document["tags"]}
+
+
+def test_edited_workflow_is_not_reused(galaxy, producer, inputs, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    publisher.run(producer, ACCESSION, inputs)
+    # Edited in Galaxy: a second version, the tag kept.
+    galaxy.workflows[0]["versions"] = 2
+    publisher.run(producer, ACCESSION, inputs)
+    assert len(galaxy.workflows) == 2
+    assert galaxy.invoked_workflows == [
+        galaxy.workflows[0]["id"],
+        galaxy.workflows[1]["id"],
+    ]
+
+
+def test_workflow_from_an_older_file_is_not_reused(
+    galaxy, producer, inputs, bundles_dir
+):
+    # Tagged before the tag carried the file's hash, or from another file.
+    galaxy.workflows.append(
+        {
+            "deleted": False,
+            "id": galaxy.new_id(),
+            "instance": galaxy.new_id(),
+            "tags": [f"brc-asset-{producer.id}-v{producer.version}"],
+            "versions": 1,
+        }
+    )
+    make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    assert len(galaxy.workflows) == 2
+    assert galaxy.invoked_workflows == [galaxy.workflows[1]["id"]]
+
+
+def test_publish_refuses_an_edited_workflows_invocation(
+    galaxy, producer, inputs, bundles_dir
+):
+    started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    galaxy.workflows[0]["versions"] = 2
+    with pytest.raises(OutputMismatch, match="edited in Galaxy"):
+        make_publisher(galaxy, bundles_dir).publish(
+            producer, ACCESSION, started.invocation_id
+        )
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
+@pytest.mark.parametrize(
+    "knob, value, message",
+    [
+        (
+            "extra_invocation_inputs",
+            {"optional_reads": {"id": "0" * 16, "src": "hda"}},
+            "takes exactly genome, reads",
+        ),
+        (
+            "input_step_parameters",
+            {"0": {"label": "min_quality", "parameter_value": 20}},
+            "input parameters min_quality",
+        ),
+    ],
+)
+def test_publish_refuses_inputs_beyond_the_producers(
+    galaxy, producer, inputs, bundles_dir, knob, value, message
+):
+    setattr(galaxy, knob, value)
+    started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    with pytest.raises(InputError, match=message):
+        make_publisher(galaxy, bundles_dir).publish(
+            producer, ACCESSION, started.invocation_id
+        )
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
 # Failures: nothing is written
 
 
@@ -551,24 +661,65 @@ def test_already_published_is_refused(galaxy, producer, inputs, bundles_dir):
     first = run_and_publish(publisher, producer, inputs)
     before = first.path.read_bytes()
 
-    with pytest.raises(AlreadyPublished, match="--force"):
+    with pytest.raises(AlreadyPublished, match="--force") as raised:
         publisher.run(producer, ACCESSION, inputs)
+    assert raised.value.path == first.path and not raised.value.same_run
     # Stopped after hashing the inputs, before invoking anything.
     assert len(galaxy.invoke_payloads) == 1
-    with pytest.raises(AlreadyPublished):
-        publisher.publish(producer, ACCESSION, first.manifest.galaxy.invocation_id)
     assert first.path.read_bytes() == before
 
 
-def test_force_replaces_the_manifest(galaxy, producer, inputs, bundles_dir):
+@pytest.mark.parametrize("force", [False, True])
+def test_a_run_is_never_published_twice(galaxy, producer, inputs, bundles_dir, force):
     publisher = make_publisher(galaxy, bundles_dir)
     first = run_and_publish(publisher, producer, inputs)
-    second = run_and_publish(publisher, producer, inputs, force=True)
-    assert second.path == first.path
+    before = first.path.read_bytes()
+    with pytest.raises(AlreadyPublished, match="never published twice") as raised:
+        publisher.publish(
+            producer, ACCESSION, first.manifest.galaxy.invocation_id, force=force
+        )
+    assert raised.value.same_run
     assert written(bundles_dir) == [first.path]
-    assert second.manifest.bundle_id == first.manifest.bundle_id
+    assert first.path.read_bytes() == before
+
+
+def test_force_publishes_a_new_bundle_beside(galaxy, producer, inputs, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    first = run_and_publish(publisher, producer, inputs)
+    before = first.path.read_bytes()
+    second = run_and_publish(publisher, producer, inputs, force=True)
+
+    assert second.manifest.recipe == first.manifest.recipe
+    assert second.manifest.bundle_id != first.manifest.bundle_id
     assert second.manifest.galaxy.invocation_id != first.manifest.galaxy.invocation_id
-    assert load_manifest(first.path) == second.manifest
+    assert written(bundles_dir) == sorted([first.path, second.path])
+    assert first.path.read_bytes() == before
+    catalog = AssetCatalog.load(bundles_dir, strict=True)
+    assert catalog.latest(ACCESSION, producer.id).bundle_id == (
+        second.manifest.bundle_id
+    )
+
+
+def test_a_manifest_written_mid_publish_is_not_replaced(
+    galaxy, producer, inputs, bundles_dir, monkeypatch
+):
+    """Another publisher of the same run getting there first, after the
+    early check, still stops this one rather than being overwritten."""
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    real_check = asset_publisher.check_bundle
+
+    def check_then_race(manifest, producer):
+        real_check(manifest, producer)
+        path = bundles_dir / ACCESSION / f"{manifest.bundle_id}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("the other publisher's")
+
+    monkeypatch.setattr(asset_publisher, "check_bundle", check_then_race)
+    with pytest.raises(AlreadyPublished, match="never published twice"):
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    [path] = written(bundles_dir)
+    assert path.read_text() == "the other publisher's"
 
 
 # Inputs

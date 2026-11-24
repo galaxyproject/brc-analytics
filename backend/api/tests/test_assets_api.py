@@ -126,7 +126,9 @@ def test_bundle_without_stable_urls_is_the_manifest(client, versions):
 
 
 def test_unknown_bundle(client):
-    response = client.get(f"{PREFIX}/bundles/phix-coverage-v1-{ACCESSION}-000000000000")
+    response = client.get(
+        f"{PREFIX}/bundles/phix-coverage-v1-{ACCESSION}-000000000000-00000000"
+    )
     assert response.status_code == 404
     assert response.json() == {"detail": "No such bundle"}
 
@@ -180,7 +182,7 @@ def test_resolver_redirects(client, versions, case, filename, method):
     "path",
     [
         # Unknown bundle, file, assembly, producer or version.
-        f"files/bundles/phix-coverage-v1-{ACCESSION}-000000000000/coverage.bw",
+        f"files/bundles/phix-coverage-v1-{ACCESSION}-000000000000-00000000/coverage.bw",
         "files/bundles/{bundle}/other.bw",
         "files/bundles/{bundle}/mapping_stats",
         f"files/{OTHER_ACCESSION}/phix-coverage/latest/coverage.bw",

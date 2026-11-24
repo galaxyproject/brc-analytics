@@ -101,7 +101,8 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--force",
             action="store_true",
-            help="replace the bundle's manifest if it's already published",
+            help="publish even if this recipe is already published, as a new "
+            "bundle beside the old (a run already published is never replaced)",
         )
         command.add_argument(
             "--poll-interval", type=float, default=5.0, help="seconds between polls"

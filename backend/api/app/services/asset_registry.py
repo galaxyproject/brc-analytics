@@ -15,7 +15,13 @@ from typing import Any, Dict, Iterable, List, Set, Tuple
 import yaml
 from pydantic import ValidationError
 
-from app.models.assets import BundleManifest, Producer, bundle_id, recipe_hash
+from app.models.assets import (
+    BundleManifest,
+    Producer,
+    bundle_id,
+    recipe_hash,
+    run_hash,
+)
 
 ASSETS_DIR = Path(__file__).resolve().parents[1] / "data" / "assets"
 
@@ -28,9 +34,11 @@ __all__ = [
     "bundle_id",
     "check_bundle",
     "load_manifest",
+    "manifests_for_recipe",
     "load_producer",
     "manifest_path",
     "recipe_hash",
+    "run_hash",
     "workflow_labels",
     "write_manifest",
 ]
@@ -220,13 +228,51 @@ def load_manifest(path: Path) -> BundleManifest:
     return manifest
 
 
+def manifests_for_recipe(
+    bundles_dir: Path, producer_id: str, version: int, accession: str, recipe: str
+) -> List[Path]:
+    """The manifests already published for a producer version run on these
+    inputs for this assembly, whatever Galaxy or invocation made them.
+
+    Matched by filename and then by the manifest's own recipe hash. A
+    manifest with the right name that doesn't load is counted too: better
+    to refuse a publish than to miss that it's a duplicate.
+    """
+    prefix = f"{producer_id}-v{version}-{accession}-{recipe[:12]}-"
+    directory = bundles_dir / accession
+    if not directory.is_dir():
+        return []
+    found = []
+    for path in sorted(directory.glob(f"{prefix}*.json")):
+        try:
+            manifest = load_manifest(path)
+        except (RegistryError, OSError):
+            found.append(path)
+            continue
+        same = (
+            manifest.producer.id,
+            manifest.producer.version,
+            manifest.subject.assembly,
+            manifest.recipe.recipe_hash,
+        ) == (producer_id, version, accession, recipe)
+        if same:
+            found.append(path)
+    return found
+
+
 def write_manifest(manifest: BundleManifest, path: Path) -> Path:
-    """Write a manifest so readers see the old file or the new, never part."""
+    """Write a new manifest, all at once, never over an existing one.
+
+    Readers see no file or the whole file. If a manifest is already at path,
+    even one written by another publisher a moment ago, this raises
+    FileExistsError and leaves it alone: a bundle id names one publication,
+    and its URLs are cached as immutable.
+    """
     if path.name != f"{manifest.bundle_id}.json":
         raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     text = manifest.model_dump_json(indent=2) + "\n"
-    # In the target's directory, so os.replace is a rename on one filesystem.
+    # In the target's directory, so the link stays on one filesystem.
     fd, name = tempfile.mkstemp(
         dir=path.parent, prefix=f".{path.name}.", suffix=".partial"
     )
@@ -239,7 +285,9 @@ def write_manifest(manifest: BundleManifest, path: Path) -> Path:
         # mkstemp makes it 0600; manifests ship with the code and are read
         # by other users.
         partial.chmod(0o644)
-        os.replace(partial, path)
+        # Unlike os.replace, os.link fails if path exists, and checks and
+        # creates in one step, so two publishers can't both win.
+        os.link(partial, path)
     finally:
         partial.unlink(missing_ok=True)
     return path

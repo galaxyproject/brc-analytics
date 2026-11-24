@@ -18,6 +18,7 @@ The catalog borrows the release model for now: manifests live in the repo and ar
 - **Bundle:** one run of a producer for one assembly: every file it publishes, plus the run's Workflow Run RO-Crate. A bundle is published all at once or not at all.
 - **Manifest:** the JSON record of one bundle, written by the publisher.
 - **Recipe hash:** the sha256 identifying a producer version run on particular inputs. It is part of the bundle id.
+- **Run hash:** the sha256 identifying the Galaxy invocation a bundle came from. It is part of the bundle id too, so no two publications ever share an id.
 - **Resolver:** the API routes that redirect stable file URLs to the files' Galaxy URLs.
 
 Code: models in `app/models/assets.py`; the registry and manifest I/O in `app/services/asset_registry.py`; the catalog in `asset_catalog.py`, the publisher in `asset_publisher.py` and the check in `asset_check.py` beside it; routes in `app/api/v1/assets.py`; the CLI in `scripts/publish_assets.py`. Data is under `app/data/assets/`.
@@ -59,7 +60,7 @@ The workflow is a gxformat2 file in the repo, with tool ids and versions pinned.
 
 Bump `version`, as a new file, whenever the workflow, its tools or its parameters change. The version is what stands for all of those in the recipe hash, so a change without a bump would publish different outputs under the same identity.
 
-In Galaxy, the publisher finds the producer's workflow by the tag `brc-asset-<id>-v<version>`, and imports the file with that tag if no workflow carries it. The tag is trusted: nothing compares a tagged workflow's steps with the file, so don't edit a tagged workflow in Galaxy.
+In Galaxy, the publisher finds the producer's workflow by the tag `brc-asset-<id>-v<version>-<hash>`, where the hash is the first 12 hex digits of the sha256 of the workflow file's bytes, and imports the file with that tag if no workflow carries it. So a file edited without a version bump gets a fresh import rather than reusing the old one. A tagged workflow that has been edited in Galaxy (it has more than the one version it was imported as) isn't reused either, and an invocation of one is refused at publish. Nothing compares a tagged workflow's steps with the file beyond that: the tag and the single version are what pin it.
 
 ## Bundles and manifests
 
@@ -73,9 +74,11 @@ A manifest lives at `app/data/assets/bundles/<accession>/<bundle_id>.json`. Nobo
 - `files`: per output, its `role`, `filename`, `datatype`, `dataset_id`, `url` (Galaxy's anonymous display URL), `size` and `sha256`, and an optional `index` with its own `filename`, `url`, `size` and `sha256`.
 - `ro_crate`: the run's RO-Crate, in the same shape as a file, kept in the run's history as a public dataset.
 
-The bundle id is `<producer>-v<version>-<accession>-<first 12 hex digits of the recipe hash>`, for example `phix-coverage-v1-GCF_000819615.1-088977363cec`. The recipe hash is the sha256 of the canonical JSON of the producer id and version and each input's sha256 and size. Bundle ids are persisted and cited, so that canonical form never changes. Loading a manifest recomputes both and refuses one that doesn't match, and checks it against its producer: the same inputs, and for each output the same role, filename, datatype and index.
+The bundle id is `<producer>-v<version>-<accession>-<first 12 hex digits of the recipe hash>-<first 8 hex digits of the run hash>`, for example `phix-coverage-v1-GCF_000819615.1-088977363cec-6e863e83`. The recipe hash is the sha256 of the canonical JSON of the producer id and version and each input's sha256 and size. The run hash is the sha256 of the canonical JSON of the manifest's Galaxy `base_url` and `invocation_id`. Bundle ids are persisted and cited, so those canonical forms never change. Loading a manifest recomputes all of them and refuses one that doesn't match, and checks it against its producer: the same inputs, and for each output the same role, filename, datatype and index.
 
-A bundle is immutable once released. Its id names its inputs, its files are Galaxy datasets, which Galaxy doesn't rewrite once finished, and its manifest records each file's size and sha256. Running the same producer version on the same inputs again makes the same bundle id, and the publisher refuses it as already published. `--force` replaces a manifest under the same bundle id: `publish --force` exports a new RO-Crate dataset, and `run --force` makes a new history and invocation, so every file's URL changes. Use it only on a manifest that has never been released: browsers cache bundle-id URLs for a year. A producer version re-run on other inputs (a newer read set, say) is a new bundle beside the old one.
+A bundle is immutable once released. Its id names its inputs and the run that made them, its files are Galaxy datasets, which Galaxy doesn't rewrite once finished, and its manifest records each file's size and sha256. A bundle id is never reused: the publisher refuses to publish a run whose manifest already exists, `--force` or not, and writes each manifest so that it can't land on top of another (it writes a temporary file and hard-links it into place, which fails if the name is taken, so of two publishers racing on one run, the second fails rather than replacing the first). That matters because browsers cache bundle-id URLs for a year.
+
+Running the same producer version on the same inputs again is refused as already published, whichever Galaxy or invocation the existing bundle came from. `--force` publishes the new run anyway, as a new bundle beside the old one, which it then supersedes as the newest. A producer version re-run on other inputs (a newer read set, say) is likewise a new bundle beside the old one, no `--force` needed.
 
 ## Publishing
 
@@ -89,19 +92,19 @@ uv run python -m scripts.publish_assets publish --producer phix-coverage --versi
   --assembly GCF_000819615.1 --invocation <invocation id>
 ```
 
-`run` creates a history named for the run, uploads each input (a local file or a URL Galaxy fetches) with its declared datatype and no sniffing, gets Galaxy's sha256 of each, and works out the bundle id. If that bundle is already published it stops there, before invoking anything. Otherwise it invokes the workflow, by input label, passing `--intermediate-object-store` and `--outputs-object-store` through as Galaxy's `preferred_intermediate_object_store_id` and `preferred_outputs_object_store_id`, then publishes as below. `publish` does the same for an invocation that already ran.
+`run` creates a history named for the run, uploads each input (a local file or a URL Galaxy fetches) with its declared datatype and no sniffing, gets Galaxy's sha256 of each, and works out the recipe hash. If that recipe is already published it stops there, before invoking anything, unless `--force`. Otherwise it invokes the workflow, by input label, passing `--intermediate-object-store` and `--outputs-object-store` through as Galaxy's `preferred_intermediate_object_store_id` and `preferred_outputs_object_store_id`, then publishes as below. `publish` does the same for an invocation that already ran.
 
 Publishing checks, in order:
 
 1. **Every job is ok.** Galaxy reports an invocation `completed` even when one of its jobs errored, so the publisher waits for the invocation to be scheduled and every job to finish, then fails, naming the jobs, unless every job and every output dataset is ok. A paused job counts as failed: it is waiting on one that failed and will never run.
-2. **It's the producer's workflow.** An invocation of a workflow without the producer version's tag is refused.
-3. **The recipe.** The bundle id is recomputed from the invocation's inputs, and an existing manifest stops the publish (exit status 3) unless `--force`.
+2. **It's the producer's workflow.** An invocation of a workflow without the tag for this producer version and workflow file, or of a tagged workflow edited in Galaxy since it was imported, is refused.
+3. **The recipe.** The invocation must have been given exactly the producer's inputs: an extra input (an optional one the producer doesn't declare) or any input parameter is refused, since either could change the outputs without changing the recipe. The bundle id is computed from the inputs' hashes and the invocation. A manifest for this run stops the publish (exit status 3), always; one for the same recipe from another run stops it unless `--force`.
 4. **The outputs.** Every declared output label is present, ok, of the declared datatype, and has its index metadata file. All of them are checked before any is made public.
 5. **Public, as anyone sees it.** Each output gets `remove_restrictions`. A history's default permissions don't reliably reach workflow outputs (outputs inherit their inputs' restrictions; that's from reading Galaxy's source, not tested), so each dataset is opened explicitly. Then, with a client that carries no key or cookie, each file and index must answer HEAD with 200 and Content-Length equal to its size, and a `Range: bytes=0-0` GET with 206.
 6. **Checksums.** A file's sha256 comes from Galaxy's dataset hash API, which the publisher asks Galaxy to compute if it hasn't. Galaxy keeps no hash of metadata files, so an index is downloaded anonymously and hashed.
 7. **The RO-Crate.** The invocation is exported as a Workflow Run RO-Crate (`prepare_store_download` with `rocrate.zip`), metadata only: with the files included it repeats every dataset's bytes, inputs and intermediates too (54 MB for a 23 MB BAM run), and each published file already has its own URL and checksum in the manifest. The crate is uploaded back into the run's history, made public and checked like any other file, and must match the exported bytes.
 
-Only then is the manifest written, atomically. A failure at any step writes nothing, though outputs already made public stay public; once the cause is fixed, `publish` on the same invocation runs every step again. Then commit the manifest in a pull request.
+Only then is the manifest written, atomically and never over another. A failure at any step writes nothing, though outputs already made public stay public; once the cause is fixed, `publish` on the same invocation runs every step again. Then commit the manifest in a pull request.
 
 Both commands write to `app/data/assets/bundles/` unless `--bundles-dir` names another directory. The already-published check looks in the same directory.
 
@@ -182,6 +185,6 @@ The code is done through the pilot; the Galaxy side isn't set up yet. On usegala
 - Which workflows go first, for which assemblies, with which outputs (formats, sizes, indexes), and who uses them. This blocks the first real bundle.
 - Whether producers run on usegalaxy.org or another instance.
 - Recipe identity. Today it is the producer version plus input digests. Parameters and reference versions only count through a version bump, and for nondeterministic (LLM-based) producers a request's identity and its output's aren't the same thing.
-- Withdrawing or replacing a published bundle, and what `latest` means then.
+- Withdrawing a published bundle, and what `latest` means then. Superseding one is a `--force` publish beside it, but nothing marks the old one withdrawn.
 - Adopting runs that already exist rather than re-running them, and whether their provenance comes along.
 - When to move from manifests in the repo to a runtime catalog: when user requests arrive, or when bundles outgrow a pull request each.

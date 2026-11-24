@@ -15,6 +15,7 @@ from app.services.asset_registry import (
     bundle_id,
     manifest_path,
     recipe_hash,
+    run_hash,
     write_manifest,
 )
 from tests.test_asset_models import ACCESSION, manifest_entry, producer_entry
@@ -39,8 +40,13 @@ def make_manifest(
     entry["recipe"]["recipe_hash"] = recipe_hash(
         producer_id, version, {k: InputDigest(**v) for k, v in inputs.items()}
     )
+    galaxy = entry["galaxy"]
     entry["bundle_id"] = bundle_id(
-        producer_id, version, accession, entry["recipe"]["recipe_hash"]
+        producer_id,
+        version,
+        accession,
+        entry["recipe"]["recipe_hash"],
+        run_hash(galaxy["base_url"], galaxy["invocation_id"]),
     )
     return BundleManifest.model_validate(entry)
 
@@ -78,7 +84,7 @@ def test_pilot_bundle_loads_against_the_shipped_registry():
     assert len(catalog) == 1
     assert catalog.producers("GCF_000819615.1") == ["phix-coverage"]
     latest = catalog.latest("GCF_000819615.1", "phix-coverage")
-    assert latest is not None and latest.galaxy.invocation_id == "417e33144b294c21"
+    assert latest is not None and latest.galaxy.invocation_id == "5a1cff6882ddb5b2"
 
 
 @pytest.mark.parametrize("strict", [False, True])

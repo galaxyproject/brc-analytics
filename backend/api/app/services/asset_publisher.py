@@ -3,7 +3,7 @@ it made, and writing the bundle's manifest.
 
 Three steps, each usable on its own:
 
-- `run` uploads the inputs to a new history, works out the bundle id from
+- `run` uploads the inputs to a new history, works out the recipe hash from
   Galaxy's sha256 of each, and invokes the producer's workflow.
 - `wait` polls the invocation until every job has finished, and fails
   unless every job and output is ok. Galaxy reports an invocation
@@ -41,11 +41,13 @@ from app.models.assets import (
     Subject,
     bundle_id,
     recipe_hash,
+    run_hash,
 )
 from app.services.asset_catalog import BUNDLES_DIR
 from app.services.asset_registry import (
     ASSETS_DIR,
     check_bundle,
+    manifests_for_recipe,
     write_manifest,
 )
 
@@ -117,13 +119,27 @@ class AnonymousAccessError(PublishError):
 
 
 class AlreadyPublished(PublishError):
-    """A manifest for this bundle id already exists."""
+    """This run, or this recipe, is already published.
 
-    def __init__(self, path: Path):
-        super().__init__(
-            f"{path.stem} is already published at {path}; pass --force to replace it"
-        )
+    A bundle id is never published twice, so for this run (same Galaxy,
+    same invocation) nothing gets past it. For the same recipe from another
+    run, force publishes a new bundle beside the existing one.
+    """
+
+    def __init__(self, path: Path, same_run: bool):
+        if same_run:
+            message = (
+                f"{path.stem} is already published at {path}; "
+                "a bundle id is never published twice"
+            )
+        else:
+            message = (
+                f"this recipe is already published as {path.stem} at {path}; "
+                "pass --force to publish another bundle beside it"
+            )
+        super().__init__(message)
         self.path = path
+        self.same_run = same_run
 
 
 def _error_detail(response: httpx.Response) -> str:
@@ -332,9 +348,19 @@ class PublishResult:
     path: Path
 
 
-def workflow_tag(producer: Producer) -> str:
-    """The tag marking a Galaxy workflow imported for a producer version."""
-    return f"brc-asset-{producer.id}-v{producer.version}"
+def _workflow_bytes(producer: Producer, assets_dir: Path) -> bytes:
+    return (assets_dir / producer.workflow.file).read_bytes()
+
+
+def workflow_tag(producer: Producer, assets_dir: Path = ASSETS_DIR) -> str:
+    """The tag marking a Galaxy workflow imported for a producer version:
+    `brc-asset-<id>-v<version>-<sha256 of the workflow file[:12]>`.
+
+    The file's hash is in the tag so that editing the file without bumping
+    the version can't reuse a workflow imported from the old file.
+    """
+    digest = hashlib.sha256(_workflow_bytes(producer, assets_dir)).hexdigest()
+    return f"brc-asset-{producer.id}-v{producer.version}-{digest[:12]}"
 
 
 def _is_url(source: str) -> bool:
@@ -472,18 +498,31 @@ class AssetPublisher:
             )
         return dataset
 
-    def _existing_manifest(self, accession: str, bundle: str, force: bool) -> Path:
-        path = self.bundles_dir / accession / f"{bundle}.json"
-        if path.exists() and not force:
-            raise AlreadyPublished(path)
-        return path
+    def _refuse_published_recipe(
+        self, producer: Producer, accession: str, recipe: str
+    ) -> None:
+        existing = manifests_for_recipe(
+            self.bundles_dir, producer.id, producer.version, accession, recipe
+        )
+        if existing:
+            raise AlreadyPublished(existing[-1], same_run=False)
+
+    def _bundle_path(self, accession: str, bundle: str) -> Path:
+        return self.bundles_dir / accession / f"{bundle}.json"
 
     # Workflows
 
+    def _unedited(self, stored_workflow_id: str) -> bool:
+        """Whether a stored workflow still has only the version it was
+        imported as. Editing it in Galaxy adds a version."""
+        versions = self.client.get(f"/api/workflows/{stored_workflow_id}/versions")
+        return isinstance(versions, list) and len(versions) == 1
+
     def workflow(self, producer: Producer) -> str:
-        """The id of the producer's workflow in Galaxy, imported only if no
-        workflow already carries the producer version's tag."""
-        tag = workflow_tag(producer)
+        """The id of the producer's workflow in Galaxy, imported unless a
+        workflow already carries the tag for this producer version and
+        workflow file and has never been edited."""
+        tag = workflow_tag(producer, self.assets_dir)
         # search narrows the listing; the exact tag is checked here because
         # Galaxy's tag search matches prefixes.
         listed = self.client.get("/api/workflows", params={"search": f"tag:{tag}"})
@@ -492,13 +531,20 @@ class AssetPublisher:
             for w in listed or []
             if tag in (w.get("tags") or []) and not w.get("deleted")
         ]
-        if tagged:
-            chosen = max(tagged, key=lambda w: w.get("update_time") or "")
+        unedited = [w for w in tagged if self._unedited(w["id"])]
+        if unedited:
+            chosen = max(unedited, key=lambda w: w.get("update_time") or "")
             logger.info("Reusing workflow %s (tagged %s)", chosen["id"], tag)
             return chosen["id"]
+        if tagged:
+            logger.info(
+                "Workflow(s) %s tagged %s were edited in Galaxy; importing afresh",
+                ", ".join(w["id"] for w in tagged),
+                tag,
+            )
 
-        path = self.assets_dir / producer.workflow.file
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        # Imported from the very bytes the tag hashes.
+        document = yaml.safe_load(_workflow_bytes(producer, self.assets_dir))
         document["tags"] = sorted(set(document.get("tags") or []) | {tag})
         created = self.client.post("/api/workflows", json={"workflow": document})
         logger.info("Imported workflow %s (tagged %s)", created["id"], tag)
@@ -518,10 +564,11 @@ class AssetPublisher:
         """Upload the inputs (by label, each a local path or URL) and invoke
         the producer's workflow on them.
 
-        The bundle id comes from Galaxy's hashes of the uploaded inputs, so
-        nothing is decided until they're in Galaxy. If that bundle is
+        The recipe comes from Galaxy's hashes of the uploaded inputs, so
+        nothing is decided until they're in Galaxy. If that recipe is
         already published this stops before invoking anything, unless
-        force.
+        force. The bundle id also names the invocation, so it's only known
+        once the workflow is invoked.
         """
         expected = {i.label for i in producer.inputs}
         if set(inputs) != expected:
@@ -551,8 +598,8 @@ class AssetPublisher:
             logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
         digests = {label: self._digest(id_) for label, id_ in datasets.items()}
         recipe = recipe_hash(producer.id, producer.version, digests)
-        bundle = bundle_id(producer.id, producer.version, accession, recipe)
-        self._existing_manifest(accession, bundle, force)
+        if not force:
+            self._refuse_published_recipe(producer, accession, recipe)
 
         workflow_id = self.workflow(producer)
         payload: Dict[str, Any] = {
@@ -572,6 +619,13 @@ class AssetPublisher:
             f"/api/workflows/{workflow_id}/invocations", json=payload
         )
         invocation = invoked[0] if isinstance(invoked, list) else invoked
+        bundle = bundle_id(
+            producer.id,
+            producer.version,
+            accession,
+            recipe,
+            run_hash(self.client.base_url, invocation["id"]),
+        )
         logger.info("Invoked %s as invocation %s", bundle, invocation["id"])
         return RunResult(
             bundle_id=bundle,
@@ -649,17 +703,31 @@ class AssetPublisher:
     def _invocation_digests(
         self, producer: Producer, invocation: Mapping[str, Any]
     ) -> Dict[str, InputDigest]:
-        """The invocation's input digests, by the producer's input labels."""
-        refs = {
-            entry.get("label"): entry
-            for entry in (invocation.get("inputs") or {}).values()
-        }
+        """The invocation's input digests, by the producer's input labels.
+
+        The invocation must have been given exactly the producer's inputs:
+        an extra (optional) input or an input parameter would change the
+        outputs without changing the recipe.
+        """
+        entries = list((invocation.get("inputs") or {}).values())
+        refs = {entry.get("label"): entry for entry in entries}
         expected = {i.label for i in producer.inputs}
-        if not expected <= set(refs):
+        if len(entries) != len(refs) or set(refs) != expected:
             raise InputError(
                 f"invocation {invocation['id']} has inputs "
                 f"{', '.join(sorted(str(k) for k in refs))}, but "
-                f"{producer.id} v{producer.version} takes {', '.join(sorted(expected))}"
+                f"{producer.id} v{producer.version} takes exactly "
+                f"{', '.join(sorted(expected))}"
+            )
+        parameters = invocation.get("input_step_parameters") or {}
+        if parameters:
+            labels = sorted(
+                str(p.get("label") if isinstance(p, dict) else key)
+                for key, p in parameters.items()
+            )
+            raise InputError(
+                f"invocation {invocation['id']} was given input parameters "
+                f"{', '.join(labels)}; {producer.id} v{producer.version} takes none"
             )
         digests = {}
         for spec in producer.inputs:
@@ -674,15 +742,26 @@ class AssetPublisher:
     def _check_workflow(
         self, producer: Producer, invocation: Mapping[str, Any]
     ) -> None:
-        """Refuse an invocation of anything but the producer's workflow."""
+        """Refuse an invocation of anything but the producer's workflow: a
+        stored workflow tagged for this producer version and workflow file,
+        never edited since it was imported, so the version invoked is the
+        one imported from the file."""
+        # instance=true looks the stored workflow up by the version invoked.
         workflow = self.client.get(
             f"/api/workflows/{invocation['workflow_id']}", params={"instance": "true"}
         )
-        tag = workflow_tag(producer)
+        tag = workflow_tag(producer, self.assets_dir)
         if tag not in (workflow.get("tags") or []):
             raise OutputMismatch(
                 f"invocation {invocation['id']} ran workflow {workflow.get('id')}, "
                 f"which isn't tagged {tag}"
+            )
+        # Not the show's `version`: with instance=true Galaxy counts it from
+        # the newest version, so an edited workflow's newest reads as 0.
+        if not self._unedited(workflow["id"]):
+            raise OutputMismatch(
+                f"invocation {invocation['id']} ran workflow {workflow['id']}, "
+                "which has been edited in Galaxy since it was imported"
             )
 
     def _check_anonymous(self, url: str, size: int) -> None:
@@ -797,13 +876,27 @@ class AssetPublisher:
         Waits for the invocation first, so it works the same on one just
         started and one long finished. Every check runs before the manifest
         is written; if any fails, nothing is.
+
+        A run already published is always refused. Another run of the same
+        recipe is refused unless force, which publishes this one as a new
+        bundle beside it; nothing ever replaces a manifest.
         """
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
         digests = self._invocation_digests(producer, invocation)
         recipe = recipe_hash(producer.id, producer.version, digests)
-        bundle = bundle_id(producer.id, producer.version, accession, recipe)
-        path = self._existing_manifest(accession, bundle, force)
+        bundle = bundle_id(
+            producer.id,
+            producer.version,
+            accession,
+            recipe,
+            run_hash(self.client.base_url, invocation_id),
+        )
+        path = self._bundle_path(accession, bundle)
+        if path.exists():
+            raise AlreadyPublished(path, same_run=True)
+        if not force:
+            self._refuse_published_recipe(producer, accession, recipe)
 
         # Every output is checked before any is made public.
         outputs = invocation.get("outputs") or {}
@@ -868,6 +961,10 @@ class AssetPublisher:
             ro_crate=ro_crate,
         )
         check_bundle(manifest, producer)
-        write_manifest(manifest, path)
+        try:
+            write_manifest(manifest, path)
+        except FileExistsError:
+            # Another publisher wrote this run's manifest since the check.
+            raise AlreadyPublished(path, same_run=True) from None
         logger.info("Wrote %s", path)
         return PublishResult(manifest=manifest, path=path)

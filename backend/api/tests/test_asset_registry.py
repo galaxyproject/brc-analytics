@@ -18,6 +18,7 @@ from app.services.asset_registry import (
     load_manifest,
     load_producer,
     manifest_path,
+    manifests_for_recipe,
     workflow_labels,
     write_manifest,
 )
@@ -277,7 +278,13 @@ def test_check_bundle_rejects_other_inputs(producer):
         {k: InputDigest(**v) for k, v in entry["recipe"]["inputs"].items()},
     )
     entry["bundle_id"] = asset_registry.bundle_id(
-        "phix-coverage", 1, entry["subject"]["assembly"], entry["recipe"]["recipe_hash"]
+        "phix-coverage",
+        1,
+        entry["subject"]["assembly"],
+        entry["recipe"]["recipe_hash"],
+        asset_registry.run_hash(
+            entry["galaxy"]["base_url"], entry["galaxy"]["invocation_id"]
+        ),
     )
     with pytest.raises(RegistryError, match="its inputs are"):
         check_bundle(BundleManifest.model_validate(entry), producer)
@@ -303,27 +310,45 @@ def test_write_then_load(tmp_path, manifest):
     assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
 
 
-def test_write_replaces_existing(tmp_path, manifest):
+def test_write_never_replaces_an_existing_manifest(tmp_path, manifest):
     path = manifest_path(tmp_path, manifest)
     path.parent.mkdir(parents=True)
     path.write_text("old")
-    write_manifest(manifest, path)
-    assert load_manifest(path) == manifest
+    with pytest.raises(FileExistsError):
+        write_manifest(manifest, path)
+    assert path.read_text() == "old"
+    assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
 
 
-def test_failed_write_leaves_old_file_and_no_partial(tmp_path, manifest, monkeypatch):
+def test_write_refuses_a_manifest_that_appears_mid_write(
+    tmp_path, manifest, monkeypatch
+):
+    """Another publisher's manifest landing after any earlier check, but
+    before the link, still wins: the link is the check."""
     path = manifest_path(tmp_path, manifest)
-    path.parent.mkdir(parents=True)
-    path.write_text("old")
+    real_fsync = os.fsync
+
+    def fsync_then_race(fd):
+        real_fsync(fd)
+        path.write_text("the other publisher's")
+
+    monkeypatch.setattr(asset_registry.os, "fsync", fsync_then_race)
+    with pytest.raises(FileExistsError):
+        write_manifest(manifest, path)
+    assert path.read_text() == "the other publisher's"
+    assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+
+
+def test_failed_write_leaves_no_partial(tmp_path, manifest, monkeypatch):
+    path = manifest_path(tmp_path, manifest)
 
     def fail(src, dst):
         raise OSError("disk full")
 
-    monkeypatch.setattr(asset_registry.os, "replace", fail)
+    monkeypatch.setattr(asset_registry.os, "link", fail)
     with pytest.raises(OSError, match="disk full"):
         write_manifest(manifest, path)
-    assert path.read_text() == "old"
-    assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+    assert os.listdir(path.parent) == []
 
 
 def test_failed_write_leaves_no_file(tmp_path, manifest, monkeypatch):
@@ -358,3 +383,39 @@ def test_load_rejects_invalid_manifest(tmp_path):
     path.write_text(json.dumps(entry))
     with pytest.raises(RegistryError, match="recipe_hash is"):
         load_manifest(path)
+
+
+# Finding a recipe's manifests
+
+
+def _recipe_args(manifest):
+    return (
+        manifest.producer.id,
+        manifest.producer.version,
+        manifest.subject.assembly,
+        manifest.recipe.recipe_hash,
+    )
+
+
+def test_manifests_for_recipe(tmp_path, manifest):
+    bundles_dir = tmp_path / "bundles"
+    assert manifests_for_recipe(bundles_dir, *_recipe_args(manifest)) == []
+    path = write_manifest(manifest, manifest_path(bundles_dir, manifest))
+    assert manifests_for_recipe(bundles_dir, *_recipe_args(manifest)) == [path]
+
+    producer_id, version, accession, recipe = _recipe_args(manifest)
+    assert manifests_for_recipe(bundles_dir, producer_id, 2, accession, recipe) == []
+    other = recipe[:12] + "0" * 52
+    # Same filename prefix, but the manifest's own hash is another recipe's.
+    assert (
+        manifests_for_recipe(bundles_dir, producer_id, version, accession, other) == []
+    )
+
+
+def test_manifests_for_recipe_counts_one_that_wont_load(tmp_path, manifest):
+    bundles_dir = tmp_path / "bundles"
+    path = manifest_path(bundles_dir, manifest)
+    broken = path.with_name(f"{manifest.bundle_id[:-8]}00000000.json")
+    broken.parent.mkdir(parents=True)
+    broken.write_text("{not json")
+    assert manifests_for_recipe(bundles_dir, *_recipe_args(manifest)) == [broken]

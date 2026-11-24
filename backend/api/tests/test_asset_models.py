@@ -13,6 +13,7 @@ from app.models.assets import (
     Producer,
     bundle_id,
     recipe_hash,
+    run_hash,
 )
 
 ACCESSION = "GCF_000819615.1"
@@ -26,6 +27,12 @@ INPUTS = {
     "reads": {"sha256": READS_SHA, "size": 1000},
 }
 GALAXY = "https://usegalaxy.org"
+INVOCATION_ID = "f" * 16
+# run_hash of GALAXY and INVOCATION_ID; like the recipe hash, never changes.
+GOLDEN_RUN_HASH = "ca96297f4955bda66efb74285811ceeb60d8c9ba76921dfcd39bf74323f1c66d"
+GOLDEN_BUNDLE_ID = (
+    f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-{GOLDEN_RUN_HASH[:8]}"
+)
 DATASET_IDS = [f"{n:016x}" for n in range(1, 6)]
 
 
@@ -85,14 +92,14 @@ def manifest_entry():
     """A manifest for producer_entry() that passes every check."""
     return {
         "schema_version": 1,
-        "bundle_id": f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}",
+        "bundle_id": GOLDEN_BUNDLE_ID,
         "published_at": "2026-11-23T12:00:00Z",
         "producer": {"id": "phix-coverage", "version": 1},
         "subject": {"assembly": ACCESSION},
         "recipe": {"inputs": copy.deepcopy(INPUTS), "recipe_hash": GOLDEN_RECIPE_HASH},
         "galaxy": {
             "base_url": GALAXY,
-            "invocation_id": "f" * 16,
+            "invocation_id": INVOCATION_ID,
             "history_id": "e" * 16,
             "workflow_id": "d" * 32,
         },
@@ -159,9 +166,33 @@ def test_recipe_hash_changes_with_any_part(producer_id, version, inputs):
 
 def test_bundle_id():
     assert (
-        bundle_id("phix-coverage", 1, ACCESSION, GOLDEN_RECIPE_HASH)
-        == "phix-coverage-v1-GCF_000819615.1-af56b1854f68"
+        bundle_id("phix-coverage", 1, ACCESSION, GOLDEN_RECIPE_HASH, GOLDEN_RUN_HASH)
+        == "phix-coverage-v1-GCF_000819615.1-af56b1854f68-ca96297f"
     )
+
+
+def test_run_hash_is_pinned():
+    assert run_hash(GALAXY, INVOCATION_ID) == GOLDEN_RUN_HASH
+
+
+def test_run_hash_is_sha256_of_canonical_json():
+    canonical = (
+        '{"base_url":"https://usegalaxy.org","invocation_id":"' + INVOCATION_ID + '"}'
+    )
+    expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    assert run_hash(GALAXY, INVOCATION_ID) == expected
+
+
+@pytest.mark.parametrize(
+    "base_url, invocation_id",
+    [
+        ("https://usegalaxy.eu", INVOCATION_ID),
+        (GALAXY + "/", INVOCATION_ID),
+        (GALAXY, "e" * 16),
+    ],
+)
+def test_run_hash_changes_with_either_part(base_url, invocation_id):
+    assert run_hash(base_url, invocation_id) != GOLDEN_RUN_HASH
 
 
 # Producer entries
@@ -252,6 +283,8 @@ def test_manifest_valid_and_round_trips():
 def test_manifest_accepts_local_galaxy_urls():
     entry = manifest_entry()
     entry["galaxy"]["base_url"] = "http://localhost:8080"
+    run = run_hash("http://localhost:8080", INVOCATION_ID)
+    entry["bundle_id"] = f"{GOLDEN_BUNDLE_ID[:-8]}{run[:8]}"
     BundleManifest.model_validate(entry)
 
 
@@ -311,15 +344,33 @@ def test_manifest_recipe_hash_must_match_inputs():
 @pytest.mark.parametrize(
     "bad_id",
     [
-        f"phix-coverage-v2-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}",
-        f"phix-coverage-v1-GCA_000819615.1-{GOLDEN_RECIPE_HASH[:12]}",
-        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:11]}",
-        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH}",
+        GOLDEN_BUNDLE_ID.replace("-v1-", "-v2-"),
+        GOLDEN_BUNDLE_ID.replace("GCF_", "GCA_"),
+        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}",
+        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:11]}-{GOLDEN_RUN_HASH[:8]}",
+        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-{GOLDEN_RUN_HASH[:7]}",
+        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-{GOLDEN_RUN_HASH}",
+        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}-00000000",
     ],
 )
 def test_manifest_bundle_id_must_match_parts(bad_id):
     entry = manifest_entry()
     entry["bundle_id"] = bad_id
+    with pytest.raises(ValidationError, match="bundle_id is"):
+        BundleManifest.model_validate(entry)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda e: e["galaxy"].update(invocation_id="e" * 16),
+        lambda e: e["galaxy"].update(base_url="https://usegalaxy.eu"),
+    ],
+)
+def test_manifest_bundle_id_tracks_the_run(change):
+    """The same recipe from another invocation or Galaxy is another bundle."""
+    entry = manifest_entry()
+    change(entry)
     with pytest.raises(ValidationError, match="bundle_id is"):
         BundleManifest.model_validate(entry)
 

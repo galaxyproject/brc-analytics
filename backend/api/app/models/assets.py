@@ -175,9 +175,29 @@ def recipe_hash(
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def bundle_id(producer_id: str, version: int, accession: str, recipe: str) -> str:
-    """A bundle's id: `<producer>-v<version>-<accession>-<recipe hash[:12]>`."""
-    return f"{producer_id}-v{version}-{accession}-{recipe[:12]}"
+def run_hash(base_url: str, invocation_id: str) -> str:
+    """The sha256 identifying one Galaxy invocation: the Galaxy's base URL,
+    exactly as the manifest records it, and the invocation id.
+
+    Bundle ids embed it, so as with recipe_hash the canonical form must
+    never change.
+    """
+    canonical = {"base_url": base_url, "invocation_id": invocation_id}
+    text = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def bundle_id(
+    producer_id: str, version: int, accession: str, recipe: str, run: str
+) -> str:
+    """A bundle's id:
+    `<producer>-v<version>-<accession>-<recipe hash[:12]>-<run hash[:8]>`.
+
+    The run hash keeps the id from ever naming two publications: a re-run
+    of the same recipe, or the same recipe published from another Galaxy,
+    gets an id of its own.
+    """
+    return f"{producer_id}-v{version}-{accession}-{recipe[:12]}-{run[:8]}"
 
 
 class ManifestProducer(_Record):
@@ -254,6 +274,7 @@ class BundleManifest(_Record):
             self.producer.version,
             self.subject.assembly,
             self.recipe.recipe_hash,
+            run_hash(self.galaxy.base_url, self.galaxy.invocation_id),
         )
         if self.bundle_id != expected_id:
             raise ValueError(

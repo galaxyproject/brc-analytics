@@ -22,7 +22,7 @@ from scripts import publish_assets
 from tests.test_asset_catalog import PILOT_BUNDLES_DIR, make_registry
 from tests.test_asset_models import manifest_entry
 
-PILOT_BUNDLE = "phix-coverage-v1-GCF_000819615.1-088977363cec"
+PILOT_BUNDLE = "phix-coverage-v1-GCF_000819615.1-088977363cec-6e863e83"
 
 
 def _with_real_content(entry: dict) -> tuple:
