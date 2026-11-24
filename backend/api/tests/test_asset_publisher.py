@@ -1017,16 +1017,19 @@ def test_two_runs_of_a_recipe_cant_both_publish(
 
     def check_then_race(manifest, producer):
         real_check(manifest, producer)
-        if not raced:
-            with pytest.raises(PublishInProgress) as raised:
-                publisher.publish(
-                    producer, ACCESSION, second.invocation_id, force=force
-                )
-            raced.append(raised.value)
+        if raced:
+            return
+        # Marked before the second publish, which calls this hook too, so
+        # that without the lock it fails as "did not raise", not by
+        # recursing until the stack runs out.
+        raced.append(None)
+        with pytest.raises(PublishInProgress) as raised:
+            publisher.publish(producer, ACCESSION, second.invocation_id, force=force)
+        raced[0] = raised.value
 
     monkeypatch.setattr(asset_publisher, "check_bundle", check_then_race)
     result = publisher.publish(producer, ACCESSION, first.invocation_id)
-    assert raced
+    assert isinstance(raced[0], PublishInProgress)
     assert written(bundles_dir) == [result.path]
     assert locks(bundles_dir) == []
 
