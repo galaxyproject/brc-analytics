@@ -19,6 +19,7 @@ dependencies = [
     "pydantic>=2.11.7",
     "pydantic-ai==1.107.7",
     "python-dotenv>=1.1.1",
+    "pyyaml>=6.0",
     "redis>=6.4.0",
     "sqlalchemy[asyncio]>=2.0.36",
     "tenacity>=8.2.0",
@@ -33,7 +34,6 @@ dev = [
     "pytest-asyncio>=1.1.0",
     "ruff>=0.13.0",
     "pydantic-evals>=1.0.0",
-    "pyyaml>=6.0",
     "hypothesis>=6.0",
 ]
 

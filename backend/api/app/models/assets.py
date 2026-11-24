@@ -1,0 +1,272 @@
+"""The Galaxy asset catalog's records: producer registry entries and bundle
+manifests.
+
+A producer is a pinned Galaxy workflow whose labelled outputs are published
+as files under fixed roles and filenames. A bundle is one run of a producer
+for one assembly; its manifest records the run's inputs, where in Galaxy it
+ran, and every published file's URL, size and sha256.
+"""
+
+import hashlib
+import json
+from pathlib import PurePosixPath
+from typing import Annotated, Dict, Iterable, List, Literal, Mapping, Optional
+
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    model_validator,
+)
+
+# [0-9], not \d, which also matches non-ASCII digits.
+ACCESSION_PATTERN = r"^GC[AF]_[0-9]{9}\.[0-9]+$"
+
+Accession = Annotated[str, Field(pattern=ACCESSION_PATTERN)]
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+# Producer ids and roles.
+Slug = Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]
+# Galaxy datatype extensions, e.g. fastqsanger.gz.
+Datatype = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+# Galaxy metadata element names, e.g. bam_index.
+MetadataName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+# Workflow input and output labels, as written in the workflow.
+Label = Annotated[str, Field(min_length=1, max_length=255)]
+# Galaxy encodes ids in 16-character blocks: 16 or 32 characters in practice.
+GalaxyId = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{16})+$")]
+# Kept a string rather than HttpUrl, which would rewrite it (e.g. add a
+# trailing slash) and so change the manifest on a round trip.
+Url = Annotated[str, Field(pattern=r"^https?://[^\s/]+\S*$")]
+Size = Annotated[StrictInt, Field(ge=0)]
+Version = Annotated[StrictInt, Field(gt=0)]
+
+
+def _check_filename(name: str) -> str:
+    # The charset alone admits "a..b"; ".." is rejected outright so no
+    # filename can read as a path step wherever it's joined into a URL.
+    if ".." in name:
+        raise ValueError("a filename may not contain '..'")
+    return name
+
+
+# Filenames become the last segment of the stable file URL, so only
+# characters that need no escaping, and no leading dot.
+Filename = Annotated[
+    str,
+    Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$", max_length=128),
+    AfterValidator(_check_filename),
+]
+
+
+def _check_workflow_file(path: str) -> str:
+    parts = PurePosixPath(path)
+    if parts.is_absolute() or ".." in parts.parts or "\\" in path:
+        raise ValueError("the workflow file must be a relative path inside assets/")
+    return path
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+def _duplicates(values: Iterable[str]) -> List[str]:
+    seen = set()
+    duplicates = []
+    for value in values:
+        if value in seen and value not in duplicates:
+            duplicates.append(value)
+        seen.add(value)
+    return duplicates
+
+
+def _require_unique(kind: str, values: Iterable[str]) -> None:
+    duplicates = _duplicates(values)
+    if duplicates:
+        raise ValueError(f"duplicate {kind}: {', '.join(duplicates)}")
+
+
+# Producer registry
+
+
+class ProducerWorkflow(_Record):
+    # Relative to app/data/assets/.
+    file: Annotated[str, AfterValidator(_check_workflow_file)]
+
+
+class ProducerInput(_Record):
+    """A workflow input the publisher must supply."""
+
+    label: Label
+    datatype: Datatype
+
+
+class ProducerOutputIndex(_Record):
+    """An output's index, published from one of the dataset's metadata files."""
+
+    metadata_file: MetadataName
+    filename: Filename
+
+
+class ProducerOutput(_Record):
+    """A workflow output and the role and filename it's published under."""
+
+    label: Label
+    role: Slug
+    filename: Filename
+    datatype: Datatype
+    index: Optional[ProducerOutputIndex] = None
+
+
+class Producer(_Record):
+    """One version of a producer, as registered in app/data/assets/producers/."""
+
+    id: Slug
+    # Bumped whenever the workflow, its tools or its parameters change.
+    version: Version
+    title: Annotated[str, Field(min_length=1)]
+    workflow: ProducerWorkflow
+    inputs: Annotated[List[ProducerInput], Field(min_length=1)]
+    outputs: Annotated[List[ProducerOutput], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def _unique(self) -> "Producer":
+        _require_unique("input labels", (i.label for i in self.inputs))
+        _require_unique("output labels", (o.label for o in self.outputs))
+        _require_unique("roles", (o.role for o in self.outputs))
+        _require_unique("filenames", _output_filenames(self.outputs))
+        return self
+
+
+def _output_filenames(outputs: Iterable[ProducerOutput]) -> Iterable[str]:
+    for output in outputs:
+        yield output.filename
+        if output.index is not None:
+            yield output.index.filename
+
+
+# Bundle manifest
+
+
+class InputDigest(_Record):
+    sha256: Sha256
+    size: Size
+
+
+def recipe_hash(
+    producer_id: str, version: int, inputs: Mapping[str, InputDigest]
+) -> str:
+    """The sha256 identifying a run of a producer version on these inputs.
+
+    Bundle ids embed it and are persisted, so the canonical form (these key
+    names, sorted keys, no whitespace, json.dumps' default ASCII escaping)
+    must never change.
+    """
+    canonical = {
+        "inputs": {
+            label: {"sha256": digest.sha256, "size": digest.size}
+            for label, digest in inputs.items()
+        },
+        "producer": {"id": producer_id, "version": version},
+    }
+    text = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def bundle_id(producer_id: str, version: int, accession: str, recipe: str) -> str:
+    """A bundle's id: `<producer>-v<version>-<accession>-<recipe hash[:12]>`."""
+    return f"{producer_id}-v{version}-{accession}-{recipe[:12]}"
+
+
+class ManifestProducer(_Record):
+    id: Slug
+    version: Version
+
+
+class Subject(_Record):
+    assembly: Accession
+
+
+class Recipe(_Record):
+    """The inputs a bundle was made from, by workflow input label."""
+
+    inputs: Annotated[Dict[Label, InputDigest], Field(min_length=1)]
+    recipe_hash: Sha256
+
+
+class GalaxyRun(_Record):
+    """Where in Galaxy the bundle's workflow ran."""
+
+    base_url: Url
+    invocation_id: GalaxyId
+    history_id: GalaxyId
+    workflow_id: GalaxyId
+
+
+class BundleIndexFile(_Record):
+    filename: Filename
+    url: Url
+    size: Size
+    sha256: Sha256
+
+
+class BundleFile(_Record):
+    """A published file: a public Galaxy dataset, by its anonymous URL."""
+
+    role: Slug
+    filename: Filename
+    datatype: Datatype
+    dataset_id: GalaxyId
+    url: Url
+    size: Size
+    sha256: Sha256
+    index: Optional[BundleIndexFile] = None
+
+
+class BundleManifest(_Record):
+    """A published bundle, as written to app/data/assets/bundles/."""
+
+    schema_version: Literal[1]
+    bundle_id: str
+    published_at: AwareDatetime
+    producer: ManifestProducer
+    subject: Subject
+    recipe: Recipe
+    galaxy: GalaxyRun
+    files: Annotated[List[BundleFile], Field(min_length=1)]
+    # The Workflow Run RO-Crate, kept in the history as a public dataset.
+    ro_crate: BundleFile
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "BundleManifest":
+        expected_hash = recipe_hash(
+            self.producer.id, self.producer.version, self.recipe.inputs
+        )
+        if self.recipe.recipe_hash != expected_hash:
+            raise ValueError(
+                f"recipe_hash is {self.recipe.recipe_hash}, but the producer "
+                f"and inputs hash to {expected_hash}"
+            )
+        expected_id = bundle_id(
+            self.producer.id,
+            self.producer.version,
+            self.subject.assembly,
+            self.recipe.recipe_hash,
+        )
+        if self.bundle_id != expected_id:
+            raise ValueError(
+                f"bundle_id is {self.bundle_id}, but its parts make {expected_id}"
+            )
+        every_file = [*self.files, self.ro_crate]
+        _require_unique("roles", (f.role for f in every_file))
+        _require_unique("filenames", _bundle_filenames(every_file))
+        return self
+
+
+def _bundle_filenames(files: Iterable[BundleFile]) -> Iterable[str]:
+    for file in files:
+        yield file.filename
+        if file.index is not None:
+            yield file.index.filename

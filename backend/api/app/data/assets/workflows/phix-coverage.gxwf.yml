@@ -1,0 +1,33 @@
+# Placeholder, to be replaced by the real phiX coverage workflow. Only its
+# input and output labels are real: the producer registry checks them against
+# producers/phix-coverage-v1.yml. The steps are not runnable.
+class: GalaxyWorkflow
+label: phiX coverage (placeholder)
+inputs:
+  genome:
+    type: data
+    format: fasta
+  reads:
+    type: data
+    format: fastqsanger
+outputs:
+  alignments:
+    outputSource: map/output
+  coverage:
+    outputSource: coverage/outfile
+  mapping_stats:
+    outputSource: stats/output
+steps:
+  map:
+    tool_id: placeholder_map_reads
+    in:
+      reference: genome
+      reads: reads
+  coverage:
+    tool_id: placeholder_bam_coverage
+    in:
+      bam: map/output
+  stats:
+    tool_id: placeholder_mapping_stats
+    in:
+      bam: map/output

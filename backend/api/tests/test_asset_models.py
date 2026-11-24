@@ -1,0 +1,358 @@
+"""Tests for the asset catalog's records: producer entries, bundle manifests,
+and the recipe hash and bundle id they're keyed on."""
+
+import copy
+import hashlib
+
+import pytest
+from pydantic import ValidationError
+
+from app.models.assets import (
+    BundleManifest,
+    InputDigest,
+    Producer,
+    bundle_id,
+    recipe_hash,
+)
+
+ACCESSION = "GCF_000819615.1"
+GENOME_SHA = "a" * 64
+READS_SHA = "b" * 64
+# recipe_hash of PRODUCER v1 on the two inputs below. Bundle ids embed it, so
+# this must never change.
+GOLDEN_RECIPE_HASH = "af56b1854f680d82cd53554eafa0fd8d07ec5fcad0228c7fb9bb0c7058e24943"
+INPUTS = {
+    "genome": {"sha256": GENOME_SHA, "size": 5386},
+    "reads": {"sha256": READS_SHA, "size": 1000},
+}
+GALAXY = "https://usegalaxy.org"
+DATASET_IDS = [f"{n:016x}" for n in range(1, 6)]
+
+
+def producer_entry():
+    return {
+        "id": "phix-coverage",
+        "version": 1,
+        "title": "phiX coverage",
+        "workflow": {"file": "workflows/phix-coverage.gxwf.yml"},
+        "inputs": [
+            {"label": "genome", "datatype": "fasta"},
+            {"label": "reads", "datatype": "fastqsanger"},
+        ],
+        "outputs": [
+            {
+                "label": "alignments",
+                "role": "alignments",
+                "filename": "alignments.bam",
+                "datatype": "bam",
+                "index": {
+                    "metadata_file": "bam_index",
+                    "filename": "alignments.bam.bai",
+                },
+            },
+            {
+                "label": "coverage",
+                "role": "coverage",
+                "filename": "coverage.bw",
+                "datatype": "bigwig",
+            },
+            {
+                "label": "mapping_stats",
+                "role": "mapping-stats",
+                "filename": "mapping-stats.txt",
+                "datatype": "txt",
+            },
+        ],
+    }
+
+
+def file_entry(role, filename, datatype, dataset_id, index=None):
+    entry = {
+        "role": role,
+        "filename": filename,
+        "datatype": datatype,
+        "dataset_id": dataset_id,
+        "url": f"{GALAXY}/api/datasets/{dataset_id}/display?to_ext={datatype}",
+        "size": 1234,
+        "sha256": "c" * 64,
+    }
+    if index:
+        entry["index"] = index
+    return entry
+
+
+def manifest_entry():
+    """A manifest for producer_entry() that passes every check."""
+    return {
+        "schema_version": 1,
+        "bundle_id": f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}",
+        "published_at": "2026-11-23T12:00:00Z",
+        "producer": {"id": "phix-coverage", "version": 1},
+        "subject": {"assembly": ACCESSION},
+        "recipe": {"inputs": copy.deepcopy(INPUTS), "recipe_hash": GOLDEN_RECIPE_HASH},
+        "galaxy": {
+            "base_url": GALAXY,
+            "invocation_id": "f" * 16,
+            "history_id": "e" * 16,
+            "workflow_id": "d" * 32,
+        },
+        "files": [
+            file_entry(
+                "alignments",
+                "alignments.bam",
+                "bam",
+                DATASET_IDS[0],
+                index={
+                    "filename": "alignments.bam.bai",
+                    "url": f"{GALAXY}/api/datasets/{DATASET_IDS[0]}"
+                    "/metadata_file?metadata_file=bam_index",
+                    "size": 96,
+                    "sha256": "d" * 64,
+                },
+            ),
+            file_entry("coverage", "coverage.bw", "bigwig", DATASET_IDS[1]),
+            file_entry("mapping-stats", "mapping-stats.txt", "txt", DATASET_IDS[2]),
+        ],
+        "ro_crate": file_entry("ro-crate", "ro-crate.zip", "zip", DATASET_IDS[3]),
+    }
+
+
+def digests(inputs):
+    return {label: InputDigest(**digest) for label, digest in inputs.items()}
+
+
+# Recipe hash and bundle id
+
+
+def test_recipe_hash_is_pinned():
+    assert recipe_hash("phix-coverage", 1, digests(INPUTS)) == GOLDEN_RECIPE_HASH
+
+
+def test_recipe_hash_is_sha256_of_canonical_json():
+    canonical = (
+        '{"inputs":{"genome":{"sha256":"' + GENOME_SHA + '","size":5386},'
+        '"reads":{"sha256":"' + READS_SHA + '","size":1000}},'
+        '"producer":{"id":"phix-coverage","version":1}}'
+    )
+    expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    assert recipe_hash("phix-coverage", 1, digests(INPUTS)) == expected
+
+
+def test_recipe_hash_ignores_input_order():
+    reordered = {"reads": INPUTS["reads"], "genome": INPUTS["genome"]}
+    assert recipe_hash("phix-coverage", 1, digests(reordered)) == GOLDEN_RECIPE_HASH
+
+
+@pytest.mark.parametrize(
+    "producer_id, version, inputs",
+    [
+        ("phix-coverage", 2, INPUTS),
+        ("other", 1, INPUTS),
+        ("phix-coverage", 1, {**INPUTS, "reads": {"sha256": "0" * 64, "size": 1000}}),
+        ("phix-coverage", 1, {**INPUTS, "reads": {"sha256": READS_SHA, "size": 1001}}),
+        ("phix-coverage", 1, {"genome": INPUTS["genome"], "reads2": INPUTS["reads"]}),
+    ],
+)
+def test_recipe_hash_changes_with_any_part(producer_id, version, inputs):
+    assert recipe_hash(producer_id, version, digests(inputs)) != GOLDEN_RECIPE_HASH
+
+
+def test_bundle_id():
+    assert (
+        bundle_id("phix-coverage", 1, ACCESSION, GOLDEN_RECIPE_HASH)
+        == "phix-coverage-v1-GCF_000819615.1-af56b1854f68"
+    )
+
+
+# Producer entries
+
+
+def test_producer_valid():
+    producer = Producer.model_validate(producer_entry())
+    assert producer.outputs[0].index.metadata_file == "bam_index"
+    assert producer.outputs[1].index is None
+
+
+def set_output(entry, position, **changes):
+    entry["outputs"][position].update(changes)
+    return entry
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda e: e.update(extra="x"),
+        lambda e: e.update(id="Phix_Coverage"),
+        lambda e: e.update(version=0),
+        lambda e: e.update(version="1"),
+        lambda e: e.update(version=True),
+        lambda e: e.update(title=""),
+        lambda e: e.update(inputs=[]),
+        lambda e: e.update(outputs=[]),
+        lambda e: e["workflow"].update(file="/etc/passwd"),
+        lambda e: e["workflow"].update(file="../outside.gxwf.yml"),
+        lambda e: e["workflow"].update(file="workflows/../../x.yml"),
+        lambda e: set_output(e, 1, role="Coverage"),
+        lambda e: set_output(e, 1, filename="sub/coverage.bw"),
+        lambda e: set_output(e, 1, filename=".coverage.bw"),
+        lambda e: set_output(e, 1, filename="coverage..bw"),
+        lambda e: set_output(e, 1, filename="coverage bw"),
+        lambda e: set_output(e, 1, filename="coverage%2Fbw"),
+        lambda e: set_output(e, 1, datatype="big wig"),
+        lambda e: set_output(
+            e, 0, index={"metadata_file": "bam-index", "filename": "a.bam.bai"}
+        ),
+        lambda e: set_output(
+            e, 0, index={"metadata_file": "bam_index", "filename": "../x.bai"}
+        ),
+    ],
+)
+def test_producer_invalid_field(change):
+    entry = producer_entry()
+    change(entry)
+    with pytest.raises(ValidationError) as caught:
+        Producer.model_validate(entry)
+    # A field's own check, not a whole-record one.
+    assert all(error["loc"] for error in caught.value.errors())
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (
+            lambda e: e["inputs"].append({"label": "genome", "datatype": "fasta"}),
+            "duplicate input labels: genome",
+        ),
+        (lambda e: set_output(e, 1, label="alignments"), "duplicate output labels"),
+        (lambda e: set_output(e, 1, role="alignments"), "duplicate roles"),
+        (lambda e: set_output(e, 1, filename="alignments.bam"), "duplicate filenames"),
+        (
+            lambda e: set_output(e, 1, filename="alignments.bam.bai"),
+            "duplicate filenames: alignments.bam.bai",
+        ),
+    ],
+)
+def test_producer_duplicates(change, message):
+    entry = producer_entry()
+    change(entry)
+    with pytest.raises(ValidationError, match=message):
+        Producer.model_validate(entry)
+
+
+# Bundle manifests
+
+
+def test_manifest_valid_and_round_trips():
+    manifest = BundleManifest.model_validate(manifest_entry())
+    assert manifest.files[0].index.filename == "alignments.bam.bai"
+    again = BundleManifest.model_validate_json(manifest.model_dump_json())
+    assert again == manifest
+
+
+def test_manifest_accepts_local_galaxy_urls():
+    entry = manifest_entry()
+    entry["galaxy"]["base_url"] = "http://localhost:8080"
+    BundleManifest.model_validate(entry)
+
+
+def set_file(entry, position, **changes):
+    entry["files"][position].update(changes)
+    return entry
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda e: e.update(schema_version=2),
+        lambda e: e.update(published_at="2026-11-23T12:00:00"),
+        lambda e: e.update(extra=1),
+        lambda e: e.update(files=[]),
+        lambda e: e["subject"].update(assembly="GCF_819615.1"),
+        lambda e: e["subject"].update(assembly="GCX_000819615.1"),
+        lambda e: e["subject"].update(assembly="GCF_000819615"),
+        lambda e: e["subject"].update(assembly="xGCF_000819615.1"),
+        lambda e: e["subject"].update(assembly="GCF_" + "\u0660" * 9 + ".1"),
+        lambda e: e["subject"].update(assembly="GCF_000819615.1\n"),
+        lambda e: e["recipe"].update(inputs={}),
+        lambda e: e["recipe"].update(recipe_hash=GOLDEN_RECIPE_HASH.upper()),
+        lambda e: e["recipe"]["inputs"]["reads"].update(sha256="b" * 63),
+        lambda e: e["recipe"]["inputs"]["reads"].update(size=-1),
+        lambda e: e["galaxy"].update(base_url="ftp://usegalaxy.org"),
+        lambda e: e["galaxy"].update(invocation_id="f" * 15),
+        lambda e: e["galaxy"].update(history_id="E" * 16),
+        lambda e: set_file(e, 1, sha256="C" * 64),
+        lambda e: set_file(e, 1, sha256="c" * 65),
+        lambda e: set_file(e, 1, size=1.5),
+        lambda e: set_file(e, 1, url="not a url"),
+        lambda e: set_file(e, 1, filename="a/b.bw"),
+        lambda e: set_file(e, 1, filename=".."),
+        lambda e: set_file(e, 1, filename="coverage.bw\n"),
+        lambda e: set_file(e, 1, filename="cov\u00e9rage.bw"),
+        lambda e: e["files"][0]["index"].update(filename="x/../y"),
+        lambda e: e["files"][0]["index"].update(sha256="z" * 64),
+        lambda e: e["ro_crate"].update(filename="ro crate.zip"),
+    ],
+)
+def test_manifest_invalid_field(change):
+    entry = manifest_entry()
+    change(entry)
+    with pytest.raises(ValidationError) as caught:
+        BundleManifest.model_validate(entry)
+    assert all(error["loc"] for error in caught.value.errors())
+
+
+def test_manifest_recipe_hash_must_match_inputs():
+    entry = manifest_entry()
+    entry["recipe"]["inputs"]["reads"]["size"] = 1001
+    with pytest.raises(ValidationError, match="recipe_hash is"):
+        BundleManifest.model_validate(entry)
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    [
+        f"phix-coverage-v2-{ACCESSION}-{GOLDEN_RECIPE_HASH[:12]}",
+        f"phix-coverage-v1-GCA_000819615.1-{GOLDEN_RECIPE_HASH[:12]}",
+        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH[:11]}",
+        f"phix-coverage-v1-{ACCESSION}-{GOLDEN_RECIPE_HASH}",
+    ],
+)
+def test_manifest_bundle_id_must_match_parts(bad_id):
+    entry = manifest_entry()
+    entry["bundle_id"] = bad_id
+    with pytest.raises(ValidationError, match="bundle_id is"):
+        BundleManifest.model_validate(entry)
+
+
+def test_manifest_bundle_id_tracks_subject():
+    """Changing only the subject breaks the id, even with a valid accession."""
+    entry = manifest_entry()
+    entry["subject"]["assembly"] = "GCA_000819615.1"
+    with pytest.raises(ValidationError, match="bundle_id is"):
+        BundleManifest.model_validate(entry)
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda e: set_file(e, 1, role="alignments"), "duplicate roles"),
+        (lambda e: e["ro_crate"].update(role="coverage"), "duplicate roles"),
+        (
+            lambda e: set_file(e, 1, filename="alignments.bam"),
+            "duplicate filenames: alignments.bam",
+        ),
+        (
+            lambda e: set_file(e, 1, filename="alignments.bam.bai"),
+            "duplicate filenames: alignments.bam.bai",
+        ),
+        (
+            lambda e: e["ro_crate"].update(filename="coverage.bw"),
+            "duplicate filenames: coverage.bw",
+        ),
+    ],
+)
+def test_manifest_duplicates(change, message):
+    entry = manifest_entry()
+    change(entry)
+    with pytest.raises(ValidationError, match=message):
+        BundleManifest.model_validate(entry)

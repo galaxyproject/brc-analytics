@@ -1,0 +1,360 @@
+"""Tests for the producer registry and for reading and writing bundle
+manifests."""
+
+import json
+import os
+import stat
+
+import pytest
+import yaml
+
+from app.models.assets import BundleManifest, InputDigest, Producer
+from app.services import asset_registry
+from app.services.asset_registry import (
+    ProducerRegistry,
+    RegistryError,
+    UnknownProducer,
+    check_bundle,
+    load_manifest,
+    load_producer,
+    manifest_path,
+    workflow_labels,
+    write_manifest,
+)
+from tests.test_asset_models import manifest_entry, producer_entry
+
+WORKFLOW = {
+    "class": "GalaxyWorkflow",
+    "inputs": {"genome": {"type": "data"}, "reads": {"type": "data"}},
+    "outputs": {
+        "alignments": {"outputSource": "map/output"},
+        "coverage": {"outputSource": "coverage/outfile"},
+        "mapping_stats": {"outputSource": "stats/output"},
+    },
+    "steps": {},
+}
+
+
+@pytest.fixture
+def assets(tmp_path):
+    """An assets directory holding the workflow; producers are added per test."""
+    (tmp_path / "producers").mkdir()
+    (tmp_path / "workflows").mkdir()
+    write_workflow(tmp_path, WORKFLOW)
+    return tmp_path
+
+
+def write_workflow(assets_dir, document, name="phix-coverage.gxwf.yml"):
+    path = assets_dir / "workflows" / name
+    path.write_text(yaml.safe_dump(document))
+    return path
+
+
+def write_producer(assets_dir, entry, name=None):
+    name = name or f"{entry['id']}-v{entry['version']}.yml"
+    path = assets_dir / "producers" / name
+    path.write_text(yaml.safe_dump(entry))
+    return path
+
+
+# The shipped registry
+
+
+def test_shipped_registry_loads():
+    """The registered producers and their workflows agree, so a workflow
+    rewritten with different labels fails here."""
+    registry = ProducerRegistry.load()
+    producer = registry.get("phix-coverage", 1)
+    assert [o.filename for o in producer.outputs] == [
+        "alignments.bam",
+        "coverage.bw",
+        "mapping-stats.txt",
+    ]
+    assert producer.outputs[0].index.filename == "alignments.bam.bai"
+
+
+# Workflow labels
+
+
+def test_workflow_labels_mapping_form(assets):
+    inputs, outputs = workflow_labels(assets / "workflows" / "phix-coverage.gxwf.yml")
+    assert inputs == {"genome", "reads"}
+    assert outputs == {"alignments", "coverage", "mapping_stats"}
+
+
+def test_workflow_labels_list_form(assets):
+    path = write_workflow(
+        assets,
+        {
+            "class": "GalaxyWorkflow",
+            "inputs": [{"id": "genome", "type": "data"}, "reads"],
+            "outputs": [
+                {"label": "alignments", "outputSource": "map/output"},
+                {"id": "coverage", "outputSource": "coverage/outfile"},
+            ],
+        },
+        name="list.gxwf.yml",
+    )
+    assert workflow_labels(path) == ({"genome", "reads"}, {"alignments", "coverage"})
+
+
+def test_workflow_labels_entry_label_overrides_key(assets):
+    path = write_workflow(
+        assets,
+        {
+            "class": "GalaxyWorkflow",
+            "outputs": {"out1": {"label": "coverage", "outputSource": "c/out"}},
+        },
+        name="keyed.gxwf.yml",
+    )
+    assert workflow_labels(path) == (set(), {"coverage"})
+
+
+@pytest.mark.parametrize(
+    "document, message",
+    [
+        ({"class": "NotAWorkflow"}, "not a gxformat2 workflow"),
+        (["class", "GalaxyWorkflow"], "not a gxformat2 workflow"),
+        ({"class": "GalaxyWorkflow", "outputs": "coverage"}, "neither a mapping"),
+        ({"class": "GalaxyWorkflow", "outputs": [{"outputSource": "x"}]}, "no label"),
+    ],
+)
+def test_workflow_labels_rejects(assets, document, message):
+    path = write_workflow(assets, document, name="bad.gxwf.yml")
+    with pytest.raises(RegistryError, match=message):
+        workflow_labels(path)
+
+
+def test_workflow_labels_rejects_bad_yaml(assets):
+    path = assets / "workflows" / "bad.gxwf.yml"
+    path.write_text("class: [GalaxyWorkflow\n")
+    with pytest.raises(RegistryError, match="not valid YAML"):
+        workflow_labels(path)
+
+
+# Loading producers
+
+
+def test_load_producer(assets):
+    producer = load_producer(write_producer(assets, producer_entry()), assets)
+    assert (producer.id, producer.version) == ("phix-coverage", 1)
+
+
+def test_load_producer_allows_extra_workflow_outputs(assets):
+    write_workflow(
+        assets,
+        {**WORKFLOW, "outputs": {**WORKFLOW["outputs"], "unpublished": {}}},
+    )
+    load_producer(write_producer(assets, producer_entry()), assets)
+
+
+def test_load_producer_rejects_invalid_entry(assets):
+    entry = producer_entry()
+    entry["outputs"][0]["filename"] = "../alignments.bam"
+    with pytest.raises(RegistryError, match="phix-coverage-v1.yml"):
+        load_producer(write_producer(assets, entry), assets)
+
+
+def test_load_producer_rejects_misnamed_file(assets):
+    path = write_producer(assets, producer_entry(), name="phix-coverage.yml")
+    with pytest.raises(RegistryError, match="must be named phix-coverage-v1"):
+        load_producer(path, assets)
+
+
+def test_load_producer_rejects_missing_workflow(assets):
+    entry = producer_entry()
+    entry["workflow"]["file"] = "workflows/missing.gxwf.yml"
+    with pytest.raises(RegistryError, match="doesn't exist"):
+        load_producer(write_producer(assets, entry), assets)
+
+
+def test_load_producer_rejects_workflow_outside_assets(assets, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside") / "w.gxwf.yml"
+    outside.write_text(yaml.safe_dump(WORKFLOW))
+    (assets / "workflows" / "link").symlink_to(outside.parent)
+    entry = producer_entry()
+    entry["workflow"]["file"] = "workflows/link/w.gxwf.yml"
+    with pytest.raises(RegistryError, match="outside"):
+        load_producer(write_producer(assets, entry), assets)
+
+
+def test_load_producer_rejects_missing_workflow_output(assets):
+    outputs = dict(WORKFLOW["outputs"])
+    del outputs["mapping_stats"]
+    write_workflow(assets, {**WORKFLOW, "outputs": outputs})
+    with pytest.raises(RegistryError, match="no output labelled mapping_stats"):
+        load_producer(write_producer(assets, producer_entry()), assets)
+
+
+def test_load_producer_rejects_missing_workflow_input(assets):
+    write_workflow(assets, {**WORKFLOW, "inputs": {"genome": {"type": "data"}}})
+    with pytest.raises(RegistryError, match="no input labelled reads"):
+        load_producer(write_producer(assets, producer_entry()), assets)
+
+
+# The registry
+
+
+def test_registry_lookup(assets):
+    write_producer(assets, producer_entry())
+    write_producer(assets, {**producer_entry(), "version": 2})
+    registry = ProducerRegistry.load(assets)
+    assert registry.get("phix-coverage", 2).version == 2
+    assert [p.version for p in registry.producers()] == [1, 2]
+    with pytest.raises(UnknownProducer):
+        registry.get("phix-coverage", 3)
+    with pytest.raises(UnknownProducer):
+        registry.get("other", 1)
+
+
+def test_registry_rejects_duplicates():
+    producer = Producer.model_validate(producer_entry())
+    with pytest.raises(RegistryError, match="registered twice"):
+        ProducerRegistry([producer, producer])
+
+
+def test_registry_load_fails_on_any_bad_producer(assets):
+    write_producer(assets, producer_entry())
+    write_producer(assets, {**producer_entry(), "version": 2}, name="wrong.yml")
+    with pytest.raises(RegistryError):
+        ProducerRegistry.load(assets)
+
+
+# Checking a manifest against its producer
+
+
+@pytest.fixture
+def producer():
+    return Producer.model_validate(producer_entry())
+
+
+def test_check_bundle(producer):
+    check_bundle(BundleManifest.model_validate(manifest_entry()), producer)
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda e: e["files"].pop(2), "its roles are"),
+        (
+            lambda e: e["files"][1].update(filename="cov.bw"),
+            "coverage is cov.bw",
+        ),
+        (lambda e: e["files"][1].update(datatype="wig"), r"coverage is coverage.bw"),
+        (lambda e: e["files"][0].pop("index"), "alignments's index is None"),
+        (
+            lambda e: e["files"][1].update(
+                index={
+                    "filename": "coverage.bw.idx",
+                    "url": "https://usegalaxy.org/x",
+                    "size": 1,
+                    "sha256": "0" * 64,
+                }
+            ),
+            "coverage's index is coverage.bw.idx",
+        ),
+    ],
+)
+def test_check_bundle_rejects_mismatch(producer, change, message):
+    entry = manifest_entry()
+    change(entry)
+    with pytest.raises(RegistryError, match=message):
+        check_bundle(BundleManifest.model_validate(entry), producer)
+
+
+def test_check_bundle_rejects_other_producer(producer):
+    other = producer.model_copy(update={"version": 2})
+    with pytest.raises(RegistryError, match="different producer"):
+        check_bundle(BundleManifest.model_validate(manifest_entry()), other)
+
+
+def test_check_bundle_rejects_other_inputs(producer):
+    entry = manifest_entry()
+    entry["recipe"]["inputs"]["extra"] = {"sha256": "0" * 64, "size": 1}
+    entry["recipe"]["recipe_hash"] = asset_registry.recipe_hash(
+        "phix-coverage",
+        1,
+        {k: InputDigest(**v) for k, v in entry["recipe"]["inputs"].items()},
+    )
+    entry["bundle_id"] = asset_registry.bundle_id(
+        "phix-coverage", 1, entry["subject"]["assembly"], entry["recipe"]["recipe_hash"]
+    )
+    with pytest.raises(RegistryError, match="its inputs are"):
+        check_bundle(BundleManifest.model_validate(entry), producer)
+
+
+# Reading and writing manifests
+
+
+@pytest.fixture
+def manifest():
+    return BundleManifest.model_validate(manifest_entry())
+
+
+def test_write_then_load(tmp_path, manifest):
+    path = manifest_path(tmp_path / "bundles", manifest)
+    assert path == (
+        tmp_path / "bundles" / "GCF_000819615.1" / f"{manifest.bundle_id}.json"
+    )
+    assert write_manifest(manifest, path) == path
+    assert load_manifest(path) == manifest
+    assert json.loads(path.read_text())["bundle_id"] == manifest.bundle_id
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644
+    assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+
+
+def test_write_replaces_existing(tmp_path, manifest):
+    path = manifest_path(tmp_path, manifest)
+    path.parent.mkdir(parents=True)
+    path.write_text("old")
+    write_manifest(manifest, path)
+    assert load_manifest(path) == manifest
+
+
+def test_failed_write_leaves_old_file_and_no_partial(tmp_path, manifest, monkeypatch):
+    path = manifest_path(tmp_path, manifest)
+    path.parent.mkdir(parents=True)
+    path.write_text("old")
+
+    def fail(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(asset_registry.os, "replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        write_manifest(manifest, path)
+    assert path.read_text() == "old"
+    assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+
+
+def test_failed_write_leaves_no_file(tmp_path, manifest, monkeypatch):
+    path = manifest_path(tmp_path, manifest)
+
+    def fail(fd):
+        raise OSError("io error")
+
+    monkeypatch.setattr(asset_registry.os, "fsync", fail)
+    with pytest.raises(OSError, match="io error"):
+        write_manifest(manifest, path)
+    assert os.listdir(path.parent) == []
+
+
+def test_write_rejects_misnamed_path(tmp_path, manifest):
+    with pytest.raises(RegistryError, match="should be named"):
+        write_manifest(manifest, tmp_path / "other.json")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_load_rejects_misnamed_file(tmp_path, manifest):
+    path = tmp_path / "other.json"
+    path.write_text(manifest.model_dump_json())
+    with pytest.raises(RegistryError, match="should be named"):
+        load_manifest(path)
+
+
+def test_load_rejects_invalid_manifest(tmp_path):
+    entry = manifest_entry()
+    entry["recipe"]["recipe_hash"] = "0" * 64
+    path = tmp_path / f"{entry['bundle_id']}.json"
+    path.write_text(json.dumps(entry))
+    with pytest.raises(RegistryError, match="recipe_hash is"):
+        load_manifest(path)
