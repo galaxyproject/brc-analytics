@@ -19,12 +19,25 @@ Three steps, each usable on its own:
 import hashlib
 import json
 import logging
+import os
+import socket
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Tuple,
+    TypeVar,
+)
 from urllib.parse import urlparse, urlsplit
 
 import httpx
@@ -143,6 +156,37 @@ class AlreadyPublished(PublishError):
         self.same_run = same_run
 
 
+# A recipe lock older than this is reported as most likely left by a
+# publisher that died, rather than as a publish in progress. Generous,
+# since one publish can hold it for hours: hashing, the crate's export and
+# its upload each have long timeouts of their own.
+STALE_LOCK_AGE = 24 * 3600.0
+
+
+class PublishInProgress(PublishError):
+    """Another publish of this recipe holds its lock."""
+
+    def __init__(self, path: Path, age: Optional[float]):
+        if age is None:
+            message = (
+                f"another publish of this recipe held {path} a moment ago; try again"
+            )
+        elif age < STALE_LOCK_AGE:
+            message = (
+                f"another publish of this recipe is running: it took {path} "
+                f"{age / 60:.0f} minutes ago; try again once it's done"
+            )
+        else:
+            message = (
+                f"{path} was taken {age / 3600:.0f} hours ago, so the publish "
+                "that took it most likely died; if no publish of this recipe "
+                "is running, remove it and try again"
+            )
+        super().__init__(message)
+        self.path = path
+        self.age = age
+
+
 # How much of a ranged response's body the probe reads: one byte asked for,
 # a little slack for a server that sends more.
 PROBE_MAX_BYTES = 16
@@ -188,6 +232,42 @@ def _error_detail(response: httpx.Response) -> str:
     if isinstance(body, dict):
         return str(body.get("err_msg") or body.get("detail") or body)[:300]
     return str(body)[:300]
+
+
+@contextmanager
+def _reads_until(
+    response: httpx.Response, deadline: float, clock: Callable[[], float]
+) -> Iterator[None]:
+    """Clamp every network read of response's body to the time left before
+    deadline.
+
+    httpcore fixes one read timeout for the whole body, so a server sending
+    a byte just before the deadline and then stalling would hold the probe
+    for another full timeout. The connection's stream is reachable through
+    the response's network_stream extension (absent under a mock
+    transport, where there's nothing to clamp); its read is wrapped for
+    the body only and restored after, since the connection goes back to the
+    pool once the body is read.
+    """
+    stream = response.extensions.get("network_stream")
+    read = getattr(stream, "read", None)
+    if stream is None or read is None:
+        yield
+        return
+
+    def clamped(max_bytes: int, timeout: Optional[float] = None) -> bytes:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise httpx.ReadTimeout("past the deadline")
+        return read(
+            max_bytes, remaining if timeout is None else min(timeout, remaining)
+        )
+
+    stream.read = clamped
+    try:
+        yield
+    finally:
+        del stream.read
 
 
 class AnonymousClient:
@@ -239,8 +319,9 @@ class AnonymousClient:
     def first_byte(self, url: str) -> RangeProbe:
         """GET with Range: bytes=0-0, streamed so a server that ignores the
         range can't make this download the file: the body is read only on a
-        206, and then at most PROBE_MAX_BYTES of it, within the timeout
-        overall. (Until the headers arrive, httpx's own timeouts bound it.)"""
+        206, and then at most PROBE_MAX_BYTES of it, raw (not decoded), and
+        within the timeout overall, even if the server stalls between bytes.
+        (Until the headers arrive, httpx's own timeouts bound it.)"""
         deadline = self._clock() + self._timeout
         try:
             with self._client.stream(
@@ -250,16 +331,20 @@ class AnonymousClient:
                 if response.status_code != 206:
                     return RangeProbe(response.status_code, content_range, b"")
                 content = b""
-                for chunk in response.iter_bytes():
-                    content += chunk[: PROBE_MAX_BYTES - len(content)]
-                    if len(content) >= PROBE_MAX_BYTES or self._clock() > deadline:
-                        break
+                with _reads_until(response, deadline, self._clock):
+                    for chunk in response.iter_raw():
+                        content += chunk[: PROBE_MAX_BYTES - len(content)]
+                        if len(content) >= PROBE_MAX_BYTES:
+                            break
+                        if self._clock() > deadline:
+                            break
                 if self._clock() > deadline:
-                    raise AnonymousAccessError(
-                        f"anonymous ranged GET {url} took longer than "
-                        f"{self._timeout:.0f}s"
-                    )
+                    raise httpx.ReadTimeout("past the deadline")
                 return RangeProbe(206, content_range, content)
+        except httpx.TimeoutException as exc:
+            raise AnonymousAccessError(
+                f"anonymous ranged GET {url} took longer than {self._timeout:.0f}s"
+            ) from exc
         except httpx.TransportError as exc:
             raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
 
@@ -440,7 +525,11 @@ def workflow_tag(producer: Producer, assets_dir: Path = ASSETS_DIR) -> str:
     The file's hash is in the tag so that editing the file without bumping
     the version can't reuse a workflow imported from the old file.
     """
-    digest = hashlib.sha256(_workflow_bytes(producer, assets_dir)).hexdigest()
+    return _tag_for(producer, _workflow_bytes(producer, assets_dir))
+
+
+def _tag_for(producer: Producer, workflow: bytes) -> str:
+    digest = hashlib.sha256(workflow).hexdigest()
     return f"brc-asset-{producer.id}-v{producer.version}-{digest[:12]}"
 
 
@@ -591,6 +680,41 @@ class AssetPublisher:
     def _bundle_path(self, accession: str, bundle: str) -> Path:
         return self.bundles_dir / accession / f"{bundle}.json"
 
+    @contextmanager
+    def _recipe_lock(
+        self, producer: Producer, accession: str, recipe: str
+    ) -> Iterator[Path]:
+        """Hold the lock file for publishing this recipe: created, or
+        refused if it exists, in one step, and removed once the publish
+        succeeds or fails.
+
+        A dotfile, not .json, so nothing reading the bundles dir takes it
+        for a manifest. A lock left behind by a publisher that died is
+        never broken here, only reported, since breaking a live one is the
+        race the lock is there to stop.
+        """
+        path = (
+            self.bundles_dir
+            / accession
+            / f".{producer.id}-v{producer.version}-{recipe}.lock"
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            try:
+                age: Optional[float] = time.time() - path.stat().st_mtime
+            except FileNotFoundError:
+                age = None
+            raise PublishInProgress(path, age) from None
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                taken = datetime.now(timezone.utc).isoformat()
+                out.write(f"pid {os.getpid()} on {socket.gethostname()} at {taken}\n")
+            yield path
+        finally:
+            path.unlink(missing_ok=True)
+
     # Workflows
 
     def _unedited(self, stored_workflow_id: str) -> bool:
@@ -603,7 +727,10 @@ class AssetPublisher:
         """The id of the producer's workflow in Galaxy, imported unless a
         workflow already carries the tag for this producer version and
         workflow file and has never been edited."""
-        tag = workflow_tag(producer, self.assets_dir)
+        # Read once: the tag and the import come from the same bytes, even
+        # if the file changes while Galaxy is being asked.
+        source = _workflow_bytes(producer, self.assets_dir)
+        tag = _tag_for(producer, source)
         # search narrows the listing; the exact tag is checked here because
         # Galaxy's tag search matches prefixes.
         listed = self.client.get("/api/workflows", params={"search": f"tag:{tag}"})
@@ -624,8 +751,7 @@ class AssetPublisher:
                 tag,
             )
 
-        # Imported from the very bytes the tag hashes.
-        document = yaml.safe_load(_workflow_bytes(producer, self.assets_dir))
+        document = yaml.safe_load(source)
         document["tags"] = sorted(set(document.get("tags") or []) | {tag})
         created = self.client.post("/api/workflows", json={"workflow": document})
         logger.info("Imported workflow %s (tagged %s)", created["id"], tag)
@@ -969,7 +1095,10 @@ class AssetPublisher:
 
         A run already published is always refused. Another run of the same
         recipe is refused unless force, which publishes this one as a new
-        bundle beside it; nothing ever replaces a manifest.
+        bundle beside it; nothing ever replaces a manifest. Publishes of
+        one recipe, force or not, take turns: a lock file in the bundles dir
+        is held from the recipe check to the manifest, and a second publish
+        is refused with PublishInProgress while it's held.
         """
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
@@ -982,6 +1111,24 @@ class AssetPublisher:
             recipe,
             run_hash(self.client.base_url, invocation_id),
         )
+        # Held from the recipe check to the manifest, so two publishers of
+        # one recipe (from different runs) can't both pass the check.
+        with self._recipe_lock(producer, accession, recipe):
+            return self._publish(
+                producer, accession, invocation, digests, recipe, bundle, force
+            )
+
+    def _publish(
+        self,
+        producer: Producer,
+        accession: str,
+        invocation: Mapping[str, Any],
+        digests: Dict[str, InputDigest],
+        recipe: str,
+        bundle: str,
+        force: bool,
+    ) -> PublishResult:
+        invocation_id = invocation["id"]
         path = self._bundle_path(accession, bundle)
         if path.exists():
             raise AlreadyPublished(path, same_run=True)

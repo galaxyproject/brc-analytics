@@ -2,10 +2,16 @@
 through httpx.MockTransport."""
 
 import functools
+import gzip
 import hashlib
 import itertools
 import json
+import os
 import re
+import shutil
+import socket
+import threading
+import time
 from email.parser import BytesParser
 from email.policy import HTTP
 
@@ -17,6 +23,7 @@ from app.services import asset_publisher
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_publisher import (
     PROBE_MAX_BYTES,
+    STALE_LOCK_AGE,
     AlreadyPublished,
     AnonymousAccessError,
     AnonymousClient,
@@ -27,6 +34,7 @@ from app.services.asset_publisher import (
     InputError,
     InvocationFailed,
     OutputMismatch,
+    PublishInProgress,
     workflow_tag,
 )
 from app.services.asset_registry import ProducerRegistry, check_bundle, load_manifest
@@ -59,6 +67,17 @@ def _multipart(request: httpx.Request):
         else:
             fields[name] = part.get_content()
     return fields, files
+
+
+class Body(httpx.SyncByteStream):
+    """A body streamed as from the network. httpx reads content= bodies
+    eagerly, which leaves nothing for iter_raw."""
+
+    def __init__(self, content: bytes):
+        self.content = content
+
+    def __iter__(self):
+        yield self.content
 
 
 class FakeGalaxy:
@@ -95,6 +114,7 @@ class FakeGalaxy:
         self.content_range = None
         self.corrupt_crate_upload = False
         self.input_step_parameters = {}
+        self.on_workflow_lookup = None
 
     def new_id(self) -> str:
         return f"{next(self._ids):016x}"
@@ -156,9 +176,10 @@ class FakeGalaxy:
         if request.headers.get("range") == "bytes=0-0" and not self.ignore_range:
             return httpx.Response(
                 206,
-                content=content[:1],
+                stream=Body(content[:1]),
                 headers={
-                    "content-range": self.content_range or f"bytes 0-0/{len(content)}"
+                    "content-length": "1",
+                    "content-range": self.content_range or f"bytes 0-0/{len(content)}",
                 },
             )
         return httpx.Response(200, content=content)
@@ -253,6 +274,8 @@ class FakeGalaxy:
             return httpx.Response(200, json=self.show_dataset(dataset_id))
 
         if (method, path) == ("GET", "/api/workflows"):
+            if self.on_workflow_lookup:
+                self.on_workflow_lookup()
             return httpx.Response(200, json=self.workflows)
         if (method, path) == ("POST", "/api/workflows"):
             document = json.loads(request.content)["workflow"]
@@ -496,6 +519,29 @@ def test_workflow_imported_from_the_hashed_file(galaxy, producer, inputs, bundle
     [document] = galaxy.imported
     path = asset_publisher.ASSETS_DIR / producer.workflow.file
     assert document == {**yaml.safe_load(path.read_bytes()), "tags": document["tags"]}
+
+
+def test_workflow_tag_and_import_share_one_read(
+    galaxy, producer, inputs, bundles_dir, tmp_path
+):
+    """The file edited while Galaxy is asked for tagged workflows: what's
+    imported is still what the tag hashes."""
+    assets_dir = tmp_path / "assets"
+    shutil.copytree(asset_publisher.ASSETS_DIR, assets_dir)
+    path = assets_dir / producer.workflow.file
+    original = path.read_bytes()
+
+    def edit():
+        path.write_bytes(original.replace(b"label: phiX", b"label: edited phiX", 1))
+
+    galaxy.on_workflow_lookup = edit
+    publisher = make_publisher(galaxy, bundles_dir, assets_dir=assets_dir)
+    publisher.run(producer, ACCESSION, inputs)
+    [document] = galaxy.imported
+    digest = hashlib.sha256(original).hexdigest()
+    assert document["tags"] == [f"brc-asset-phix-coverage-v1-{digest[:12]}"]
+    assert document == {**yaml.safe_load(original), "tags": document["tags"]}
+    assert path.read_bytes() != original
 
 
 def test_edited_workflow_is_not_reused(galaxy, producer, inputs, bundles_dir):
@@ -784,6 +830,88 @@ def test_a_manifest_written_mid_publish_is_not_replaced(
     assert path.read_text() == "the other publisher's"
 
 
+# One recipe's publishes take turns
+
+
+def locks(bundles_dir):
+    return sorted(bundles_dir.rglob("*.lock")) if bundles_dir.exists() else []
+
+
+def test_lock_is_gone_after_a_publish(galaxy, producer, inputs, bundles_dir):
+    run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert locks(bundles_dir) == []
+
+
+def test_lock_is_gone_after_a_failed_publish(galaxy, producer, inputs, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    galaxy.forbidden = set(galaxy.datasets)
+    with pytest.raises(AnonymousAccessError):
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert locks(bundles_dir) == []
+    assert written(bundles_dir) == []
+
+
+@pytest.mark.parametrize(
+    "age, message",
+    [
+        (120, "is running: it took .* 2 minutes ago"),
+        (STALE_LOCK_AGE, "most likely died"),
+    ],
+)
+@pytest.mark.parametrize("force", [False, True])
+def test_a_held_lock_is_refused(
+    galaxy, producer, inputs, bundles_dir, age, message, force
+):
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    invocation = galaxy.invocations[started.invocation_id]
+    digests = publisher._invocation_digests(producer, invocation)
+    recipe = asset_publisher.recipe_hash(producer.id, producer.version, digests)
+    lock = bundles_dir / ACCESSION / f".phix-coverage-v1-{recipe}.lock"
+    lock.parent.mkdir(parents=True)
+    lock.write_text("someone else's")
+    then = time.time() - age - 1
+    os.utime(lock, (then, then))
+
+    with pytest.raises(PublishInProgress, match=message) as raised:
+        publisher.publish(producer, ACCESSION, started.invocation_id, force=force)
+    assert raised.value.path == lock
+    # Refused before anything was made public, and the lock left alone.
+    assert galaxy.made_public == []
+    assert written(bundles_dir) == []
+    assert lock.read_text() == "someone else's"
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_two_runs_of_a_recipe_cant_both_publish(
+    galaxy, producer, inputs, bundles_dir, monkeypatch, force
+):
+    """A publisher of another run of the same recipe, arriving while the
+    first is between its recipe check and its manifest, is refused rather
+    than passing the same check."""
+    publisher = make_publisher(galaxy, bundles_dir)
+    first = publisher.run(producer, ACCESSION, inputs)
+    second = publisher.run(producer, ACCESSION, inputs)
+    real_check = asset_publisher.check_bundle
+    raced = []
+
+    def check_then_race(manifest, producer):
+        real_check(manifest, producer)
+        if not raced:
+            with pytest.raises(PublishInProgress) as raised:
+                publisher.publish(
+                    producer, ACCESSION, second.invocation_id, force=force
+                )
+            raced.append(raised.value)
+
+    monkeypatch.setattr(asset_publisher, "check_bundle", check_then_race)
+    result = publisher.publish(producer, ACCESSION, first.invocation_id)
+    assert raced
+    assert written(bundles_dir) == [result.path]
+    assert locks(bundles_dir) == []
+
+
 # Inputs
 
 
@@ -874,6 +1002,98 @@ def test_first_byte_probe_is_bounded_in_time():
     with client, pytest.raises(AnonymousAccessError, match="longer than 60s"):
         client.first_byte(f"{GALAXY}/api/datasets/1/display")
     assert stream.read == 1 and stream.closed
+
+
+def test_first_byte_probe_reads_raw_bytes():
+    """A body sent compressed despite Accept-Encoding: identity is counted
+    as sent, not inflated."""
+    raw = gzip.compress(b"x" * 1_000_000)
+
+    def handler(request):
+        return httpx.Response(
+            206,
+            headers={"content-encoding": "gzip", "content-range": "bytes 0-0/9"},
+            stream=Body(raw),
+        )
+
+    with AnonymousClient(transport=httpx.MockTransport(handler)) as client:
+        probe = client.first_byte(f"{GALAXY}/api/datasets/1/display")
+    assert probe.content == raw[:PROBE_MAX_BYTES]
+
+
+class StallingServer:
+    """A real socket server for one ranged GET: sends what it's given, in
+    timed parts, then holds the connection open without a word, as a
+    stalled server does. MockTransport has no timeouts to test against."""
+
+    def __init__(self, parts):
+        self.parts = parts
+        self.done = threading.Event()
+        self._sock = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self._sock.getsockname()[1]}/display"
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    def _serve(self):
+        conn, _ = self._sock.accept()
+        with conn:
+            conn.recv(65536)
+            for delay, data in self.parts:
+                time.sleep(delay)
+                conn.sendall(data)
+            self.done.wait(10)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.done.set()
+        self._thread.join()
+        self._sock.close()
+
+
+HEADERS_206 = (
+    b"HTTP/1.1 206 Partial Content\r\n"
+    b"Content-Range: bytes 0-0/9\r\n"
+    b"Content-Length: 2\r\n\r\n"
+)
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        # Headers, then nothing.
+        [(0, HEADERS_206)],
+        # A byte just before the deadline, then nothing: with one read
+        # timeout for the whole body, the next read would wait a full
+        # timeout more.
+        [(0, HEADERS_206), (0.8, b"x")],
+    ],
+    ids=["after-headers", "after-a-byte"],
+)
+def test_first_byte_probe_deadline_holds_when_the_server_stalls(parts):
+    with StallingServer(parts) as server, AnonymousClient(timeout=1.0) as client:
+        started = time.monotonic()
+        with pytest.raises(AnonymousAccessError, match="longer than 1s"):
+            client.first_byte(server.url)
+        elapsed = time.monotonic() - started
+    assert elapsed < 1.5
+
+
+def test_first_byte_probe_leaves_the_connection_as_it_found_it():
+    """The clamp on reads is the probe's alone: a reused connection reads
+    with the client's own timeouts again."""
+    response = (
+        b"HTTP/1.1 206 Partial Content\r\n"
+        b"Content-Range: bytes 0-0/9\r\n"
+        b"Content-Length: 1\r\n\r\nx"
+    )
+    with StallingServer([(0, response)]) as server, AnonymousClient() as client:
+        probe = client.first_byte(server.url)
+        [connection] = client._client._transport._pool.connections
+        stream = connection._connection._network_stream
+        assert "read" not in vars(stream)
+    assert (probe.status_code, probe.content) == (206, b"x")
 
 
 @pytest.mark.parametrize(
