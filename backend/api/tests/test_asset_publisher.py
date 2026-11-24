@@ -120,6 +120,9 @@ class FakeGalaxy:
         self.invocation_state = "scheduled"
         self.job_states = ["ok", "ok", "ok"]
         self.job_tools = list(PILOT_TOOLS)
+        # How many /api/jobs polls see every job still running.
+        self.jobs_running_for = 0
+        self.job_polls = 0
         self.output_extensions = {}
         self.missing_outputs = set()
         self.with_index = True
@@ -369,7 +372,11 @@ class FakeGalaxy:
             return httpx.Response(200, json=invocation)
         if (method, path) == ("GET", "/api/jobs"):
             invocation_id = request.url.params["invocation_id"]
-            return httpx.Response(200, json=self.jobs[invocation_id])
+            self.job_polls += 1
+            jobs = self.jobs[invocation_id]
+            if self.job_polls <= self.jobs_running_for:
+                jobs = [{**job, "state": "running"} for job in jobs]
+            return httpx.Response(200, json=jobs)
 
         match = re.fullmatch(r"/api/short_term_storage/(\w+)(/ready)?", path)
         if match:
@@ -773,6 +780,13 @@ def test_wait_times_out(galaxy, producer, inputs, bundles_dir):
     started = publisher.run(producer, ACCESSION, inputs)
     with pytest.raises(GalaxyTimeout, match="250s"):
         publisher.wait(started.invocation_id)
+
+
+def test_wait_waits_for_running_jobs(galaxy, producer, inputs, bundles_dir):
+    galaxy.jobs_running_for = 3
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == [result.path]
+    assert galaxy.job_polls > galaxy.jobs_running_for
 
 
 def test_wrong_extension(galaxy, producer, inputs, bundles_dir):
