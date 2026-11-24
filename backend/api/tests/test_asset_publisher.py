@@ -173,12 +173,15 @@ class FakeGalaxy:
         # Uploads become ok, and requested hashes appear, one poll later.
         if dataset["state"] == "queued":
             dataset["state"] = "ok"
-        elif dataset["hash_requested"] and not dataset["hashes"]:
+        elif dataset["hash_requested"] and not any(
+            "extra_files_path" not in h for h in dataset["hashes"]
+        ):
             dataset["hashes"] = [
+                *dataset["hashes"],
                 {
                     "hash_function": "SHA-256",
                     "hash_value": hashlib.sha256(dataset["content"]).hexdigest(),
-                }
+                },
             ]
         meta_files = []
         if dataset["index"] is not None:
@@ -719,6 +722,24 @@ def test_nothing_is_public_until_everything_else_checks_out(
         e for e in galaxy.events if e == ("anonymous", "GET", published[0])
     ]
     assert len(anonymous_gets) == 2  # the BAM and its index
+
+
+def test_an_extra_files_hash_isnt_the_datasets(galaxy, producer, inputs, bundles_dir):
+    """Galaxy can list a hash of one of a dataset's extra files beside (or
+    instead of) the dataset's own; it mustn't be recorded as the file's."""
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    coverage = galaxy.invocations[started.invocation_id]["outputs"]["coverage"]
+    galaxy.datasets[coverage["id"]]["hashes"] = [
+        {
+            "extra_files_path": "dataset_1_files/part.txt",
+            "hash_function": "SHA-256",
+            "hash_value": "0" * 64,
+        }
+    ]
+    result = publisher.publish(producer, ACCESSION, started.invocation_id)
+    [file] = [f for f in result.manifest.files if f.role == "coverage"]
+    assert file.sha256 == sha(OUTPUT_CONTENT["coverage"][0])
 
 
 # Failures: nothing is written
