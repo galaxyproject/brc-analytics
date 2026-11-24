@@ -261,6 +261,16 @@ def test_producer_invalid_field(change):
             lambda e: set_output(e, 1, filename="alignments.bam.bai"),
             "duplicate filenames: alignments.bam.bai",
         ),
+        # The RO-Crate is published beside every bundle's outputs.
+        (lambda e: set_output(e, 1, role="ro-crate"), "role ro-crate is reserved"),
+        (
+            lambda e: set_output(e, 1, filename="ro-crate.zip"),
+            "filename ro-crate.zip is reserved",
+        ),
+        (
+            lambda e: e["outputs"][0]["index"].update(filename="ro-crate.zip"),
+            "filename ro-crate.zip is reserved",
+        ),
     ],
 )
 def test_producer_duplicates(change, message):

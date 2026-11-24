@@ -92,6 +92,10 @@ def _require_unique(kind: str, values: Iterable[str]) -> None:
 
 # Producer registry
 
+# What every bundle's RO-Crate is published as, beside its outputs.
+RO_CRATE_ROLE = "ro-crate"
+RO_CRATE_FILENAME = "ro-crate.zip"
+
 
 class ProducerWorkflow(_Record):
     # Relative to app/data/assets/.
@@ -139,6 +143,14 @@ class Producer(_Record):
         _require_unique("output labels", (o.label for o in self.outputs))
         _require_unique("roles", (o.role for o in self.outputs))
         _require_unique("filenames", _output_filenames(self.outputs))
+        # Caught here rather than an hour into a publish, when the manifest
+        # adds the crate and finds the clash.
+        if any(o.role == RO_CRATE_ROLE for o in self.outputs):
+            raise ValueError(f"role {RO_CRATE_ROLE} is reserved for the RO-Crate")
+        if RO_CRATE_FILENAME in _output_filenames(self.outputs):
+            raise ValueError(
+                f"filename {RO_CRATE_FILENAME} is reserved for the RO-Crate"
+            )
         return self
 
 

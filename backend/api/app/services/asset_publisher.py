@@ -44,6 +44,8 @@ import httpx
 import yaml
 
 from app.models.assets import (
+    RO_CRATE_FILENAME,
+    RO_CRATE_ROLE,
     BundleFile,
     BundleIndexFile,
     BundleManifest,
@@ -70,8 +72,6 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-RO_CRATE_ROLE = "ro-crate"
-RO_CRATE_FILENAME = "ro-crate.zip"
 RO_CRATE_DATATYPE = "zip"
 
 # Dataset states that will never become ok.
