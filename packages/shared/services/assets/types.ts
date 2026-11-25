@@ -37,8 +37,9 @@ export interface AssetBundle {
   producer: { id: string; version: number };
   published_at: string;
   ro_crate: AssetFile;
-  // compared_to is there only for a producer that compares two assemblies.
-  subject: { assembly: string; compared_to?: string };
+  // compared_to is set only for a producer that compares two assemblies;
+  // the API sends null for the others, while a manifest on disk leaves it out.
+  subject: { assembly: string; compared_to?: string | null };
 }
 
 /**
