@@ -1,0 +1,304 @@
+import { createBrcTheme } from "@brc/theme/theme";
+import { Synteny } from "@brc/views/EntityView/assembly/components/Synteny/synteny";
+import { ThemeProvider } from "@mui/material";
+import {
+  type AssemblyAssetsResponse,
+  type AssetBundle,
+  type AssetFile,
+} from "@repo/shared/services/assets/types";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { type JSX } from "react";
+
+const mockGet = jest.fn();
+jest.mock("ky", () => ({
+  __esModule: true,
+  default: {
+    // Delegate at call time: create() runs while this module is still
+    // initialising, so naming the jest.fn() directly would hit the TDZ.
+    create: (): unknown => ({
+      get: (...args: unknown[]): unknown => mockGet(...args),
+    }),
+  },
+}));
+
+const mockUseFeatureFlag = jest.fn();
+jest.mock(
+  "@databiosphere/findable-ui/lib/hooks/useFeatureFlag/useFeatureFlag",
+  () => ({ useFeatureFlag: (): boolean => mockUseFeatureFlag() })
+);
+
+// JBrowse ships as ESM, which Jest won't load; the stub shows which view the
+// section asked for.
+jest.mock("next/dynamic", () => ({
+  __esModule: true,
+  default: (): ((props: {
+    pair?: { other: string; self: string };
+  }) => JSX.Element) =>
+    function StubViewer({ pair }): JSX.Element {
+      return (
+        <div data-testid={pair ? "linear-synteny" : "dotplot"}>
+          {pair ? `${pair.self} ${pair.other}` : ""}
+        </div>
+      );
+    },
+}));
+
+const PVP01 = "GCA_900093555.2";
+const SALI = "GCF_000002415.2";
+const PVW1 = "GCA_914969965.1";
+const NAMES = { [PVP01]: "PvP01", [SALI]: "Salvador I" };
+
+/**
+ * A published file.
+ * @param bundleId - The bundle publishing it.
+ * @param filename - Its filename.
+ * @param datatype - Its Galaxy datatype.
+ * @returns The file.
+ */
+function file(bundleId: string, filename: string, datatype: string): AssetFile {
+  return {
+    datatype,
+    filename,
+    index: null,
+    role: filename.split(".")[0],
+    size: 1,
+    stable_url: `/api/v1/assets/files/bundles/${bundleId}/${filename}`,
+    url: `http://localhost:8080/api/datasets/${bundleId}/display?to_ext=${datatype}`,
+  };
+}
+
+/**
+ * A comparison entry for PvP01's alignment with another assembly.
+ * @param comparedTo - The compared assembly.
+ * @param side - Which side the requested accession is.
+ * @returns The entry.
+ */
+function comparison(
+  comparedTo: string,
+  side: "assembly" | "compared_to"
+): AssemblyAssetsResponse["producers"][0] {
+  const bundleId = `ga-${comparedTo}`;
+  const bundle: AssetBundle = {
+    bundle_id: bundleId,
+    files: [file(bundleId, "alignment.paf", "paf")],
+    producer: { id: "genome-alignment", version: 1 },
+    published_at: "2026-11-25T01:26:19Z",
+    ro_crate: file(bundleId, "ro-crate.zip", "zip"),
+    subject: { assembly: PVP01, compared_to: comparedTo },
+  };
+  return {
+    assembly: PVP01,
+    bundles: [bundle],
+    compared_to: comparedTo,
+    latest: bundleId,
+    producer: "genome-alignment",
+    side,
+  };
+}
+
+// Sal-I (query) against PvP01 (target).
+const PAF = [
+  "NC_009919.1\t3120417\t0\t3000000\t+\tLT635625.2\t3153402\t0\t3000000\t2900000\t3000000\t60",
+  "NC_009918.1\t2066432\t0\t2000000\t+\tLT635624.2\t2083024\t0\t2000000\t1900000\t2000000\t60",
+].join("\n");
+
+/**
+ * Render the section under the site theme, with a query client that
+ * doesn't retry.
+ * @param accession - The page's assembly.
+ * @returns The render result's container and the query client.
+ */
+function renderSection(accession: string): {
+  container: HTMLElement;
+  queryClient: QueryClient;
+} {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const { container } = render(
+    <ThemeProvider theme={createBrcTheme()}>
+      <QueryClientProvider client={queryClient}>
+        <Synteny accession={accession} assemblyNames={NAMES} />
+      </QueryClientProvider>
+    </ThemeProvider>
+  );
+  return { container, queryClient };
+}
+
+/**
+ * A ky response stub.
+ * @param body - What the request resolves to, or an Error it rejects with.
+ * @returns An object shaped like ky's response promise.
+ */
+function respond(body: unknown): { json: () => Promise<unknown> } {
+  return {
+    json: () =>
+      body instanceof Error ? Promise.reject(body) : Promise.resolve(body),
+  };
+}
+
+const mockFetch = jest.fn();
+const realFetch = global.fetch;
+
+afterAll(() => {
+  global.fetch = realFetch;
+});
+
+beforeEach(() => {
+  mockGet.mockReset();
+  mockFetch.mockReset();
+  mockFetch.mockResolvedValue({ ok: true, text: () => Promise.resolve(PAF) });
+  global.fetch = mockFetch;
+  mockUseFeatureFlag.mockReturnValue(true);
+});
+
+describe("Synteny", () => {
+  it("lists PvP01's comparisons and shows the first", async () => {
+    mockGet.mockReturnValue(
+      respond({
+        accession: PVP01,
+        producers: [comparison(SALI, "assembly"), comparison(PVW1, "assembly")],
+      })
+    );
+    renderSection(PVP01);
+    expect(await screen.findByText("Synteny")).toBeTruthy();
+    const picker = screen.getByRole("combobox", {
+      name: `Compare PvP01 (${PVP01}) with`,
+    });
+    expect(picker.textContent).toBe(`Salvador I (${SALI})`);
+    expect(screen.getByTestId("dotplot")).toBeTruthy();
+    // PvP01 on top, its longest sequence with its best match.
+    expect((await screen.findByTestId("linear-synteny")).textContent).toBe(
+      "LT635625.2 NC_009919.1"
+    );
+    expect(mockFetch).toHaveBeenCalledWith(
+      `http://localhost:8080/api/datasets/ga-${SALI}/display?to_ext=paf`,
+      expect.anything()
+    );
+    expect(screen.getByRole("link", { name: "alignment.paf" })).toHaveProperty(
+      "href",
+      `http://localhost/api/v1/assets/files/bundles/ga-${SALI}/alignment.paf`
+    );
+  });
+
+  it("shows the comparison from the compared side on Sal-I's page", async () => {
+    mockGet.mockReturnValue(
+      respond({ accession: SALI, producers: [comparison(SALI, "compared_to")] })
+    );
+    renderSection(SALI);
+    const picker = await screen.findByRole("combobox", {
+      name: `Compare Salvador I (${SALI}) with`,
+    });
+    expect(picker.textContent).toBe(`PvP01 (${PVP01})`);
+    expect((await screen.findByTestId("linear-synteny")).textContent).toBe(
+      "NC_009919.1 LT635625.2"
+    );
+  });
+
+  it("still shows the dotplot when the PAF can't be read", async () => {
+    mockGet.mockReturnValue(
+      respond({ accession: PVP01, producers: [comparison(SALI, "assembly")] })
+    );
+    mockFetch.mockResolvedValue({ ok: false, status: 404 });
+    const consoleWarn = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      renderSection(PVP01);
+      expect(await screen.findByTestId("dotplot")).toBeTruthy();
+      await waitFor(() => expect(consoleWarn).toHaveBeenCalled());
+      expect(screen.queryByTestId("linear-synteny")).toBeNull();
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+
+  it("renders nothing for an assembly with no comparisons", async () => {
+    // A producer that compares nothing, like read-coverage.
+    const producers = [
+      { ...comparison(SALI, "assembly"), compared_to: null, producer: "rc" },
+    ];
+    mockGet.mockReturnValue(respond({ accession: PVP01, producers }));
+    const { container, queryClient } = renderSection(PVP01);
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(["assembly-assets", PVP01])?.status
+      ).toBe("success")
+    );
+    expect(container.innerHTML).toBe("");
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing, and asks for nothing, with the flag off", () => {
+    mockUseFeatureFlag.mockReturnValue(false);
+    const { container } = renderSection(PVP01);
+    expect(container.innerHTML).toBe("");
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+
+  it("renders nothing when the API can't be reached", async () => {
+    const error = new TypeError("Failed to fetch");
+    mockGet.mockReturnValue(respond(error));
+    const consoleWarn = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      const { container } = renderSection(PVP01);
+      await waitFor(() => expect(consoleWarn).toHaveBeenCalled());
+      expect(container.innerHTML).toBe("");
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+});
+
+describe("Synteny's pickers", () => {
+  it("switch the comparison and the sequence pair", async () => {
+    mockGet.mockReturnValue(
+      respond({
+        accession: PVP01,
+        producers: [comparison(SALI, "assembly"), comparison(PVW1, "assembly")],
+      })
+    );
+    renderSection(PVP01);
+    // This assembly's other sequence brings its own best match.
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: `PvP01 (${PVP01})` })
+    );
+    fireEvent.click(screen.getByRole("option", { name: /^LT635624.2/ }));
+    expect(screen.getByTestId("linear-synteny").textContent).toBe(
+      "LT635624.2 NC_009918.1"
+    );
+    // Another comparison reads its own PAF.
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: `Compare PvP01 (${PVP01}) with` })
+    );
+    fireEvent.click(screen.getByRole("option", { name: PVW1 }));
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        `http://localhost:8080/api/datasets/ga-${PVW1}/display?to_ext=paf`,
+        expect.anything()
+      )
+    );
+  });
+
+  it("names the compared assembly by accession when it has no name", async () => {
+    mockGet.mockReturnValue(
+      respond({ accession: PVP01, producers: [comparison(PVW1, "assembly")] })
+    );
+    renderSection(PVP01);
+    const section = (await screen.findByText("Synteny")).parentElement;
+    expect(
+      within(section as HTMLElement).getByRole("combobox", {
+        name: `Compare PvP01 (${PVP01}) with`,
+      }).textContent
+    ).toBe(PVW1);
+  });
+});
