@@ -44,6 +44,7 @@ from app.services.asset_publisher import (
     PublishError,
     PublishInProgress,
     UnknownAssembly,
+    check_run_request,
     workflow_tag,
 )
 from app.services.asset_registry import (
@@ -1121,6 +1122,20 @@ def test_wait_waits_for_a_subworkflow_to_be_scheduled(
         publisher.wait(started.invocation_id)
 
 
+def test_run_and_publish_hands_over_the_invocation_before_publishing(
+    galaxy, producer, inputs, bundles_dir
+):
+    galaxy.job_states = ["ok", "error", "ok"]
+    started = []
+    with pytest.raises(InvocationFailed):
+        make_publisher(galaxy, bundles_dir).run_and_publish(
+            producer, ACCESSION, inputs, on_invoked=started.append
+        )
+    # Still known after the failure, to finish with publish --invocation.
+    [run] = started
+    assert run.invocation_id in galaxy.invocations
+
+
 def test_paused_jobs_fail_rather_than_wait(galaxy, producer, inputs, bundles_dir):
     galaxy.job_states = ["error", "paused", "paused"]
     publisher = make_publisher(galaxy, bundles_dir)
@@ -1612,6 +1627,14 @@ def test_bad_inputs_fail_before_galaxy(
     with pytest.raises(InputError, match=message):
         make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
     assert galaxy.requests == []
+
+
+def test_run_request_is_checked_without_galaxy(producer, inputs):
+    check_run_request(producer, CATALOG, ACCESSION, inputs)
+    with pytest.raises(InputError, match="missing reads"):
+        check_run_request(producer, CATALOG, ACCESSION, {})
+    with pytest.raises(UnknownAssembly):
+        check_run_request(producer, CATALOG, "GCF_999999999.1", inputs)
 
 
 # Input sources

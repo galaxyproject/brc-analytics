@@ -269,7 +269,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         try:
             if args.command == "run":
-                started = publisher.run(
+                result = publisher.run_and_publish(
                     producer,
                     args.assembly,
                     inputs,
@@ -278,16 +278,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                     outputs_object_store_id=args.outputs_object_store,
                     compared_to=args.compare_to,
                 )
-                invocation_id = started.invocation_id
             else:
-                invocation_id = args.invocation
-            result = publisher.publish(
-                producer,
-                args.assembly,
-                invocation_id,
-                force=args.force,
-                compared_to=args.compare_to,
-            )
+                result = publisher.publish(
+                    producer,
+                    args.assembly,
+                    args.invocation,
+                    force=args.force,
+                    compared_to=args.compare_to,
+                )
         except AlreadyPublished as exc:
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_ALREADY_PUBLISHED

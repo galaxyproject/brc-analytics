@@ -389,6 +389,85 @@ def _genome_of(subject: Subject, accession: str) -> str:
     return f"{accession}'s genome"
 
 
+def check_subject(
+    producer: Producer,
+    assemblies: Collection[str],
+    accession: str,
+    compared_to: Optional[str],
+) -> Subject:
+    """The bundle's subject, refused unless the producer can have it: both
+    accessions in the BRC catalog, never the same one twice, and a compared
+    assembly exactly when the producer compares two."""
+    if accession not in assemblies:
+        raise UnknownAssembly(
+            f"{accession} isn't an assembly in the BRC catalog; "
+            "a bundle is only published for one that is"
+        )
+    if compared_to == accession:
+        raise InputError(
+            f"{producer.id} v{producer.version} can't compare {accession} with itself"
+        )
+    # A compared_to that isn't an accession fails validation here; the
+    # CLI types --compare-to as one.
+    subject = Subject(assembly=accession, compared_to=compared_to)
+    try:
+        genome_inputs(producer, subject)
+    except RegistryError as exc:
+        raise InputError(str(exc)) from None
+    if compared_to is not None and compared_to not in assemblies:
+        raise UnknownAssembly(
+            f"{compared_to} isn't an assembly in the BRC catalog; "
+            "an assembly is only compared with one that is"
+        )
+    return subject
+
+
+def check_run_request(
+    producer: Producer,
+    assemblies: Collection[str],
+    accession: str,
+    inputs: Mapping[str, str],
+    compared_to: Optional[str] = None,
+) -> Subject:
+    """Everything run checks before asking anything of Galaxy: the subject,
+    that exactly the producer's unbound inputs are given, and that each is
+    a file or a URL a manifest can record. Needs no Galaxy, so a batch can
+    check all its items before running any."""
+    subject = check_subject(producer, assemblies, accession, compared_to)
+    bound = genome_inputs(producer, subject)
+    given_bound = sorted(set(inputs) & set(bound))
+    if given_bound:
+        label = given_bound[0]
+        raise InputError(
+            f"input {label} of {producer.id} v{producer.version} is "
+            f"{_genome_of(subject, bound[label][0])}, "
+            "fetched from the assembly; don't pass it"
+        )
+    expected = {i.label for i in producer.inputs} - set(bound)
+    if set(inputs) != expected:
+        missing = sorted(expected - set(inputs))
+        extra = sorted(set(inputs) - expected)
+        raise InputError(
+            f"{producer.id} v{producer.version} takes inputs "
+            f"{', '.join(sorted(expected))}"
+            + (f"; missing {', '.join(missing)}" if missing else "")
+            + (f"; unknown {', '.join(extra)}" if extra else "")
+        )
+    for label, source in inputs.items():
+        if _is_url(source):
+            # Caught here rather than once the run is done, when the
+            # manifest records it.
+            if not _recordable(source):
+                raise InputError(
+                    f"input {label}: a URL can't carry a user name or "
+                    "password, a query or a fragment, since the run's "
+                    "RO-Crate would publish it"
+                )
+        elif not Path(source).is_file():
+            raise InputError(f"input {label}: {source} is neither a file nor a URL")
+    return subject
+
+
 class AssetPublisher:
     """Runs producers in one Galaxy and publishes their bundles."""
 
@@ -588,39 +667,6 @@ class AssetPublisher:
         finally:
             path.unlink(missing_ok=True)
 
-    def _check_assembly(self, accession: str) -> None:
-        if accession not in self.assemblies:
-            raise UnknownAssembly(
-                f"{accession} isn't an assembly in the BRC catalog; "
-                "a bundle is only published for one that is"
-            )
-
-    def _subject(
-        self, producer: Producer, accession: str, compared_to: Optional[str]
-    ) -> Subject:
-        """The bundle's subject, refused unless the producer can have it:
-        both accessions in the BRC catalog, never the same one twice, and a
-        compared assembly exactly when the producer compares two."""
-        self._check_assembly(accession)
-        if compared_to == accession:
-            raise InputError(
-                f"{producer.id} v{producer.version} can't compare "
-                f"{accession} with itself"
-            )
-        # A compared_to that isn't an accession fails validation here; the
-        # CLI types --compare-to as one.
-        subject = Subject(assembly=accession, compared_to=compared_to)
-        try:
-            genome_inputs(producer, subject)
-        except RegistryError as exc:
-            raise InputError(str(exc)) from None
-        if compared_to is not None and compared_to not in self.assemblies:
-            raise UnknownAssembly(
-                f"{compared_to} isn't an assembly in the BRC catalog; "
-                "an assembly is only compared with one that is"
-            )
-        return subject
-
     # Workflows
 
     def _account(self) -> str:
@@ -716,38 +762,10 @@ class AssetPublisher:
         compares two), aren't given: Galaxy fetches each from the URL the
         accession names.
         """
-        subject = self._subject(producer, accession, compared_to)
+        subject = check_run_request(
+            producer, self.assemblies, accession, inputs, compared_to
+        )
         bound = genome_inputs(producer, subject)
-        given_bound = sorted(set(inputs) & set(bound))
-        if given_bound:
-            label = given_bound[0]
-            raise InputError(
-                f"input {label} of {producer.id} v{producer.version} is "
-                f"{_genome_of(subject, bound[label][0])}, "
-                "fetched from the assembly; don't pass it"
-            )
-        expected = {i.label for i in producer.inputs} - set(bound)
-        if set(inputs) != expected:
-            missing = sorted(expected - set(inputs))
-            extra = sorted(set(inputs) - expected)
-            raise InputError(
-                f"{producer.id} v{producer.version} takes inputs "
-                f"{', '.join(sorted(expected))}"
-                + (f"; missing {', '.join(missing)}" if missing else "")
-                + (f"; unknown {', '.join(extra)}" if extra else "")
-            )
-        for label, source in inputs.items():
-            if _is_url(source):
-                # Caught here rather than once the run is done, when the
-                # manifest records it.
-                if not _recordable(source):
-                    raise InputError(
-                        f"input {label}: a URL can't carry a user name or "
-                        "password, a query or a fragment, since the run's "
-                        "RO-Crate would publish it"
-                    )
-            elif not Path(source).is_file():
-                raise InputError(f"input {label}: {source} is neither a file nor a URL")
 
         name = f"BRC assets: {producer.id} v{producer.version} {accession}"
         if subject.compared_to is not None:
@@ -1152,7 +1170,7 @@ class AssetPublisher:
         is held from the recipe check to the manifest, and a second publish
         is refused with PublishInProgress while it's held.
         """
-        subject = self._subject(producer, accession, compared_to)
+        subject = check_subject(producer, self.assemblies, accession, compared_to)
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
         digests = self._invocation_digests(producer, subject, invocation)
@@ -1176,6 +1194,43 @@ class AssetPublisher:
                 bundle,
                 force,
             )
+
+    def run_and_publish(
+        self,
+        producer: Producer,
+        accession: str,
+        inputs: Mapping[str, str],
+        force: bool = False,
+        intermediate_object_store_id: Optional[str] = None,
+        outputs_object_store_id: Optional[str] = None,
+        compared_to: Optional[str] = None,
+        on_invoked: Optional[Callable[[RunResult], None]] = None,
+    ) -> PublishResult:
+        """run, then publish the invocation it started: what the CLI's run
+        and each item of a batch do.
+
+        on_invoked is told about the run as soon as the workflow is invoked,
+        so a caller still has the invocation id to finish with publish if
+        publishing then fails.
+        """
+        started = self.run(
+            producer,
+            accession,
+            inputs,
+            force=force,
+            intermediate_object_store_id=intermediate_object_store_id,
+            outputs_object_store_id=outputs_object_store_id,
+            compared_to=compared_to,
+        )
+        if on_invoked is not None:
+            on_invoked(started)
+        return self.publish(
+            producer,
+            accession,
+            started.invocation_id,
+            force=force,
+            compared_to=compared_to,
+        )
 
     def _publish(
         self,
