@@ -10,6 +10,11 @@ The resolver has three forms, cached for as long as each can't change:
 - /files/{accession}/{producer}/latest/{filename} is the highest version's
   newest bundle.
 
+A producer that compares two assemblies has the version and latest forms
+under /files/{accession}/{producer}/vs/{other}/..., where accession is the
+bundles' assembly and other the one it's compared with, so each comparison
+has its own. Its bundles have no plain version or latest form.
+
 Path parameters are checked against the manifest models' patterns by hand
 rather than by FastAPI, whose 422 would echo the input back; anything that
 doesn't match, or isn't published, is a 404.
@@ -105,17 +110,20 @@ def get_assembly_assets(
     catalog: AssetCatalog = Depends(get_asset_catalog),
 ) -> AssemblyAssetsResponse:
     """The bundles published for an assembly, by producer: each producer's
-    latest bundle id and all its bundles, latest first. An assembly with
-    none has an empty list."""
+    latest bundle id and all its bundles, latest first. A comparison is
+    listed under both its assemblies, one entry per comparison, saying which
+    side this one is on. An assembly with none has an empty list."""
     _check_accession(accession)
     producers = []
-    for producer_id in catalog.producers(accession):
-        bundles = catalog.bundles(accession, producer_id)
+    for group in catalog.groups(accession):
         producers.append(
             ProducerBundles(
-                producer=producer_id,
-                latest=bundles[0].bundle_id,
-                bundles=[_resolved(m) for m in bundles],
+                producer=group.producer,
+                assembly=group.assembly,
+                compared_to=group.compared_to,
+                side=group.side(accession),
+                latest=group.bundles[0].bundle_id,
+                bundles=[_resolved(m) for m in group.bundles],
             )
         )
     return AssemblyAssetsResponse(accession=accession, producers=producers)
@@ -162,15 +170,21 @@ def resolve_bundle_file(
 
 
 def _producer_bundle(
-    catalog: AssetCatalog, accession: str, producer: str, version: Optional[str]
+    catalog: AssetCatalog,
+    accession: str,
+    producer: str,
+    version: Optional[str],
+    other: Optional[str] = None,
 ) -> Optional[BundleManifest]:
     if not (_valid(_accession, accession) and _valid(_slug, producer)):
         return None
+    if other is not None and not _valid(_accession, other):
+        return None
     if version is None:
-        return catalog.latest(accession, producer)
+        return catalog.latest(accession, producer, other)
     if not _VERSION.fullmatch(version):
         return None
-    bundles = catalog.version_bundles(accession, producer, int(version))
+    bundles = catalog.version_bundles(accession, producer, int(version), other)
     return bundles[0] if bundles else None
 
 
@@ -202,4 +216,46 @@ def resolve_version_file(
     """Redirect to a file of the newest bundle of one producer version for
     the assembly."""
     manifest = _producer_bundle(catalog, accession, producer, version)
+    return _redirect(catalog, manifest, filename, VERSION_CACHE)
+
+
+@router.head(
+    "/files/{accession}/{producer}/vs/{other}/latest/{filename}",
+    include_in_schema=False,
+)
+@router.get(
+    "/files/{accession}/{producer}/vs/{other}/latest/{filename}", status_code=302
+)
+def resolve_comparison_latest_file(
+    accession: str,
+    producer: str,
+    other: str,
+    filename: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> RedirectResponse:
+    """Redirect to a file of the latest bundle comparing the assembly with
+    other: the highest version's newest."""
+    manifest = _producer_bundle(catalog, accession, producer, None, other)
+    return _redirect(catalog, manifest, filename, LATEST_CACHE)
+
+
+@router.head(
+    "/files/{accession}/{producer}/vs/{other}/v{version}/{filename}",
+    include_in_schema=False,
+)
+@router.get(
+    "/files/{accession}/{producer}/vs/{other}/v{version}/{filename}",
+    status_code=302,
+)
+def resolve_comparison_version_file(
+    accession: str,
+    producer: str,
+    other: str,
+    version: str,
+    filename: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> RedirectResponse:
+    """Redirect to a file of the newest bundle of one producer version
+    comparing the assembly with other."""
+    manifest = _producer_bundle(catalog, accession, producer, version, other)
     return _redirect(catalog, manifest, filename, VERSION_CACHE)

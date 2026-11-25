@@ -107,7 +107,12 @@ def write_manifest(manifest: BundleManifest, path: Path) -> Path:
     if path.name != f"{manifest.bundle_id}.json":
         raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = manifest.model_dump_json(indent=2) + "\n"
+    # compared_to is left out, not null, when nothing is compared, so such
+    # a manifest is written exactly as it was before comparisons existed.
+    exclude = (
+        {"subject": {"compared_to"}} if manifest.subject.compared_to is None else None
+    )
+    text = manifest.model_dump_json(indent=2, exclude=exclude) + "\n"
     # In the target's directory, so the link stays on one filesystem.
     fd, name = tempfile.mkstemp(
         dir=path.parent, prefix=f".{path.name}.", suffix=".partial"

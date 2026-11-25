@@ -49,6 +49,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import (
     ASSEMBLY_FASTA_SOURCE,
+    COMPARED_ASSEMBLY_FASTA_SOURCE,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
@@ -379,14 +380,33 @@ def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
     return source
 
 
-def assembly_inputs(producer: Producer, accession: str) -> Dict[str, str]:
-    """The producer's inputs that come from the assembly itself, by label,
-    each with the URL Galaxy fetches it from."""
-    return {
-        spec.label: assembly_fasta_url(accession)
-        for spec in producer.inputs
-        if spec.source == ASSEMBLY_FASTA_SOURCE
-    }
+def assembly_inputs(
+    producer: Producer, accession: str, compared_to: Optional[str] = None
+) -> Dict[str, str]:
+    """The producer's inputs that are genomes, by label, each with the URL
+    Galaxy fetches it from: the assembly's, or the compared assembly's."""
+    urls = {}
+    for spec in producer.inputs:
+        if spec.source == ASSEMBLY_FASTA_SOURCE:
+            urls[spec.label] = assembly_fasta_url(accession)
+        elif spec.source == COMPARED_ASSEMBLY_FASTA_SOURCE:
+            if compared_to is None:
+                raise InputError(
+                    f"input {spec.label} of {producer.id} v{producer.version} "
+                    "is the compared assembly's genome, but none was given"
+                )
+            urls[spec.label] = assembly_fasta_url(compared_to)
+    return urls
+
+
+def _genome_of(
+    producer: Producer, label: str, accession: str, compared_to: Optional[str]
+) -> str:
+    """Whose genome a bound input is, for messages."""
+    spec = next(i for i in producer.inputs if i.label == label)
+    if spec.source == COMPARED_ASSEMBLY_FASTA_SOURCE:
+        return f"{compared_to}'s genome, the assembly compared with"
+    return f"{accession}'s genome"
 
 
 class AssetPublisher:
@@ -595,6 +615,33 @@ class AssetPublisher:
                 "a bundle is only published for one that is"
             )
 
+    def _check_subject(
+        self, producer: Producer, accession: str, compared_to: Optional[str]
+    ) -> None:
+        """Refuse a subject the producer can't have: an accession not in the
+        BRC catalog, or a compared assembly given to a producer that
+        compares nothing, missing for one that compares, the same as the
+        assembly, or not in the catalog either."""
+        self._check_assembly(accession)
+        name = f"{producer.id} v{producer.version}"
+        if not producer.compares:
+            if compared_to is not None:
+                raise InputError(
+                    f"{name} doesn't compare assemblies; it takes no compared assembly"
+                )
+            return
+        if compared_to is None:
+            raise InputError(
+                f"{name} compares the assembly with another; name the other assembly"
+            )
+        if compared_to == accession:
+            raise InputError(f"{name} can't compare {accession} with itself")
+        if compared_to not in self.assemblies:
+            raise UnknownAssembly(
+                f"{compared_to} isn't an assembly in the BRC catalog; "
+                "an assembly is only compared with one that is"
+            )
+
     # Workflows
 
     def _account(self) -> str:
@@ -674,6 +721,7 @@ class AssetPublisher:
         force: bool = False,
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
+        compared_to: Optional[str] = None,
     ) -> RunResult:
         """Upload the inputs (by label, each a local path or URL) and invoke
         the producer's workflow on them.
@@ -684,17 +732,20 @@ class AssetPublisher:
         force. The bundle id also names the invocation, so it's only known
         once the workflow is invoked.
 
-        Inputs bound to the assembly (source: assembly_fasta) aren't given:
-        Galaxy fetches each from the URL the accession names.
+        Inputs bound to the assembly (source: assembly_fasta), or to the
+        compared assembly (compared_assembly_fasta, for a producer that
+        compares two), aren't given: Galaxy fetches each from the URL the
+        accession names.
         """
-        self._check_assembly(accession)
-        bound = assembly_inputs(producer, accession)
+        self._check_subject(producer, accession, compared_to)
+        bound = assembly_inputs(producer, accession, compared_to)
         given_bound = sorted(set(inputs) & set(bound))
         if given_bound:
+            label = given_bound[0]
             raise InputError(
-                f"input {', '.join(given_bound)} of {producer.id} "
-                f"v{producer.version} is {accession}'s own genome, fetched "
-                "from the assembly; don't pass it"
+                f"input {label} of {producer.id} v{producer.version} is "
+                f"{_genome_of(producer, label, accession, compared_to)}, "
+                "fetched from the assembly; don't pass it"
             )
         expected = {i.label for i in producer.inputs} - set(bound)
         if set(inputs) != expected:
@@ -719,10 +770,10 @@ class AssetPublisher:
             elif not Path(source).is_file():
                 raise InputError(f"input {label}: {source} is neither a file nor a URL")
 
-        history = self.client.post(
-            "/api/histories",
-            json={"name": f"BRC assets: {producer.id} v{producer.version} {accession}"},
-        )
+        name = f"BRC assets: {producer.id} v{producer.version} {accession}"
+        if compared_to is not None:
+            name += f" vs {compared_to}"
+        history = self.client.post("/api/histories", json={"name": name})
         history_id = history["id"]
         logger.info("Created history %s", history_id)
 
@@ -875,15 +926,20 @@ class AssetPublisher:
     # publish
 
     def _invocation_digests(
-        self, producer: Producer, accession: str, invocation: Mapping[str, Any]
+        self,
+        producer: Producer,
+        accession: str,
+        invocation: Mapping[str, Any],
+        compared_to: Optional[str] = None,
     ) -> Dict[str, RecipeInput]:
         """The invocation's input digests, by the producer's input labels.
 
         The invocation must have been given exactly the producer's inputs
         and nothing else: an extra (optional) input, an input parameter or
         a tool parameter set at invocation would change the outputs without
-        changing the recipe. An input bound to the assembly must have been
-        fetched from exactly the URL the accession names.
+        changing the recipe. An input bound to the assembly, or to the
+        compared assembly, must have been fetched from exactly the URL that
+        accession names.
         """
         entries = list((invocation.get("inputs") or {}).values())
         refs = {entry.get("label"): entry for entry in entries}
@@ -915,7 +971,7 @@ class AssetPublisher:
                 f"steps {', '.join(sorted(map(str, overridden)))}; "
                 f"{producer.id} v{producer.version} runs its workflow as pinned"
             )
-        bound = assembly_inputs(producer, accession)
+        bound = assembly_inputs(producer, accession, compared_to)
         digests = {}
         for spec in producer.inputs:
             ref = refs[spec.label]
@@ -930,7 +986,9 @@ class AssetPublisher:
                     raise InputError(
                         f"input {spec.label} ({ref['id']}) of invocation "
                         f"{invocation['id']} should have been fetched from "
-                        f"{bound[spec.label]}, {accession}'s genome, but Galaxy "
+                        f"{bound[spec.label]}, "
+                        f"{_genome_of(producer, spec.label, accession, compared_to)}"
+                        ", but Galaxy "
                         "has it from "
                         f"{', '.join(map(_shown, sources)) or 'an uploaded file'}"
                     )
@@ -1098,6 +1156,7 @@ class AssetPublisher:
         accession: str,
         invocation_id: str,
         force: bool = False,
+        compared_to: Optional[str] = None,
     ) -> PublishResult:
         """Check, make public and record an invocation's outputs, and write
         the bundle's manifest.
@@ -1116,10 +1175,10 @@ class AssetPublisher:
         is held from the recipe check to the manifest, and a second publish
         is refused with PublishInProgress while it's held.
         """
-        self._check_assembly(accession)
+        self._check_subject(producer, accession, compared_to)
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
-        digests = self._invocation_digests(producer, accession, invocation)
+        digests = self._invocation_digests(producer, accession, invocation, compared_to)
         recipe = recipe_hash(producer.id, producer.version, digests)
         bundle = bundle_id(
             producer.id,
@@ -1132,13 +1191,19 @@ class AssetPublisher:
         # one recipe (from different runs) can't both pass the check.
         with self._recipe_lock(producer, accession, recipe):
             return self._publish(
-                producer, accession, invocation, digests, recipe, bundle, force
+                producer,
+                Subject(assembly=accession, compared_to=compared_to),
+                invocation,
+                digests,
+                recipe,
+                bundle,
+                force,
             )
 
     def _publish(
         self,
         producer: Producer,
-        accession: str,
+        subject: Subject,
         invocation: Mapping[str, Any],
         digests: Dict[str, RecipeInput],
         recipe: str,
@@ -1146,6 +1211,7 @@ class AssetPublisher:
         force: bool,
     ) -> PublishResult:
         invocation_id = invocation["id"]
+        accession = subject.assembly
         path = bundle_path(self.bundles_dir, accession, bundle)
         if path.exists():
             raise AlreadyPublished(path, same_run=True)
@@ -1205,7 +1271,7 @@ class AssetPublisher:
             bundle_id=bundle,
             published_at=datetime.now(timezone.utc),
             producer=ManifestProducer(id=producer.id, version=producer.version),
-            subject=Subject(assembly=accession),
+            subject=subject,
             recipe=Recipe(inputs=digests, recipe_hash=recipe),
             galaxy=GalaxyRun(
                 base_url=self.client.base_url,

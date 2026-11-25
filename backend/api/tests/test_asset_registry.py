@@ -31,7 +31,12 @@ from app.services.asset_store import (
     manifests_for_recipe,
     write_manifest,
 )
-from tests.test_asset_models import manifest_entry, producer_entry
+from app.services.catalog_data import assembly_fasta_url
+from tests.test_asset_models import (
+    comparison_producer_entry,
+    manifest_entry,
+    producer_entry,
+)
 
 WORKFLOW = {
     "class": "GalaxyWorkflow",
@@ -376,6 +381,96 @@ def test_check_bundle_rejects_other_inputs(producer):
         check_bundle(BundleManifest.model_validate(entry), producer)
 
 
+def comparison_manifest_entry(compared_to="GCA_900093555.2"):
+    """A manifest of comparison_producer_entry(), its genomes fetched from
+    the URLs their accessions name."""
+    entry = manifest_entry()
+    accession = entry["subject"]["assembly"]
+    entry["producer"]["id"] = "synteny"
+    entry["subject"]["compared_to"] = compared_to
+    entry["recipe"]["inputs"] = {
+        "genome": {
+            "sha256": "a" * 64,
+            "size": 10,
+            "source": assembly_fasta_url(accession),
+        },
+        "query": {
+            "sha256": "b" * 64,
+            "size": 20,
+            "source": assembly_fasta_url(compared_to),
+        },
+    }
+    return rehash(entry)
+
+
+def rehash(entry):
+    """entry with its recipe hash and bundle id worked out again."""
+    producer = entry["producer"]
+    entry["recipe"]["recipe_hash"] = recipe_hash(
+        producer["id"],
+        producer["version"],
+        {k: RecipeInput(**v) for k, v in entry["recipe"]["inputs"].items()},
+    )
+    entry["bundle_id"] = bundle_id(
+        producer["id"],
+        producer["version"],
+        entry["subject"]["assembly"],
+        entry["recipe"]["recipe_hash"],
+        run_hash(entry["galaxy"]["base_url"], entry["galaxy"]["invocation_id"]),
+    )
+    return entry
+
+
+@pytest.fixture
+def comparison_producer():
+    return Producer.model_validate(comparison_producer_entry())
+
+
+def test_check_comparison_bundle(comparison_producer):
+    manifest = BundleManifest.model_validate(comparison_manifest_entry())
+    check_bundle(manifest, comparison_producer)
+
+
+def test_check_bundle_wants_a_compared_assembly_for_a_comparison(
+    comparison_producer,
+):
+    entry = comparison_manifest_entry()
+    del entry["subject"]["compared_to"]
+    with pytest.raises(RegistryError, match="has no compared_to"):
+        check_bundle(BundleManifest.model_validate(entry), comparison_producer)
+
+
+def test_check_bundle_refuses_a_compared_assembly_without_a_comparison(producer):
+    entry = manifest_entry()
+    entry["subject"]["compared_to"] = "GCA_900093555.2"
+    with pytest.raises(RegistryError, match="doesn't compare assemblies"):
+        check_bundle(BundleManifest.model_validate(entry), producer)
+
+
+@pytest.mark.parametrize(
+    "change, label",
+    [
+        # The subject edited to name another compared assembly.
+        (lambda e: e["subject"].update(compared_to="GCA_914969965.1"), "query"),
+        # The two genomes swapped.
+        (
+            lambda e: e["recipe"]["inputs"].update(
+                genome=e["recipe"]["inputs"]["query"],
+                query=e["recipe"]["inputs"]["genome"],
+            ),
+            "genome",
+        ),
+    ],
+)
+def test_check_bundle_wants_each_genome_from_its_accession(
+    comparison_producer, change, label
+):
+    entry = comparison_manifest_entry()
+    change(entry)
+    with pytest.raises(RegistryError, match=f"input {label} is from"):
+        check_bundle(BundleManifest.model_validate(rehash(entry)), comparison_producer)
+
+
 # Reading and writing manifests
 
 
@@ -394,6 +489,24 @@ def test_write_then_load(tmp_path, manifest):
     assert json.loads(path.read_text())["bundle_id"] == manifest.bundle_id
     assert stat.S_IMODE(path.stat().st_mode) == 0o644
     assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+
+
+def test_write_leaves_out_compared_to_without_a_comparison(tmp_path, manifest):
+    path = write_manifest(manifest, manifest_path(tmp_path, manifest))
+    assert "compared_to" not in json.loads(path.read_text())["subject"]
+
+
+def test_write_then_load_a_comparison(tmp_path):
+    manifest = BundleManifest.model_validate(comparison_manifest_entry())
+    path = manifest_path(tmp_path, manifest)
+    # Filed under its assembly, not the one it's compared with.
+    assert path.parent.name == manifest.subject.assembly
+    write_manifest(manifest, path)
+    assert json.loads(path.read_text())["subject"] == {
+        "assembly": manifest.subject.assembly,
+        "compared_to": "GCA_900093555.2",
+    }
+    assert load_manifest(path) == manifest
 
 
 def test_write_never_replaces_an_existing_manifest(tmp_path, manifest):

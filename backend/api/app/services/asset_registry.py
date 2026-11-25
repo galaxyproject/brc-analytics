@@ -14,12 +14,15 @@ import yaml
 from pydantic import ValidationError
 
 from app.models.assets import (
+    ASSEMBLY_FASTA_SOURCE,
+    COMPARED_ASSEMBLY_FASTA_SOURCE,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
     BundleManifest,
     Producer,
 )
+from app.services.catalog_data import assembly_fasta_url
 
 ASSETS_DIR = Path(__file__).resolve().parents[1] / "data" / "assets"
 
@@ -177,8 +180,11 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
 
     The manifest model checks the manifest is consistent with itself; this
     checks it against the producer: the same inputs, and for every output
-    the same role, filename, datatype and index. Its RO-Crate is published
-    under the reserved role and filename every bundle's crate has.
+    the same role, filename, datatype and index, and a compared assembly
+    exactly when the producer compares two. A genome input must be recorded
+    as fetched from the URL its accession names, so a subject edited to name
+    another assembly doesn't load. Its RO-Crate is published under the
+    reserved role and filename every bundle's crate has.
     """
     where = f"bundle {manifest.bundle_id}"
     if (manifest.producer.id, manifest.producer.version) != (
@@ -186,12 +192,38 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
         producer.version,
     ):
         raise RegistryError(f"{where}: made by a different producer")
+    compared_to = manifest.subject.compared_to
+    if producer.compares and compared_to is None:
+        raise RegistryError(
+            f"{where}: its producer compares two assemblies, but its subject "
+            "has no compared_to"
+        )
+    if not producer.compares and compared_to is not None:
+        raise RegistryError(
+            f"{where}: its subject is compared_to {compared_to}, but its "
+            "producer doesn't compare assemblies"
+        )
     expected_inputs = {i.label for i in producer.inputs}
     if set(manifest.recipe.inputs) != expected_inputs:
         raise RegistryError(
             f"{where}: its inputs are {sorted(manifest.recipe.inputs)}, "
             f"but the producer's are {sorted(expected_inputs)}"
         )
+    genome_of = {
+        ASSEMBLY_FASTA_SOURCE: manifest.subject.assembly,
+        COMPARED_ASSEMBLY_FASTA_SOURCE: compared_to,
+    }
+    for spec in producer.inputs:
+        accession = genome_of.get(spec.source)
+        if accession is None:
+            continue
+        expected_source = assembly_fasta_url(accession)
+        source = manifest.recipe.inputs[spec.label].source
+        if source != expected_source:
+            raise RegistryError(
+                f"{where}: input {spec.label} is from {source}, but "
+                f"{accession}'s genome is {expected_source}"
+            )
     files = {f.role: f for f in manifest.files}
     expected_roles = {o.role for o in producer.outputs}
     if set(files) != expected_roles:

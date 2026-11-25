@@ -18,6 +18,8 @@ GALAXY_API_KEY from the environment, and refuse an accession that isn't in
 the BRC assembly catalog, read from CATALOG_PATH (default: the repo's
 catalog/output). An input the producer binds to the assembly, like its
 genome, isn't passed: Galaxy fetches it from the URL the accession names.
+A producer that compares two assemblies also takes --compare-to, the other
+assembly, whose genome is fetched the same way; any other refuses it.
 
 `check` confirms that every published file, index and RO-Crate can still be
 fetched by anyone at its recorded size (and, with --deep, sha256), and that
@@ -125,6 +127,13 @@ def build_parser() -> argparse.ArgumentParser:
             "--assembly", required=True, type=_accession, help="assembly accession"
         )
         command.add_argument(
+            "--compare-to",
+            type=_accession,
+            metavar="ACCESSION",
+            help="the assembly to compare with, for a producer that compares "
+            "two (required for one, refused otherwise)",
+        )
+        command.add_argument(
             "--bundles-dir",
             type=Path,
             default=BUNDLES_DIR,
@@ -199,8 +208,11 @@ def _summary(result: PublishResult) -> str:
         path = result.path.relative_to(Path.cwd())
     except ValueError:
         path = result.path
-    lines = [
-        f"bundle:     {manifest.bundle_id}",
+    subject = manifest.subject
+    lines = [f"bundle:     {manifest.bundle_id}"]
+    if subject.compared_to is not None:
+        lines.append(f"compared:   {subject.assembly} vs {subject.compared_to}")
+    lines += [
         f"manifest:   {path}",
         f"invocation: {manifest.galaxy.invocation_id} "
         f"(history {manifest.galaxy.history_id})",
@@ -264,12 +276,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                     force=args.force,
                     intermediate_object_store_id=args.intermediate_object_store,
                     outputs_object_store_id=args.outputs_object_store,
+                    compared_to=args.compare_to,
                 )
                 invocation_id = started.invocation_id
             else:
                 invocation_id = args.invocation
             result = publisher.publish(
-                producer, args.assembly, invocation_id, force=args.force
+                producer,
+                args.assembly,
+                invocation_id,
+                force=args.force,
+                compared_to=args.compare_to,
             )
         except AlreadyPublished as exc:
             print(f"error: {exc}", file=sys.stderr)

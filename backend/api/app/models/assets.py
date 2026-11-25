@@ -115,12 +115,15 @@ class ProducerWorkflow(_Record):
 
 
 # Where a producer input comes from: given by whoever runs the producer, or
-# the bundle's own assembly's genome, fetched from the URL the site uses.
+# a genome fetched from the URL the site uses: the bundle's own assembly's,
+# or, for a producer that compares two assemblies, the compared one's.
 OPERATOR_SOURCE = "operator"
 ASSEMBLY_FASTA_SOURCE = "assembly_fasta"
-# What an assembly_fasta input is stored as. The hub serves gzipped FASTA;
-# the publisher has Galaxy decompress it, since tools take plain FASTA and
-# an implicit conversion would run a job the workflow doesn't pin.
+COMPARED_ASSEMBLY_FASTA_SOURCE = "compared_assembly_fasta"
+GENOME_SOURCES = frozenset({ASSEMBLY_FASTA_SOURCE, COMPARED_ASSEMBLY_FASTA_SOURCE})
+# What a genome input is stored as. The hub serves gzipped FASTA; the
+# publisher has Galaxy decompress it, since tools take plain FASTA and an
+# implicit conversion would run a job the workflow doesn't pin.
 ASSEMBLY_FASTA_DATATYPE = "fasta"
 
 
@@ -129,16 +132,16 @@ class ProducerInput(_Record):
 
     label: Label
     datatype: Datatype
-    source: Literal["operator", "assembly_fasta"] = OPERATOR_SOURCE
+    source: Literal["operator", "assembly_fasta", "compared_assembly_fasta"] = (
+        OPERATOR_SOURCE
+    )
 
     @model_validator(mode="after")
-    def _assembly_fasta_is_fasta(self) -> "ProducerInput":
-        if (
-            self.source == ASSEMBLY_FASTA_SOURCE
-            and self.datatype != ASSEMBLY_FASTA_DATATYPE
-        ):
+    def _genome_is_fasta(self) -> "ProducerInput":
+        if self.source in GENOME_SOURCES and self.datatype != ASSEMBLY_FASTA_DATATYPE:
+            article = "an" if self.source == ASSEMBLY_FASTA_SOURCE else "a"
             raise ValueError(
-                f"input {self.label}: an {ASSEMBLY_FASTA_SOURCE} input is "
+                f"input {self.label}: {article} {self.source} input is "
                 f"{ASSEMBLY_FASTA_DATATYPE}, not {self.datatype}"
             )
         return self
@@ -187,6 +190,12 @@ class Producer(_Record):
                 f"filename {RO_CRATE_FILENAME} is reserved for the RO-Crate"
             )
         return self
+
+    @property
+    def compares(self) -> bool:
+        """Whether the producer compares its assembly with another: it has
+        an input that is the compared assembly's genome."""
+        return any(i.source == COMPARED_ASSEMBLY_FASTA_SOURCE for i in self.inputs)
 
 
 def _output_filenames(outputs: Iterable[ProducerOutput]) -> Iterable[str]:
@@ -301,7 +310,18 @@ class ManifestProducer(_Record):
 
 
 class Subject(_Record):
+    """What a bundle is about: its assembly, and for a producer that
+    compares two, the assembly it's compared with. The bundle belongs to
+    the assembly, and is listed under both."""
+
     assembly: Accession
+    compared_to: Optional[Accession] = None
+
+    @model_validator(mode="after")
+    def _two_assemblies(self) -> "Subject":
+        if self.compared_to == self.assembly:
+            raise ValueError("an assembly can't be compared with itself")
+        return self
 
 
 class Recipe(_Record):
@@ -414,9 +434,18 @@ class BundleResponse(BundleManifest):
 
 class ProducerBundles(_Record):
     """One producer's bundles for an assembly, latest first: highest producer
-    version, then newest published."""
+    version, then newest published.
+
+    For a producer that compares two assemblies, one entry per comparison:
+    every bundle in it has the same subject, `assembly` compared with
+    `compared_to`, and `side` says which of the two the requested accession
+    is. Otherwise `compared_to` is null and `side` is `assembly`.
+    """
 
     producer: Slug
+    assembly: Accession
+    compared_to: Optional[Accession] = None
+    side: Literal["assembly", "compared_to"] = "assembly"
     latest: str
     bundles: List[BundleResponse]
 

@@ -131,6 +131,18 @@ def digests(inputs):
     return {label: RecipeInput(**digest) for label, digest in inputs.items()}
 
 
+def comparison_producer_entry():
+    """A producer that compares the assembly with another: its two inputs
+    are the two genomes."""
+    entry = producer_entry()
+    entry["id"] = "synteny"
+    entry["inputs"] = [
+        {"label": "genome", "datatype": "fasta", "source": "assembly_fasta"},
+        {"label": "query", "datatype": "fasta", "source": "compared_assembly_fasta"},
+    ]
+    return entry
+
+
 # Recipe hash and bundle id
 
 
@@ -201,6 +213,31 @@ def test_producer_valid():
     producer = Producer.model_validate(producer_entry())
     assert producer.outputs[0].index.metadata_file == "bam_index"
     assert producer.outputs[1].index is None
+
+
+def test_producer_input_from_the_compared_assembly():
+    producer = Producer.model_validate(comparison_producer_entry())
+    assert [i.source for i in producer.inputs] == [
+        "assembly_fasta",
+        "compared_assembly_fasta",
+    ]
+    assert producer.compares
+
+
+def test_a_producer_without_a_compared_input_compares_nothing():
+    entry = producer_entry()
+    entry["inputs"][0]["source"] = "assembly_fasta"
+    assert not Producer.model_validate(entry).compares
+
+
+@pytest.mark.parametrize("datatype", ["fasta.gz", "fastqsanger", "txt"])
+def test_compared_assembly_input_must_be_fasta(datatype):
+    entry = comparison_producer_entry()
+    entry["inputs"][1]["datatype"] = datatype
+    with pytest.raises(
+        ValidationError, match="a compared_assembly_fasta input is fasta"
+    ):
+        Producer.model_validate(entry)
 
 
 @pytest.mark.parametrize("datatype", ["fasta.gz", "fastqsanger", "txt"])
@@ -351,6 +388,37 @@ def test_manifest_valid_and_round_trips():
     assert manifest.files[0].index.filename == "alignments.bam.bai"
     again = BundleManifest.model_validate_json(manifest.model_dump_json())
     assert again == manifest
+
+
+def test_manifest_compared_to_is_optional():
+    manifest = BundleManifest.model_validate(manifest_entry())
+    assert manifest.subject.compared_to is None
+
+
+def test_manifest_with_a_compared_assembly():
+    # compared_to isn't part of the bundle id: the compared genome's digest,
+    # in the recipe hash, already tells comparisons apart.
+    entry = manifest_entry()
+    entry["subject"]["compared_to"] = "GCA_900093555.2"
+    manifest = BundleManifest.model_validate(entry)
+    assert manifest.subject.compared_to == "GCA_900093555.2"
+    assert manifest.bundle_id == GOLDEN_BUNDLE_ID
+    assert BundleManifest.model_validate_json(manifest.model_dump_json()) == manifest
+
+
+def test_manifest_cant_compare_an_assembly_with_itself():
+    entry = manifest_entry()
+    entry["subject"]["compared_to"] = ACCESSION
+    with pytest.raises(ValidationError, match="compared with itself"):
+        BundleManifest.model_validate(entry)
+
+
+@pytest.mark.parametrize("compared_to", ["GCA_9000935.2", "gca_900093555.2", ""])
+def test_manifest_compared_to_must_be_an_accession(compared_to):
+    entry = manifest_entry()
+    entry["subject"]["compared_to"] = compared_to
+    with pytest.raises(ValidationError):
+        BundleManifest.model_validate(entry)
 
 
 def test_manifest_accepts_local_galaxy_urls():

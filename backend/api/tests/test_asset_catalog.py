@@ -1,6 +1,7 @@
 """Tests for the asset catalog: loading manifests, skipping bad ones, and
 picking a producer's latest and per-version bundles."""
 
+import hashlib
 import ipaddress
 import json
 import logging
@@ -26,7 +27,13 @@ from app.services.asset_store import (
     manifest_paths,
     write_manifest,
 )
-from tests.test_asset_models import ACCESSION, manifest_entry, producer_entry
+from app.services.catalog_data import assembly_fasta_url
+from tests.test_asset_models import (
+    ACCESSION,
+    comparison_producer_entry,
+    manifest_entry,
+    producer_entry,
+)
 
 OTHER_ACCESSION = "GCA_000001405.29"
 
@@ -36,15 +43,39 @@ def make_manifest(
     version=1,
     published_at="2026-11-23T12:00:00Z",
     reads_sha="b" * 64,
-    producer_id="read-coverage",
+    producer_id=None,
+    compared_to=None,
 ) -> BundleManifest:
-    """A valid manifest; bundles differing in reads_sha get different ids."""
+    """A valid manifest; bundles differing in reads_sha get different ids.
+
+    With compared_to, a bundle of comparison_producer_entry() (unless
+    producer_id says otherwise) comparing accession with compared_to, its
+    query genome's digest standing in for the reads'."""
     entry = manifest_entry()
+    if producer_id is None:
+        producer_id = "read-coverage" if compared_to is None else "synteny"
+    if compared_to is not None:
+        entry["subject"]["compared_to"] = compared_to
+        entry["recipe"]["inputs"] = {
+            "genome": {
+                "sha256": hashlib.sha256(accession.encode()).hexdigest(),
+                "size": 10,
+                "source": assembly_fasta_url(accession),
+            },
+            "query": {
+                "sha256": hashlib.sha256(
+                    f"{compared_to} {reads_sha}".encode()
+                ).hexdigest(),
+                "size": 20,
+                "source": assembly_fasta_url(compared_to),
+            },
+        }
+    else:
+        entry["recipe"]["inputs"]["reads"]["sha256"] = reads_sha
     entry["producer"] = {"id": producer_id, "version": version}
     entry["subject"]["assembly"] = accession
     entry["published_at"] = published_at
     inputs = entry["recipe"]["inputs"]
-    inputs["reads"]["sha256"] = reads_sha
     entry["recipe"]["recipe_hash"] = recipe_hash(
         producer_id, version, {k: RecipeInput(**v) for k, v in inputs.items()}
     )
@@ -64,6 +95,17 @@ def make_registry(*versions, producer_id="read-coverage") -> ProducerRegistry:
     for version in versions or (1,):
         entry = producer_entry()
         entry.update(id=producer_id, version=version)
+        producers.append(Producer.model_validate(entry))
+    return ProducerRegistry(producers)
+
+
+def comparison_registry(*versions) -> ProducerRegistry:
+    """The pilot-shaped producer v1 and the comparison producer at each
+    version."""
+    producers = [Producer.model_validate(producer_entry())]
+    for version in versions or (1,):
+        entry = comparison_producer_entry()
+        entry["version"] = version
         producers.append(Producer.model_validate(entry))
     return ProducerRegistry(producers)
 
@@ -343,3 +385,123 @@ def test_producers_are_kept_apart(tmp_path):
     assert catalog.producers(ACCESSION) == ["other-coverage", "read-coverage"]
     assert catalog.latest(ACCESSION, "other-coverage") == other
     assert catalog.latest(ACCESSION, "read-coverage") == pilot
+
+
+# Comparisons
+
+THIRD_ACCESSION = "GCA_900093555.2"
+
+
+def test_a_comparison_is_listed_under_both_assemblies():
+    bundle = make_manifest(compared_to=OTHER_ACCESSION)
+    catalog = AssetCatalog([bundle])
+
+    [mine] = catalog.groups(ACCESSION)
+    assert (mine.producer, mine.assembly, mine.compared_to) == (
+        "synteny",
+        ACCESSION,
+        OTHER_ACCESSION,
+    )
+    assert mine.side(ACCESSION) == "assembly"
+    assert mine.bundles == [bundle]
+
+    [theirs] = catalog.groups(OTHER_ACCESSION)
+    assert theirs == mine
+    assert theirs.side(OTHER_ACCESSION) == "compared_to"
+    assert catalog.producers(ACCESSION) == ["synteny"]
+    assert catalog.producers(OTHER_ACCESSION) == ["synteny"]
+    assert catalog.groups(THIRD_ACCESSION) == []
+
+
+def test_comparisons_are_never_mixed():
+    vs_other_old = make_manifest(
+        compared_to=OTHER_ACCESSION, published_at="2026-01-01T00:00:00Z"
+    )
+    vs_other_new = make_manifest(
+        compared_to=OTHER_ACCESSION,
+        published_at="2026-02-01T00:00:00Z",
+        reads_sha="2" * 64,
+    )
+    # Newer than both, but another comparison.
+    vs_third = make_manifest(
+        compared_to=THIRD_ACCESSION, published_at="2026-03-01T00:00:00Z"
+    )
+    # The same two assemblies the other way round: its own comparison too.
+    reversed_ = make_manifest(
+        accession=OTHER_ACCESSION,
+        compared_to=ACCESSION,
+        published_at="2026-04-01T00:00:00Z",
+    )
+    catalog = AssetCatalog([vs_other_old, vs_other_new, vs_third, reversed_])
+
+    assert catalog.latest(ACCESSION, "synteny", OTHER_ACCESSION) == vs_other_new
+    assert catalog.bundles(ACCESSION, "synteny", OTHER_ACCESSION) == [
+        vs_other_new,
+        vs_other_old,
+    ]
+    assert catalog.version_bundles(ACCESSION, "synteny", 1, OTHER_ACCESSION) == [
+        vs_other_new,
+        vs_other_old,
+    ]
+    assert catalog.latest(ACCESSION, "synteny", THIRD_ACCESSION) == vs_third
+    assert catalog.latest(OTHER_ACCESSION, "synteny", ACCESSION) == reversed_
+    # A comparison has no latest that isn't a comparison.
+    assert catalog.latest(ACCESSION, "synteny") is None
+    assert catalog.version_bundles(ACCESSION, "synteny", 1) == []
+    # Under ACCESSION: its own two comparisons, by the other accession,
+    # then the one it's compared in.
+    assert [
+        (g.assembly, g.compared_to, g.side(ACCESSION))
+        for g in catalog.groups(ACCESSION)
+    ] == [
+        (ACCESSION, OTHER_ACCESSION, "assembly"),
+        (ACCESSION, THIRD_ACCESSION, "assembly"),
+        (OTHER_ACCESSION, ACCESSION, "compared_to"),
+    ]
+    assert [
+        (g.assembly, g.compared_to, g.side(OTHER_ACCESSION))
+        for g in catalog.groups(OTHER_ACCESSION)
+    ] == [
+        (OTHER_ACCESSION, ACCESSION, "assembly"),
+        (ACCESSION, OTHER_ACCESSION, "compared_to"),
+    ]
+
+
+def test_comparison_versions_stay_in_their_comparison():
+    v1 = make_manifest(compared_to=OTHER_ACCESSION)
+    v2 = make_manifest(compared_to=OTHER_ACCESSION, version=2)
+    other_v3 = make_manifest(compared_to=THIRD_ACCESSION, version=3)
+    catalog = AssetCatalog([v1, v2, other_v3])
+    assert catalog.latest(ACCESSION, "synteny", OTHER_ACCESSION) == v2
+    assert catalog.version_bundles(ACCESSION, "synteny", 1, OTHER_ACCESSION) == [v1]
+    assert catalog.version_bundles(ACCESSION, "synteny", 3, OTHER_ACCESSION) == []
+
+
+def test_a_comparison_beside_an_ordinary_producer():
+    pilot = make_manifest()
+    comparison = make_manifest(compared_to=OTHER_ACCESSION)
+    catalog = AssetCatalog([pilot, comparison])
+    assert catalog.producers(ACCESSION) == ["read-coverage", "synteny"]
+    assert catalog.latest(ACCESSION, "read-coverage") == pilot
+    assert [g.producer for g in catalog.groups(ACCESSION)] == [
+        "read-coverage",
+        "synteny",
+    ]
+    assert [g.producer for g in catalog.groups(OTHER_ACCESSION)] == ["synteny"]
+
+
+def test_load_a_comparison(tmp_path):
+    bundle = make_manifest(compared_to=OTHER_ACCESSION)
+    write_all(tmp_path, bundle)
+    # Filed under its assembly only.
+    assert [p.parent.name for p in tmp_path.rglob("*.json")] == [ACCESSION]
+    catalog = AssetCatalog.load(tmp_path, comparison_registry(), strict=True)
+    assert catalog.latest(ACCESSION, "synteny", OTHER_ACCESSION) == bundle
+    assert [g.compared_to for g in catalog.groups(OTHER_ACCESSION)] == [OTHER_ACCESSION]
+
+
+def test_load_refuses_a_comparison_whose_producer_compares_nothing(tmp_path):
+    bundle = make_manifest(compared_to=OTHER_ACCESSION, producer_id="read-coverage")
+    write_all(tmp_path, bundle)
+    with pytest.raises(RegistryError, match="doesn't compare assemblies"):
+        AssetCatalog.load(tmp_path, make_registry(), strict=True)
