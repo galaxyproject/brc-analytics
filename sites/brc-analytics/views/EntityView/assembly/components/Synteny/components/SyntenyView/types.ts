@@ -82,6 +82,8 @@ export interface SyntenyRow {
 
 export interface Props {
   comparison: Comparison;
+  // Where JBrowse reads the PAF: a copy already fetched, or its Galaxy URL.
+  pafLocation: string;
   // The pair to show in a linear synteny view under the dotplot, once
   // there is one.
   pair?: SequencePair;

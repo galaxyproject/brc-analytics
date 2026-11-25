@@ -100,12 +100,54 @@ export function summarizePaf(
   text: string,
   side: Comparison["side"]
 ): PafSummary {
+  const summarizer = pafSummarizer(side);
+  summarizer.add(text);
+  return summarizer.finish();
+}
+
+/**
+ * Read a PAF as it arrives, summarizing it a piece at a time rather than
+ * holding all of its text, and keep its bytes so JBrowse can read this copy
+ * instead of fetching the file again.
+ * @param body - The PAF's response body.
+ * @param side - Which of the comparison's assemblies this page's is.
+ * @returns The PAF's bytes and its summary.
+ */
+export async function readPaf(
+  body: ReadableStream<Uint8Array>,
+  side: Comparison["side"]
+): Promise<{ blob: Blob; summary: PafSummary }> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const summarizer = pafSummarizer(side);
+  const chunks: BlobPart[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value as Uint8Array<ArrayBuffer>);
+    summarizer.add(decoder.decode(value, { stream: true }));
+  }
+  summarizer.add(decoder.decode());
+  return { blob: new Blob(chunks), summary: summarizer.finish() };
+}
+
+/**
+ * A PAF summary built from its text in pieces, which may end mid-line.
+ * @param side - Which of the comparison's assemblies this page's is.
+ * @returns A summarizer to add text to, then finish.
+ */
+function pafSummarizer(side: Comparison["side"]): {
+  add: (text: string) => void;
+  finish: () => PafSummary;
+} {
   const self = new Map<string, number>();
   const other = new Map<string, number>();
   const matches = new Map<string, Map<string, number>>();
-  for (const line of text.split("\n")) {
+  // The start of a line whose end hasn't arrived yet.
+  let partial = "";
+  const addLine = (line: string): void => {
     const columns = line.split("\t");
-    if (columns.length < 12) continue;
+    if (columns.length < 12) return;
     const query = { length: Number(columns[1]), name: columns[0] };
     const target = { length: Number(columns[6]), name: columns[5] };
     const [mine, theirs] =
@@ -118,8 +160,19 @@ export function summarizePaf(
       (byOther.get(theirs.name) ?? 0) + Number(columns[9])
     );
     matches.set(mine.name, byOther);
-  }
-  return { matches, other: longestFirst(other), self: longestFirst(self) };
+  };
+  return {
+    add: (text): void => {
+      const lines = (partial + text).split("\n");
+      partial = lines.pop() ?? "";
+      lines.forEach(addLine);
+    },
+    finish: (): PafSummary => {
+      addLine(partial);
+      partial = "";
+      return { matches, other: longestFirst(other), self: longestFirst(self) };
+    },
+  };
 }
 
 /**

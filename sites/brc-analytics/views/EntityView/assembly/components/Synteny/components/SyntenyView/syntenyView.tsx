@@ -12,13 +12,18 @@ import { buildLinearSyntenyInit, buildSyntenyConfig, showPair } from "./utils";
  * touches JBrowse's app API.
  * @param props - Component props.
  * @param props.comparison - The comparison.
+ * @param props.pafLocation - Where JBrowse reads the PAF.
  * @param props.pair - The sequence pair for the linear synteny view, if any.
  * @returns The JBrowse app.
  */
-export const SyntenyView = ({ comparison, pair }: Props): JSX.Element => {
+export const SyntenyView = ({
+  comparison,
+  pafLocation,
+  pair,
+}: Props): JSX.Element => {
   // Built once: a new comparison remounts this with a new key.
   const [viewState] = useState(() =>
-    createViewState({ config: buildSyntenyConfig(comparison) })
+    createViewState({ config: buildSyntenyConfig(comparison, pafLocation) })
   );
   // The pair last shown, so StrictMode's second effect doesn't set the same
   // pair again while JBrowse is still opening it.

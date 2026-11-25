@@ -15,6 +15,7 @@ import {
   within,
 } from "@testing-library/react";
 import { type JSX } from "react";
+import { TextDecoder, TextEncoder } from "util";
 
 const mockGet = jest.fn();
 jest.mock("ky", () => ({
@@ -35,20 +36,27 @@ jest.mock(
 );
 
 // JBrowse ships as ESM, which Jest won't load; the stub shows the pair the
-// section asked the app to show under its dotplot, if any.
+// section asked the app to show under its dotplot, if any, and where the app
+// reads the PAF.
 jest.mock("next/dynamic", () => ({
   __esModule: true,
   default: (): ((props: {
+    pafLocation: string;
     pair?: { other: string; self: string };
   }) => JSX.Element) =>
-    function StubViewer({ pair }): JSX.Element {
+    function StubViewer({ pafLocation, pair }): JSX.Element {
       return (
-        <div data-testid="synteny-app">
+        <div data-paf={pafLocation} data-testid="synteny-app">
           {pair ? `${pair.self} ${pair.other}` : ""}
         </div>
       );
     },
 }));
+
+// jsdom has none of these; the browser does.
+Object.assign(globalThis, { TextDecoder, TextEncoder });
+const BLOB_URL = "blob:http://localhost/the-paf";
+URL.createObjectURL = jest.fn(() => BLOB_URL);
 
 const PVP01 = "GCA_900093555.2";
 const SALI = "GCF_000002415.2";
@@ -144,6 +152,29 @@ function respond(body: unknown): { json: () => Promise<unknown> } {
   };
 }
 
+/**
+ * A fetch response streaming text in two pieces, cut mid-line.
+ * @param text - The body.
+ * @returns An object shaped like fetch's response.
+ */
+function streamed(text: string): { body: ReadableStream; ok: true } {
+  const bytes = new TextEncoder().encode(text);
+  const pieces = [bytes.slice(0, 50), bytes.slice(50)];
+  return {
+    body: {
+      getReader: () => ({
+        read: async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+          const value = pieces.shift();
+          return value
+            ? { done: false, value }
+            : { done: true, value: undefined };
+        },
+      }),
+    } as unknown as ReadableStream,
+    ok: true,
+  };
+}
+
 const mockFetch = jest.fn();
 const realFetch = global.fetch;
 
@@ -154,7 +185,7 @@ afterAll(() => {
 beforeEach(() => {
   mockGet.mockReset();
   mockFetch.mockReset();
-  mockFetch.mockResolvedValue({ ok: true, text: () => Promise.resolve(PAF) });
+  mockFetch.mockImplementation(async () => streamed(PAF));
   global.fetch = mockFetch;
   mockUseFeatureFlag.mockReturnValue(true);
 });
@@ -173,18 +204,22 @@ describe("Synteny", () => {
       name: `Compare PvP01 (${PVP01}) with`,
     });
     expect(picker.textContent).toBe(`Salvador I (${SALI})`);
-    // One app, for the dotplot and the linear view under it.
-    expect(screen.getAllByTestId("synteny-app")).toHaveLength(1);
+    // One app, for the dotplot and the linear view under it, reading the
+    // copy of the PAF the section fetched rather than fetching it again.
+    expect(await screen.findAllByTestId("synteny-app")).toHaveLength(1);
+    expect(screen.getByTestId("synteny-app").dataset.paf).toBe(BLOB_URL);
     // PvP01 on top, its longest sequence with its best match.
     await waitFor(() =>
       expect(screen.getByTestId("synteny-app").textContent).toBe(
         "LT635625.2 NC_009919.1"
       )
     );
-    expect(mockFetch).toHaveBeenCalledWith(
-      `http://localhost:8080/api/datasets/ga-${SALI}/display?to_ext=paf`,
-      expect.anything()
-    );
+    expect(mockFetch.mock.calls).toEqual([
+      [
+        `http://localhost:8080/api/datasets/ga-${SALI}/display?to_ext=paf`,
+        expect.anything(),
+      ],
+    ]);
     expect(screen.getByRole("link", { name: "alignment.paf" })).toHaveProperty(
       "href",
       `http://localhost/api/v1/assets/files/bundles/ga-${SALI}/alignment.paf`
@@ -221,6 +256,10 @@ describe("Synteny", () => {
       await waitFor(() => expect(consoleWarn).toHaveBeenCalled());
       // No pair, so the app keeps to its dotplot, and there's nothing to pick.
       expect(screen.getByTestId("synteny-app").textContent).toBe("");
+      // JBrowse tries the Galaxy URL itself.
+      expect(screen.getByTestId("synteny-app").dataset.paf).toBe(
+        `http://localhost:8080/api/datasets/ga-${SALI}/display?to_ext=paf`
+      );
       expect(
         screen.queryByRole("combobox", { name: `PvP01 (${PVP01}) sequence` })
       ).toBeNull();

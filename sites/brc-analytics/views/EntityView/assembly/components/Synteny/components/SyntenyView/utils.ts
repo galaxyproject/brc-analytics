@@ -20,13 +20,15 @@ import {
  * that opens on a whole-genome dotplot with this page's assembly on its x
  * axis, whichever side of the comparison it is.
  * @param comparison - The comparison.
+ * @param pafLocation - Where JBrowse reads the PAF, if not its Galaxy URL.
  * @returns The config.
  */
 export function buildSyntenyConfig(
-  comparison: Comparison
+  comparison: Comparison,
+  pafLocation = comparison.paf.url
 ): JBrowseSyntenyConfig {
   const { other, self } = comparison;
-  const track = buildSyntenyTrack(comparison);
+  const track = buildSyntenyTrack(comparison, pafLocation);
   return {
     // Short names: JBrowse puts them in tight headers, beside the location
     // boxes and the session name.
@@ -112,13 +114,18 @@ export function showPair(
 }
 
 /**
- * The comparison's PAF as a synteny track, read from its direct Galaxy URL.
- * The producer aligns the compared assembly (the PAF's query) to the
- * bundle's assembly (its target), whichever page shows it.
+ * The comparison's PAF as a synteny track, read from its direct Galaxy URL
+ * unless the page already holds a copy. The producer aligns the compared
+ * assembly (the PAF's query) to the bundle's assembly (its target),
+ * whichever page shows it.
  * @param comparison - The comparison.
+ * @param pafLocation - Where JBrowse reads the PAF, if not its Galaxy URL.
  * @returns The track.
  */
-export function buildSyntenyTrack(comparison: Comparison): JBrowseSyntenyTrack {
+export function buildSyntenyTrack(
+  comparison: Comparison,
+  pafLocation = comparison.paf.url
+): JBrowseSyntenyTrack {
   const { bundle, other, paf, self, side } = comparison;
   const [target, query] =
     side === "assembly"
@@ -126,7 +133,7 @@ export function buildSyntenyTrack(comparison: Comparison): JBrowseSyntenyTrack {
       : [other.accession, self.accession];
   return {
     adapter: {
-      pafLocation: uri(paf.url),
+      pafLocation: uri(pafLocation),
       queryAssembly: query,
       targetAssembly: target,
       type: "PAFAdapter",

@@ -16,6 +16,7 @@ import {
   formatLength,
   listComparisons,
   rankPartners,
+  readPaf,
   summarizePaf,
 } from "@brc/views/EntityView/assembly/components/Synteny/utils";
 import {
@@ -24,6 +25,10 @@ import {
   type AssetFile,
   type ProducerBundles,
 } from "@repo/shared/services/assets/types";
+import { TextDecoder, TextEncoder } from "util";
+
+// jsdom has neither; the browser and Node both do.
+Object.assign(globalThis, { TextDecoder, TextEncoder });
 
 const PVP01 = "GCA_900093555.2";
 const SALI = "GCF_000002415.2";
@@ -245,6 +250,50 @@ describe("summarizePaf", () => {
         ["LT635624.2", 1900000],
       ])
     );
+  });
+});
+
+describe("readPaf", () => {
+  /**
+   * A response body giving bytes in the pieces it was cut into.
+   * @param bytes - The bytes.
+   * @param cuts - Where to cut them.
+   * @returns The body.
+   */
+  function body(bytes: Uint8Array, cuts: number[]): ReadableStream<Uint8Array> {
+    const ends = [...cuts, bytes.length];
+    const pieces = ends.map((end, i) => bytes.slice(i ? ends[i - 1] : 0, end));
+    return {
+      getReader: () => ({
+        read: async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+          const value = pieces.shift();
+          return value
+            ? { done: false, value }
+            : { done: true, value: undefined };
+        },
+      }),
+    } as unknown as ReadableStream<Uint8Array>;
+  }
+
+  it("summarizes a PAF read in pieces cut mid-line as it would the whole", async () => {
+    const bytes = new TextEncoder().encode(PAF);
+    const cuts = [1, 40, Math.floor(bytes.length / 2), bytes.length - 2];
+    for (const side of ["assembly", "compared_to"] as const) {
+      const { summary } = await readPaf(body(bytes, cuts), side);
+      expect(summary).toEqual(summarizePaf(PAF, side));
+    }
+  });
+
+  it("keeps the bytes it read, for JBrowse to read the same copy", async () => {
+    const bytes = new TextEncoder().encode(PAF);
+    const { blob } = await readPaf(body(bytes, [7, 300]), "assembly");
+    // jsdom's Blob has no arrayBuffer(); its FileReader reads one.
+    const read = await new Promise<ArrayBuffer>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = (): void => resolve(reader.result as ArrayBuffer);
+      reader.readAsArrayBuffer(blob);
+    });
+    expect([...new Uint8Array(read)]).toEqual([...bytes]);
   });
 });
 

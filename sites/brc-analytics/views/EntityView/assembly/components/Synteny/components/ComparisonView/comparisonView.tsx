@@ -1,5 +1,5 @@
 import { DownloadList } from "@brc/views/EntityView/assembly/components/assets/components/DownloadList/downloadList";
-import { usePafSummary } from "@brc/views/EntityView/assembly/components/Synteny/hooks/usePafSummary";
+import { usePaf } from "@brc/views/EntityView/assembly/components/Synteny/hooks/usePaf";
 import { type SequencePair } from "@brc/views/EntityView/assembly/components/Synteny/types";
 import {
   assemblyLabel,
@@ -34,7 +34,7 @@ const SyntenyView = dynamic(
  */
 export const ComparisonView = ({ comparison }: Props): JSX.Element => {
   const { other, self } = comparison;
-  const summary = usePafSummary(comparison);
+  const { location, summary } = usePaf(comparison);
   const [chosen, setChosen] = useState<SequencePair>();
   const pair = useMemo(
     () => chosen ?? (summary ? defaultPair(summary) : undefined),
@@ -88,7 +88,13 @@ export const ComparisonView = ({ comparison }: Props): JSX.Element => {
           </TextField>
         </PairControls>
       )}
-      <SyntenyView comparison={comparison} pair={pair} />
+      {location && (
+        <SyntenyView
+          comparison={comparison}
+          pafLocation={location}
+          pair={pair}
+        />
+      )}
       <DownloadList downloads={downloads} />
     </>
   );
