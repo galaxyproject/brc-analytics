@@ -9,6 +9,7 @@ import {
   showPair,
 } from "@brc/views/EntityView/assembly/components/Synteny/components/SyntenyView/utils";
 import {
+  assemblyShortName,
   buildComparisonDownloads,
   comparisonLabel,
   defaultPair,
@@ -301,8 +302,8 @@ describe("buildSyntenyConfig", () => {
     expect(
       config.assemblies.map(({ displayName, name }) => [name, displayName])
     ).toEqual([
-      [PVP01, `PvP01 (${PVP01})`],
-      [SALI, `Salvador I (${SALI})`],
+      [PVP01, "PvP01"],
+      [SALI, "Salvador I"],
     ]);
     expect(config.assemblies[1].sequence.adapter.twoBitLocation.uri).toBe(
       `https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/415/${SALI}/${SALI}.2bit`
@@ -316,7 +317,7 @@ describe("buildSyntenyConfig", () => {
 
   it("opens on a dotplot with this assembly on its x axis", () => {
     expect(buildSyntenyConfig(fromSali).defaultSession).toEqual({
-      name: `Salvador I (${SALI}) vs PvP01 (${PVP01})`,
+      name: "Salvador I vs PvP01",
       useWorkspaces: false,
       views: [
         {
@@ -418,6 +419,19 @@ describe("showPair", () => {
     showPair(fake, init);
     expect(setInit).toHaveBeenCalledWith(init);
     expect(fake.addView).not.toHaveBeenCalled();
+  });
+});
+
+describe("short names", () => {
+  it("label JBrowse's assemblies by name, or by accession without one", () => {
+    const [, withUnnamed] = listComparisons(PVP01_ASSETS, NAMES);
+    const config = buildSyntenyConfig(withUnnamed);
+    expect(config.assemblies.map(({ displayName }) => displayName)).toEqual([
+      "PvP01",
+      undefined,
+    ]);
+    expect(config.defaultSession.name).toBe(`PvP01 vs ${PVW1}`);
+    expect(assemblyShortName(withUnnamed.other)).toBe(PVW1);
   });
 });
 

@@ -6,7 +6,7 @@ import {
   type Comparison,
   type SequencePair,
 } from "@brc/views/EntityView/assembly/components/Synteny/types";
-import { assemblyLabel } from "@brc/views/EntityView/assembly/components/Synteny/utils";
+import { assemblyShortName } from "@brc/views/EntityView/assembly/components/Synteny/utils";
 import {
   type JBrowseSyntenyConfig,
   type JBrowseSyntenyTrack,
@@ -28,11 +28,13 @@ export function buildSyntenyConfig(
   const { other, self } = comparison;
   const track = buildSyntenyTrack(comparison);
   return {
-    assemblies: [self, other].map((assembly) =>
-      buildAssembly(assembly.accession, assemblyLabel(assembly))
+    // Short names: JBrowse puts them in tight headers, beside the location
+    // boxes and the session name.
+    assemblies: [self, other].map(({ accession, name }) =>
+      buildAssembly(accession, name)
     ),
     defaultSession: {
-      name: `${assemblyLabel(self)} vs ${assemblyLabel(other)}`,
+      name: `${assemblyShortName(self)} vs ${assemblyShortName(other)}`,
       useWorkspaces: false,
       views: [
         {

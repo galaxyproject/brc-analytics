@@ -76,6 +76,17 @@ export function comparisonLabel(
 }
 
 /**
+ * An assembly's short name, for JBrowse's own labels, which have little
+ * room: its name, or its accession when it has none. The section's pickers
+ * give the accession alongside.
+ * @param assembly - The assembly.
+ * @returns The short name.
+ */
+export function assemblyShortName(assembly: ComparedAssembly): string {
+  return assembly.name ?? assembly.accession;
+}
+
+/**
  * Summarize a PAF from this page's side: each assembly's aligned sequences,
  * and how many bases match between each pair.
  * @param text - The PAF.

@@ -22,4 +22,11 @@ export const ViewerBox = styled.div`
   .MuiScopedCssBaseline-root > div > div > div > div > div:last-child:empty {
     display: none;
   }
+
+  /* The linear synteny view puts its location boxes side by side in one
+     span that doesn't wrap, wider than a phone; let the second drop below. */
+  .MuiFormGroup-row > span {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
 `;
