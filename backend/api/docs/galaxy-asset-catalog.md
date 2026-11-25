@@ -21,7 +21,7 @@ The catalog borrows the release model for now: manifests live in the repo and ar
 - **Run hash:** the sha256 identifying the Galaxy invocation a bundle came from. It is part of the bundle id too, so no two publications ever share an id.
 - **Resolver:** the API routes that redirect stable file URLs to the files' Galaxy URLs.
 
-Code: models in `app/models/assets.py`; the registry in `app/services/asset_registry.py` and the bundles dir's layout and manifest I/O in `asset_store.py`; the catalog in `asset_catalog.py`, the publisher in `asset_publisher.py` and the check in `asset_check.py` beside it; routes in `app/api/v1/assets.py`; the CLI in `scripts/publish_assets.py`. Data is under `app/data/assets/`.
+Code: models in `app/models/assets.py`; the registry in `app/services/asset_registry.py` and the bundles dir's layout and manifest I/O in `asset_store.py`; the catalog in `asset_catalog.py`, the publisher in `asset_publisher.py` with its Galaxy client in `asset_galaxy.py`, and the check in `asset_check.py` beside it; routes in `app/api/v1/assets.py`; the CLI in `scripts/publish_assets.py`. Data is under `app/data/assets/`.
 
 ## Producers and the registry
 
@@ -86,6 +86,8 @@ Running the same producer version on the same inputs again is refused as already
 ## Publishing
 
 `scripts/publish_assets.py` runs a producer and publishes the result. From `backend/api`, with `GALAXY_URL` (Galaxy's base URL, without `/api`; not the backend's `GALAXY_API_URL`) and `GALAXY_API_KEY` set to the publishing account's. `GALAXY_URL` can't carry a `user:password@`: it would end up in every file URL in the manifest, and would let the anonymous checks authenticate. Manifest URLs are refused with one too, and the anonymous client won't follow a redirect to one.
+
+The publisher talks to Galaxy through a small client of its own (`asset_galaxy.py`) rather than the backend's Galaxy service, which the Logan search uses, or bioblend underneath it: the CLI is synchronous where that service is async and tied to the backend's settings and cache, the key travels only in a header so it never reaches a URL, log line or error message, the anonymous checks need a client that shares nothing with the keyed one and can bound a ranged read, and the tests drive all of it through an httpx `MockTransport` with no Galaxy running.
 
 ```bash
 uv run python -m scripts.publish_assets run --producer read-coverage --version 1 \
