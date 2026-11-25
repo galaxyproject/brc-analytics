@@ -15,7 +15,12 @@ from typing import List
 
 from pydantic import ValidationError
 
-from app.models.assets import BundleManifest, recipe_id_prefix
+from app.models.assets import (
+    BundleManifest,
+    Subject,
+    assembly_id_prefix,
+    recipe_id_prefix,
+)
 from app.services.asset_registry import ASSETS_DIR, RegistryError
 
 BUNDLES_DIR = ASSETS_DIR / "bundles"
@@ -94,6 +99,34 @@ def manifests_for_recipe(
         if same:
             found.append(path)
     return found
+
+
+def manifests_for_subject(
+    bundles_dir: Path, producer_id: str, version: int, subject: Subject
+) -> List[BundleManifest]:
+    """The manifests already published for a producer version about this
+    subject (the assembly, and the compared one for a comparison), whatever
+    inputs they were made from, oldest first.
+
+    A manifest named for this producer version and assembly that doesn't
+    load raises RegistryError rather than being skipped: it might be this
+    subject's, and either guess could be wrong.
+    """
+    prefix = assembly_id_prefix(producer_id, version, subject.assembly)
+    directory = bundles_dir / subject.assembly
+    if not directory.is_dir():
+        return []
+    found = []
+    for path in sorted(directory.glob(f"{prefix}*.json")):
+        manifest = load_manifest(path)
+        same = (
+            manifest.producer.id,
+            manifest.producer.version,
+            manifest.subject,
+        ) == (producer_id, version, subject)
+        if same:
+            found.append(manifest)
+    return sorted(found, key=lambda m: m.published_at)
 
 
 def write_manifest(manifest: BundleManifest, path: Path) -> Path:

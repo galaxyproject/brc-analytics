@@ -234,12 +234,12 @@ def _tag_for(producer: Producer, workflow: bytes) -> str:
     return f"brc-asset-{producer.id}-v{producer.version}-{digest[:12]}"
 
 
-def _is_url(source: str) -> bool:
+def is_url(source: str) -> bool:
     return urlparse(source).scheme in {"http", "https", "ftp"}
 
 
 def _source_name(source: str) -> str:
-    if _is_url(source):
+    if is_url(source):
         return PurePosixPath(urlparse(source).path).name or "input"
     return Path(source).name
 
@@ -454,7 +454,7 @@ def check_run_request(
             + (f"; unknown {', '.join(extra)}" if extra else "")
         )
     for label, source in inputs.items():
-        if _is_url(source):
+        if is_url(source):
             # Caught here rather than once the run is done, when the
             # manifest records it.
             if not _recordable(source):
@@ -585,7 +585,7 @@ class AssetPublisher:
         }
         if binary:
             element["to_posix_lines"] = False
-        if _is_url(source):
+        if is_url(source):
             element.update(src="url", url=source)
             response = self.client.fetch(
                 history_id, element, object_store_id=object_store_id

@@ -1,0 +1,598 @@
+"""Tests for batches: a producer run on a list of subjects, against the
+publisher's fake Galaxy."""
+
+import functools
+import json
+import threading
+from pathlib import Path
+
+import httpx
+import pytest
+import yaml
+
+from app.models.assets import Producer, Subject
+from app.services.asset_batch import (
+    FAILED,
+    PUBLISHED,
+    SKIPPED,
+    WOULD_RUN,
+    BatchError,
+    load_batch,
+    plan_batch,
+    run_batch,
+)
+from app.services.asset_galaxy import GalaxyClient
+from app.services.asset_publisher import AssetPublisher
+from app.services.asset_registry import ProducerRegistry
+from app.services.asset_store import load_manifest, manifests_for_subject
+from scripts import publish_assets
+from tests.test_asset_publisher import (
+    ACCESSION,
+    CATALOG,
+    GALAXY,
+    KEY,
+    OTHER_ACCESSION,
+    READS,
+    FakeGalaxy,
+)
+
+BAD_READS = b"@bad\nNNNNNNNNNN\n+\nIIIIIIIIII\n"
+THIRD_ACCESSION = "GCA_900093555.2"
+
+
+class BatchGalaxy(FakeGalaxy):
+    """The publisher's fake Galaxy, with the jobs of any run on BAD_READS
+    erroring, and a hook called on every request."""
+
+    def __init__(self):
+        super().__init__()
+        self.before = None
+
+    def invoke(self, workflow_instance, payload):
+        invocation = super().invoke(workflow_instance, payload)
+        contents = {
+            self.datasets[r["id"]]["content"] for r in payload["inputs"].values()
+        }
+        if BAD_READS in contents:
+            for job in self.jobs[invocation["id"]]:
+                job["state"] = "error"
+        return invocation
+
+    def handler(self, request):
+        if self.before is not None:
+            self.before(request)
+        return super().handler(request)
+
+
+@pytest.fixture
+def galaxy():
+    return BatchGalaxy()
+
+
+@pytest.fixture
+def producer():
+    return ProducerRegistry.load().get("read-coverage", 1)
+
+
+@pytest.fixture
+def comparison_producer(producer):
+    """The pilot producer with its reads swapped for the compared assembly's
+    genome, as in the publisher's tests."""
+    data = producer.model_dump()
+    data["inputs"] = [
+        i
+        if i["label"] == "genome"
+        else {
+            "label": "query",
+            "datatype": "fasta",
+            "source": "compared_assembly_fasta",
+        }
+        for i in data["inputs"]
+    ]
+    return Producer.model_validate(data)
+
+
+@pytest.fixture
+def reads(tmp_path):
+    good = tmp_path / "reads.fastqsanger"
+    good.write_bytes(READS)
+    bad = tmp_path / "bad.fastqsanger"
+    bad.write_bytes(BAD_READS)
+    return {"good": good, "bad": bad}
+
+
+@pytest.fixture
+def bundles_dir(tmp_path):
+    return tmp_path / "bundles"
+
+
+def write_batch(tmp_path, items, producer="read-coverage", version=1, name="b.yml"):
+    path = tmp_path / name
+    path.write_text(
+        yaml.safe_dump({"producer": producer, "version": version, "items": items})
+    )
+    return path
+
+
+def make_publisher(galaxy, bundles_dir, assemblies=CATALOG):
+    client = GalaxyClient(GALAXY, KEY, transport=httpx.MockTransport(galaxy.handler))
+    return AssetPublisher(
+        client,
+        assemblies,
+        bundles_dir=bundles_dir,
+        poll_interval=0,
+        sleep=lambda _: None,
+    )
+
+
+def by_status(outcomes):
+    return [o.status for o in outcomes]
+
+
+# The batch file
+
+
+def test_load_batch_resolves_inputs_beside_the_file(tmp_path, reads):
+    path = write_batch(
+        tmp_path,
+        [
+            {"assembly": ACCESSION, "inputs": {"reads": "reads.fastqsanger"}},
+            {"assembly": OTHER_ACCESSION, "inputs": {"reads": "https://x.test/r.fq"}},
+        ],
+    )
+    batch = load_batch(path, ProducerRegistry.load(), CATALOG)
+    assert (batch.producer.id, batch.producer.version) == ("read-coverage", 1)
+    assert [i.inputs["reads"] for i in batch.items] == [
+        str(reads["good"]),
+        "https://x.test/r.fq",
+    ]
+
+
+@pytest.mark.parametrize(
+    "document, message",
+    [
+        ("producer: [", "isn't YAML"),
+        ("- a list", "isn't a batch"),
+        ({"producer": "read-coverage", "version": 1, "items": []}, "items"),
+        (
+            {"producer": "read-coverage", "version": 1, "items": [{"assembly": "x"}]},
+            "items.0.assembly",
+        ),
+        (
+            {
+                "producer": "read-coverage",
+                "version": 1,
+                "items": [{"assembly": ACCESSION, "colour": "red"}],
+            },
+            "colour",
+        ),
+        (
+            {"producer": "no-such", "version": 1, "items": [{"assembly": ACCESSION}]},
+            "no-such",
+        ),
+    ],
+)
+def test_a_malformed_batch_is_refused(tmp_path, document, message):
+    path = tmp_path / "b.yml"
+    path.write_text(document if isinstance(document, str) else yaml.safe_dump(document))
+    with pytest.raises(BatchError, match=message):
+        load_batch(path, ProducerRegistry.load(), CATALOG)
+
+
+def test_every_bad_item_is_reported_before_anything_runs(tmp_path, reads):
+    path = write_batch(
+        tmp_path,
+        [
+            {"assembly": ACCESSION, "inputs": {"reads": "reads.fastqsanger"}},
+            # Not in the catalog.
+            {"assembly": "GCF_999999999.1", "inputs": {"reads": "reads.fastqsanger"}},
+            # A comparison, for a producer that compares nothing.
+            {
+                "assembly": OTHER_ACCESSION,
+                "compare_to": ACCESSION,
+                "inputs": {"reads": "reads.fastqsanger"},
+            },
+            # The genome comes from the assembly.
+            {
+                "assembly": OTHER_ACCESSION,
+                "inputs": {"reads": "reads.fastqsanger", "genome": "g.fasta"},
+            },
+            # No reads.
+            {"assembly": OTHER_ACCESSION},
+            # No such file.
+            {"assembly": OTHER_ACCESSION, "inputs": {"reads": "missing.fq"}},
+            # The same subject as item 1.
+            {"assembly": ACCESSION, "inputs": {"reads": "bad.fastqsanger"}},
+        ],
+    )
+    with pytest.raises(BatchError) as raised:
+        load_batch(path, ProducerRegistry.load(), CATALOG)
+    problems = raised.value.problems
+    assert len(problems) == 6
+    assert problems[0].startswith("item 2 (GCF_999999999.1):")
+    assert "isn't an assembly in the BRC catalog" in problems[0]
+    assert "doesn't compare assemblies" in problems[1]
+    assert "input genome" in problems[2] and "don't pass it" in problems[2]
+    assert "missing reads" in problems[3]
+    assert "neither a file nor a URL" in problems[4]
+    assert problems[5] == f"item 7 ({ACCESSION}): the same subject as item 1"
+
+
+def test_a_comparison_batch_is_checked_as_run_checks_it(tmp_path, comparison_producer):
+    registry = ProducerRegistry([comparison_producer])
+    assemblies = CATALOG | {THIRD_ACCESSION}
+    path = write_batch(
+        tmp_path,
+        [
+            {"assembly": ACCESSION, "compare_to": OTHER_ACCESSION},
+            {"assembly": ACCESSION, "compare_to": THIRD_ACCESSION},
+            {"assembly": OTHER_ACCESSION, "compare_to": ACCESSION},
+            {"assembly": ACCESSION},
+            {"assembly": ACCESSION, "compare_to": ACCESSION},
+            {"assembly": ACCESSION, "compare_to": OTHER_ACCESSION},
+        ],
+    )
+    with pytest.raises(BatchError) as raised:
+        load_batch(path, registry, assemblies)
+    assert [p.split(":")[0] for p in raised.value.problems] == [
+        f"item 4 ({ACCESSION})",
+        f"item 5 ({ACCESSION} vs {ACCESSION})",
+        f"item 6 ({ACCESSION} vs {OTHER_ACCESSION})",
+    ]
+    assert "name the other assembly" in raised.value.problems[0]
+    assert "with itself" in raised.value.problems[1]
+    assert "the same subject as item 1" in raised.value.problems[2]
+
+
+# Finding what's already published
+
+
+def test_manifests_for_subject(galaxy, producer, reads, bundles_dir):
+    publisher = make_publisher(galaxy, bundles_dir)
+    result = publisher.run_and_publish(
+        producer, ACCESSION, {"reads": str(reads["good"])}
+    )
+    [found] = manifests_for_subject(
+        bundles_dir, "read-coverage", 1, Subject(assembly=ACCESSION)
+    )
+    assert found.bundle_id == result.manifest.bundle_id
+    assert (
+        manifests_for_subject(
+            bundles_dir, "read-coverage", 2, Subject(assembly=ACCESSION)
+        )
+        == []
+    )
+    assert (
+        manifests_for_subject(
+            bundles_dir,
+            "read-coverage",
+            1,
+            Subject(assembly=ACCESSION, compared_to=OTHER_ACCESSION),
+        )
+        == []
+    )
+
+
+# Running a batch
+
+
+def batch_of(tmp_path, reads, *specs, registry=None):
+    items = [
+        {"assembly": accession, "inputs": {"reads": str(reads[which])}}
+        for accession, which in specs
+    ]
+    return load_batch(
+        write_batch(tmp_path, items), registry or ProducerRegistry.load(), CATALOG
+    )
+
+
+def test_a_batch_publishes_every_item(galaxy, reads, bundles_dir, tmp_path):
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    planned = plan_batch(batch, bundles_dir)
+    assert by_status(planned) == [WOULD_RUN, WOULD_RUN]
+    outcomes = run_batch(make_publisher(galaxy, bundles_dir), batch, planned)
+    assert by_status(outcomes) == [PUBLISHED, PUBLISHED]
+    for outcome in outcomes:
+        [path] = (bundles_dir / outcome.item.assembly).glob("*.json")
+        assert load_manifest(path).bundle_id == outcome.bundle_id
+        assert outcome.invocation_id is not None
+    assert len(galaxy.imported) == 1
+
+
+def test_a_published_subject_is_skipped_without_asking_galaxy(
+    galaxy, producer, reads, bundles_dir, tmp_path
+):
+    first = make_publisher(galaxy, bundles_dir).run_and_publish(
+        producer, ACCESSION, {"reads": str(reads["good"])}
+    )
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    galaxy.requests.clear()
+    histories = len(galaxy.history_names)
+
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir), batch, plan_batch(batch, bundles_dir)
+    )
+    assert by_status(outcomes) == [SKIPPED, PUBLISHED]
+    assert outcomes[0].bundle_id == first.manifest.bundle_id
+    # Only the second item made a history.
+    assert len(galaxy.history_names) == histories + 1
+
+    # Run again: everything is done, and Galaxy hears nothing at all.
+    galaxy.requests.clear()
+    again = run_batch(
+        make_publisher(galaxy, bundles_dir), batch, plan_batch(batch, bundles_dir)
+    )
+    assert by_status(again) == [SKIPPED, SKIPPED]
+    assert galaxy.requests == []
+
+
+def test_the_skip_is_by_subject_not_by_inputs(
+    galaxy, producer, reads, bundles_dir, tmp_path
+):
+    make_publisher(galaxy, bundles_dir).run_and_publish(
+        producer, ACCESSION, {"reads": str(reads["good"])}
+    )
+    batch = batch_of(tmp_path, reads, (ACCESSION, "bad"))
+    assert by_status(plan_batch(batch, bundles_dir)) == [SKIPPED]
+
+
+def test_rerun_publishes_a_new_bundle_beside(
+    galaxy, producer, reads, bundles_dir, tmp_path
+):
+    first = make_publisher(galaxy, bundles_dir).run_and_publish(
+        producer, ACCESSION, {"reads": str(reads["good"])}
+    )
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"))
+    planned = plan_batch(batch, bundles_dir, rerun=True)
+    assert by_status(planned) == [WOULD_RUN]
+    [outcome] = run_batch(
+        make_publisher(galaxy, bundles_dir), batch, planned, force=True
+    )
+    assert outcome.status == PUBLISHED
+    assert outcome.bundle_id != first.manifest.bundle_id
+    assert len(list((bundles_dir / ACCESSION).glob("*.json"))) == 2
+
+
+def test_a_recipe_published_meanwhile_is_skipped(
+    galaxy, producer, reads, bundles_dir, tmp_path
+):
+    """Planned to run, but the same recipe was published since (by another
+    batch, say): the publisher's own check stops it before invoking."""
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"))
+    planned = plan_batch(batch, bundles_dir)
+    first = make_publisher(galaxy, bundles_dir).run_and_publish(
+        producer, ACCESSION, {"reads": str(reads["good"])}
+    )
+    invoked = len(galaxy.invoke_payloads)
+    [outcome] = run_batch(make_publisher(galaxy, bundles_dir), batch, planned)
+    assert outcome.status == SKIPPED
+    assert outcome.bundle_id == first.manifest.bundle_id
+    assert len(galaxy.invoke_payloads) == invoked
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_a_failing_item_doesnt_stop_the_rest(
+    galaxy, reads, bundles_dir, tmp_path, jobs
+):
+    batch = batch_of(tmp_path, reads, (OTHER_ACCESSION, "bad"), (ACCESSION, "good"))
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir),
+        batch,
+        plan_batch(batch, bundles_dir),
+        jobs=jobs,
+    )
+    assert by_status(outcomes) == [FAILED, PUBLISHED]
+    failed = outcomes[0]
+    assert failed.invocation_id in galaxy.invocations
+    assert "is error" in failed.error
+    assert f"publish --invocation {failed.invocation_id}" in failed.line()
+    assert not (bundles_dir / OTHER_ACCESSION).exists() or not list(
+        (bundles_dir / OTHER_ACCESSION).glob("*.json")
+    )
+
+
+def test_an_unexpected_error_is_one_items_failure(galaxy, reads, bundles_dir, tmp_path):
+    def explode(request):
+        if b"bad.fastqsanger" in request.content:
+            raise KeyError("odd response")
+
+    galaxy.before = explode
+    batch = batch_of(tmp_path, reads, (OTHER_ACCESSION, "bad"), (ACCESSION, "good"))
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir), batch, plan_batch(batch, bundles_dir)
+    )
+    assert by_status(outcomes) == [FAILED, PUBLISHED]
+    assert outcomes[0].invocation_id is None
+    assert "KeyError" in outcomes[0].error
+
+
+def test_items_run_concurrently(galaxy, reads, bundles_dir, tmp_path):
+    # Each item creates its history and waits here for the other: run one
+    # at a time, the barrier would time out.
+    barrier = threading.Barrier(2, timeout=10)
+
+    def meet(request):
+        if request.method == "POST" and request.url.path == "/api/histories":
+            barrier.wait()
+
+    galaxy.before = meet
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir),
+        batch,
+        plan_batch(batch, bundles_dir),
+        jobs=2,
+    )
+    assert by_status(outcomes) == [PUBLISHED, PUBLISHED]
+    # Found or imported once, before the items fanned out.
+    assert len(galaxy.imported) == 1
+
+
+def test_an_unreadable_manifest_fails_its_item_rather_than_guess(
+    galaxy, reads, bundles_dir, tmp_path
+):
+    broken = bundles_dir / ACCESSION / f"read-coverage-v1-{ACCESSION}-0-0.json"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("{")
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    planned = plan_batch(batch, bundles_dir)
+    assert by_status(planned) == [FAILED, WOULD_RUN]
+    assert broken.name in planned[0].error
+
+
+def test_galaxy_failing_before_any_item_fails_every_item(
+    galaxy, reads, bundles_dir, tmp_path
+):
+    def down(request):
+        raise httpx.ConnectError("down")
+
+    galaxy.before = down
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir), batch, plan_batch(batch, bundles_dir)
+    )
+    assert by_status(outcomes) == [FAILED, FAILED]
+    assert all("down" in o.error for o in outcomes)
+
+
+# The CLI
+
+
+@pytest.fixture
+def cli_galaxy(galaxy, monkeypatch, tmp_path):
+    catalog = tmp_path / "catalog"
+    catalog.mkdir()
+    (catalog / "assemblies.json").write_text(
+        json.dumps([{"accession": a} for a in sorted(CATALOG)])
+    )
+    monkeypatch.setenv("CATALOG_PATH", str(catalog))
+    monkeypatch.setenv("GALAXY_URL", GALAXY)
+    monkeypatch.setenv("GALAXY_API_KEY", KEY)
+    monkeypatch.setattr(
+        publish_assets,
+        "GalaxyClient",
+        functools.partial(GalaxyClient, transport=httpx.MockTransport(galaxy.handler)),
+    )
+    monkeypatch.setattr(
+        publish_assets,
+        "AssetPublisher",
+        functools.partial(AssetPublisher, sleep=lambda _: None),
+    )
+    return galaxy
+
+
+def cli_batch(tmp_path, reads, *specs):
+    items = [
+        {"assembly": accession, "inputs": {"reads": str(reads[which])}}
+        for accession, which in specs
+    ]
+    return write_batch(tmp_path, items)
+
+
+def test_cli_batch_summary_and_exit_status(
+    cli_galaxy, reads, bundles_dir, tmp_path, capsys
+):
+    path = cli_batch(tmp_path, reads, (OTHER_ACCESSION, "bad"), (ACCESSION, "good"))
+    summary = tmp_path / "summary.json"
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir)]
+    argv += ["--poll-interval", "0", "--summary", str(summary)]
+
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    out = capsys.readouterr()
+    assert KEY not in out.out + out.err
+    lines = out.out.strip().splitlines()
+    assert lines[0].startswith(f"item 1  {OTHER_ACCESSION}  failed: ")
+    assert "publish --invocation" in lines[0]
+    assert lines[1].startswith(f"item 2  {ACCESSION}  published: read-coverage-v1-")
+    assert lines[-1] == "2 items: 1 published, 0 skipped, 1 failed"
+
+    report = json.loads(summary.read_text())
+    assert report["producer"] == {"id": "read-coverage", "version": 1}
+    assert report["dry_run"] is False
+    [failed, published] = report["items"]
+    assert failed["status"] == "failed" and failed["invocation_id"]
+    assert failed["assembly"] == OTHER_ACCESSION and failed["compare_to"] is None
+    assert published["status"] == "published"
+    assert published["bundle_id"] == lines[1].split()[-1]
+
+    # Fix the failing item's reads and run again: the published one is
+    # skipped, and now nothing fails.
+    reads["bad"].write_bytes(READS + b"@r2\nACGT\n+\nIIII\n")
+    assert publish_assets.main(argv) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines[0].startswith(f"item 1  {OTHER_ACCESSION}  published: ")
+    assert lines[1].startswith(f"item 2  {ACCESSION}  skipped: already published as ")
+    assert lines[-1] == "2 items: 1 published, 1 skipped, 0 failed"
+
+
+def test_cli_batch_dry_run_touches_nothing(
+    cli_galaxy, producer, reads, bundles_dir, tmp_path, capsys
+):
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir), "--dry-run"]
+    assert publish_assets.main(argv) == 0
+    out = capsys.readouterr().out
+    assert f"item 1  {ACCESSION}  would run" in out
+    assert cli_galaxy.requests == []
+    assert not bundles_dir.exists()
+
+    make_publisher(cli_galaxy, bundles_dir).run_and_publish(
+        producer, ACCESSION, {"reads": str(reads["good"])}
+    )
+    cli_galaxy.requests.clear()
+    before = sorted(p for p in bundles_dir.rglob("*"))
+    assert publish_assets.main(argv) == 0
+    out = capsys.readouterr().out
+    assert f"item 1  {ACCESSION}  skipped: already published as " in out
+    assert f"item 2  {OTHER_ACCESSION}  would run" in out
+    assert cli_galaxy.requests == []
+    assert sorted(p for p in bundles_dir.rglob("*")) == before
+
+
+def test_cli_batch_refuses_a_bad_file_before_galaxy(
+    cli_galaxy, reads, bundles_dir, tmp_path, capsys
+):
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"), (ACCESSION, "bad"))
+    summary = tmp_path / "summary.json"
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir)]
+    argv += ["--summary", str(summary)]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    err = capsys.readouterr().err
+    assert "the same subject as item 1" in err
+    assert cli_galaxy.requests == []
+    assert not summary.exists()
+
+
+def test_cli_batch_needs_galaxy_only_to_run_something(
+    cli_galaxy, producer, reads, bundles_dir, tmp_path, monkeypatch, capsys
+):
+    make_publisher(cli_galaxy, bundles_dir).run_and_publish(
+        producer, ACCESSION, {"reads": str(reads["good"])}
+    )
+    monkeypatch.delenv("GALAXY_API_KEY")
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"))
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir)]
+    assert publish_assets.main(argv) == 0
+
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    assert "GALAXY_URL and GALAXY_API_KEY" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("jobs", ["0", "-1", "x"])
+def test_cli_batch_jobs_must_be_positive(jobs, tmp_path):
+    with pytest.raises(SystemExit):
+        publish_assets.build_parser().parse_args(["batch", "b.yml", "--jobs", jobs])
+
+
+def test_relative_paths_resolve_from_the_batch_files_directory(
+    tmp_path, reads, monkeypatch
+):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    path = write_batch(
+        tmp_path, [{"assembly": ACCESSION, "inputs": {"reads": "reads.fastqsanger"}}]
+    )
+    batch = load_batch(path, ProducerRegistry.load(), CATALOG)
+    assert Path(batch.items[0].inputs["reads"]) == reads["good"]

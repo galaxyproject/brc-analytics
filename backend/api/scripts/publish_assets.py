@@ -21,6 +21,12 @@ genome, isn't passed: Galaxy fetches it from the URL the accession names.
 A producer that compares two assemblies also takes --compare-to, the other
 assembly, whose genome is fetched the same way; any other refuses it.
 
+`batch` runs one producer version on every item of a batch file, a few at a
+time, skipping items whose subject already has a bundle in the bundles dir,
+so it can be run again after a failure; see app/services/asset_batch.py.
+
+    python -m scripts.publish_assets batch batch.yml [--jobs 2] [--dry-run]
+
 `check` confirms that every published file, index and RO-Crate can still be
 fetched by anyone at its recorded size (and, with --deep, sha256), and that
 each manifest still matches its producer. It uses no key, and exits non-zero
@@ -28,15 +34,26 @@ if anything is wrong.
 """
 
 import argparse
+import json
 import logging
 import os
 import sys
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional
+from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import Accession, GalaxyId
+from app.services.asset_batch import (
+    FAILED,
+    WOULD_RUN,
+    BatchError,
+    load_batch,
+    plan_batch,
+    run_batch,
+    summary_line,
+    summary_report,
+)
 from app.services.asset_check import check_bundles
 from app.services.asset_galaxy import (
     AnonymousClient,
@@ -101,6 +118,16 @@ def _galaxy_id(value: str) -> str:
         raise argparse.ArgumentTypeError(f"not a Galaxy id: {value}") from None
 
 
+def _jobs(value: str) -> int:
+    try:
+        jobs = int(value)
+    except ValueError:
+        jobs = 0
+    if jobs < 1:
+        raise argparse.ArgumentTypeError(f"not a positive number: {value}")
+    return jobs
+
+
 def parse_inputs(values: List[str]) -> Dict[str, str]:
     """LABEL=PATH_OR_URL arguments, by label."""
     inputs: Dict[str, str] = {}
@@ -145,6 +172,19 @@ def build_parser() -> argparse.ArgumentParser:
             help="publish even if this recipe is already published, as a new "
             "bundle beside the old (a run already published is never replaced)",
         )
+        poll_args(command)
+
+    def object_store_args(command: argparse.ArgumentParser) -> None:
+        command.add_argument(
+            "--intermediate-object-store",
+            help="preferred object store for intermediate datasets",
+        )
+        command.add_argument(
+            "--outputs-object-store",
+            help="preferred object store for workflow outputs",
+        )
+
+    def poll_args(command: argparse.ArgumentParser) -> None:
         command.add_argument(
             "--poll-interval", type=float, default=5.0, help="seconds between polls"
         )
@@ -152,7 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--timeout",
             type=float,
             default=24 * 3600.0,
-            help="seconds to wait for the invocation",
+            help="seconds to wait for each invocation",
         )
 
     run = commands.add_parser(
@@ -166,19 +206,44 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="LABEL=PATH_OR_URL",
         help="a workflow input, by label; repeat for each",
     )
-    run.add_argument(
-        "--intermediate-object-store",
-        help="preferred object store for intermediate datasets",
-    )
-    run.add_argument(
-        "--outputs-object-store", help="preferred object store for workflow outputs"
-    )
+    object_store_args(run)
 
     publish = commands.add_parser(
         "publish", help="publish an invocation that already ran"
     )
     producer_args(publish)
     publish.add_argument("--invocation", required=True, type=_galaxy_id)
+
+    batch = commands.add_parser(
+        "batch",
+        help="run a producer on every item of a batch file, skipping what's done",
+    )
+    batch.add_argument("file", type=Path, help="the batch file (YAML)")
+    batch.add_argument(
+        "--bundles-dir",
+        type=Path,
+        default=BUNDLES_DIR,
+        help="where manifests are read and written (default: the shipped bundles)",
+    )
+    batch.add_argument(
+        "--jobs", type=_jobs, default=2, help="items run at once (default: 2)"
+    )
+    batch.add_argument(
+        "--rerun",
+        action="store_true",
+        help="run every item, even one already published; each publishes a "
+        "new bundle beside the old",
+    )
+    batch.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="say what would run and what would be skipped, and do nothing",
+    )
+    batch.add_argument(
+        "--summary", type=Path, metavar="PATH", help="also write the summary as JSON"
+    )
+    poll_args(batch)
+    object_store_args(batch)
 
     check = commands.add_parser(
         "check",
@@ -234,21 +299,85 @@ def check(args: argparse.Namespace) -> int:
     return 0 if report.ok else EXIT_FAILED
 
 
+def _galaxy_env() -> Optional[Tuple[str, str]]:
+    galaxy_url = os.environ.get("GALAXY_URL")
+    api_key = os.environ.get("GALAXY_API_KEY")
+    if not galaxy_url or not api_key:
+        print("error: set GALAXY_URL and GALAXY_API_KEY", file=sys.stderr)
+        return None
+    return galaxy_url, api_key
+
+
+def batch(args: argparse.Namespace) -> int:
+    """The batch command: one line per item, then a count. Galaxy is only
+    asked anything if an item runs."""
+    try:
+        assemblies = catalog_assemblies()
+        loaded = load_batch(args.file, ProducerRegistry.load(), assemblies)
+    except BatchError as exc:
+        print(f"error: {exc.path}:", file=sys.stderr)
+        for problem in exc.problems:
+            print(f"  {problem}", file=sys.stderr)
+        return EXIT_FAILED
+    except (ValueError, RegistryError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+
+    outcomes = plan_batch(loaded, args.bundles_dir, rerun=args.rerun)
+    if not args.dry_run and any(o.status == WOULD_RUN for o in outcomes):
+        env = _galaxy_env()
+        if env is None:
+            return EXIT_FAILED
+        try:
+            check_galaxy_url(env[0])
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_FAILED
+        with GalaxyClient(*env) as client:
+            publisher = AssetPublisher(
+                client,
+                assemblies,
+                bundles_dir=args.bundles_dir,
+                poll_interval=args.poll_interval,
+                invocation_timeout=args.timeout,
+            )
+            outcomes = run_batch(
+                publisher,
+                loaded,
+                outcomes,
+                jobs=args.jobs,
+                force=args.rerun,
+                intermediate_object_store_id=args.intermediate_object_store,
+                outputs_object_store_id=args.outputs_object_store,
+            )
+
+    for outcome in outcomes:
+        print(outcome.line())
+    print(summary_line(outcomes))
+    if args.summary is not None:
+        report = summary_report(loaded, outcomes, dry_run=args.dry_run)
+        args.summary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return EXIT_FAILED if any(o.status == FAILED for o in outcomes) else 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Run the command; the process exit status."""
     args = build_parser().parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    # A batch runs items at once; the thread name says whose line it is.
+    log_format = "[%(threadName)s] %(message)s" if args.command == "batch" else None
+    logging.basicConfig(level=logging.INFO, format=log_format or "%(message)s")
     # httpx logs every request line; the publisher logs what matters.
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
     if args.command == "check":
         return check(args)
+    if args.command == "batch":
+        return batch(args)
 
-    galaxy_url = os.environ.get("GALAXY_URL")
-    api_key = os.environ.get("GALAXY_API_KEY")
-    if not galaxy_url or not api_key:
-        print("error: set GALAXY_URL and GALAXY_API_KEY", file=sys.stderr)
+    env = _galaxy_env()
+    if env is None:
         return EXIT_FAILED
+    galaxy_url, api_key = env
 
     try:
         check_galaxy_url(galaxy_url)

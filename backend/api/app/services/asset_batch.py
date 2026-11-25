@@ -1,0 +1,367 @@
+"""Batches: one producer version run on a list of subjects, for curated
+runs.
+
+A batch file names the producer and version and lists the items, each an
+assembly, the one it's compared with for a producer that compares two, and
+any inputs the operator gives (label -> local file or URL; a relative path
+is taken from the batch file's directory):
+
+    producer: genome-alignment
+    version: 1
+    items:
+      - assembly: GCA_900093555.2
+        compare_to: GCF_000002415.2
+
+Every item is checked as `run` checks it, all before anything runs, and a
+file with any bad item is refused whole. An item whose subject already has a
+bundle from this producer version in the bundles dir is skipped without
+asking Galaxy anything, so a batch can be run again after a failure and
+only what's missing runs. The rest go through the publisher's
+run_and_publish, a few at a time, and one item's failure never stops
+another's.
+"""
+
+import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Annotated, Any, Collection, Dict, List, Optional, Tuple
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app.models.assets import Accession, Label, Producer, Slug, Subject, Version
+from app.services.asset_galaxy import PublishError
+from app.services.asset_publisher import (
+    AlreadyPublished,
+    AssetPublisher,
+    RunResult,
+    check_run_request,
+    is_url,
+)
+from app.services.asset_registry import ProducerRegistry, UnknownProducer
+from app.services.asset_store import manifests_for_subject
+
+logger = logging.getLogger(__name__)
+
+PUBLISHED = "published"
+SKIPPED = "skipped"
+FAILED = "failed"
+WOULD_RUN = "would-run"
+
+
+class BatchError(ValueError):
+    """A batch file that can't run, with every problem found in it."""
+
+    def __init__(self, path: Path, problems: List[str]):
+        super().__init__(f"{path}: " + "; ".join(problems))
+        self.path = path
+        self.problems = problems
+
+
+class BatchItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    assembly: Accession
+    compare_to: Optional[Accession] = None
+    inputs: Dict[Label, str] = Field(default_factory=dict)
+
+    @property
+    def subject(self) -> Subject:
+        return Subject(assembly=self.assembly, compared_to=self.compare_to)
+
+    def describe(self) -> str:
+        if self.compare_to is None:
+            return self.assembly
+        return f"{self.assembly} vs {self.compare_to}"
+
+
+class BatchFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    producer: Slug
+    version: Version
+    items: Annotated[List[BatchItem], Field(min_length=1)]
+
+
+@dataclass(frozen=True)
+class Batch:
+    """A checked batch: its producer, and its items with their inputs'
+    paths resolved."""
+
+    producer: Producer
+    items: List[BatchItem]
+
+
+def _resolve(source: str, base: Path) -> str:
+    if is_url(source):
+        return source
+    return str((base / Path(source).expanduser()).resolve())
+
+
+def load_batch(
+    path: Path, registry: ProducerRegistry, assemblies: Collection[str]
+) -> Batch:
+    """Read a batch file and check every item as run would, without Galaxy.
+
+    Raises BatchError listing every problem: one per bad item (the first
+    found), and any item with the same subject as an earlier one, since the
+    second would be skipped as already done, or would race the first.
+    """
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise BatchError(path, [f"can't read it: {exc}"]) from exc
+    except yaml.YAMLError as exc:
+        raise BatchError(path, [f"isn't YAML: {exc}"]) from exc
+    if not isinstance(document, dict):
+        raise BatchError(path, ["isn't a batch: expected producer, version, items"])
+    try:
+        parsed = BatchFile.model_validate(document)
+    except ValidationError as exc:
+        raise BatchError(
+            path,
+            [
+                f"{'.'.join(str(p) for p in error['loc'])}: {error['msg']}"
+                for error in exc.errors()
+            ],
+        ) from exc
+    try:
+        producer = registry.get(parsed.producer, parsed.version)
+    except UnknownProducer as exc:
+        raise BatchError(path, [str(exc)]) from exc
+
+    base = path.parent
+    items = [
+        item.model_copy(
+            update={
+                "inputs": {
+                    label: _resolve(source, base)
+                    for label, source in item.inputs.items()
+                }
+            }
+        )
+        for item in parsed.items
+    ]
+    problems = []
+    first: Dict[Tuple[str, Optional[str]], int] = {}
+    for number, item in enumerate(items, 1):
+        earlier = first.setdefault((item.assembly, item.compare_to), number)
+        try:
+            check_run_request(
+                producer, assemblies, item.assembly, item.inputs, item.compare_to
+            )
+        except PublishError as exc:
+            problems.append(f"item {number} ({item.describe()}): {exc}")
+            continue
+        if earlier != number:
+            problems.append(
+                f"item {number} ({item.describe()}): the same subject as item {earlier}"
+            )
+    if problems:
+        raise BatchError(path, problems)
+    return Batch(producer=producer, items=items)
+
+
+@dataclass(frozen=True)
+class ItemOutcome:
+    """What happened to one item, or for a plan, what will."""
+
+    number: int
+    item: BatchItem
+    status: str
+    bundle_id: Optional[str] = None
+    invocation_id: Optional[str] = None
+    error: Optional[str] = None
+
+    def line(self) -> str:
+        head = f"item {self.number}  {self.item.describe()}  "
+        if self.status == PUBLISHED:
+            return head + f"published: {self.bundle_id}"
+        if self.status == SKIPPED:
+            return head + f"skipped: already published as {self.bundle_id}"
+        if self.status == WOULD_RUN:
+            return head + "would run"
+        line = head + f"failed: {self.error}"
+        if self.invocation_id is not None:
+            line += (
+                f" (invocation {self.invocation_id}; once fixed, finish it with "
+                f"publish --invocation {self.invocation_id})"
+            )
+        return line
+
+    def to_json(self) -> Dict[str, Any]:
+        return {
+            "number": self.number,
+            "assembly": self.item.assembly,
+            "compare_to": self.item.compare_to,
+            "inputs": dict(self.item.inputs),
+            "status": self.status,
+            "bundle_id": self.bundle_id,
+            "invocation_id": self.invocation_id,
+            "error": self.error,
+        }
+
+
+def plan_batch(
+    batch: Batch, bundles_dir: Path, rerun: bool = False
+) -> List[ItemOutcome]:
+    """Which items will run and which are skipped, reading only the bundles
+    dir.
+
+    An item is done when its subject already has a bundle from this
+    producer version, whatever inputs that bundle was made from: checking
+    the full recipe would mean uploading the inputs to Galaxy to hash them,
+    which is the work a re-run after a failure should avoid. With rerun,
+    every item runs.
+    """
+    producer = batch.producer
+    planned = []
+    for number, item in enumerate(batch.items, 1):
+        outcome = ItemOutcome(number, item, WOULD_RUN)
+        if not rerun:
+            try:
+                existing = manifests_for_subject(
+                    bundles_dir, producer.id, producer.version, item.subject
+                )
+            except Exception as exc:
+                outcome = replace(
+                    outcome,
+                    status=FAILED,
+                    error=f"can't tell whether it's published: {exc}",
+                )
+            else:
+                if existing:
+                    outcome = replace(
+                        outcome, status=SKIPPED, bundle_id=existing[-1].bundle_id
+                    )
+        planned.append(outcome)
+    return planned
+
+
+def _describe_error(exc: BaseException) -> str:
+    if isinstance(exc, PublishError):
+        return str(exc)
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _run_item(
+    publisher: AssetPublisher,
+    producer: Producer,
+    outcome: ItemOutcome,
+    force: bool,
+    intermediate_object_store_id: Optional[str],
+    outputs_object_store_id: Optional[str],
+) -> ItemOutcome:
+    item = outcome.item
+    # Names the item in the publisher's log lines, which interleave.
+    threading.current_thread().name = f"item {outcome.number}"
+    logger.info("Running %s", item.describe())
+    started: List[RunResult] = []
+    try:
+        result = publisher.run_and_publish(
+            producer,
+            item.assembly,
+            item.inputs,
+            force=force,
+            intermediate_object_store_id=intermediate_object_store_id,
+            outputs_object_store_id=outputs_object_store_id,
+            compared_to=item.compare_to,
+            on_invoked=started.append,
+        )
+    except AlreadyPublished as exc:
+        # The same recipe was published since the plan was made.
+        return replace(outcome, status=SKIPPED, bundle_id=exc.path.stem)
+    except Exception as exc:
+        if not isinstance(exc, PublishError):
+            logger.exception("%s failed unexpectedly", item.describe())
+        return replace(
+            outcome,
+            status=FAILED,
+            error=_describe_error(exc),
+            invocation_id=started[0].invocation_id if started else None,
+        )
+    logger.info("Published %s", result.manifest.bundle_id)
+    return replace(
+        outcome,
+        status=PUBLISHED,
+        bundle_id=result.manifest.bundle_id,
+        invocation_id=result.manifest.galaxy.invocation_id,
+    )
+
+
+def run_batch(
+    publisher: AssetPublisher,
+    batch: Batch,
+    planned: List[ItemOutcome],
+    jobs: int = 2,
+    force: bool = False,
+    intermediate_object_store_id: Optional[str] = None,
+    outputs_object_store_id: Optional[str] = None,
+) -> List[ItemOutcome]:
+    """Run the planned items, at most jobs at a time; every item's outcome,
+    in order.
+
+    force is passed to the publisher, so an item whose recipe is already
+    published still publishes a new bundle beside it (what --rerun wants).
+    Without it, such an item is skipped once its inputs are hashed.
+    Items with different subjects have different recipes, so they never
+    contend for the publisher's recipe lock.
+    """
+    pending = [o for o in planned if o.status == WOULD_RUN]
+    if not pending:
+        return planned
+    try:
+        # Found or imported once up front: items looking it up at the same
+        # moment on a Galaxy that doesn't have it would each import it.
+        publisher.workflow(batch.producer)
+    except Exception as exc:
+        error = f"couldn't get the workflow: {_describe_error(exc)}"
+        return [
+            replace(o, status=FAILED, error=error) if o.status == WOULD_RUN else o
+            for o in planned
+        ]
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = {
+            o.number: pool.submit(
+                _run_item,
+                publisher,
+                batch.producer,
+                o,
+                force,
+                intermediate_object_store_id,
+                outputs_object_store_id,
+            )
+            for o in pending
+        }
+    return [futures[o.number].result() if o.number in futures else o for o in planned]
+
+
+def summary_line(outcomes: List[ItemOutcome]) -> str:
+    counts = {
+        status: sum(o.status == status for o in outcomes)
+        for status in (PUBLISHED, SKIPPED, FAILED, WOULD_RUN)
+    }
+    noun = "item" if len(outcomes) == 1 else "items"
+    if counts[WOULD_RUN]:
+        return (
+            f"{len(outcomes)} {noun}: {counts[WOULD_RUN]} would run, "
+            f"{counts[SKIPPED]} skipped, {counts[FAILED]} failed"
+        )
+    return (
+        f"{len(outcomes)} {noun}: {counts[PUBLISHED]} published, "
+        f"{counts[SKIPPED]} skipped, {counts[FAILED]} failed"
+    )
+
+
+def summary_report(
+    batch: Batch, outcomes: List[ItemOutcome], dry_run: bool = False
+) -> Dict[str, Any]:
+    """The summary as JSON: the producer, and each item's outcome."""
+    return {
+        "producer": {"id": batch.producer.id, "version": batch.producer.version},
+        "dry_run": dry_run,
+        "items": [o.to_json() for o in outcomes],
+    }
