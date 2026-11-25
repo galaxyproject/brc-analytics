@@ -236,6 +236,8 @@ class FakeGalaxy:
         # Knobs.
         self.invocation_state = "scheduled"
         self.job_states = ["ok", "ok", "ok"]
+        # What a run makes: output label -> (content, extension).
+        self.outputs = dict(OUTPUT_CONTENT)
         # How many /api/jobs polls see every job still running.
         self.jobs_running_for = 0
         # Whether the newest job is updated after the first page of a
@@ -298,7 +300,7 @@ class FakeGalaxy:
         return dataset_id
 
     def output(self, label: str, history_id: str) -> str:
-        content, extension = OUTPUT_CONTENT[label]
+        content, extension = self.outputs[label]
         if label in self.empty_outputs:
             content = b""
         with_index = label == "alignments" and self.with_index
@@ -365,7 +367,7 @@ class FakeGalaxy:
         invocation_id = self.new_id()
         outputs = {
             label: {"id": self.output(label, history_id), "src": "hda"}
-            for label in OUTPUT_CONTENT
+            for label in self.outputs
             if label not in self.missing_outputs
         }
         self.invocations[invocation_id] = {
@@ -605,6 +607,19 @@ class FakeGalaxy:
 @pytest.fixture
 def galaxy():
     return FakeGalaxy()
+
+
+def runs_like(galaxy: FakeGalaxy, producer: Producer) -> FakeGalaxy:
+    """Make the fake's runs look like producer's: its declared outputs, and
+    one ok job for each step of its workflow."""
+    galaxy.outputs = {
+        o.label: (f"the {o.role} of a run".encode(), o.datatype)
+        for o in producer.outputs
+    }
+    path = asset_publisher.ASSETS_DIR / producer.workflow.file
+    steps = yaml.safe_load(path.read_text())["steps"]
+    galaxy.job_states = ["ok"] * len(steps)
+    return galaxy
 
 
 @pytest.fixture
@@ -2303,6 +2318,12 @@ def comparison_producer(producer):
     return Producer.model_validate(data)
 
 
+@pytest.fixture
+def alignment_producer():
+    """The shipped producer that compares two assemblies."""
+    return ProducerRegistry.load().get("genome-alignment", 1)
+
+
 def compare_publisher(galaxy, bundles_dir, **kwargs):
     kwargs.setdefault("assemblies", COMPARISON_CATALOG)
     return make_publisher(galaxy, bundles_dir, **kwargs)
@@ -2361,6 +2382,39 @@ def test_run_and_publish_a_comparison(galaxy, comparison_producer, bundles_dir):
         "compared_to": OTHER_ACCESSION,
     }
     check_bundle(load_manifest(result.path), comparison_producer)
+
+
+def test_run_and_publish_the_shipped_genome_alignment(
+    galaxy, alignment_producer, bundles_dir
+):
+    producer = alignment_producer
+    runs_like(galaxy, producer)
+    publisher = compare_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, {}, compared_to=OTHER_ACCESSION)
+    result = publisher.publish(
+        producer, ACCESSION, started.invocation_id, compared_to=OTHER_ACCESSION
+    )
+
+    # Both genomes come from their assemblies, labelled the producer's way.
+    for label, accession in [("target", ACCESSION), ("query", OTHER_ACCESSION)]:
+        dataset = input_dataset(galaxy, started.invocation_id, label)
+        url = assembly_fasta_url(accession)
+        assert [s["source_uri"] for s in dataset["sources"]] == [url]
+        assert result.manifest.recipe.inputs[label].source == url
+    # One job, for the workflow's one minimap2 step.
+    [job] = galaxy.jobs[started.invocation_id]
+    assert job["state"] == "ok"
+    # One PAF, with no index.
+    [file] = result.manifest.files
+    assert (file.role, file.filename, file.datatype, file.index) == (
+        "alignment",
+        "alignment.paf",
+        "paf",
+        None,
+    )
+    assert result.manifest.subject.compared_to == OTHER_ACCESSION
+    assert result.path == bundles_dir / ACCESSION / f"{result.manifest.bundle_id}.json"
+    check_bundle(load_manifest(result.path), producer)
 
 
 def test_a_manifest_without_a_comparison_has_no_compared_to(
@@ -2549,21 +2603,16 @@ def test_publish_refuses_an_uploaded_compared_genome(
 
 
 @pytest.fixture
-def cli_comparison(cli_galaxy, comparison_producer, monkeypatch, tmp_path):
+def cli_comparison(cli_galaxy, alignment_producer, tmp_path):
     catalog = tmp_path / "catalog"
     (catalog / "assemblies.json").write_text(
         json.dumps([{"accession": a} for a in sorted(COMPARISON_CATALOG)])
     )
-    monkeypatch.setattr(
-        publish_assets.ProducerRegistry,
-        "load",
-        classmethod(lambda cls, *a, **k: ProducerRegistry([comparison_producer])),
-    )
-    return cli_galaxy
+    return runs_like(cli_galaxy, alignment_producer)
 
 
-def cli_argv(command, bundles_dir, *extra):
-    argv = [command, "--producer", "read-coverage", "--version", "1"]
+def cli_argv(command, bundles_dir, *extra, producer="genome-alignment"):
+    argv = [command, "--producer", producer, "--version", "1"]
     argv += ["--assembly", ACCESSION, "--poll-interval", "0"]
     return argv + ["--bundles-dir", str(bundles_dir), *extra]
 
@@ -2577,10 +2626,10 @@ def test_cli_run_a_comparison(cli_comparison, bundles_dir, capsys):
 
 
 def test_cli_publish_a_comparison(
-    cli_comparison, comparison_producer, tmp_path, bundles_dir
+    cli_comparison, alignment_producer, tmp_path, bundles_dir
 ):
     started = compare_publisher(cli_comparison, tmp_path / "elsewhere").run(
-        comparison_producer, ACCESSION, {}, compared_to=OTHER_ACCESSION
+        alignment_producer, ACCESSION, {}, compared_to=OTHER_ACCESSION
     )
     argv = cli_argv("publish", bundles_dir, "--invocation", started.invocation_id)
     assert publish_assets.main(argv + ["--compare-to", OTHER_ACCESSION]) == 0
@@ -2607,7 +2656,12 @@ def test_cli_checks_the_compared_assembly(
 def test_cli_refuses_compare_to_without_a_comparison(
     cli_galaxy, inputs, bundles_dir, capsys
 ):
-    argv = cli_argv("run", bundles_dir, f"--input=reads={inputs['reads']}")
+    argv = cli_argv(
+        "run",
+        bundles_dir,
+        f"--input=reads={inputs['reads']}",
+        producer="read-coverage",
+    )
     argv += ["--compare-to", OTHER_ACCESSION]
     assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
     assert "doesn't compare assemblies" in capsys.readouterr().err
