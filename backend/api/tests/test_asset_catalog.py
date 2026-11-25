@@ -6,6 +6,7 @@ import ipaddress
 import json
 import logging
 from pathlib import Path
+from typing import List
 from urllib.parse import urlsplit
 
 import pytest
@@ -162,12 +163,16 @@ def test_a_local_run_is_unservable():
     assert unservable_urls(PILOT_BUNDLES_DIR) != []
 
 
+def producer_ids(catalog: AssetCatalog, accession: str) -> List[str]:
+    return [group.producer for group in catalog.groups(accession)]
+
+
 def test_pilot_bundle_loads_against_the_shipped_registry():
     # A real publisher run against a local Galaxy, checked against the
     # shipped read-coverage producer, so the two can't drift apart.
     catalog = AssetCatalog.load(PILOT_BUNDLES_DIR, strict=True)
     assert len(catalog) == 2
-    assert catalog.producers("GCF_009858895.2") == ["read-coverage"]
+    assert producer_ids(catalog, "GCF_009858895.2") == ["read-coverage"]
     latest = catalog.latest("GCF_009858895.2", "read-coverage")
     assert latest is not None and latest.galaxy.invocation_id == "f09437b8822035f7"
 
@@ -202,7 +207,7 @@ def test_pv_genome_alignment_bundle_is_listed_under_both_assemblies():
 def test_missing_bundles_dir_is_empty(tmp_path, strict):
     catalog = AssetCatalog.load(tmp_path / "bundles", make_registry(), strict=strict)
     assert len(catalog) == 0
-    assert catalog.producers(ACCESSION) == []
+    assert producer_ids(catalog, ACCESSION) == []
 
 
 def test_load(tmp_path):
@@ -211,8 +216,8 @@ def test_load(tmp_path):
     catalog = AssetCatalog.load(tmp_path, make_registry())
     assert len(catalog) == 1
     assert catalog.bundle(manifest.bundle_id) == manifest
-    assert catalog.producers(ACCESSION) == ["read-coverage"]
-    assert catalog.producers(OTHER_ACCESSION) == []
+    assert producer_ids(catalog, ACCESSION) == ["read-coverage"]
+    assert producer_ids(catalog, OTHER_ACCESSION) == []
     assert catalog.bundles(ACCESSION, "read-coverage") == [manifest]
 
 
@@ -408,7 +413,7 @@ def test_producers_are_kept_apart(tmp_path):
         ]
     )
     catalog = AssetCatalog.load(tmp_path, registry, strict=True)
-    assert catalog.producers(ACCESSION) == ["other-coverage", "read-coverage"]
+    assert producer_ids(catalog, ACCESSION) == ["other-coverage", "read-coverage"]
     assert catalog.latest(ACCESSION, "other-coverage") == other
     assert catalog.latest(ACCESSION, "read-coverage") == pilot
 
@@ -434,8 +439,6 @@ def test_a_comparison_is_listed_under_both_assemblies():
     [theirs] = catalog.groups(OTHER_ACCESSION)
     assert theirs == mine
     assert theirs.side(OTHER_ACCESSION) == "compared_to"
-    assert catalog.producers(ACCESSION) == ["synteny"]
-    assert catalog.producers(OTHER_ACCESSION) == ["synteny"]
     assert catalog.groups(THIRD_ACCESSION) == []
 
 
@@ -507,7 +510,6 @@ def test_a_comparison_beside_an_ordinary_producer():
     pilot = make_manifest()
     comparison = make_manifest(compared_to=OTHER_ACCESSION)
     catalog = AssetCatalog([pilot, comparison])
-    assert catalog.producers(ACCESSION) == ["read-coverage", "synteny"]
     assert catalog.latest(ACCESSION, "read-coverage") == pilot
     assert [g.producer for g in catalog.groups(ACCESSION)] == [
         "read-coverage",

@@ -212,11 +212,6 @@ class AssetCatalog:
             )
         return groups
 
-    def producers(self, accession: str) -> List[str]:
-        """The ids of the producers with bundles listed under an assembly,
-        sorted."""
-        return sorted({key[1] for key in self._listed.get(accession, [])})
-
     def bundles(
         self, accession: str, producer_id: str, compared_to: Optional[str] = None
     ) -> List[BundleManifest]:
