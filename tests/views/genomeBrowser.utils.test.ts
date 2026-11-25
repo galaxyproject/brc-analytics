@@ -1,8 +1,4 @@
-import {
-  buildJBrowseConfig,
-  hasTracks,
-} from "@brc/views/EntityView/assembly/components/GenomeBrowser/components/JBrowseView/utils";
-import { buildDownloads } from "@brc/views/EntityView/assembly/components/GenomeBrowser/utils";
+import { partitionLatest } from "@brc/views/EntityView/assembly/components/GenomeBrowser/utils";
 import {
   type AssemblyAssetsResponse,
   type AssetBundle,
@@ -86,9 +82,9 @@ const ASSETS: AssemblyAssetsResponse = {
   ],
 };
 
-describe("buildJBrowseConfig", () => {
+describe("partitionLatest's config", () => {
   it("reads the reference from the assembly's UCSC hub", () => {
-    expect(buildJBrowseConfig(ASSETS)?.assembly).toEqual({
+    expect(partitionLatest(ASSETS).config?.assembly).toEqual({
       name: ACCESSION,
       refNameAliases: {
         adapter: {
@@ -111,7 +107,7 @@ describe("buildJBrowseConfig", () => {
   });
 
   it("shows the latest bundle's BAM and BigWig at their direct Galaxy URLs", () => {
-    expect(buildJBrowseConfig(ASSETS)?.tracks).toEqual([
+    expect(partitionLatest(ASSETS).config?.tracks).toEqual([
       {
         adapter: {
           bamLocation: {
@@ -153,7 +149,9 @@ describe("buildJBrowseConfig", () => {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], bundles: [OLDER, LATEST] }],
     };
-    const trackIds = buildJBrowseConfig(assets)?.tracks.map((t) => t.trackId);
+    const trackIds = partitionLatest(assets).config?.tracks.map(
+      (t) => t.trackId
+    );
     expect(trackIds).toEqual(["rc-new-alignments", "rc-new-coverage"]);
   });
 
@@ -166,7 +164,9 @@ describe("buildJBrowseConfig", () => {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
     };
-    const trackIds = buildJBrowseConfig(assets)?.tracks.map((t) => t.trackId);
+    const trackIds = partitionLatest(assets).config?.tracks.map(
+      (t) => t.trackId
+    );
     expect(trackIds).toEqual(["rc-new-coverage"]);
   });
 
@@ -176,28 +176,16 @@ describe("buildJBrowseConfig", () => {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
     };
-    expect(buildJBrowseConfig(assets)).toBeUndefined();
+    expect(partitionLatest(assets).config).toBeUndefined();
     expect(
-      buildJBrowseConfig({ accession: ACCESSION, producers: [] })
+      partitionLatest({ accession: ACCESSION, producers: [] }).config
     ).toBeUndefined();
   });
 });
 
-describe("hasTracks", () => {
-  it("is true only when a latest bundle has a file JBrowse can show", () => {
-    expect(hasTracks(ASSETS)).toBe(true);
-    const bundle = { ...LATEST, files: [LATEST.files[2]] };
-    const assets = {
-      ...ASSETS,
-      producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
-    };
-    expect(hasTracks(assets)).toBe(false);
-  });
-});
-
-describe("buildDownloads", () => {
+describe("partitionLatest's downloads", () => {
   it("lists the latest bundle's other files and RO-Crate at their stable URLs", () => {
-    expect(buildDownloads(ASSETS)).toEqual([
+    expect(partitionLatest(ASSETS).downloads).toEqual([
       {
         filename: "mapping-stats.tsv",
         producer: "read-coverage",
@@ -222,14 +210,16 @@ describe("buildDownloads", () => {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
     };
-    expect(buildDownloads(assets).map((d) => d.filename)).toEqual([
+    expect(partitionLatest(assets).downloads.map((d) => d.filename)).toEqual([
       "alignments.bam",
       "ro-crate.zip",
     ]);
   });
 
   it("is empty when nothing is published", () => {
-    expect(buildDownloads({ accession: ACCESSION, producers: [] })).toEqual([]);
+    expect(
+      partitionLatest({ accession: ACCESSION, producers: [] }).downloads
+    ).toEqual([]);
   });
 
   it("falls back to the first bundle when the latest isn't listed", () => {
@@ -237,7 +227,9 @@ describe("buildDownloads", () => {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], latest: "rc-gone" }],
     };
-    expect(buildDownloads(assets)).toEqual(buildDownloads(ASSETS));
+    expect(partitionLatest(assets).downloads).toEqual(
+      partitionLatest(ASSETS).downloads
+    );
   });
 
   it("prefixes stable URLs with the backend's origin when it has its own", async () => {
@@ -245,9 +237,9 @@ describe("buildDownloads", () => {
     process.env.NEXT_PUBLIC_BACKEND_URL = "https://api.example.org";
     try {
       await jest.isolateModulesAsync(async () => {
-        const { buildDownloads: build } =
+        const { partitionLatest: build } =
           await import("@brc/views/EntityView/assembly/components/GenomeBrowser/utils");
-        expect(build(ASSETS).map((d) => d.url)).toEqual([
+        expect(build(ASSETS).downloads.map((d) => d.url)).toEqual([
           "https://api.example.org/api/v1/assets/files/bundles/rc-new/mapping-stats.tsv",
           "https://api.example.org/api/v1/assets/files/bundles/rc-new/ro-crate.zip",
         ]);

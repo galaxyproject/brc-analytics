@@ -6,7 +6,6 @@ import {
 import { buildHubFileUrl } from "@repo/shared/utils/galaxy-api/url-utils";
 import {
   type JBrowseAssembly,
-  type JBrowseConfig,
   type JBrowseTrack,
   type UriLocation,
 } from "./types";
@@ -61,40 +60,12 @@ export function buildTrack(
 }
 
 /**
- * Whether any latest bundle has a file JBrowse can show.
- * @param assets - The assembly's published bundles.
- * @returns True when there's a track to show.
- */
-export function hasTracks(assets: AssemblyAssetsResponse): boolean {
-  return latestBundles(assets).some((bundle) =>
-    bundle.files.some((file) => buildTrack(bundle, file))
-  );
-}
-
-/**
- * The JBrowse config showing an assembly's published tracks over its UCSC
- * GenArk reference.
- * @param assets - The assembly's published bundles.
- * @returns The config, or undefined when no latest bundle has a file JBrowse
- * can show.
- */
-export function buildJBrowseConfig(
-  assets: AssemblyAssetsResponse
-): JBrowseConfig | undefined {
-  const tracks = latestBundles(assets).flatMap((bundle) =>
-    bundle.files.flatMap((file) => buildTrack(bundle, file) ?? [])
-  );
-  if (tracks.length === 0) return undefined;
-  return { assembly: buildAssembly(assets.accession), tracks };
-}
-
-/**
  * The JBrowse assembly for an accession: UCSC's 2bit, with its chromAlias
  * file so GenBank, RefSeq and UCSC sequence names all resolve.
  * @param accession - The assembly's accession.
  * @returns The assembly config.
  */
-function buildAssembly(accession: string): JBrowseAssembly {
+export function buildAssembly(accession: string): JBrowseAssembly {
   return {
     name: accession,
     refNameAliases: {

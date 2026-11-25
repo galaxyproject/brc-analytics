@@ -1,5 +1,3 @@
-import { type AssemblyAssetsResponse } from "@repo/shared/services/assets/types";
-
 /**
  * The slice of JBrowse 2's config the asset tracks use. JBrowse's own types
  * are derived from its state tree and too broad to build against.
@@ -44,5 +42,5 @@ export interface JBrowseConfig {
 }
 
 export interface Props {
-  assets: AssemblyAssetsResponse;
+  config: JBrowseConfig;
 }

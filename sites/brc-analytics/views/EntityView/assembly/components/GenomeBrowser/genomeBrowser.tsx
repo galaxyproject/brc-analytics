@@ -7,10 +7,9 @@ import { formatDate } from "@repo/shared/utils/date-fns/utils";
 import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sectionTitle";
 import dynamic from "next/dynamic";
 import { type JSX, useMemo } from "react";
-import { hasTracks, latestBundles } from "./components/JBrowseView/utils";
 import { DownloadList, StyledPaper } from "./genomeBrowser.styles";
 import { type Props } from "./types";
-import { buildDownloads } from "./utils";
+import { partitionLatest } from "./utils";
 
 // JBrowse is large and browser-only, so it loads only once there are tracks
 // to show.
@@ -33,26 +32,19 @@ const JBrowseView = dynamic(
 export const GenomeBrowser = ({ accession }: Props): JSX.Element | null => {
   const enabled = useFeatureFlag(FEATURE_FLAGS.DEMO);
   const assets = useAssemblyAssets(enabled ? accession : undefined);
-  const showViewer = useMemo(
-    () => (assets ? hasTracks(assets) : false),
+  const { config, downloads } = useMemo(
+    () => (assets ? partitionLatest(assets) : { downloads: [] }),
     [assets]
   );
-  const downloads = useMemo(
-    () => (assets ? buildDownloads(assets) : []),
-    [assets]
-  );
-  if (!enabled || !assets || (!showViewer && downloads.length === 0))
-    return null;
+  if (!enabled || !assets || (!config && downloads.length === 0)) return null;
   return (
     <StyledPaper>
       <SectionTitle component="h2">Genome browser</SectionTitle>
-      {showViewer && (
+      {config && (
         <JBrowseView
-          assets={assets}
-          // New bundles need a new view state.
-          key={latestBundles(assets)
-            .map(({ bundle_id }) => bundle_id)
-            .join(" ")}
+          config={config}
+          // New tracks need a new view state.
+          key={config.tracks.map(({ trackId }) => trackId).join(" ")}
         />
       )}
       {downloads.length > 0 && (

@@ -4,7 +4,6 @@ import {
 } from "@jbrowse/react-linear-genome-view2";
 import { type JSX, useState } from "react";
 import { type Props } from "./types";
-import { buildJBrowseConfig } from "./utils";
 
 type ViewState = ReturnType<typeof createViewState>;
 
@@ -13,15 +12,13 @@ type ViewState = ReturnType<typeof createViewState>;
  * latest bundle. With its config builder, the one place the site touches
  * JBrowse's API.
  * @param props - Component props.
- * @param props.assets - The assembly's published bundles.
- * @returns The genome view, or nothing when there's no track to show.
+ * @param props.config - The assembly and the tracks to show over it.
+ * @returns The genome view.
  */
-export const JBrowseView = ({ assets }: Props): JSX.Element => {
-  // Built once: a remount with a new key rebuilds it for new bundles. In a
+export const JBrowseView = ({ config }: Props): JSX.Element => {
+  // Built once: a remount with a new key rebuilds it for new tracks. In a
   // state initializer so StrictMode's double effects don't add tracks twice.
   const [viewState] = useState(() => {
-    const config = buildJBrowseConfig(assets);
-    if (!config) return undefined;
     const state = createViewState({
       assembly: config.assembly,
       tracks: config.tracks,
@@ -31,7 +28,6 @@ export const JBrowseView = ({ assets }: Props): JSX.Element => {
     void openFirstSequence(state, config.assembly.name);
     return state;
   });
-  if (!viewState) return <></>;
   return <JBrowseLinearGenomeView viewState={viewState} />;
 };
 
