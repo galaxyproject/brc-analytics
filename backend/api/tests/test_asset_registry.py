@@ -418,6 +418,18 @@ def test_load_rejects_invalid_manifest(tmp_path):
         load_manifest(path)
 
 
+def test_load_rejects_credentials_without_repeating_them(tmp_path):
+    entry = manifest_entry()
+    entry["recipe"]["inputs"]["genome"]["source"] = (
+        "https://example.org/genome.fa?token=SECRET"
+    )
+    path = tmp_path / f"{entry['bundle_id']}.json"
+    path.write_text(json.dumps(entry))
+    with pytest.raises(RegistryError, match="recipe.inputs.genome.source") as err:
+        load_manifest(path)
+    assert "SECRET" not in str(err.value)
+
+
 # Finding a recipe's manifests
 
 

@@ -52,7 +52,13 @@ def load_manifest(path: Path) -> BundleManifest:
         # Bytes, not text: pydantic reports invalid UTF-8 as a ValidationError.
         manifest = BundleManifest.model_validate_json(path.read_bytes())
     except ValidationError as exc:
-        raise RegistryError(f"{path}: {exc}") from exc
+        # Without the rejected values: a source refused for carrying a
+        # credential mustn't come back in the error.
+        problems = "; ".join(
+            f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+        raise RegistryError(f"{path}: {problems}") from exc
     if path.name != f"{manifest.bundle_id}.json":
         raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")
     return manifest
