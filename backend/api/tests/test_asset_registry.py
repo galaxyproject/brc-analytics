@@ -18,6 +18,7 @@ from app.models.assets import (
 )
 from app.services import asset_store
 from app.services.asset_registry import (
+    ASSETS_DIR,
     ProducerRegistry,
     RegistryError,
     UnknownProducer,
@@ -86,6 +87,43 @@ def test_shipped_registry_loads():
         "mapping-stats.tsv",
     ]
     assert producer.outputs[0].index.filename == "alignments.bam.bai"
+
+
+MINIMAP2 = "toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.31+galaxy1"
+
+
+def test_shipped_genome_alignment_producer():
+    """The assembly's genome is minimap2's target and the compared one its
+    query, aligned with the asm5 preset as PAF."""
+    producer = ProducerRegistry.load().get("genome-alignment", 1)
+    assert producer.compares
+    assert [(i.label, i.datatype, i.source) for i in producer.inputs] == [
+        ("target", "fasta", "assembly_fasta"),
+        ("query", "fasta", "compared_assembly_fasta"),
+    ]
+    [output] = producer.outputs
+    assert (output.label, output.role, output.filename, output.datatype) == (
+        "alignment",
+        "alignment",
+        "alignment.paf",
+        "paf",
+    )
+    assert output.index is None
+
+    path = ASSETS_DIR / producer.workflow.file
+    document = yaml.safe_load(path.read_text())
+    [step] = document["steps"].values()
+    assert (step["tool_id"], step["tool_version"]) == (MINIMAP2, "2.31+galaxy1")
+    assert step["in"] == {
+        "reference_source|ref_file": "target",
+        "fastq_input|fastq_input1": "query",
+    }
+    state = step["tool_state"]
+    assert state["fastq_input"]["analysis_type_selector"] == "asm5"
+    assert state["io_options"]["output_format"] == "paf"
+    assert document["outputs"]["alignment"]["outputSource"] == (
+        "minimap2/alignment_output"
+    )
 
 
 # Workflow labels

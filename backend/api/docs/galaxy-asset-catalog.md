@@ -179,6 +179,15 @@ app.dependency_overrides[get_asset_catalog] = lambda: AssetCatalog.load(
 )
 ```
 
+The second producer, `genome-alignment` v1, compares two assemblies. It aligns the compared assembly's genome (the workflow's `query` input, `source: compared_assembly_fasta`) to the assembly's own (`target`, `source: assembly_fasta`) with minimap2 2.31+galaxy1's `asm5` assembly-to-assembly preset, and publishes the PAF as role `alignment`, `alignment.paf`, Galaxy datatype `paf`. PAF is what JBrowse's synteny views read (its `PAFAdapter`), which can't read the bigChain files UCSC hubs carry. It needs only the minimap2 tool and internet access, and nothing but the two accessions:
+
+```bash
+uv run python -m scripts.publish_assets run --producer genome-alignment --version 1 \
+  --assembly GCA_900093555.2 --compare-to GCF_000002415.2 --bundles-dir /tmp/brc-bundles
+```
+
+That's _P. vivax_ PvP01 against Sal-I: genomes of 30 and 28 MB, about 45 seconds against a local Galaxy, and a 501 KB PAF. Sal-I is `GCF_000002415.2` here, not the GCA accession: UCSC has no GCA hub for it, and the BRC catalog lists it by the GCF one.
+
 The pilot run's manifest is kept as a test fixture in `tests/data/assets/bundles/`. The catalog and check tests read it, and its URLs only resolve against the local Galaxy that made it. The publisher's tests run against a fake Galaxy and need neither.
 
 ## Before this runs on a real server
