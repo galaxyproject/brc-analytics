@@ -92,3 +92,28 @@ describe("augmentAssemblyDetail", () => {
     expect(mockGetEntities).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("augmentAssemblyDetail's names cache", () => {
+  it("doesn't keep a failed read", async () => {
+    // A fresh module, so the cache the test above filled is empty.
+    jest.resetModules();
+    const { augmentAssemblyDetail: augment } =
+      await import("@brc/services/staticGeneration/assembly/utils");
+    mockGetEntities.mockReset();
+    mockGetEntities
+      .mockRejectedValueOnce(new Error("catalog unavailable"))
+      .mockResolvedValueOnce({
+        hits: [assembly("GCF_000002415.2", "5855", "Salvador I")],
+      });
+    const record = assembly(
+      "GCA_900093555.2",
+      "5855",
+      null
+    ) as BRCDataCatalogGenome;
+    await expect(augment(record)).rejects.toThrow("catalog unavailable");
+    expect((await augment(record)).assemblyNames).toEqual({
+      "GCF_000002415.2": "Salvador I",
+    });
+    expect(mockGetEntities).toHaveBeenCalledTimes(2);
+  });
+});
