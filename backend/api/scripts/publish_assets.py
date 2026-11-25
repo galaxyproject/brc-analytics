@@ -205,10 +205,8 @@ def _summary(result: PublishResult) -> str:
         f"invocation: {manifest.galaxy.invocation_id} "
         f"(history {manifest.galaxy.history_id})",
     ]
-    for file in [*manifest.files, manifest.ro_crate]:
+    for file in manifest.published():
         lines.append(f"  {file.filename}: {file.size} bytes")
-        if file.index is not None:
-            lines.append(f"  {file.index.filename}: {file.index.size} bytes")
     return "\n".join(lines)
 
 

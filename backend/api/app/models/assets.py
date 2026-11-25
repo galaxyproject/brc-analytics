@@ -11,7 +11,17 @@ import hashlib
 import json
 import re
 from pathlib import PurePosixPath
-from typing import Annotated, Dict, Iterable, List, Literal, Mapping, Optional
+from typing import (
+    Annotated,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Union,
+)
 
 from pydantic import (
     AfterValidator,
@@ -356,17 +366,17 @@ class BundleManifest(_Record):
             raise ValueError(
                 f"bundle_id is {self.bundle_id}, but its parts make {expected_id}"
             )
-        every_file = [*self.files, self.ro_crate]
-        _require_unique("roles", (f.role for f in every_file))
-        _require_unique("filenames", _bundle_filenames(every_file))
+        _require_unique("roles", (f.role for f in [*self.files, self.ro_crate]))
+        _require_unique("filenames", (f.filename for f in self.published()))
         return self
 
-
-def _bundle_filenames(files: Iterable[BundleFile]) -> Iterable[str]:
-    for file in files:
-        yield file.filename
-        if file.index is not None:
-            yield file.index.filename
+    def published(self) -> Iterator[Union[BundleFile, BundleIndexFile]]:
+        """Every file the bundle publishes, each followed by its index if it
+        has one, and the RO-Crate last."""
+        for file in [*self.files, self.ro_crate]:
+            yield file
+            if file.index is not None:
+                yield file.index
 
 
 # API responses

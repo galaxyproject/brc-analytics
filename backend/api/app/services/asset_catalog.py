@@ -43,12 +43,7 @@ def _file_urls(manifest: BundleManifest) -> Dict[str, str]:
     """Each filename the bundle publishes -- files, their indexes and the
     RO-Crate -- to its Galaxy URL. The manifest model guarantees the
     filenames are unique."""
-    urls = {}
-    for file in [*manifest.files, manifest.ro_crate]:
-        urls[file.filename] = file.url
-        if file.index is not None:
-            urls[file.index.filename] = file.index.url
-    return urls
+    return {file.filename: file.url for file in manifest.published()}
 
 
 # What load_bundle raises for a manifest that fails.

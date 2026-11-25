@@ -1083,14 +1083,11 @@ class AssetPublisher:
 
         # Only now, with nothing left that could fail on its own, is
         # anything made public; then everything is checked as anyone sees it.
-        published = [*files, ro_crate]
-        for file in published:
-            self._make_public(file.dataset_id)
-        for file in published:
+        for dataset in [*files, ro_crate]:
+            self._make_public(dataset.dataset_id)
+        for file in manifest.published():
             self._check_anonymous(file.url, file.size)
-            if file.index is not None:
-                self._check_anonymous(file.index.url, file.index.size)
-            logger.info("Checked %s (%s)", file.filename, file.dataset_id)
+            logger.info("Checked %s", file.filename)
 
         check_bundle(manifest, producer)
         try:

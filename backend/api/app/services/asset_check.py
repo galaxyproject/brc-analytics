@@ -11,11 +11,10 @@ producer registry, as the catalog does at startup.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator, List, Optional, Tuple
+from typing import List, Optional
 
 import httpx
 
-from app.models.assets import BundleManifest
 from app.services.asset_catalog import BUNDLE_ERRORS, BUNDLES_DIR, load_bundle
 from app.services.asset_galaxy import AnonymousAccessError, AnonymousClient
 from app.services.asset_registry import ProducerRegistry, RegistryError
@@ -63,17 +62,6 @@ def _one_line(exc: BaseException) -> str:
     # Pydantic's validation errors span several lines; a report line can't.
     lines = (line.strip() for line in str(exc).splitlines())
     return "; ".join(line for line in lines if line)
-
-
-def _published_files(
-    manifest: BundleManifest,
-) -> Iterator[Tuple[str, str, int, str]]:
-    """Every file, index and the RO-Crate: filename, URL, size, sha256."""
-    for file in [*manifest.files, manifest.ro_crate]:
-        yield file.filename, file.url, file.size, file.sha256
-        if file.index is not None:
-            index = file.index
-            yield index.filename, index.url, index.size, index.sha256
 
 
 def check_file(
@@ -151,11 +139,11 @@ def check_bundles(
                 Problem(path.stem, f"invalid manifest: {_one_line(exc)}")
             )
             continue
-        for filename, url, size, sha256 in _published_files(manifest):
+        for file in manifest.published():
             report.files += 1
-            message = check_file(client, url, size, sha256, deep=deep)
+            message = check_file(client, file.url, file.size, file.sha256, deep=deep)
             if message is not None:
                 report.problems.append(
-                    Problem(manifest.bundle_id, message, filename=filename)
+                    Problem(manifest.bundle_id, message, filename=file.filename)
                 )
     return report
