@@ -35,7 +35,8 @@ export interface DotplotViewSnapshot {
 export interface LinearSyntenyInit {
   // One list of tracks per pair of neighbouring views.
   tracks: string[][];
-  views: { assembly: string; loc: string }[];
+  // Each row's own tracks, which its view opens with.
+  views: { assembly: string; loc: string; tracks: string[] }[];
 }
 
 export interface LinearSyntenyViewSnapshot {

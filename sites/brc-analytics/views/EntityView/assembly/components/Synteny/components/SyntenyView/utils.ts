@@ -54,7 +54,9 @@ export function buildSyntenyConfig(
 /**
  * What a linear synteny view of one sequence pair shows: this page's
  * assembly on top, the other under it, and the comparison's synteny track
- * between them.
+ * between them. Each row has its assembly's reference sequence, which reads
+ * as bases once zoomed in; a row with no track at all shows JBrowse's "No
+ * tracks active" placeholder, which its init has no option to hide.
  * @param comparison - The comparison.
  * @param pair - The sequences to show.
  * @returns The view's init.
@@ -67,9 +69,13 @@ export function buildLinearSyntenyInit(
   return {
     tracks: [[comparison.bundle.bundle_id]],
     views: [
-      { assembly: self.accession, loc: pair.self },
-      { assembly: other.accession, loc: pair.other },
-    ],
+      { accession: self.accession, loc: pair.self },
+      { accession: other.accession, loc: pair.other },
+    ].map(({ accession, loc }) => ({
+      assembly: accession,
+      loc,
+      tracks: [buildAssembly(accession).sequence.trackId],
+    })),
   };
 }
 

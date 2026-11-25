@@ -335,10 +335,29 @@ describe("buildSyntenyConfig", () => {
     expect(buildLinearSyntenyInit(fromSali, pair)).toEqual({
       tracks: [["ga-pvp01-sali"]],
       views: [
-        { assembly: SALI, loc: "NC_009919.1" },
-        { assembly: PVP01, loc: "LT635625.2" },
+        {
+          assembly: SALI,
+          loc: "NC_009919.1",
+          tracks: [`${SALI}-reference`],
+        },
+        {
+          assembly: PVP01,
+          loc: "LT635625.2",
+          tracks: [`${PVP01}-reference`],
+        },
       ],
     });
+  });
+
+  it("gives each row its assembly's reference sequence as a track", () => {
+    const config = buildSyntenyConfig(fromPvp01);
+    const init = buildLinearSyntenyInit(fromPvp01, {
+      other: "NC_009919.1",
+      self: "LT635625.2",
+    });
+    expect(init.views.map(({ tracks }) => tracks)).toEqual(
+      config.assemblies.map(({ sequence }) => [sequence.trackId])
+    );
   });
 });
 
@@ -346,8 +365,8 @@ describe("showPair", () => {
   const init: LinearSyntenyInit = {
     tracks: [["ga-pvp01-sali"]],
     views: [
-      { assembly: PVP01, loc: "LT635617.2" },
-      { assembly: SALI, loc: "NC_009911.1" },
+      { assembly: PVP01, loc: "LT635617.2", tracks: [] },
+      { assembly: SALI, loc: "NC_009911.1", tracks: [] },
     ],
   };
 
