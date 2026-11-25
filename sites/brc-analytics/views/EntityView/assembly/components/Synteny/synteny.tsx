@@ -53,8 +53,9 @@ export const Synteny = ({
       </TextField>
       <ComparisonView
         comparison={comparison}
-        // A new comparison starts from its own default pair.
-        key={comparison.bundle.bundle_id}
+        // A new comparison starts from its own default pair. Both of its
+        // assemblies' pages list the same bundle, from opposite sides.
+        key={`${accession} ${comparison.bundle.bundle_id}`}
       />
     </StyledPaper>
   );

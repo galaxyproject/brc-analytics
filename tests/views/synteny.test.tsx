@@ -289,6 +289,44 @@ describe("Synteny's pickers", () => {
     );
   });
 
+  it("start over on the other assembly's page", async () => {
+    // Both pages list the same bundle, so a client-side move back to a
+    // page whose assets are cached must not carry a pair chosen from the
+    // other side.
+    mockGet.mockImplementation((path: string) =>
+      respond(
+        path.endsWith(SALI)
+          ? { accession: SALI, producers: [comparison(SALI, "compared_to")] }
+          : { accession: PVP01, producers: [comparison(SALI, "assembly")] }
+      )
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const page = (accession: string): JSX.Element => (
+      <ThemeProvider theme={createBrcTheme()}>
+        <QueryClientProvider client={queryClient}>
+          <Synteny accession={accession} assemblyNames={NAMES} />
+        </QueryClientProvider>
+      </ThemeProvider>
+    );
+    const { rerender } = render(page(SALI));
+    await screen.findByRole("combobox", { name: `Salvador I (${SALI})` });
+    rerender(page(PVP01));
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: `PvP01 (${PVP01})` })
+    );
+    fireEvent.click(screen.getByRole("option", { name: /^LT635624.2/ }));
+    expect(screen.getByTestId("linear-synteny").textContent).toBe(
+      "LT635624.2 NC_009918.1"
+    );
+    rerender(page(SALI));
+    await screen.findByRole("combobox", { name: `Salvador I (${SALI})` });
+    expect(screen.getByTestId("linear-synteny").textContent).toBe(
+      "NC_009919.1 LT635625.2"
+    );
+  });
+
   it("names the compared assembly by accession when it has no name", async () => {
     mockGet.mockReturnValue(
       respond({ accession: PVP01, producers: [comparison(PVW1, "assembly")] })
