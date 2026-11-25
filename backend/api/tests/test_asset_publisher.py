@@ -1239,20 +1239,6 @@ def test_manifest_records_a_fetched_inputs_url(galaxy, producer, inputs, bundles
     assert result.manifest.recipe.inputs["reads"].source == inputs["reads"]
 
 
-def test_manifest_records_a_fetched_inputs_url_without_its_query(
-    galaxy, producer, inputs, bundles_dir
-):
-    inputs["reads"] = (
-        "https://example.org/reads/sars2_reads.fastqsanger"
-        "?X-Amz-Signature=secret&token=secret#secret"
-    )
-    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
-    assert result.manifest.recipe.inputs["reads"].source == (
-        "https://example.org/reads/sars2_reads.fastqsanger"
-    )
-    assert "secret" not in result.path.read_text()
-
-
 def test_manifest_records_the_assemblys_genome_url(
     galaxy, producer, inputs, bundles_dir
 ):
@@ -1272,6 +1258,26 @@ def test_run_refuses_a_url_with_credentials(galaxy, producer, inputs, bundles_di
 
 
 @pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.org/reads.fastqsanger?X-Amz-Signature=secret",
+        "https://example.org/reads.fastqsanger?download=1&token=secret",
+        "https://example.org/reads.fastqsanger#secret",
+    ],
+)
+def test_run_refuses_a_url_with_a_query_or_fragment(
+    galaxy, producer, inputs, bundles_dir, url
+):
+    # Galaxy's RO-Crate of the run records the URL it fetched, query and
+    # all, and the crate is published with the bundle.
+    inputs["reads"] = url
+    with pytest.raises(InputError, match="query or a fragment") as caught:
+        make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    assert "secret" not in str(caught.value)
+    assert galaxy.requests == []
+
+
+@pytest.mark.parametrize(
     "sources, message",
     [
         (
@@ -1279,6 +1285,10 @@ def test_run_refuses_a_url_with_credentials(galaxy, producer, inputs, bundles_di
             "fetched from 2 places",
         ),
         (["https://user:secret@example.org/a.fq"], "source can't be recorded"),
+        # Not recorded without its query either: the published RO-Crate
+        # would still carry it.
+        (["https://example.org/a.fq?token=secret"], "source can't be recorded"),
+        (["https://example.org/a.fq#secret"], "source can't be recorded"),
     ],
 )
 def test_publish_refuses_a_source_it_cant_record(
@@ -1801,6 +1811,19 @@ def test_cli_refuses_an_accession_not_in_the_catalog(cli_galaxy, inputs, capsys)
     argv += [f"--input=reads={inputs['reads']}"]
     assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
     assert "isn't an assembly in the BRC catalog" in capsys.readouterr().err
+    assert cli_galaxy.requests == []
+
+
+def test_cli_run_refuses_a_url_with_a_query(cli_galaxy, bundles_dir, capsys):
+    argv = ["run", "--producer", "read-coverage", "--version", "1"]
+    argv += ["--assembly", ACCESSION, "--poll-interval", "0"]
+    # Not the shipped bundles dir, should the refusal ever regress.
+    argv += ["--bundles-dir", str(bundles_dir)]
+    argv += ["--input=reads=https://example.org/reads.fastqsanger?token=secret"]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    err = capsys.readouterr().err
+    assert "query or a fragment" in err
+    assert "secret" not in err
     assert cli_galaxy.requests == []
 
 

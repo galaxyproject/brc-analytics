@@ -40,7 +40,7 @@ from typing import (
     Tuple,
     TypeVar,
 )
-from urllib.parse import urlparse, urlsplit, urlunsplit
+from urllib.parse import urlparse, urlsplit
 
 import httpx
 import yaml
@@ -619,17 +619,11 @@ def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
 _SOURCE = TypeAdapter(InputSource)
 
 
-def _without_query(source: str) -> str:
-    """A source URI without its query and fragment, which a manifest doesn't
-    record: a signed URL carries its credential there."""
-    if "://" not in source:
-        return source
-    return urlunsplit(urlsplit(source)._replace(query="", fragment=""))
-
-
 def _recordable(source: str) -> bool:
-    """Whether a manifest can record source: a URI with no user name or
-    password, or a bare file name."""
+    """Whether a manifest can record source: a URI with no user name,
+    password, query or fragment, or a bare file name. The run's RO-Crate,
+    published with the bundle, records the same URI, so a source that can't
+    be recorded can't be published at all."""
     try:
         _SOURCE.validate_python(source)
     except ValidationError:
@@ -647,22 +641,21 @@ def _shown(source: str) -> str:
 
 def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
     """Where an input dataset came from, as its manifest records it: the
-    URI Galaxy fetched it from, less any query or fragment, or for an
-    uploaded file, the dataset's name, which run sets to the file's name.
-    Never a local path."""
+    URI Galaxy fetched it from, or for an uploaded file, the dataset's name,
+    which run sets to the file's name. Never a local path."""
     sources = _primary_sources(dataset)
     if len(sources) > 1:
         raise InputError(
             f"input {label} ({dataset.get('id')}) was fetched from "
             f"{len(sources)} places; a manifest records one"
         )
-    source = _without_query(sources[0]) if sources else str(dataset.get("name") or "")
+    source = sources[0] if sources else str(dataset.get("name") or "")
     # Not echoed: a URI that fails may carry a password.
     if not _recordable(source):
         raise InputError(
             f"input {label} ({dataset.get('id')}): its source can't be "
-            "recorded; it must be a URI with no user name or password, or a "
-            "bare file name"
+            "recorded; it must be a URI with no user name, password, query "
+            "or fragment, or a bare file name"
         )
     return source
 
@@ -955,9 +948,11 @@ class AssetPublisher:
             if _is_url(source):
                 # Caught here rather than once the run is done, when the
                 # manifest records it.
-                if not _recordable(_without_query(source)):
+                if not _recordable(source):
                     raise InputError(
-                        f"input {label}: a URL can't carry a user name or password"
+                        f"input {label}: a URL can't carry a user name or "
+                        "password, a query or a fragment, since the run's "
+                        "RO-Crate would publish it"
                     )
             elif not Path(source).is_file():
                 raise InputError(f"input {label}: {source} is neither a file nor a URL")
