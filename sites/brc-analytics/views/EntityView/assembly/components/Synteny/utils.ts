@@ -54,6 +54,28 @@ export function assemblyLabel(assembly: ComparedAssembly): string {
 }
 
 /**
+ * A comparison's label in the picker: the other assembly's, plus which way
+ * the alignment runs when both directions of the pair are published, since
+ * those are separate bundles.
+ * @param comparison - The comparison.
+ * @param comparisons - Every comparison the picker lists.
+ * @returns The label.
+ */
+export function comparisonLabel(
+  comparison: Comparison,
+  comparisons: Comparison[]
+): string {
+  const label = assemblyLabel(comparison.other);
+  const both = comparisons.some(
+    (c) => c !== comparison && c.other.accession === comparison.other.accession
+  );
+  if (!both) return label;
+  return comparison.side === "assembly"
+    ? `${label}, aligned to this assembly`
+    : `${label}, with this assembly aligned to it`;
+}
+
+/**
  * Summarize a PAF from this page's side: each assembly's aligned sequences,
  * and how many bases match between each pair.
  * @param text - The PAF.

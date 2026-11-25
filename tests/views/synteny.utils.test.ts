@@ -1,6 +1,7 @@
 import { buildSyntenyConfig } from "@brc/views/EntityView/assembly/components/Synteny/components/SyntenyView/utils";
 import {
   buildComparisonDownloads,
+  comparisonLabel,
   defaultPair,
   formatLength,
   listComparisons,
@@ -132,6 +133,34 @@ const PAF = [
   "NC_009918.1\t2066432\t0\t2000000\t+\tLT635624.2\t2083024\t0\t2000000\t1900000\t2000000\t60",
   "",
 ].join("\n");
+
+describe("comparisonLabel", () => {
+  it("names the other assembly", () => {
+    const comparisons = listComparisons(PVP01_ASSETS, NAMES);
+    expect(comparisons.map((c) => comparisonLabel(c, comparisons))).toEqual([
+      `Salvador I (${SALI})`,
+      PVW1,
+    ]);
+  });
+
+  it("tells the two directions of one pair apart", () => {
+    // Sal-I aligned to PvP01, and PvP01 aligned to Sal-I.
+    const comparisons = listComparisons(
+      {
+        accession: PVP01,
+        producers: [
+          entry([VS_SALI], "assembly"),
+          entry([alignment("ga-sali-pvp01", SALI, PVP01)], "compared_to"),
+        ],
+      },
+      NAMES
+    );
+    expect(comparisons.map((c) => comparisonLabel(c, comparisons))).toEqual([
+      `Salvador I (${SALI}), aligned to this assembly`,
+      `Salvador I (${SALI}), with this assembly aligned to it`,
+    ]);
+  });
+});
 
 describe("listComparisons", () => {
   it("lists each comparison's latest bundle from the page's side, with names", () => {

@@ -7,7 +7,7 @@ import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sect
 import { type JSX, useMemo, useState } from "react";
 import { ComparisonView } from "./components/ComparisonView/comparisonView";
 import { type Props } from "./types";
-import { assemblyLabel, listComparisons } from "./utils";
+import { assemblyLabel, comparisonLabel, listComparisons } from "./utils";
 
 /**
  * The comparisons of this assembly with others that the Galaxy asset catalog
@@ -45,9 +45,9 @@ export const Synteny = ({
         size="small"
         value={comparison.bundle.bundle_id}
       >
-        {comparisons.map(({ bundle, other }) => (
-          <MenuItem key={bundle.bundle_id} value={bundle.bundle_id}>
-            {assemblyLabel(other)}
+        {comparisons.map((c) => (
+          <MenuItem key={c.bundle.bundle_id} value={c.bundle.bundle_id}>
+            {comparisonLabel(c, comparisons)}
           </MenuItem>
         ))}
       </TextField>
