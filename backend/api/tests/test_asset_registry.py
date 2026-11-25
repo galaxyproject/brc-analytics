@@ -474,7 +474,7 @@ def test_check_bundle_wants_a_compared_assembly_for_a_comparison(
 ):
     entry = comparison_manifest_entry()
     del entry["subject"]["compared_to"]
-    with pytest.raises(RegistryError, match="has no compared_to"):
+    with pytest.raises(RegistryError, match="compares the assembly with another"):
         check_bundle(BundleManifest.model_validate(entry), comparison_producer)
 
 

@@ -21,6 +21,7 @@ from app.models.assets import (
     RO_CRATE_ROLE,
     BundleManifest,
     Producer,
+    Subject,
 )
 from app.services.catalog_data import assembly_fasta_url
 
@@ -175,6 +176,37 @@ class ProducerRegistry:
         return [self._producers[key] for key in sorted(self._producers)]
 
 
+def genome_inputs(producer: Producer, subject: Subject) -> Dict[str, Tuple[str, str]]:
+    """The producer's inputs that are genomes, by label, each with the
+    accession it's the genome of and the URL Galaxy fetches it from: the
+    subject's assembly for source assembly_fasta, and its compared_to for
+    compared_assembly_fasta.
+
+    Raises RegistryError unless the subject has a compared_to exactly when
+    the producer compares two assemblies.
+    """
+    name = f"{producer.id} v{producer.version}"
+    if producer.compares and subject.compared_to is None:
+        raise RegistryError(
+            f"{name} compares the assembly with another; name the other assembly"
+        )
+    if not producer.compares and subject.compared_to is not None:
+        raise RegistryError(
+            f"{name} doesn't compare assemblies, but the subject is compared_to "
+            f"{subject.compared_to}"
+        )
+    genome_of = {
+        ASSEMBLY_FASTA_SOURCE: subject.assembly,
+        COMPARED_ASSEMBLY_FASTA_SOURCE: subject.compared_to,
+    }
+    genomes = {}
+    for spec in producer.inputs:
+        accession = genome_of.get(spec.source)
+        if accession is not None:
+            genomes[spec.label] = (accession, assembly_fasta_url(accession))
+    return genomes
+
+
 def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
     """Check a manifest publishes exactly what its producer declares.
 
@@ -192,36 +224,21 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
         producer.version,
     ):
         raise RegistryError(f"{where}: made by a different producer")
-    compared_to = manifest.subject.compared_to
-    if producer.compares and compared_to is None:
-        raise RegistryError(
-            f"{where}: its producer compares two assemblies, but its subject "
-            "has no compared_to"
-        )
-    if not producer.compares and compared_to is not None:
-        raise RegistryError(
-            f"{where}: its subject is compared_to {compared_to}, but its "
-            "producer doesn't compare assemblies"
-        )
+    try:
+        genomes = genome_inputs(producer, manifest.subject)
+    except RegistryError as exc:
+        raise RegistryError(f"{where}: {exc}") from None
     expected_inputs = {i.label for i in producer.inputs}
     if set(manifest.recipe.inputs) != expected_inputs:
         raise RegistryError(
             f"{where}: its inputs are {sorted(manifest.recipe.inputs)}, "
             f"but the producer's are {sorted(expected_inputs)}"
         )
-    genome_of = {
-        ASSEMBLY_FASTA_SOURCE: manifest.subject.assembly,
-        COMPARED_ASSEMBLY_FASTA_SOURCE: compared_to,
-    }
-    for spec in producer.inputs:
-        accession = genome_of.get(spec.source)
-        if accession is None:
-            continue
-        expected_source = assembly_fasta_url(accession)
-        source = manifest.recipe.inputs[spec.label].source
+    for label, (accession, expected_source) in genomes.items():
+        source = manifest.recipe.inputs[label].source
         if source != expected_source:
             raise RegistryError(
-                f"{where}: input {spec.label} is from {source}, but "
+                f"{where}: input {label} is from {source}, but "
                 f"{accession}'s genome is {expected_source}"
             )
     files = {f.role: f for f in manifest.files}

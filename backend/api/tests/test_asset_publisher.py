@@ -21,7 +21,7 @@ import httpx
 import pytest
 import yaml
 
-from app.models.assets import Producer, recipe_hash
+from app.models.assets import Producer, Subject, recipe_hash
 from app.services import asset_publisher
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_galaxy import (
@@ -43,10 +43,14 @@ from app.services.asset_publisher import (
     PublishError,
     PublishInProgress,
     UnknownAssembly,
-    assembly_inputs,
     workflow_tag,
 )
-from app.services.asset_registry import ProducerRegistry, check_bundle
+from app.services.asset_registry import (
+    ProducerRegistry,
+    RegistryError,
+    check_bundle,
+    genome_inputs,
+)
 from app.services.asset_store import load_manifest, recipe_lock_path
 from app.services.catalog_data import assembly_fasta_url
 from scripts import publish_assets
@@ -2337,13 +2341,14 @@ def input_dataset(galaxy, invocation_id, label):
     return galaxy.datasets[dataset_id]
 
 
-def test_assembly_inputs_include_the_compared_genome(comparison_producer):
-    assert assembly_inputs(comparison_producer, ACCESSION, OTHER_ACCESSION) == {
-        "genome": assembly_fasta_url(ACCESSION),
-        "query": assembly_fasta_url(OTHER_ACCESSION),
+def test_genome_inputs_include_the_compared_genome(comparison_producer):
+    subject = Subject(assembly=ACCESSION, compared_to=OTHER_ACCESSION)
+    assert genome_inputs(comparison_producer, subject) == {
+        "genome": (ACCESSION, assembly_fasta_url(ACCESSION)),
+        "query": (OTHER_ACCESSION, assembly_fasta_url(OTHER_ACCESSION)),
     }
-    with pytest.raises(InputError, match="none was given"):
-        assembly_inputs(comparison_producer, ACCESSION)
+    with pytest.raises(RegistryError, match="name the other assembly"):
+        genome_inputs(comparison_producer, Subject(assembly=ACCESSION))
 
 
 def test_run_and_publish_a_comparison(galaxy, comparison_producer, bundles_dir):

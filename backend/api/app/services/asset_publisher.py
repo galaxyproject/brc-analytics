@@ -48,8 +48,6 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import (
-    ASSEMBLY_FASTA_SOURCE,
-    COMPARED_ASSEMBLY_FASTA_SOURCE,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
@@ -70,7 +68,12 @@ from app.models.assets import (
 )
 from app.models.galaxy import TERMINAL_JOB_STATES
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
-from app.services.asset_registry import ASSETS_DIR, RegistryError, check_bundle
+from app.services.asset_registry import (
+    ASSETS_DIR,
+    RegistryError,
+    check_bundle,
+    genome_inputs,
+)
 from app.services.asset_store import (
     BUNDLES_DIR,
     bundle_path,
@@ -79,7 +82,6 @@ from app.services.asset_store import (
     recipe_lock_path,
     write_manifest,
 )
-from app.services.catalog_data import assembly_fasta_url
 
 logger = logging.getLogger(__name__)
 
@@ -380,32 +382,10 @@ def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
     return source
 
 
-def assembly_inputs(
-    producer: Producer, accession: str, compared_to: Optional[str] = None
-) -> Dict[str, str]:
-    """The producer's inputs that are genomes, by label, each with the URL
-    Galaxy fetches it from: the assembly's, or the compared assembly's."""
-    urls = {}
-    for spec in producer.inputs:
-        if spec.source == ASSEMBLY_FASTA_SOURCE:
-            urls[spec.label] = assembly_fasta_url(accession)
-        elif spec.source == COMPARED_ASSEMBLY_FASTA_SOURCE:
-            if compared_to is None:
-                raise InputError(
-                    f"input {spec.label} of {producer.id} v{producer.version} "
-                    "is the compared assembly's genome, but none was given"
-                )
-            urls[spec.label] = assembly_fasta_url(compared_to)
-    return urls
-
-
-def _genome_of(
-    producer: Producer, label: str, accession: str, compared_to: Optional[str]
-) -> str:
+def _genome_of(subject: Subject, accession: str) -> str:
     """Whose genome a bound input is, for messages."""
-    spec = next(i for i in producer.inputs if i.label == label)
-    if spec.source == COMPARED_ASSEMBLY_FASTA_SOURCE:
-        return f"{compared_to}'s genome, the assembly compared with"
+    if accession == subject.compared_to:
+        return f"{accession}'s genome, the assembly compared with"
     return f"{accession}'s genome"
 
 
@@ -615,32 +595,34 @@ class AssetPublisher:
                 "a bundle is only published for one that is"
             )
 
-    def _check_subject(
+    def _subject(
         self, producer: Producer, accession: str, compared_to: Optional[str]
-    ) -> None:
-        """Refuse a subject the producer can't have: an accession not in the
-        BRC catalog, or a compared assembly given to a producer that
-        compares nothing, missing for one that compares, the same as the
-        assembly, or not in the catalog either."""
+    ) -> Subject:
+        """The bundle's subject, refused unless the producer can have it:
+        both accessions in the BRC catalog, never the same one twice, and a
+        compared assembly exactly when the producer compares two."""
         self._check_assembly(accession)
-        name = f"{producer.id} v{producer.version}"
-        if not producer.compares:
-            if compared_to is not None:
+        not_in_catalog = UnknownAssembly(
+            f"{compared_to} isn't an assembly in the BRC catalog; "
+            "an assembly is only compared with one that is"
+        )
+        try:
+            subject = Subject(assembly=accession, compared_to=compared_to)
+        except ValidationError:
+            if compared_to == accession:
                 raise InputError(
-                    f"{name} doesn't compare assemblies; it takes no compared assembly"
-                )
-            return
-        if compared_to is None:
-            raise InputError(
-                f"{name} compares the assembly with another; name the other assembly"
-            )
-        if compared_to == accession:
-            raise InputError(f"{name} can't compare {accession} with itself")
-        if compared_to not in self.assemblies:
-            raise UnknownAssembly(
-                f"{compared_to} isn't an assembly in the BRC catalog; "
-                "an assembly is only compared with one that is"
-            )
+                    f"{producer.id} v{producer.version} can't compare "
+                    f"{accession} with itself"
+                ) from None
+            # Not even an accession.
+            raise not_in_catalog from None
+        try:
+            genome_inputs(producer, subject)
+        except RegistryError as exc:
+            raise InputError(str(exc)) from None
+        if compared_to is not None and compared_to not in self.assemblies:
+            raise not_in_catalog
+        return subject
 
     # Workflows
 
@@ -737,14 +719,14 @@ class AssetPublisher:
         compares two), aren't given: Galaxy fetches each from the URL the
         accession names.
         """
-        self._check_subject(producer, accession, compared_to)
-        bound = assembly_inputs(producer, accession, compared_to)
+        subject = self._subject(producer, accession, compared_to)
+        bound = genome_inputs(producer, subject)
         given_bound = sorted(set(inputs) & set(bound))
         if given_bound:
             label = given_bound[0]
             raise InputError(
                 f"input {label} of {producer.id} v{producer.version} is "
-                f"{_genome_of(producer, label, accession, compared_to)}, "
+                f"{_genome_of(subject, bound[label][0])}, "
                 "fetched from the assembly; don't pass it"
             )
         expected = {i.label for i in producer.inputs} - set(bound)
@@ -771,8 +753,8 @@ class AssetPublisher:
                 raise InputError(f"input {label}: {source} is neither a file nor a URL")
 
         name = f"BRC assets: {producer.id} v{producer.version} {accession}"
-        if compared_to is not None:
-            name += f" vs {compared_to}"
+        if subject.compared_to is not None:
+            name += f" vs {subject.compared_to}"
         history = self.client.post("/api/histories", json={"name": name})
         history_id = history["id"]
         logger.info("Created history %s", history_id)
@@ -781,7 +763,7 @@ class AssetPublisher:
         for spec in producer.inputs:
             if spec.label in bound:
                 dataset = self._upload(
-                    history_id, bound[spec.label], spec.datatype, decompress=True
+                    history_id, bound[spec.label][1], spec.datatype, decompress=True
                 )
             else:
                 dataset = self._upload(history_id, inputs[spec.label], spec.datatype)
@@ -928,9 +910,8 @@ class AssetPublisher:
     def _invocation_digests(
         self,
         producer: Producer,
-        accession: str,
+        subject: Subject,
         invocation: Mapping[str, Any],
-        compared_to: Optional[str] = None,
     ) -> Dict[str, RecipeInput]:
         """The invocation's input digests, by the producer's input labels.
 
@@ -971,7 +952,7 @@ class AssetPublisher:
                 f"steps {', '.join(sorted(map(str, overridden)))}; "
                 f"{producer.id} v{producer.version} runs its workflow as pinned"
             )
-        bound = assembly_inputs(producer, accession, compared_to)
+        bound = genome_inputs(producer, subject)
         digests = {}
         for spec in producer.inputs:
             ref = refs[spec.label]
@@ -981,14 +962,13 @@ class AssetPublisher:
                 )
             dataset = self._dataset(ref["id"])
             if spec.label in bound:
+                genome, url = bound[spec.label]
                 sources = _primary_sources(dataset)
-                if sources != [bound[spec.label]]:
+                if sources != [url]:
                     raise InputError(
                         f"input {spec.label} ({ref['id']}) of invocation "
                         f"{invocation['id']} should have been fetched from "
-                        f"{bound[spec.label]}, "
-                        f"{_genome_of(producer, spec.label, accession, compared_to)}"
-                        ", but Galaxy "
+                        f"{url}, {_genome_of(subject, genome)}, but Galaxy "
                         "has it from "
                         f"{', '.join(map(_shown, sources)) or 'an uploaded file'}"
                     )
@@ -1175,10 +1155,10 @@ class AssetPublisher:
         is held from the recipe check to the manifest, and a second publish
         is refused with PublishInProgress while it's held.
         """
-        self._check_subject(producer, accession, compared_to)
+        subject = self._subject(producer, accession, compared_to)
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
-        digests = self._invocation_digests(producer, accession, invocation, compared_to)
+        digests = self._invocation_digests(producer, subject, invocation)
         recipe = recipe_hash(producer.id, producer.version, digests)
         bundle = bundle_id(
             producer.id,
@@ -1192,7 +1172,7 @@ class AssetPublisher:
         with self._recipe_lock(producer, accession, recipe):
             return self._publish(
                 producer,
-                Subject(assembly=accession, compared_to=compared_to),
+                subject,
                 invocation,
                 digests,
                 recipe,
