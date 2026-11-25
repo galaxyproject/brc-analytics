@@ -1,6 +1,8 @@
-import { latestBundle } from "@brc/views/EntityView/assembly/components/GenomeBrowser/components/JBrowseView/utils";
-import { type Download } from "@brc/views/EntityView/assembly/components/GenomeBrowser/types";
-import { BACKEND_URL } from "@repo/shared/config/api";
+import { type Download } from "@brc/views/EntityView/assembly/components/assets/types";
+import {
+  latestBundle,
+  toDownload,
+} from "@brc/views/EntityView/assembly/components/assets/utils";
 import { type AssemblyAssetsResponse } from "@repo/shared/services/assets/types";
 import {
   type ComparedAssembly,
@@ -155,13 +157,7 @@ export function defaultPair(summary: PafSummary): SequencePair | undefined {
  */
 export function buildComparisonDownloads(comparison: Comparison): Download[] {
   const { bundle, paf } = comparison;
-  return [paf, bundle.ro_crate].map((file) => ({
-    filename: file.filename,
-    producer: bundle.producer.id,
-    publishedAt: bundle.published_at,
-    // stable_url is relative to the backend's host.
-    url: `${BACKEND_URL}${file.stable_url}`,
-  }));
+  return [paf, bundle.ro_crate].map((file) => toDownload(bundle, file));
 }
 
 /**

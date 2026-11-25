@@ -1,4 +1,4 @@
-import { StyledPaper } from "@brc/views/EntityView/assembly/components/GenomeBrowser/genomeBrowser.styles";
+import { SectionPaper } from "@brc/views/EntityView/assembly/components/assets/assets.styles";
 import { useFeatureFlag } from "@databiosphere/findable-ui/lib/hooks/useFeatureFlag/useFeatureFlag";
 import { MenuItem, TextField } from "@mui/material";
 import { FEATURE_FLAGS } from "@repo/shared/config/featureFlags";
@@ -36,7 +36,7 @@ export const Synteny = ({
     comparisons.find(({ bundle }) => bundle.bundle_id === selected) ??
     comparisons[0];
   return (
-    <StyledPaper>
+    <SectionPaper>
       <SectionTitle component="h2">Synteny</SectionTitle>
       <TextField
         label={`Compare ${assemblyLabel(comparison.self)} with`}
@@ -57,6 +57,6 @@ export const Synteny = ({
         // assemblies' pages list the same bundle, from opposite sides.
         key={`${accession} ${comparison.bundle.bundle_id}`}
       />
-    </StyledPaper>
+    </SectionPaper>
   );
 };

@@ -1,4 +1,4 @@
-import { DownloadList } from "@brc/views/EntityView/assembly/components/GenomeBrowser/genomeBrowser.styles";
+import { DownloadList } from "@brc/views/EntityView/assembly/components/assets/components/DownloadList/downloadList";
 import { usePafSummary } from "@brc/views/EntityView/assembly/components/Synteny/hooks/usePafSummary";
 import { type SequencePair } from "@brc/views/EntityView/assembly/components/Synteny/types";
 import {
@@ -8,9 +8,7 @@ import {
   formatLength,
   rankPartners,
 } from "@brc/views/EntityView/assembly/components/Synteny/utils";
-import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import { Link, MenuItem, TextField, Typography } from "@mui/material";
-import { formatDate } from "@repo/shared/utils/date-fns/utils";
+import { MenuItem, TextField } from "@mui/material";
 import dynamic from "next/dynamic";
 import { type JSX, useMemo, useState } from "react";
 import { PairControls } from "./comparisonView.styles";
@@ -91,22 +89,7 @@ export const ComparisonView = ({ comparison }: Props): JSX.Element => {
         </PairControls>
       )}
       <SyntenyView comparison={comparison} pair={pair} />
-      <Typography
-        component="h3"
-        variant={TYPOGRAPHY_PROPS.VARIANT.HEADING_XSMALL}
-      >
-        Downloads
-      </Typography>
-      <DownloadList>
-        {downloads.map(({ filename, producer, publishedAt, url }) => (
-          <li key={url}>
-            <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
-              <Link href={url}>{filename}</Link>
-              {` from ${producer}, published ${formatDate(new Date(publishedAt))}`}
-            </Typography>
-          </li>
-        ))}
-      </DownloadList>
+      <DownloadList downloads={downloads} />
     </>
   );
 };

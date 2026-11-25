@@ -1,7 +1,7 @@
 import {
   buildAssembly,
   uri,
-} from "@brc/views/EntityView/assembly/components/GenomeBrowser/components/JBrowseView/utils";
+} from "@brc/views/EntityView/assembly/components/jbrowse/utils";
 import {
   type Comparison,
   type SequencePair,

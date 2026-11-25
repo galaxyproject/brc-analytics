@@ -1,13 +1,11 @@
+import { SectionPaper } from "@brc/views/EntityView/assembly/components/assets/assets.styles";
+import { DownloadList } from "@brc/views/EntityView/assembly/components/assets/components/DownloadList/downloadList";
 import { useFeatureFlag } from "@databiosphere/findable-ui/lib/hooks/useFeatureFlag/useFeatureFlag";
-import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import { Link, Typography } from "@mui/material";
 import { FEATURE_FLAGS } from "@repo/shared/config/featureFlags";
 import { useAssemblyAssets } from "@repo/shared/hooks/useAssemblyAssets";
-import { formatDate } from "@repo/shared/utils/date-fns/utils";
 import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sectionTitle";
 import dynamic from "next/dynamic";
 import { type JSX, useMemo } from "react";
-import { DownloadList, StyledPaper } from "./genomeBrowser.styles";
 import { type Props } from "./types";
 import { partitionLatest } from "./utils";
 
@@ -38,7 +36,7 @@ export const GenomeBrowser = ({ accession }: Props): JSX.Element | null => {
   );
   if (!enabled || !assets || (!config && downloads.length === 0)) return null;
   return (
-    <StyledPaper>
+    <SectionPaper>
       <SectionTitle component="h2">Genome browser</SectionTitle>
       {config && (
         <JBrowseView
@@ -47,26 +45,7 @@ export const GenomeBrowser = ({ accession }: Props): JSX.Element | null => {
           key={config.tracks.map(({ trackId }) => trackId).join(" ")}
         />
       )}
-      {downloads.length > 0 && (
-        <>
-          <Typography
-            component="h3"
-            variant={TYPOGRAPHY_PROPS.VARIANT.HEADING_XSMALL}
-          >
-            Downloads
-          </Typography>
-          <DownloadList>
-            {downloads.map(({ filename, producer, publishedAt, url }) => (
-              <li key={url}>
-                <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
-                  <Link href={url}>{filename}</Link>
-                  {` from ${producer}, published ${formatDate(new Date(publishedAt))}`}
-                </Typography>
-              </li>
-            ))}
-          </DownloadList>
-        </>
-      )}
-    </StyledPaper>
+      {downloads.length > 0 && <DownloadList downloads={downloads} />}
+    </SectionPaper>
   );
 };

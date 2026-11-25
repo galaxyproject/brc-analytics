@@ -1,12 +1,9 @@
-import { BACKEND_URL } from "@repo/shared/config/api";
+import { type Download } from "@brc/views/EntityView/assembly/components/assets/types";
+import { toDownload } from "@brc/views/EntityView/assembly/components/assets/utils";
+import { buildAssembly } from "@brc/views/EntityView/assembly/components/jbrowse/utils";
 import { type AssemblyAssetsResponse } from "@repo/shared/services/assets/types";
 import { type JBrowseConfig } from "./components/JBrowseView/types";
-import {
-  buildAssembly,
-  buildTrack,
-  latestBundles,
-} from "./components/JBrowseView/utils";
-import { type Download } from "./types";
+import { buildTrack, latestBundles } from "./components/JBrowseView/utils";
 
 /**
  * Each producer's latest bundle, split into what the genome browser shows
@@ -30,13 +27,7 @@ export function partitionLatest(assets: AssemblyAssetsResponse): {
         tracks.push(track);
         continue;
       }
-      downloads.push({
-        filename: file.filename,
-        producer: bundle.producer.id,
-        publishedAt: bundle.published_at,
-        // stable_url is relative to the backend's host.
-        url: `${BACKEND_URL}${file.stable_url}`,
-      });
+      downloads.push(toDownload(bundle, file));
     }
   }
   const config =
