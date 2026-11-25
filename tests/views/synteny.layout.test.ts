@@ -49,6 +49,18 @@ describe("the JBrowse layout the synteny view's styles assume", () => {
     expect(view).toContain('"data-testid": `view-container-${view.id}`');
   });
 
+  it("labels each location box with a p after it, 10px away", () => {
+    const boxes = jbrowseSource(
+      "plugin-linear-comparative-view/esm/LinearComparativeView/components/HeaderSearchBoxes.js"
+    );
+    expect(boxes).toMatch(
+      /bp: \{\s+display: 'flex',\s+alignItems: 'center',\s+marginLeft: 10,\s+\}/
+    );
+    expect(boxes).toContain(
+      '_jsx(SearchBox, { model: view, showHelp: false }), _jsxs(Typography, { variant: "body2", color: "textSecondary", className: classes.bp,'
+    );
+  });
+
   it("puts a linear synteny view's location boxes in one span", () => {
     const header = jbrowseSource(
       "plugin-linear-comparative-view/esm/LinearComparativeView/components/Header.js"

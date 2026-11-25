@@ -36,4 +36,12 @@ export const ViewerBox = styled.div`
     flex-wrap: wrap;
     max-width: 100%;
   }
+
+  /* Each location box's assembly label is the last p in its span, and the
+     site's global baseline zeroes a last-child p's margin, outranking
+     JBrowse's single-class rule; without its 10px gap the box covers the
+     label's first letter. */
+  .MuiAutocomplete-root + p:last-child {
+    margin-left: 10px;
+  }
 `;
