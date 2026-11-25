@@ -22,15 +22,17 @@ import yaml
 from app.models.assets import Producer
 from app.services import asset_publisher
 from app.services.asset_catalog import AssetCatalog
-from app.services.asset_publisher import (
+from app.services.asset_galaxy import (
     PROBE_MAX_BYTES,
-    STALE_LOCK_AGE,
-    AlreadyPublished,
     AnonymousAccessError,
     AnonymousClient,
+    GalaxyClient,
+)
+from app.services.asset_publisher import (
+    STALE_LOCK_AGE,
+    AlreadyPublished,
     AssetPublisher,
     DatasetError,
-    GalaxyClient,
     GalaxyTimeout,
     InputError,
     InvocationFailed,

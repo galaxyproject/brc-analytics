@@ -37,14 +37,16 @@ from pydantic import TypeAdapter, ValidationError
 from app.models.assets import Accession, GalaxyId
 from app.services.asset_catalog import BUNDLES_DIR
 from app.services.asset_check import check_bundles
-from app.services.asset_publisher import (
-    AlreadyPublished,
+from app.services.asset_galaxy import (
     AnonymousClient,
-    AssetPublisher,
     GalaxyClient,
     PublishError,
-    PublishResult,
     check_galaxy_url,
+)
+from app.services.asset_publisher import (
+    AlreadyPublished,
+    AssetPublisher,
+    PublishResult,
 )
 from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
 from app.services.catalog_data import CatalogData

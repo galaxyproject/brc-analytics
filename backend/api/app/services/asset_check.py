@@ -17,7 +17,7 @@ import httpx
 
 from app.models.assets import BundleManifest
 from app.services.asset_catalog import BUNDLE_ERRORS, BUNDLES_DIR, load_bundle
-from app.services.asset_publisher import AnonymousAccessError, AnonymousClient
+from app.services.asset_galaxy import AnonymousAccessError, AnonymousClient
 from app.services.asset_registry import ProducerRegistry, RegistryError
 
 

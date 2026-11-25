@@ -12,7 +12,7 @@ import pytest
 from app.models.assets import BundleManifest
 from app.services.asset_catalog import load_bundle
 from app.services.asset_check import check_bundles
-from app.services.asset_publisher import AnonymousClient
+from app.services.asset_galaxy import AnonymousClient
 from app.services.asset_registry import (
     ProducerRegistry,
     manifest_path,
