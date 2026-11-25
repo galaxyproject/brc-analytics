@@ -188,7 +188,7 @@ uv run python -m scripts.publish_assets run --producer genome-alignment --versio
 
 That's _P. vivax_ PvP01 against Sal-I: genomes of 30 and 28 MB, about 45 seconds against a local Galaxy, and a 501 KB PAF. Sal-I is `GCF_000002415.2` here, not the GCA accession: UCSC has no GCA hub for it, and the BRC catalog lists it by the GCF one.
 
-The pilot run's manifest is kept as a test fixture in `tests/data/assets/bundles/`. The catalog and check tests read it, and its URLs only resolve against the local Galaxy that made it. The publisher's tests run against a fake Galaxy and need neither.
+The pilot run's manifest, and the PvP01 against Sal-I genome alignment's, are kept as test fixtures in `tests/data/assets/bundles/`. The catalog and check tests read them, and their URLs only resolve against the local Galaxy that made them. The publisher's tests run against a fake Galaxy and need neither.
 
 ## Before this runs on a real server
 

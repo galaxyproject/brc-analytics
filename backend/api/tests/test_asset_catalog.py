@@ -166,10 +166,36 @@ def test_pilot_bundle_loads_against_the_shipped_registry():
     # A real publisher run against a local Galaxy, checked against the
     # shipped read-coverage producer, so the two can't drift apart.
     catalog = AssetCatalog.load(PILOT_BUNDLES_DIR, strict=True)
-    assert len(catalog) == 1
+    assert len(catalog) == 2
     assert catalog.producers("GCF_009858895.2") == ["read-coverage"]
     latest = catalog.latest("GCF_009858895.2", "read-coverage")
     assert latest is not None and latest.galaxy.invocation_id == "f09437b8822035f7"
+
+
+PVP01 = "GCA_900093555.2"
+SAL1 = "GCF_000002415.2"
+PV_BUNDLE = "genome-alignment-v1-GCA_900093555.2-df573e0ac21c-5bd5133f"
+
+
+def test_pv_genome_alignment_bundle_is_listed_under_both_assemblies():
+    # A real genome-alignment run, P. vivax PvP01 against Sal-I, checked
+    # against the shipped producer.
+    catalog = AssetCatalog.load(PILOT_BUNDLES_DIR, strict=True)
+    bundle = catalog.bundle(PV_BUNDLE)
+    assert bundle is not None
+    assert (bundle.subject.assembly, bundle.subject.compared_to) == (PVP01, SAL1)
+    assert catalog.latest(PVP01, "genome-alignment", SAL1) == bundle
+    assert catalog.latest(PVP01, "genome-alignment") is None
+    for accession, side in [(PVP01, "assembly"), (SAL1, "compared_to")]:
+        [group] = catalog.groups(accession)
+        assert (group.producer, group.assembly, group.compared_to) == (
+            "genome-alignment",
+            PVP01,
+            SAL1,
+        )
+        assert group.side(accession) == side
+        assert group.bundles == [bundle]
+    assert catalog.file_url(PV_BUNDLE, "alignment.paf") == bundle.files[0].url
 
 
 @pytest.mark.parametrize("strict", [False, True])
