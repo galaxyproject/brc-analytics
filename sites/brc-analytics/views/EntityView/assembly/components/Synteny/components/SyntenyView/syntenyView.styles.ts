@@ -1,25 +1,32 @@
 import styled from "@emotion/styled";
 
-// JBrowse's app is laid out to fill the viewport. In a page section it should
-// be as wide as the section and only as tall as its views. Its own classes
-// are generated, so these rules go by structure: the app root, its main
-// column and that column's menu bar and views, and the 300px spacer it
-// leaves under the views for scrolling.
+// react-app2 4.3.0 has no prop, config or theme setting for its size, and
+// fills the viewport: @jbrowse/app-core's ui/App/App.js gives its root grid
+// and the main column holding the menu bar and views height 100vh, and
+// ui/App/ClassicViewsContainer.js leaves an empty 300px spacer after the
+// views. In a page section it should be as wide as the section and as tall
+// as its views. JBrowse's own classes are generated, so these rules hang on
+// the MUI classes and test ids it renders; tests/views/synteny.layout.test.ts
+// fails if those sources stop saying what the rules assume.
 export const ViewerBox = styled.div`
   min-width: 0;
 
+  /* App's root grid, and its main column: the one holding the menu bar. */
   .MuiScopedCssBaseline-root > div,
-  .MuiScopedCssBaseline-root > div > div {
+  .MuiScopedCssBaseline-root > div > div:has(> .MuiAppBar-root) {
     height: auto;
     min-width: 0;
   }
 
-  .MuiScopedCssBaseline-root > div > div > * {
+  /* The menu bar and views, which would otherwise widen the grid's 1fr
+     column to fit their content. */
+  .MuiScopedCssBaseline-root > div > div:has(> .MuiAppBar-root) > * {
     min-width: 0;
     overflow: hidden;
   }
 
-  .MuiScopedCssBaseline-root > div > div > div > div > div:last-child:empty {
+  /* The spacer after the views. */
+  [data-testid^="view-container-"] ~ div:empty {
     display: none;
   }
 
