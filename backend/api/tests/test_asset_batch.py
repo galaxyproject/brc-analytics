@@ -534,6 +534,22 @@ def test_cli_batch_summary_and_exit_status(
     assert lines[-1] == "2 items: 1 published, 1 skipped, 0 failed"
 
 
+def test_cli_batch_rerun_publishes_beside(
+    cli_galaxy, producer, reads, bundles_dir, tmp_path, capsys
+):
+    first = make_publisher(cli_galaxy, bundles_dir).run_and_publish(
+        producer, ACCESSION, {"reads": str(reads["good"])}
+    )
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"))
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir), "--rerun"]
+    assert publish_assets.main(argv) == 0
+    [line, count] = capsys.readouterr().out.strip().splitlines()
+    assert line.startswith(f"item 1  {ACCESSION}  published: ")
+    assert line.split()[-1] != first.manifest.bundle_id
+    assert count == "1 item: 1 published, 0 skipped, 0 failed"
+    assert len(list((bundles_dir / ACCESSION).glob("*.json"))) == 2
+
+
 def test_cli_batch_dry_run_touches_nothing(
     cli_galaxy, producer, reads, bundles_dir, tmp_path, capsys
 ):

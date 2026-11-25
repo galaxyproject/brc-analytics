@@ -271,8 +271,14 @@ def _run_item(
             on_invoked=started.append,
         )
     except AlreadyPublished as exc:
-        # The same recipe was published since the plan was made.
-        return replace(outcome, status=SKIPPED, bundle_id=exc.path.stem)
+        # The same recipe was published since the plan was made; if that
+        # was noticed only at publish, the run it started is kept too.
+        return replace(
+            outcome,
+            status=SKIPPED,
+            bundle_id=exc.path.stem,
+            invocation_id=started[0].invocation_id if started else None,
+        )
     except Exception as exc:
         if not isinstance(exc, PublishError):
             logger.exception("%s failed unexpectedly", item.describe())
