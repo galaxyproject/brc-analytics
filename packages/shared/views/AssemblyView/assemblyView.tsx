@@ -16,11 +16,13 @@ import { type Props } from "./types";
  * @param props.SideComponent - Side column rendered for the assembly.
  * @param props.assembly - Assembly.
  * @param props.entityId - Assembly entity ID.
+ * @param props.mainContent - Site-specific sections below the analysis options.
  * @returns A JSX element representing the assembly detail view.
  */
 export const AssemblyView = <T extends AssemblyContract = AssemblyContract>({
   assembly,
   entityId,
+  mainContent,
   SideComponent,
 }: Props<T>): JSX.Element => {
   return (
@@ -29,7 +31,7 @@ export const AssemblyView = <T extends AssemblyContract = AssemblyContract>({
         <Top assembly={assembly} />
       </BackPageHero>
       <BackPageContent>
-        <Main entityId={entityId} />
+        <Main entityId={entityId}>{mainContent}</Main>
         <SideComponent assembly={assembly} />
       </BackPageContent>
     </BackPageView>

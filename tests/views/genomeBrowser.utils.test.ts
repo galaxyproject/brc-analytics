@@ -2,6 +2,7 @@ import {
   buildJBrowseConfig,
   hasTracks,
 } from "@brc/views/EntityView/assembly/components/GenomeBrowser/components/JBrowseView/utils";
+import { buildDownloads } from "@brc/views/EntityView/assembly/components/GenomeBrowser/utils";
 import {
   type AssemblyAssetsResponse,
   type AssetBundle,
@@ -191,5 +192,43 @@ describe("hasTracks", () => {
       producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
     };
     expect(hasTracks(assets)).toBe(false);
+  });
+});
+
+describe("buildDownloads", () => {
+  it("lists the latest bundle's other files and RO-Crate at their stable URLs", () => {
+    expect(buildDownloads(ASSETS)).toEqual([
+      {
+        filename: "mapping-stats.tsv",
+        producer: "read-coverage",
+        publishedAt: "2026-11-24T23:41:10Z",
+        url: "/api/v1/assets/files/bundles/rc-new/mapping-stats.tsv",
+      },
+      {
+        filename: "ro-crate.zip",
+        producer: "read-coverage",
+        publishedAt: "2026-11-24T23:41:10Z",
+        url: "/api/v1/assets/files/bundles/rc-new/ro-crate.zip",
+      },
+    ]);
+  });
+
+  it("offers a BAM with no index as a download", () => {
+    const bundle = {
+      ...LATEST,
+      files: [{ ...LATEST.files[0], index: null }],
+    };
+    const assets = {
+      ...ASSETS,
+      producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
+    };
+    expect(buildDownloads(assets).map((d) => d.filename)).toEqual([
+      "alignments.bam",
+      "ro-crate.zip",
+    ]);
+  });
+
+  it("is empty when nothing is published", () => {
+    expect(buildDownloads({ accession: ACCESSION, producers: [] })).toEqual([]);
   });
 });
