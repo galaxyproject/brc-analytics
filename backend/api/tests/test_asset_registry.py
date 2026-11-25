@@ -9,17 +9,19 @@ import pytest
 import yaml
 
 from app.models.assets import BundleManifest, Producer, RecipeInput
-from app.services import asset_registry
+from app.services import asset_registry, asset_store
 from app.services.asset_registry import (
     ProducerRegistry,
     RegistryError,
     UnknownProducer,
     check_bundle,
-    load_manifest,
     load_producer,
+    workflow_labels,
+)
+from app.services.asset_store import (
+    load_manifest,
     manifest_path,
     manifests_for_recipe,
-    workflow_labels,
     write_manifest,
 )
 from tests.test_asset_models import manifest_entry, producer_entry
@@ -363,7 +365,7 @@ def test_write_refuses_a_manifest_that_appears_mid_write(
         real_fsync(fd)
         path.write_text("the other publisher's")
 
-    monkeypatch.setattr(asset_registry.os, "fsync", fsync_then_race)
+    monkeypatch.setattr(asset_store.os, "fsync", fsync_then_race)
     with pytest.raises(FileExistsError):
         write_manifest(manifest, path)
     assert path.read_text() == "the other publisher's"
@@ -376,7 +378,7 @@ def test_failed_write_leaves_no_partial(tmp_path, manifest, monkeypatch):
     def fail(src, dst):
         raise OSError("disk full")
 
-    monkeypatch.setattr(asset_registry.os, "link", fail)
+    monkeypatch.setattr(asset_store.os, "link", fail)
     with pytest.raises(OSError, match="disk full"):
         write_manifest(manifest, path)
     assert os.listdir(path.parent) == []
@@ -388,7 +390,7 @@ def test_failed_write_leaves_no_file(tmp_path, manifest, monkeypatch):
     def fail(fd):
         raise OSError("io error")
 
-    monkeypatch.setattr(asset_registry.os, "fsync", fail)
+    monkeypatch.setattr(asset_store.os, "fsync", fail)
     with pytest.raises(OSError, match="io error"):
         write_manifest(manifest, path)
     assert os.listdir(path.parent) == []

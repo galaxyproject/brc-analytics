@@ -1,14 +1,12 @@
-"""The producer registry, and reading and writing bundle manifests.
+"""The producer registry, and checking a bundle against its producer.
 
 Producers are YAML files in app/data/assets/producers/, one per producer
 version, named `<id>-v<version>.yml`. Each names a gxformat2 workflow under
 app/data/assets/; loading checks that the workflow is there and declares the
-inputs and outputs the producer relies on. Manifests are JSON, one per bundle,
-at app/data/assets/bundles/<accession>/<bundle_id>.json.
+inputs and outputs the producer relies on. Where manifests live, and reading
+and writing them, is asset_store's.
 """
 
-import os
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -33,15 +31,11 @@ __all__ = [
     "UnknownProducer",
     "bundle_id",
     "check_bundle",
-    "load_manifest",
-    "manifests_for_recipe",
     "load_producer",
-    "manifest_path",
     "pinned_tools",
     "recipe_hash",
     "run_hash",
     "workflow_labels",
-    "write_manifest",
 ]
 
 
@@ -244,85 +238,3 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                 f"{where}: {output.role}'s index is {index}, "
                 f"but the producer's is {expected_index}"
             )
-
-
-def manifest_path(bundles_dir: Path, manifest: BundleManifest) -> Path:
-    """Where a manifest belongs: bundles_dir/<accession>/<bundle_id>.json."""
-    return bundles_dir / manifest.subject.assembly / f"{manifest.bundle_id}.json"
-
-
-def load_manifest(path: Path) -> BundleManifest:
-    """Load and check one manifest file, which must be named for its bundle."""
-    try:
-        # Bytes, not text: pydantic reports invalid UTF-8 as a ValidationError.
-        manifest = BundleManifest.model_validate_json(path.read_bytes())
-    except ValidationError as exc:
-        raise RegistryError(f"{path}: {exc}") from exc
-    if path.name != f"{manifest.bundle_id}.json":
-        raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")
-    return manifest
-
-
-def manifests_for_recipe(
-    bundles_dir: Path, producer_id: str, version: int, accession: str, recipe: str
-) -> List[Path]:
-    """The manifests already published for a producer version run on these
-    inputs for this assembly, whatever Galaxy or invocation made them.
-
-    Matched by filename and then by the manifest's own recipe hash. A
-    manifest with the right name that doesn't load is counted too: better
-    to refuse a publish than to miss that it's a duplicate.
-    """
-    prefix = f"{producer_id}-v{version}-{accession}-{recipe[:12]}-"
-    directory = bundles_dir / accession
-    if not directory.is_dir():
-        return []
-    found = []
-    for path in sorted(directory.glob(f"{prefix}*.json")):
-        try:
-            manifest = load_manifest(path)
-        except (RegistryError, OSError):
-            found.append(path)
-            continue
-        same = (
-            manifest.producer.id,
-            manifest.producer.version,
-            manifest.subject.assembly,
-            manifest.recipe.recipe_hash,
-        ) == (producer_id, version, accession, recipe)
-        if same:
-            found.append(path)
-    return found
-
-
-def write_manifest(manifest: BundleManifest, path: Path) -> Path:
-    """Write a new manifest, all at once, never over an existing one.
-
-    Readers see no file or the whole file. If a manifest is already at path,
-    even one written by another publisher a moment ago, this raises
-    FileExistsError and leaves it alone: a bundle id names one publication,
-    and the site and RO-Crates cite its URLs.
-    """
-    if path.name != f"{manifest.bundle_id}.json":
-        raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = manifest.model_dump_json(indent=2) + "\n"
-    # In the target's directory, so the link stays on one filesystem.
-    fd, name = tempfile.mkstemp(
-        dir=path.parent, prefix=f".{path.name}.", suffix=".partial"
-    )
-    partial = Path(name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            out.write(text)
-            out.flush()
-            os.fsync(out.fileno())
-        # mkstemp makes it 0600; manifests ship with the code and are read
-        # by other users.
-        partial.chmod(0o644)
-        # Unlike os.replace, os.link fails if path exists, and checks and
-        # creates in one step, so two publishers can't both win.
-        os.link(partial, path)
-    finally:
-        partial.unlink(missing_ok=True)
-    return path

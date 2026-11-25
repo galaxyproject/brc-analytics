@@ -21,7 +21,7 @@ The catalog borrows the release model for now: manifests live in the repo and ar
 - **Run hash:** the sha256 identifying the Galaxy invocation a bundle came from. It is part of the bundle id too, so no two publications ever share an id.
 - **Resolver:** the API routes that redirect stable file URLs to the files' Galaxy URLs.
 
-Code: models in `app/models/assets.py`; the registry and manifest I/O in `app/services/asset_registry.py`; the catalog in `asset_catalog.py`, the publisher in `asset_publisher.py` and the check in `asset_check.py` beside it; routes in `app/api/v1/assets.py`; the CLI in `scripts/publish_assets.py`. Data is under `app/data/assets/`.
+Code: models in `app/models/assets.py`; the registry in `app/services/asset_registry.py` and the bundles dir's layout and manifest I/O in `asset_store.py`; the catalog in `asset_catalog.py`, the publisher in `asset_publisher.py` and the check in `asset_check.py` beside it; routes in `app/api/v1/assets.py`; the CLI in `scripts/publish_assets.py`. Data is under `app/data/assets/`.
 
 ## Producers and the registry
 

@@ -35,7 +35,6 @@ from typing import Dict, FrozenSet, List, Optional
 from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import Accession, GalaxyId
-from app.services.asset_catalog import BUNDLES_DIR
 from app.services.asset_check import check_bundles
 from app.services.asset_galaxy import (
     AnonymousClient,
@@ -49,6 +48,7 @@ from app.services.asset_publisher import (
     PublishResult,
 )
 from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
+from app.services.asset_store import BUNDLES_DIR
 from app.services.catalog_data import CatalogData
 
 logger = logging.getLogger("publish_assets")

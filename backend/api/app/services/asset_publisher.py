@@ -63,13 +63,13 @@ from app.models.assets import (
     recipe_hash,
     run_hash,
 )
-from app.services.asset_catalog import BUNDLES_DIR
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
-from app.services.asset_registry import (
-    ASSETS_DIR,
-    check_bundle,
+from app.services.asset_registry import ASSETS_DIR, check_bundle, pinned_tools
+from app.services.asset_store import (
+    BUNDLES_DIR,
+    bundle_path,
     manifests_for_recipe,
-    pinned_tools,
+    recipe_lock_path,
     write_manifest,
 )
 from app.services.catalog_data import assembly_fasta_url
@@ -468,9 +468,6 @@ class AssetPublisher:
         if existing:
             raise AlreadyPublished(existing[-1], same_run=False)
 
-    def _bundle_path(self, accession: str, bundle: str) -> Path:
-        return self.bundles_dir / accession / f"{bundle}.json"
-
     @contextmanager
     def _recipe_lock(
         self, producer: Producer, accession: str, recipe: str
@@ -479,15 +476,12 @@ class AssetPublisher:
         refused if it exists, in one step, and removed once the publish
         succeeds or fails.
 
-        A dotfile, not .json, so nothing reading the bundles dir takes it
-        for a manifest. A lock left behind by a publisher that died is
-        never broken here, only reported, since breaking a live one is the
-        race the lock is there to stop.
+        A lock left behind by a publisher that died is never broken here,
+        only reported, since breaking a live one is the race the lock is
+        there to stop.
         """
-        path = (
-            self.bundles_dir
-            / accession
-            / f".{producer.id}-v{producer.version}-{recipe}.lock"
+        path = recipe_lock_path(
+            self.bundles_dir, producer.id, producer.version, accession, recipe
         )
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -1013,7 +1007,7 @@ class AssetPublisher:
         force: bool,
     ) -> PublishResult:
         invocation_id = invocation["id"]
-        path = self._bundle_path(accession, bundle)
+        path = bundle_path(self.bundles_dir, accession, bundle)
         if path.exists():
             raise AlreadyPublished(path, same_run=True)
         if not force:

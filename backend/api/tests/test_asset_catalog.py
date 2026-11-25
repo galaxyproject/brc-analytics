@@ -8,16 +8,15 @@ from pathlib import Path
 import pytest
 
 from app.models.assets import BundleManifest, Producer, RecipeInput
-from app.services.asset_catalog import BUNDLES_DIR, AssetCatalog
+from app.services.asset_catalog import AssetCatalog
 from app.services.asset_registry import (
     ProducerRegistry,
     RegistryError,
     bundle_id,
-    manifest_path,
     recipe_hash,
     run_hash,
-    write_manifest,
 )
+from app.services.asset_store import BUNDLES_DIR, manifest_path, write_manifest
 from tests.test_asset_models import ACCESSION, manifest_entry, producer_entry
 
 OTHER_ACCESSION = "GCA_000001405.29"

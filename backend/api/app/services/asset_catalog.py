@@ -14,18 +14,19 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from app.models.assets import BundleManifest
 from app.services.asset_registry import (
-    ASSETS_DIR,
     ProducerRegistry,
     RegistryError,
     UnknownProducer,
     check_bundle,
+)
+from app.services.asset_store import (
+    BUNDLES_DIR,
     load_manifest,
     manifest_path,
+    manifest_paths,
 )
 
 logger = logging.getLogger(__name__)
-
-BUNDLES_DIR = ASSETS_DIR / "bundles"
 
 
 def _newest_first(manifests: Iterable[BundleManifest]) -> List[BundleManifest]:
@@ -126,7 +127,7 @@ class AssetCatalog:
 
         manifests = []
         failures = []
-        paths = sorted(bundles_dir.rglob("*.json")) if bundles_dir.is_dir() else []
+        paths = manifest_paths(bundles_dir)
         for path in paths:
             try:
                 manifest = load_bundle(path, bundles_dir, registry)

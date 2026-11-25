@@ -42,7 +42,8 @@ from app.services.asset_publisher import (
     assembly_inputs,
     workflow_tag,
 )
-from app.services.asset_registry import ProducerRegistry, check_bundle, load_manifest
+from app.services.asset_registry import ProducerRegistry, check_bundle
+from app.services.asset_store import load_manifest
 from app.services.catalog_data import assembly_fasta_url
 from scripts import publish_assets
 

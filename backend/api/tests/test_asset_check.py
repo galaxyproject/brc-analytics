@@ -13,11 +13,8 @@ from app.models.assets import BundleManifest
 from app.services.asset_catalog import load_bundle
 from app.services.asset_check import check_bundles
 from app.services.asset_galaxy import AnonymousClient
-from app.services.asset_registry import (
-    ProducerRegistry,
-    manifest_path,
-    write_manifest,
-)
+from app.services.asset_registry import ProducerRegistry
+from app.services.asset_store import manifest_path, write_manifest
 from scripts import publish_assets
 from tests.test_asset_catalog import PILOT_BUNDLES_DIR, make_registry
 from tests.test_asset_models import manifest_entry

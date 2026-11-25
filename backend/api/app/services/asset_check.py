@@ -15,9 +15,10 @@ from typing import List, Optional
 
 import httpx
 
-from app.services.asset_catalog import BUNDLE_ERRORS, BUNDLES_DIR, load_bundle
+from app.services.asset_catalog import BUNDLE_ERRORS, load_bundle
 from app.services.asset_galaxy import AnonymousAccessError, AnonymousClient
 from app.services.asset_registry import ProducerRegistry, RegistryError
+from app.services.asset_store import BUNDLES_DIR, manifest_paths
 
 
 @dataclass(frozen=True)
@@ -120,7 +121,7 @@ def check_bundles(
         report.problems.append(Problem(str(bundles_dir), "no such directory"))
         return report
 
-    paths = sorted(bundles_dir.rglob("*.json"))
+    paths = manifest_paths(bundles_dir)
     if bundle_id is not None:
         # By filename, so a manifest too broken to load is still found.
         paths = [path for path in paths if path.stem == bundle_id]

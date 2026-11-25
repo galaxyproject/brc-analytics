@@ -283,7 +283,15 @@ def bundle_id(
     of the same recipe, or the same recipe published from another Galaxy,
     gets an id of its own.
     """
-    return f"{producer_id}-v{version}-{accession}-{recipe[:12]}-{run[:8]}"
+    return recipe_id_prefix(producer_id, version, accession, recipe) + run[:8]
+
+
+def recipe_id_prefix(
+    producer_id: str, version: int, accession: str, recipe: str
+) -> str:
+    """What every bundle id of one recipe starts with: all of bundle_id but
+    the run hash."""
+    return f"{producer_id}-v{version}-{accession}-{recipe[:12]}-"
 
 
 class ManifestProducer(_Record):
