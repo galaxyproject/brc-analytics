@@ -355,6 +355,25 @@ describe("buildComparisonDownloads", () => {
       },
     ]);
   });
+
+  it("prefixes stable URLs with the backend's origin when it has its own", async () => {
+    const original = process.env.NEXT_PUBLIC_BACKEND_URL;
+    process.env.NEXT_PUBLIC_BACKEND_URL = "https://api.example.org";
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const { buildComparisonDownloads: build } =
+          await import("@brc/views/EntityView/assembly/components/Synteny/utils");
+        const [comparison] = listComparisons(SALI_ASSETS, NAMES);
+        expect(build(comparison).map((d) => d.url)).toEqual([
+          "https://api.example.org/api/v1/assets/files/bundles/ga-pvp01-sali/alignment.paf",
+          "https://api.example.org/api/v1/assets/files/bundles/ga-pvp01-sali/ro-crate.zip",
+        ]);
+      });
+    } finally {
+      if (original === undefined) delete process.env.NEXT_PUBLIC_BACKEND_URL;
+      else process.env.NEXT_PUBLIC_BACKEND_URL = original;
+    }
+  });
 });
 
 describe("formatLength", () => {
