@@ -231,4 +231,30 @@ describe("buildDownloads", () => {
   it("is empty when nothing is published", () => {
     expect(buildDownloads({ accession: ACCESSION, producers: [] })).toEqual([]);
   });
+
+  it("falls back to the first bundle when the latest isn't listed", () => {
+    const assets = {
+      ...ASSETS,
+      producers: [{ ...ASSETS.producers[0], latest: "rc-gone" }],
+    };
+    expect(buildDownloads(assets)).toEqual(buildDownloads(ASSETS));
+  });
+
+  it("prefixes stable URLs with the backend's origin when it has its own", async () => {
+    const original = process.env.NEXT_PUBLIC_BACKEND_URL;
+    process.env.NEXT_PUBLIC_BACKEND_URL = "https://api.example.org";
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const { buildDownloads: build } =
+          await import("@brc/views/EntityView/assembly/components/GenomeBrowser/utils");
+        expect(build(ASSETS).map((d) => d.url)).toEqual([
+          "https://api.example.org/api/v1/assets/files/bundles/rc-new/mapping-stats.tsv",
+          "https://api.example.org/api/v1/assets/files/bundles/rc-new/ro-crate.zip",
+        ]);
+      });
+    } finally {
+      if (original === undefined) delete process.env.NEXT_PUBLIC_BACKEND_URL;
+      else process.env.NEXT_PUBLIC_BACKEND_URL = original;
+    }
+  });
 });
