@@ -2496,6 +2496,38 @@ def test_publish_checks_the_compared_genomes_source(
     assert galaxy.made_public == []
 
 
+@pytest.mark.parametrize("label", ["genome", "query"])
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://user:secret@example.org/genome.fa.gz",
+        "https://example.org/genome.fa.gz?token=secret",
+    ],
+)
+def test_a_compared_genome_source_mismatch_doesnt_echo_credentials(
+    galaxy, comparison_producer, bundles_dir, label, uri
+):
+    publisher = compare_publisher(galaxy, bundles_dir)
+    started = publisher.run(
+        comparison_producer, ACCESSION, {}, compared_to=OTHER_ACCESSION
+    )
+    invocation = galaxy.invocations[started.invocation_id]
+    [dataset_id] = [
+        r["id"] for r in invocation["inputs"].values() if r["label"] == label
+    ]
+    galaxy.datasets[dataset_id]["sources"] = [
+        {"extra_files_path": None, "source_uri": uri, "transform": []}
+    ]
+    with pytest.raises(InputError, match="should have been fetched from") as caught:
+        publisher.publish(
+            comparison_producer,
+            ACCESSION,
+            started.invocation_id,
+            compared_to=OTHER_ACCESSION,
+        )
+    assert "secret" not in str(caught.value)
+
+
 def test_publish_refuses_an_uploaded_compared_genome(
     galaxy, comparison_producer, tmp_path, bundles_dir
 ):
