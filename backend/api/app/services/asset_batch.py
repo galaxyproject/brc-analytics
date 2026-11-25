@@ -94,10 +94,14 @@ class Batch:
     items: List[BatchItem]
 
 
-def _resolve(source: str, base: Path) -> str:
+def _resolve(label: str, source: str, base: Path) -> str:
     if is_url(source):
         return source
-    return str((base / Path(source).expanduser()).resolve())
+    try:
+        return str((base / Path(source).expanduser()).resolve())
+    except RuntimeError as exc:
+        # expanduser, for a ~user with no home directory.
+        raise ValueError(f"input {label}: {exc}") from exc
 
 
 def load_batch(
@@ -133,20 +137,23 @@ def load_batch(
         raise BatchError(path, [str(exc)]) from exc
 
     base = path.parent
-    items = [
-        item.model_copy(
-            update={
-                "inputs": {
-                    label: _resolve(source, base)
-                    for label, source in item.inputs.items()
-                }
-            }
-        )
-        for item in parsed.items
-    ]
+    items: List[BatchItem] = []
     problems = []
     first: Dict[Tuple[str, Optional[str]], int] = {}
-    for number, item in enumerate(items, 1):
+    for number, item in enumerate(parsed.items, 1):
+        try:
+            item = item.model_copy(
+                update={
+                    "inputs": {
+                        label: _resolve(label, source, base)
+                        for label, source in item.inputs.items()
+                    }
+                }
+            )
+        except ValueError as exc:
+            problems.append(f"item {number} ({item.describe()}): {exc}")
+            continue
+        items.append(item)
         earlier = first.setdefault((item.assembly, item.compare_to), number)
         try:
             check_run_request(

@@ -179,6 +179,22 @@ def test_a_malformed_batch_is_refused(tmp_path, document, message):
         load_batch(path, ProducerRegistry.load(), CATALOG)
 
 
+def test_an_unknown_home_directory_is_an_item_problem(tmp_path, reads):
+    path = write_batch(
+        tmp_path,
+        [
+            {"assembly": ACCESSION, "inputs": {"reads": "~no-such-user-x/r.fq"}},
+            {"assembly": "GCF_999999999.1", "inputs": {"reads": "reads.fastqsanger"}},
+        ],
+    )
+    with pytest.raises(BatchError) as raised:
+        load_batch(path, ProducerRegistry.load(), CATALOG)
+    problems = raised.value.problems
+    assert len(problems) == 2
+    assert problems[0].startswith(f"item 1 ({ACCESSION}): input reads:")
+    assert problems[1].startswith("item 2 (GCF_999999999.1):")
+
+
 def test_every_bad_item_is_reported_before_anything_runs(tmp_path, reads):
     path = write_batch(
         tmp_path,
