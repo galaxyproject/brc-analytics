@@ -8,6 +8,7 @@ import {
 } from "@repo/shared/services/assets/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -53,14 +54,28 @@ jest.mock("next/dynamic", () => ({
     },
 }));
 
-// jsdom has none of these; the browser does.
-Object.assign(globalThis, { TextDecoder, TextEncoder });
+// jsdom has none of these; the browser does. Each ResizeObserver's
+// callback is kept so a test can report a resize.
+const resizeCallbacks: Array<() => void> = [];
+Object.assign(globalThis, {
+  ResizeObserver: class {
+    constructor(callback: () => void) {
+      resizeCallbacks.push(callback);
+    }
+    disconnect(): void {}
+    observe(): void {}
+    unobserve(): void {}
+  },
+  TextDecoder,
+  TextEncoder,
+});
 const BLOB_URL = "blob:http://localhost/the-paf";
 URL.createObjectURL = jest.fn(() => BLOB_URL);
 
 const PVP01 = "GCA_900093555.2";
 const SALI = "GCF_000002415.2";
 const PVW1 = "GCA_914969965.1";
+const PVSY56 = "GCA_003402215.1";
 const NAMES = { [PVP01]: "PvP01", [SALI]: "Salvador I" };
 
 /**
@@ -188,6 +203,7 @@ beforeEach(() => {
   mockFetch.mockImplementation(async () => streamed(PAF));
   global.fetch = mockFetch;
   mockUseFeatureFlag.mockReturnValue(true);
+  resizeCallbacks.length = 0;
 });
 
 describe("Synteny", () => {
@@ -335,6 +351,82 @@ describe("Synteny's pickers", () => {
         expect.anything()
       )
     );
+  });
+
+  it("keep the section's height while another comparison loads", async () => {
+    // Remounting JBrowse empties the section for a while; if it shrank, the
+    // browser would pull the page's scroll position up with it.
+    mockGet.mockReturnValue(
+      respond({
+        accession: PVP01,
+        producers: [comparison(SALI, "assembly"), comparison(PVW1, "assembly")],
+      })
+    );
+    let height = 900;
+    const offsetHeight = jest
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(() => height);
+    try {
+      renderSection(PVP01);
+      await screen.findByTestId("synteny-app");
+      const held = screen.getByText("Synteny").parentElement
+        ?.lastElementChild as HTMLElement;
+      expect(held.style.minHeight).toBe("");
+      // The next PAF is still arriving, so its view is shorter for now.
+      mockFetch.mockImplementation(() => new Promise(() => {}));
+      fireEvent.mouseDown(
+        screen.getByRole("combobox", { name: `Compare PvP01 (${PVP01}) with` })
+      );
+      fireEvent.click(screen.getByRole("option", { name: PVW1 }));
+      expect(held.style.minHeight).toBe("900px");
+      height = 300;
+      act(() => resizeCallbacks.forEach((callback) => callback()));
+      expect(held.style.minHeight).toBe("900px");
+      height = 900;
+      act(() => resizeCallbacks.forEach((callback) => callback()));
+      expect(held.style.minHeight).toBe("");
+    } finally {
+      offsetHeight.mockRestore();
+    }
+  });
+
+  it("keep the height through a second switch before the first loads", async () => {
+    mockGet.mockReturnValue(
+      respond({
+        accession: PVP01,
+        producers: [
+          comparison(SALI, "assembly"),
+          comparison(PVW1, "assembly"),
+          comparison(PVSY56, "assembly"),
+        ],
+      })
+    );
+    let height = 900;
+    const offsetHeight = jest
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(() => height);
+    try {
+      renderSection(PVP01);
+      await screen.findByTestId("synteny-app");
+      const held = screen.getByText("Synteny").parentElement
+        ?.lastElementChild as HTMLElement;
+      mockFetch.mockImplementation(() => new Promise(() => {}));
+      const pick = (accession: string): void => {
+        fireEvent.mouseDown(
+          screen.getByRole("combobox", {
+            name: `Compare PvP01 (${PVP01}) with`,
+          })
+        );
+        fireEvent.click(screen.getByRole("option", { name: accession }));
+      };
+      pick(PVW1);
+      // Still loading, so the content is short when the next switch comes.
+      height = 300;
+      pick(PVSY56);
+      expect(held.style.minHeight).toBe("900px");
+    } finally {
+      offsetHeight.mockRestore();
+    }
   });
 
   it("start over on the other assembly's page", async () => {

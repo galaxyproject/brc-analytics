@@ -6,6 +6,8 @@ import { useAssemblyAssets } from "@repo/shared/hooks/useAssemblyAssets";
 import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sectionTitle";
 import { type JSX, useMemo, useState } from "react";
 import { ComparisonView } from "./components/ComparisonView/comparisonView";
+import { useHeldHeight } from "./hooks/useHeldHeight";
+import { ComparisonBox, HeldBox } from "./synteny.styles";
 import { type Props } from "./types";
 import { assemblyLabel, comparisonLabel, listComparisons } from "./utils";
 
@@ -31,6 +33,9 @@ export const Synteny = ({
     [assemblyNames, assets]
   );
   const [selected, setSelected] = useState<string>();
+  // A new comparison remounts JBrowse, and while it loads the section would
+  // shrink and pull the page's scroll position up with it.
+  const { hold, minHeight, ref } = useHeldHeight();
   if (!enabled || comparisons.length === 0) return null;
   const comparison =
     comparisons.find(({ bundle }) => bundle.bundle_id === selected) ??
@@ -40,7 +45,10 @@ export const Synteny = ({
       <SectionTitle component="h2">Synteny</SectionTitle>
       <TextField
         label={`Compare ${assemblyLabel(comparison.self)} with`}
-        onChange={(event): void => setSelected(event.target.value)}
+        onChange={(event): void => {
+          hold();
+          setSelected(event.target.value);
+        }}
         select
         size="small"
         value={comparison.bundle.bundle_id}
@@ -51,12 +59,16 @@ export const Synteny = ({
           </MenuItem>
         ))}
       </TextField>
-      <ComparisonView
-        comparison={comparison}
-        // A new comparison starts from its own default pair. Both of its
-        // assemblies' pages list the same bundle, from opposite sides.
-        key={`${accession} ${comparison.bundle.bundle_id}`}
-      />
+      <HeldBox style={{ minHeight }}>
+        <ComparisonBox ref={ref}>
+          <ComparisonView
+            comparison={comparison}
+            // A new comparison starts from its own default pair. Both of its
+            // assemblies' pages list the same bundle, from opposite sides.
+            key={`${accession} ${comparison.bundle.bundle_id}`}
+          />
+        </ComparisonBox>
+      </HeldBox>
     </SectionPaper>
   );
 };
