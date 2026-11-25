@@ -1435,6 +1435,30 @@ def test_publish_wants_exactly_the_assembly_url(
     assert written(bundles_dir) == []
 
 
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://user:secret@example.org/genome.fa.gz",
+        "https://example.org/genome.fa.gz?token=secret",
+    ],
+)
+def test_a_genome_source_mismatch_doesnt_echo_credentials(
+    galaxy, producer, inputs, bundles_dir, uri
+):
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    invocation = galaxy.invocations[started.invocation_id]
+    [genome_id] = [
+        r["id"] for r in invocation["inputs"].values() if r["label"] == "genome"
+    ]
+    galaxy.datasets[genome_id]["sources"] = [
+        {"extra_files_path": None, "source_uri": uri, "transform": []}
+    ]
+    with pytest.raises(InputError, match="should have been fetched from") as caught:
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert "secret" not in str(caught.value)
+
+
 def test_content_range_must_be_the_first_byte_of_the_file(
     galaxy, producer, inputs, bundles_dir
 ):

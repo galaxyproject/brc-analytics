@@ -637,6 +637,14 @@ def _recordable(source: str) -> bool:
     return True
 
 
+def _shown(source: str) -> str:
+    """A source as a message may show it: in full unless it carries a user
+    name, password, query or fragment."""
+    if _recordable(source):
+        return source
+    return "a URL that carries a user name, password, query or fragment"
+
+
 def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
     """Where an input dataset came from, as its manifest records it: the
     URI Galaxy fetched it from, less any query or fragment, or for an
@@ -1136,7 +1144,8 @@ class AssetPublisher:
                         f"input {spec.label} ({ref['id']}) of invocation "
                         f"{invocation['id']} should have been fetched from "
                         f"{bound[spec.label]}, {accession}'s genome, but Galaxy "
-                        f"has it from {', '.join(sources) or 'an uploaded file'}"
+                        "has it from "
+                        f"{', '.join(map(_shown, sources)) or 'an uploaded file'}"
                     )
             digests[spec.label] = self._recipe_input(spec.label, dataset)
         return digests
