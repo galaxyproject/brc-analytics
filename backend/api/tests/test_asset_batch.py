@@ -23,7 +23,7 @@ from app.services.asset_batch import (
 )
 from app.services.asset_galaxy import GalaxyClient
 from app.services.asset_publisher import AssetPublisher
-from app.services.asset_registry import ProducerRegistry
+from app.services.asset_registry import ASSETS_DIR, ProducerRegistry
 from app.services.asset_store import load_manifest, manifests_for_subject
 from scripts import publish_assets
 from tests.test_asset_publisher import (
@@ -242,6 +242,15 @@ def test_a_comparison_batch_is_checked_as_run_checks_it(tmp_path, comparison_pro
     assert "name the other assembly" in raised.value.problems[0]
     assert "with itself" in raised.value.problems[1]
     assert "the same subject as item 1" in raised.value.problems[2]
+
+
+def test_the_example_batch_is_valid():
+    path = ASSETS_DIR / "batches" / "example-genome-alignment.yml"
+    batch = load_batch(
+        path, ProducerRegistry.load(), publish_assets.catalog_assemblies()
+    )
+    assert batch.producer.compares
+    assert len(batch.items) >= 2
 
 
 # Finding what's already published
