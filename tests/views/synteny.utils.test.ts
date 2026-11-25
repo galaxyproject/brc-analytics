@@ -360,6 +360,20 @@ describe("buildSyntenyConfig", () => {
     expect(config.tracks).toEqual([track]);
   });
 
+  it("reads the PAF from the copy the section already fetched", () => {
+    // Otherwise JBrowse fetches the whole PAF from Galaxy a second time.
+    const copy = "blob:http://localhost/the-paf";
+    expect(buildSyntenyConfig(fromPvp01, copy).tracks).toEqual([
+      {
+        ...track,
+        adapter: {
+          ...track.adapter,
+          pafLocation: { locationType: "UriLocation", uri: copy },
+        },
+      },
+    ]);
+  });
+
   it("keeps the PAF's query and target on the compared side's page", () => {
     expect(buildSyntenyConfig(fromSali).tracks).toEqual([track]);
   });
