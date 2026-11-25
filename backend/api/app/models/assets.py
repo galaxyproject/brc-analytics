@@ -194,16 +194,17 @@ class InputDigest(_Record):
 
 
 # Any scheme Galaxy fetched from (https, ftp, s3, drs, ...), with Url's rule
-# against user:password before the path.
-_SOURCE_URI_PATTERN = r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#@\\]+(?:[/?#]\S*)?"
+# against user:password before the path. No query or fragment either: a
+# signed URL carries its credential there.
+_SOURCE_URI_PATTERN = r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#@\\]+(?:/[^\s?#]*)?"
 
 
 def _check_source(source: str) -> str:
     if "://" in source:
         if not re.fullmatch(_SOURCE_URI_PATTERN, source):
             raise ValueError(
-                "a source URI needs a host and no user name or password, "
-                "and may not contain whitespace"
+                "a source URI needs a host, no user name or password and no "
+                "query or fragment, and may not contain whitespace"
             )
     elif (
         "/" in source

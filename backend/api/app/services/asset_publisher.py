@@ -40,7 +40,7 @@ from typing import (
     Tuple,
     TypeVar,
 )
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
 import yaml
@@ -619,6 +619,14 @@ def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
 _SOURCE = TypeAdapter(InputSource)
 
 
+def _without_query(source: str) -> str:
+    """A source URI without its query and fragment, which a manifest doesn't
+    record: a signed URL carries its credential there."""
+    if "://" not in source:
+        return source
+    return urlunsplit(urlsplit(source)._replace(query="", fragment=""))
+
+
 def _recordable(source: str) -> bool:
     """Whether a manifest can record source: a URI with no user name or
     password, or a bare file name."""
@@ -631,15 +639,16 @@ def _recordable(source: str) -> bool:
 
 def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
     """Where an input dataset came from, as its manifest records it: the
-    URI Galaxy fetched it from, or for an uploaded file, the dataset's name,
-    which run sets to the file's name. Never a local path."""
+    URI Galaxy fetched it from, less any query or fragment, or for an
+    uploaded file, the dataset's name, which run sets to the file's name.
+    Never a local path."""
     sources = _primary_sources(dataset)
     if len(sources) > 1:
         raise InputError(
             f"input {label} ({dataset.get('id')}) was fetched from "
             f"{len(sources)} places; a manifest records one"
         )
-    source = sources[0] if sources else str(dataset.get("name") or "")
+    source = _without_query(sources[0]) if sources else str(dataset.get("name") or "")
     # Not echoed: a URI that fails may carry a password.
     if not _recordable(source):
         raise InputError(
@@ -938,7 +947,7 @@ class AssetPublisher:
             if _is_url(source):
                 # Caught here rather than once the run is done, when the
                 # manifest records it.
-                if not _recordable(source):
+                if not _recordable(_without_query(source)):
                     raise InputError(
                         f"input {label}: a URL can't carry a user name or password"
                     )

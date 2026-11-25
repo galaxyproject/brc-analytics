@@ -1239,6 +1239,20 @@ def test_manifest_records_a_fetched_inputs_url(galaxy, producer, inputs, bundles
     assert result.manifest.recipe.inputs["reads"].source == inputs["reads"]
 
 
+def test_manifest_records_a_fetched_inputs_url_without_its_query(
+    galaxy, producer, inputs, bundles_dir
+):
+    inputs["reads"] = (
+        "https://example.org/reads/sars2_reads.fastqsanger"
+        "?X-Amz-Signature=secret&token=secret#secret"
+    )
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert result.manifest.recipe.inputs["reads"].source == (
+        "https://example.org/reads/sars2_reads.fastqsanger"
+    )
+    assert "secret" not in result.path.read_text()
+
+
 def test_manifest_records_the_assemblys_genome_url(
     galaxy, producer, inputs, bundles_dir
 ):

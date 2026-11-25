@@ -359,6 +359,8 @@ def test_manifest_records_an_input_source(source):
         "file:///home/someone/reads.fq",
         "https://example.org/a b.fq",
         "reads\n.fq",
+        "https://example.org/reads.fq?token=secret",
+        "s3://bucket/reads.fq#part",
     ],
 )
 def test_manifest_refuses_an_input_source(source):
