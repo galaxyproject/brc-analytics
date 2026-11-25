@@ -179,6 +179,19 @@ def test_a_malformed_batch_is_refused(tmp_path, document, message):
         load_batch(path, ProducerRegistry.load(), CATALOG)
 
 
+def test_a_yaml_error_does_not_quote_the_file(tmp_path):
+    # PyYAML's own message quotes the line it stopped on, credentials and all.
+    path = tmp_path / "b.yml"
+    path.write_text(
+        "producer: read-coverage\nversion: 1\nitems:\n"
+        '  - {assembly: X, inputs: {reads: "https://x.test/r.fq?token=SECRET}\n'
+    )
+    with pytest.raises(BatchError, match="isn't YAML") as raised:
+        load_batch(path, ProducerRegistry.load(), CATALOG)
+    assert "SECRET" not in str(raised.value)
+    assert "line 4" in str(raised.value)
+
+
 def test_an_unknown_home_directory_is_an_item_problem(tmp_path, reads):
     path = write_batch(
         tmp_path,
