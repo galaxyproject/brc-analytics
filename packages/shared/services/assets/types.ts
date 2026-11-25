@@ -37,16 +37,24 @@ export interface AssetBundle {
   producer: { id: string; version: number };
   published_at: string;
   ro_crate: AssetFile;
-  subject: { assembly: string };
+  // compared_to is there only for a producer that compares two assemblies.
+  subject: { assembly: string; compared_to?: string };
 }
 
 /**
- * One producer's bundles for an assembly, latest first.
+ * One producer's bundles for an assembly, latest first. A producer that
+ * compares assemblies has one entry per comparison, listed under both
+ * accessions: every bundle in it compares `assembly` with `compared_to`, and
+ * `side` says which of the two the requested accession is. Otherwise
+ * `compared_to` is null and `side` is `assembly`.
  */
 export interface ProducerBundles {
+  assembly: string;
   bundles: AssetBundle[];
+  compared_to: string | null;
   latest: string;
   producer: string;
+  side: "assembly" | "compared_to";
 }
 
 /**

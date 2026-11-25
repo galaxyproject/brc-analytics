@@ -65,6 +65,7 @@ const PUBLISHED: AssemblyAssetsResponse = {
   accession: ACCESSION,
   producers: [
     {
+      assembly: ACCESSION,
       bundles: [
         {
           bundle_id: BUNDLE_ID,
@@ -78,8 +79,37 @@ const PUBLISHED: AssemblyAssetsResponse = {
           subject: { assembly: ACCESSION },
         },
       ],
+      compared_to: null,
       latest: BUNDLE_ID,
       producer: "read-coverage",
+      side: "assembly",
+    },
+  ],
+};
+
+const ALIGNMENT_ID =
+  "genome-alignment-v1-GCF_009858895.2-0578f6243fdf-138c028a";
+
+// Only a comparison with another assembly, as on PvP01's page.
+const COMPARISON_ONLY: AssemblyAssetsResponse = {
+  accession: ACCESSION,
+  producers: [
+    {
+      assembly: ACCESSION,
+      bundles: [
+        {
+          bundle_id: ALIGNMENT_ID,
+          files: [file("alignment", "alignment.paf", "paf")],
+          producer: { id: "genome-alignment", version: 1 },
+          published_at: "2026-11-25T01:26:19Z",
+          ro_crate: file("ro-crate", "ro-crate.zip", "zip"),
+          subject: { assembly: ACCESSION, compared_to: "GCF_000864765.1" },
+        },
+      ],
+      compared_to: "GCF_000864765.1",
+      latest: ALIGNMENT_ID,
+      producer: "genome-alignment",
+      side: "assembly",
     },
   ],
 };
@@ -173,6 +203,17 @@ describe("GenomeBrowser", () => {
 
   it("renders nothing when nothing is published", async () => {
     mockGet.mockReturnValue(respond({ accession: ACCESSION, producers: [] }));
+    const { container, queryClient } = renderSection();
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(["assembly-assets", ACCESSION])?.status
+      ).toBe("success")
+    );
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("renders nothing for an assembly with only comparisons", async () => {
+    mockGet.mockReturnValue(respond(COMPARISON_ONLY));
     const { container, queryClient } = renderSection();
     await waitFor(() =>
       expect(

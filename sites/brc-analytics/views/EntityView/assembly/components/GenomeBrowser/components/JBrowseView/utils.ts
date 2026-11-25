@@ -3,6 +3,7 @@ import {
   type AssemblyAssetsResponse,
   type AssetBundle,
   type AssetFile,
+  type ProducerBundles,
 } from "@repo/shared/services/assets/types";
 import { buildHubFileUrl } from "@repo/shared/utils/galaxy-api/url-utils";
 import {
@@ -12,16 +13,27 @@ import {
 } from "./types";
 
 /**
- * Each producer's latest bundle. The API always names one of the bundles it
- * lists, so a producer whose latest isn't there shows nothing.
+ * Each producer's latest bundle about this assembly alone. A comparison of
+ * two assemblies belongs in a synteny view, not on a linear genome view.
  * @param assets - The assembly's published bundles.
- * @returns The bundle each producer names as its latest.
+ * @returns The bundle each such producer names as its latest.
  */
 export function latestBundles(assets: AssemblyAssetsResponse): AssetBundle[] {
-  return assets.producers.flatMap(
-    ({ bundles, latest }) =>
-      bundles.find(({ bundle_id }) => bundle_id === latest) ?? []
-  );
+  return assets.producers
+    .filter(({ compared_to }) => !compared_to)
+    .flatMap((entry) => latestBundle(entry) ?? []);
+}
+
+/**
+ * The bundle a producer entry names as its latest. The API always names one
+ * of the bundles it lists, so there's no other to fall back on.
+ * @param entry - One producer's bundles, or one comparison's.
+ * @returns The latest bundle, or undefined for an entry with no bundles, or
+ * none by that id.
+ */
+export function latestBundle(entry: ProducerBundles): AssetBundle | undefined {
+  const { bundles, latest } = entry;
+  return bundles.find(({ bundle_id }) => bundle_id === latest);
 }
 
 /**

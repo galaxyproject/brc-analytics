@@ -15,6 +15,7 @@ const PUBLISHED: AssemblyAssetsResponse = {
   accession: ACCESSION,
   producers: [
     {
+      assembly: ACCESSION,
       bundles: [
         {
           bundle_id: BUNDLE_ID,
@@ -65,8 +66,10 @@ const PUBLISHED: AssemblyAssetsResponse = {
           subject: { assembly: ACCESSION },
         },
       ],
+      compared_to: null,
       latest: BUNDLE_ID,
       producer: "read-coverage",
+      side: "assembly",
     },
   ],
 };
