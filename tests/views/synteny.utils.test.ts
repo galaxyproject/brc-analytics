@@ -1,4 +1,13 @@
-import { buildSyntenyConfig } from "@brc/views/EntityView/assembly/components/Synteny/components/SyntenyView/utils";
+import {
+  type LinearSyntenyInit,
+  type SyntenyRow,
+  type SyntenySession,
+} from "@brc/views/EntityView/assembly/components/Synteny/components/SyntenyView/types";
+import {
+  buildLinearSyntenyInit,
+  buildSyntenyConfig,
+  showPair,
+} from "@brc/views/EntityView/assembly/components/Synteny/components/SyntenyView/utils";
 import {
   buildComparisonDownloads,
   comparisonLabel,
@@ -305,9 +314,10 @@ describe("buildSyntenyConfig", () => {
     expect(buildSyntenyConfig(fromSali).tracks).toEqual([track]);
   });
 
-  it("puts this assembly on the dotplot's x axis", () => {
+  it("opens on a dotplot with this assembly on its x axis", () => {
     expect(buildSyntenyConfig(fromSali).defaultSession).toEqual({
       name: `Salvador I (${SALI}) vs PvP01 (${PVP01})`,
+      useWorkspaces: false,
       views: [
         {
           init: {
@@ -322,18 +332,73 @@ describe("buildSyntenyConfig", () => {
 
   it("puts this assembly on top of a linear synteny view of the pair", () => {
     const pair = { other: "LT635625.2", self: "NC_009919.1" };
-    expect(buildSyntenyConfig(fromSali, pair).defaultSession.views).toEqual([
-      {
-        init: {
-          tracks: [["ga-pvp01-sali"]],
-          views: [
-            { assembly: SALI, loc: "NC_009919.1" },
-            { assembly: PVP01, loc: "LT635625.2" },
-          ],
-        },
-        type: "LinearSyntenyView",
-      },
+    expect(buildLinearSyntenyInit(fromSali, pair)).toEqual({
+      tracks: [["ga-pvp01-sali"]],
+      views: [
+        { assembly: SALI, loc: "NC_009919.1" },
+        { assembly: PVP01, loc: "LT635625.2" },
+      ],
+    });
+  });
+});
+
+describe("showPair", () => {
+  const init: LinearSyntenyInit = {
+    tracks: [["ga-pvp01-sali"]],
+    views: [
+      { assembly: PVP01, loc: "LT635617.2" },
+      { assembly: SALI, loc: "NC_009911.1" },
+    ],
+  };
+
+  /**
+   * A row of a linear synteny view that records where it's sent.
+   * @returns The row.
+   */
+  function row(): SyntenyRow & { navToLocString: jest.Mock } {
+    return { navToLocString: jest.fn().mockResolvedValue(undefined) };
+  }
+
+  /**
+   * A session holding the given views, which records views it's asked to add.
+   * @param views - The session's views.
+   * @returns The session.
+   */
+  function session(
+    views: SyntenySession["views"]
+  ): SyntenySession & { addView: jest.Mock } {
+    return { addView: jest.fn(), views };
+  }
+
+  it("adds a linear synteny view under the dotplot when there's none", () => {
+    const fake = session([{ type: "DotplotView" }]);
+    showPair(fake, init);
+    expect(fake.addView).toHaveBeenCalledWith("LinearSyntenyView", { init });
+  });
+
+  it("moves an open view's rows to the pair, leaving the dotplot", () => {
+    const rows = [row(), row()];
+    const setInit = jest.fn();
+    const fake = session([
+      { type: "DotplotView" },
+      { setInit, type: "LinearSyntenyView", views: rows },
     ]);
+    showPair(fake, init);
+    expect(rows[0].navToLocString).toHaveBeenCalledWith("LT635617.2", PVP01);
+    expect(rows[1].navToLocString).toHaveBeenCalledWith("NC_009911.1", SALI);
+    expect(setInit).not.toHaveBeenCalled();
+    expect(fake.addView).not.toHaveBeenCalled();
+  });
+
+  it("gives a view that's still opening the new pair to open instead", () => {
+    const setInit = jest.fn();
+    const opening = { ...init, views: [...init.views].reverse() };
+    const fake = session([
+      { init: opening, setInit, type: "LinearSyntenyView", views: [] },
+    ]);
+    showPair(fake, init);
+    expect(setInit).toHaveBeenCalledWith(init);
+    expect(fake.addView).not.toHaveBeenCalled();
   });
 });
 

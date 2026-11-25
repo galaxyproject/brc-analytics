@@ -27,8 +27,9 @@ const SyntenyView = dynamic(
 );
 
 /**
- * One comparison: a whole-genome dotplot, a linear synteny view of one
- * sequence pair the reader can change, and the comparison's files.
+ * One comparison: a whole-genome dotplot and a linear synteny view of one
+ * sequence pair, in one JBrowse app under the pickers for the pair, and the
+ * comparison's files.
  * @param props - Component props.
  * @param props.comparison - The comparison.
  * @returns The comparison's views.
@@ -51,60 +52,45 @@ export const ComparisonView = ({ comparison }: Props): JSX.Element => {
   );
   return (
     <>
-      <Typography
-        component="h3"
-        variant={TYPOGRAPHY_PROPS.VARIANT.HEADING_XSMALL}
-      >
-        Whole genome
-      </Typography>
-      <SyntenyView comparison={comparison} />
-      <Typography
-        component="h3"
-        variant={TYPOGRAPHY_PROPS.VARIANT.HEADING_XSMALL}
-      >
-        Sequence pair
-      </Typography>
       {summary && pair && (
-        <>
-          <PairControls>
-            <TextField
-              label={assemblyLabel(self)}
-              onChange={(event): void => {
-                const name = event.target.value;
-                const best = rankPartners(summary, name)[0]?.name;
-                if (best !== undefined) setChosen({ other: best, self: name });
-              }}
-              select
-              size="small"
-              value={pair.self}
-            >
-              {summary.self.map(({ length, name }) => (
-                <MenuItem key={name} value={name}>
-                  {`${name} (${formatLength(length)})`}
-                </MenuItem>
-              ))}
-            </TextField>
-            <TextField
-              label={assemblyLabel(other)}
-              onChange={(event): void =>
-                setChosen({ other: event.target.value, self: pair.self })
-              }
-              select
-              size="small"
-              value={pair.other}
-            >
-              {partners.map(({ length, name }) => (
-                <MenuItem key={name} value={name}>
-                  {`${name} (${formatLength(length)}, ${formatLength(
-                    summary.matches.get(pair.self)?.get(name) ?? 0
-                  )} matching)`}
-                </MenuItem>
-              ))}
-            </TextField>
-          </PairControls>
-          <SyntenyView comparison={comparison} pair={pair} />
-        </>
+        <PairControls>
+          <TextField
+            label={`${assemblyLabel(self)} sequence`}
+            onChange={(event): void => {
+              const name = event.target.value;
+              const best = rankPartners(summary, name)[0]?.name;
+              if (best !== undefined) setChosen({ other: best, self: name });
+            }}
+            select
+            size="small"
+            value={pair.self}
+          >
+            {summary.self.map(({ length, name }) => (
+              <MenuItem key={name} value={name}>
+                {`${name} (${formatLength(length)})`}
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            label={`${assemblyLabel(other)} sequence`}
+            onChange={(event): void =>
+              setChosen({ other: event.target.value, self: pair.self })
+            }
+            select
+            size="small"
+            value={pair.other}
+          >
+            {partners.map(({ length, name }) => (
+              <MenuItem key={name} value={name}>
+                {`${name} (${formatLength(length)}, ${formatLength(
+                  summary.matches.get(pair.self)?.get(name) ?? 0
+                )} matching)`}
+              </MenuItem>
+            ))}
+          </TextField>
+        </PairControls>
       )}
+      <SyntenyView comparison={comparison} pair={pair} />
       <Typography
         component="h3"
         variant={TYPOGRAPHY_PROPS.VARIANT.HEADING_XSMALL}

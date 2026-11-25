@@ -8,56 +8,99 @@ import {
 } from "@brc/views/EntityView/assembly/components/Synteny/types";
 import { assemblyLabel } from "@brc/views/EntityView/assembly/components/Synteny/utils";
 import {
-  type DotplotViewSnapshot,
   type JBrowseSyntenyConfig,
   type JBrowseSyntenyTrack,
-  type LinearSyntenyViewSnapshot,
+  type LinearSyntenyInit,
+  type SyntenySession,
 } from "./types";
 
 /**
  * The JBrowse app config for one comparison: both assemblies over their UCSC
  * GenArk references, the comparison's PAF as a synteny track, and a session
- * with either a whole-genome dotplot or, given a sequence pair, a linear
- * synteny view of it. This page's assembly is on the dotplot's x axis and on
- * top of the linear view, whichever side of the comparison it is.
+ * that opens on a whole-genome dotplot with this page's assembly on its x
+ * axis, whichever side of the comparison it is.
  * @param comparison - The comparison.
- * @param pair - The sequences to show in a linear synteny view, if any.
  * @returns The config.
  */
 export function buildSyntenyConfig(
-  comparison: Comparison,
-  pair?: SequencePair
+  comparison: Comparison
 ): JBrowseSyntenyConfig {
   const { other, self } = comparison;
   const track = buildSyntenyTrack(comparison);
-  const view: DotplotViewSnapshot | LinearSyntenyViewSnapshot = pair
-    ? {
-        init: {
-          tracks: [[track.trackId]],
-          views: [
-            { assembly: self.accession, loc: pair.self },
-            { assembly: other.accession, loc: pair.other },
-          ],
-        },
-        type: "LinearSyntenyView",
-      }
-    : {
-        init: {
-          tracks: [track.trackId],
-          views: [{ assembly: self.accession }, { assembly: other.accession }],
-        },
-        type: "DotplotView",
-      };
   return {
     assemblies: [self, other].map((assembly) =>
       buildAssembly(assembly.accession, assemblyLabel(assembly))
     ),
     defaultSession: {
       name: `${assemblyLabel(self)} vs ${assemblyLabel(other)}`,
-      views: [view],
+      useWorkspaces: false,
+      views: [
+        {
+          init: {
+            tracks: [track.trackId],
+            views: [
+              { assembly: self.accession },
+              { assembly: other.accession },
+            ],
+          },
+          type: "DotplotView",
+        },
+      ],
     },
     tracks: [track],
   };
+}
+
+/**
+ * What a linear synteny view of one sequence pair shows: this page's
+ * assembly on top, the other under it, and the comparison's synteny track
+ * between them.
+ * @param comparison - The comparison.
+ * @param pair - The sequences to show.
+ * @returns The view's init.
+ */
+export function buildLinearSyntenyInit(
+  comparison: Comparison,
+  pair: SequencePair
+): LinearSyntenyInit {
+  const { other, self } = comparison;
+  return {
+    tracks: [[comparison.bundle.bundle_id]],
+    views: [
+      { assembly: self.accession, loc: pair.self },
+      { assembly: other.accession, loc: pair.other },
+    ],
+  };
+}
+
+/**
+ * Show a sequence pair in the session's linear synteny view, under the
+ * dotplot. An open view's rows move to the new pair, which leaves the view's
+ * tracks and the dotplot as the reader left them. A view still opening is
+ * given the new pair to open instead, and a session without one, because
+ * the pair has only just arrived or the reader closed it, gets a new one.
+ * @param session - The JBrowse app's session.
+ * @param init - The pair's view init.
+ */
+export function showPair(
+  session: SyntenySession,
+  init: LinearSyntenyInit
+): void {
+  const view = session.views.find(({ type }) => type === "LinearSyntenyView");
+  if (!view) {
+    session.addView("LinearSyntenyView", { init });
+    return;
+  }
+  const rows = view.views ?? [];
+  if (view.init || rows.length !== init.views.length) {
+    view.setInit?.(init);
+    return;
+  }
+  init.views.forEach(({ assembly, loc }, index) => {
+    rows[index].navToLocString(loc, assembly).catch((error: unknown) => {
+      console.warn(`Couldn't show ${loc} in the synteny view`, error);
+    });
+  });
 }
 
 /**

@@ -31,24 +31,57 @@ export interface DotplotViewSnapshot {
   type: "DotplotView";
 }
 
-export interface LinearSyntenyViewSnapshot {
+// What a linear synteny view shows, which it reads again whenever it's set.
+export interface LinearSyntenyInit {
   // One list of tracks per pair of neighbouring views.
-  init: { tracks: string[][]; views: { assembly: string; loc: string }[] };
-  type: "LinearSyntenyView";
+  tracks: string[][];
+  views: { assembly: string; loc: string }[];
+}
+
+export interface LinearSyntenyViewSnapshot {
+  init: LinearSyntenyInit;
 }
 
 export interface JBrowseSyntenyConfig {
   assemblies: JBrowseAssembly[];
   defaultSession: {
     name: string;
-    views: (DotplotViewSnapshot | LinearSyntenyViewSnapshot)[];
+    // Pinned off: JBrowse otherwise takes it from a localStorage key that
+    // any JBrowse app on the site can set, and its tiled layout needs a
+    // fixed height.
+    useWorkspaces: false;
+    views: DotplotViewSnapshot[];
   };
   tracks: JBrowseSyntenyTrack[];
 }
 
+/**
+ * The slice of a JBrowse app session that showing a pair needs.
+ */
+export interface SyntenySession {
+  addView: (
+    type: "LinearSyntenyView",
+    snapshot: LinearSyntenyViewSnapshot
+  ) => unknown;
+  views: SyntenySessionView[];
+}
+
+export interface SyntenySessionView {
+  // Set until a linear synteny view has opened what it was given.
+  init?: LinearSyntenyInit;
+  setInit?: (init: LinearSyntenyInit) => void;
+  type: string;
+  // A linear synteny view's rows, top first.
+  views?: SyntenyRow[];
+}
+
+export interface SyntenyRow {
+  navToLocString: (loc: string, assemblyName?: string) => Promise<void>;
+}
+
 export interface Props {
   comparison: Comparison;
-  // Show this pair in a linear synteny view; without one, a whole-genome
-  // dotplot.
+  // The pair to show in a linear synteny view under the dotplot, once
+  // there is one.
   pair?: SequencePair;
 }

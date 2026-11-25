@@ -34,8 +34,8 @@ jest.mock(
   () => ({ useFeatureFlag: (): boolean => mockUseFeatureFlag() })
 );
 
-// JBrowse ships as ESM, which Jest won't load; the stub shows which view the
-// section asked for.
+// JBrowse ships as ESM, which Jest won't load; the stub shows the pair the
+// section asked the app to show under its dotplot, if any.
 jest.mock("next/dynamic", () => ({
   __esModule: true,
   default: (): ((props: {
@@ -43,7 +43,7 @@ jest.mock("next/dynamic", () => ({
   }) => JSX.Element) =>
     function StubViewer({ pair }): JSX.Element {
       return (
-        <div data-testid={pair ? "linear-synteny" : "dotplot"}>
+        <div data-testid="synteny-app">
           {pair ? `${pair.self} ${pair.other}` : ""}
         </div>
       );
@@ -173,10 +173,13 @@ describe("Synteny", () => {
       name: `Compare PvP01 (${PVP01}) with`,
     });
     expect(picker.textContent).toBe(`Salvador I (${SALI})`);
-    expect(screen.getByTestId("dotplot")).toBeTruthy();
+    // One app, for the dotplot and the linear view under it.
+    expect(screen.getAllByTestId("synteny-app")).toHaveLength(1);
     // PvP01 on top, its longest sequence with its best match.
-    expect((await screen.findByTestId("linear-synteny")).textContent).toBe(
-      "LT635625.2 NC_009919.1"
+    await waitFor(() =>
+      expect(screen.getByTestId("synteny-app").textContent).toBe(
+        "LT635625.2 NC_009919.1"
+      )
     );
     expect(mockFetch).toHaveBeenCalledWith(
       `http://localhost:8080/api/datasets/ga-${SALI}/display?to_ext=paf`,
@@ -197,8 +200,10 @@ describe("Synteny", () => {
       name: `Compare Salvador I (${SALI}) with`,
     });
     expect(picker.textContent).toBe(`PvP01 (${PVP01})`);
-    expect((await screen.findByTestId("linear-synteny")).textContent).toBe(
-      "NC_009919.1 LT635625.2"
+    await waitFor(() =>
+      expect(screen.getByTestId("synteny-app").textContent).toBe(
+        "NC_009919.1 LT635625.2"
+      )
     );
   });
 
@@ -212,9 +217,13 @@ describe("Synteny", () => {
       .mockImplementation(() => undefined);
     try {
       renderSection(PVP01);
-      expect(await screen.findByTestId("dotplot")).toBeTruthy();
+      expect(await screen.findByTestId("synteny-app")).toBeTruthy();
       await waitFor(() => expect(consoleWarn).toHaveBeenCalled());
-      expect(screen.queryByTestId("linear-synteny")).toBeNull();
+      // No pair, so the app keeps to its dotplot, and there's nothing to pick.
+      expect(screen.getByTestId("synteny-app").textContent).toBe("");
+      expect(
+        screen.queryByRole("combobox", { name: `PvP01 (${PVP01}) sequence` })
+      ).toBeNull();
     } finally {
       consoleWarn.mockRestore();
     }
@@ -270,10 +279,10 @@ describe("Synteny's pickers", () => {
     renderSection(PVP01);
     // This assembly's other sequence brings its own best match.
     fireEvent.mouseDown(
-      await screen.findByRole("combobox", { name: `PvP01 (${PVP01})` })
+      await screen.findByRole("combobox", { name: `PvP01 (${PVP01}) sequence` })
     );
     fireEvent.click(screen.getByRole("option", { name: /^LT635624.2/ }));
-    expect(screen.getByTestId("linear-synteny").textContent).toBe(
+    expect(screen.getByTestId("synteny-app").textContent).toBe(
       "LT635624.2 NC_009918.1"
     );
     // Another comparison reads its own PAF.
@@ -311,18 +320,22 @@ describe("Synteny's pickers", () => {
       </ThemeProvider>
     );
     const { rerender } = render(page(SALI));
-    await screen.findByRole("combobox", { name: `Salvador I (${SALI})` });
+    await screen.findByRole("combobox", {
+      name: `Salvador I (${SALI}) sequence`,
+    });
     rerender(page(PVP01));
     fireEvent.mouseDown(
-      await screen.findByRole("combobox", { name: `PvP01 (${PVP01})` })
+      await screen.findByRole("combobox", { name: `PvP01 (${PVP01}) sequence` })
     );
     fireEvent.click(screen.getByRole("option", { name: /^LT635624.2/ }));
-    expect(screen.getByTestId("linear-synteny").textContent).toBe(
+    expect(screen.getByTestId("synteny-app").textContent).toBe(
       "LT635624.2 NC_009918.1"
     );
     rerender(page(SALI));
-    await screen.findByRole("combobox", { name: `Salvador I (${SALI})` });
-    expect(screen.getByTestId("linear-synteny").textContent).toBe(
+    await screen.findByRole("combobox", {
+      name: `Salvador I (${SALI}) sequence`,
+    });
+    expect(screen.getByTestId("synteny-app").textContent).toBe(
       "NC_009919.1 LT635625.2"
     );
   });
