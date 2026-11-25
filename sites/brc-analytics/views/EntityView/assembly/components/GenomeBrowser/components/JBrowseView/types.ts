@@ -9,6 +9,7 @@ export interface UriLocation {
 }
 
 export interface JBrowseAssembly {
+  displayName?: string;
   name: string;
   refNameAliases: {
     adapter: { location: UriLocation; type: "RefNameAliasAdapter" };

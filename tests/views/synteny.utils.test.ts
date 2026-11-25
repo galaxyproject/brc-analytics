@@ -1,0 +1,337 @@
+import { buildSyntenyConfig } from "@brc/views/EntityView/assembly/components/Synteny/components/SyntenyView/utils";
+import {
+  buildComparisonDownloads,
+  defaultPair,
+  formatLength,
+  listComparisons,
+  rankPartners,
+  summarizePaf,
+} from "@brc/views/EntityView/assembly/components/Synteny/utils";
+import {
+  type AssemblyAssetsResponse,
+  type AssetBundle,
+  type AssetFile,
+  type ProducerBundles,
+} from "@repo/shared/services/assets/types";
+
+const PVP01 = "GCA_900093555.2";
+const SALI = "GCF_000002415.2";
+const PVW1 = "GCA_914969965.1";
+const GALAXY = "http://localhost:8080/api/datasets";
+const NAMES = { [PVP01]: "PvP01", [SALI]: "Salvador I" };
+
+/**
+ * A published file.
+ * @param role - Its role.
+ * @param filename - Its filename.
+ * @param datatype - Its Galaxy datatype.
+ * @param bundleId - The bundle publishing it.
+ * @returns The file.
+ */
+function file(
+  role: string,
+  filename: string,
+  datatype: string,
+  bundleId: string
+): AssetFile {
+  return {
+    datatype,
+    filename,
+    index: null,
+    role,
+    size: 1,
+    stable_url: `/api/v1/assets/files/bundles/${bundleId}/${filename}`,
+    url: `${GALAXY}/${bundleId}-${role}/display?to_ext=${datatype}`,
+  };
+}
+
+/**
+ * A genome-alignment bundle comparing one assembly with another.
+ * @param bundleId - Its id.
+ * @param assembly - The bundle's assembly, the PAF's target.
+ * @param comparedTo - The compared assembly, the PAF's query.
+ * @returns The bundle.
+ */
+function alignment(
+  bundleId: string,
+  assembly: string,
+  comparedTo: string
+): AssetBundle {
+  return {
+    bundle_id: bundleId,
+    files: [file("alignment", "alignment.paf", "paf", bundleId)],
+    producer: { id: "genome-alignment", version: 1 },
+    published_at: "2026-11-25T01:26:19Z",
+    ro_crate: file("ro-crate", "ro-crate.zip", "zip", bundleId),
+    subject: { assembly, compared_to: comparedTo },
+  };
+}
+
+/**
+ * One comparison's entry in the asset API's listing.
+ * @param bundles - Its bundles, latest first.
+ * @param side - Which side the requested accession is.
+ * @returns The entry.
+ */
+function entry(
+  bundles: AssetBundle[],
+  side: ProducerBundles["side"]
+): ProducerBundles {
+  const { assembly, compared_to } = bundles[0].subject;
+  return {
+    assembly,
+    bundles,
+    compared_to: compared_to ?? null,
+    latest: bundles[0].bundle_id,
+    producer: "genome-alignment",
+    side,
+  };
+}
+
+const VS_SALI = alignment("ga-pvp01-sali", PVP01, SALI);
+const VS_SALI_OLD = alignment("ga-pvp01-sali-old", PVP01, SALI);
+const VS_PVW1 = alignment("ga-pvp01-pvw1", PVP01, PVW1);
+
+// PvP01's page: two comparisons and a producer that compares nothing.
+const PVP01_ASSETS: AssemblyAssetsResponse = {
+  accession: PVP01,
+  producers: [
+    {
+      assembly: PVP01,
+      bundles: [
+        {
+          ...VS_SALI,
+          bundle_id: "rc",
+          files: [file("coverage", "coverage.bw", "bigwig", "rc")],
+          producer: { id: "read-coverage", version: 1 },
+          subject: { assembly: PVP01 },
+        },
+      ],
+      compared_to: null,
+      latest: "rc",
+      producer: "read-coverage",
+      side: "assembly",
+    },
+    entry([VS_SALI, VS_SALI_OLD], "assembly"),
+    entry([VS_PVW1], "assembly"),
+  ],
+};
+
+// Sal-I's page: the same PvP01 comparison, from the compared side.
+const SALI_ASSETS: AssemblyAssetsResponse = {
+  accession: SALI,
+  producers: [entry([VS_SALI], "compared_to")],
+};
+
+// minimap2 PAF, Sal-I (query) aligned to PvP01 (target): chr14 matches
+// chr14 best, with a smaller hit on chr13, and chr13 matches chr13.
+const PAF = [
+  "NC_009919.1\t3120417\t0\t3000000\t+\tLT635625.2\t3153402\t0\t3000000\t2900000\t3000000\t60",
+  "NC_009919.1\t3120417\t0\t50000\t+\tLT635625.2\t3153402\t50000\t100000\t40000\t50000\t60",
+  "NC_009918.1\t2066432\t0\t1000000\t-\tLT635625.2\t3153402\t100000\t1100000\t300000\t1000000\t0",
+  "NC_009918.1\t2066432\t0\t2000000\t+\tLT635624.2\t2083024\t0\t2000000\t1900000\t2000000\t60",
+  "",
+].join("\n");
+
+describe("listComparisons", () => {
+  it("lists each comparison's latest bundle from the page's side, with names", () => {
+    const comparisons = listComparisons(PVP01_ASSETS, NAMES);
+    expect(comparisons).toEqual([
+      {
+        bundle: VS_SALI,
+        other: { accession: SALI, name: "Salvador I" },
+        paf: VS_SALI.files[0],
+        self: { accession: PVP01, name: "PvP01" },
+        side: "assembly",
+      },
+      {
+        bundle: VS_PVW1,
+        other: { accession: PVW1 },
+        paf: VS_PVW1.files[0],
+        self: { accession: PVP01, name: "PvP01" },
+        side: "assembly",
+      },
+    ]);
+  });
+
+  it("puts the compared side's own assembly first", () => {
+    const [comparison] = listComparisons(SALI_ASSETS, NAMES);
+    expect(comparison.self).toEqual({ accession: SALI, name: "Salvador I" });
+    expect(comparison.other).toEqual({ accession: PVP01, name: "PvP01" });
+    expect(comparison.side).toBe("compared_to");
+  });
+
+  it("skips a comparison with no PAF, and assemblies with none", () => {
+    const noPaf = { ...VS_SALI, files: [] };
+    expect(
+      listComparisons(
+        { accession: PVP01, producers: [entry([noPaf], "assembly")] },
+        NAMES
+      )
+    ).toEqual([]);
+    expect(listComparisons({ accession: PVP01, producers: [] }, NAMES)).toEqual(
+      []
+    );
+  });
+});
+
+describe("summarizePaf", () => {
+  it("takes the target as this assembly on the bundle's assembly's page", () => {
+    const summary = summarizePaf(PAF, "assembly");
+    expect(summary.self).toEqual([
+      { length: 3153402, name: "LT635625.2" },
+      { length: 2083024, name: "LT635624.2" },
+    ]);
+    expect(summary.other).toEqual([
+      { length: 3120417, name: "NC_009919.1" },
+      { length: 2066432, name: "NC_009918.1" },
+    ]);
+    expect(summary.matches.get("LT635625.2")).toEqual(
+      new Map([
+        ["NC_009919.1", 2940000],
+        ["NC_009918.1", 300000],
+      ])
+    );
+  });
+
+  it("takes the query as this assembly on the compared assembly's page", () => {
+    const summary = summarizePaf(PAF, "compared_to");
+    expect(summary.self.map(({ name }) => name)).toEqual([
+      "NC_009919.1",
+      "NC_009918.1",
+    ]);
+    expect(summary.matches.get("NC_009918.1")).toEqual(
+      new Map([
+        ["LT635625.2", 300000],
+        ["LT635624.2", 1900000],
+      ])
+    );
+  });
+});
+
+describe("defaultPair and rankPartners", () => {
+  it("opens on this assembly's longest sequence and its best match", () => {
+    expect(defaultPair(summarizePaf(PAF, "assembly"))).toEqual({
+      other: "NC_009919.1",
+      self: "LT635625.2",
+    });
+    expect(defaultPair(summarizePaf(PAF, "compared_to"))).toEqual({
+      other: "LT635625.2",
+      self: "NC_009919.1",
+    });
+  });
+
+  it("ranks the other's sequences by matching bases, then length", () => {
+    const summary = summarizePaf(PAF, "compared_to");
+    expect(rankPartners(summary, "NC_009918.1").map((s) => s.name)).toEqual([
+      "LT635624.2",
+      "LT635625.2",
+    ]);
+    // Nothing matches an unaligned name, so it's longest first.
+    expect(rankPartners(summary, "elsewhere").map((s) => s.name)).toEqual([
+      "LT635625.2",
+      "LT635624.2",
+    ]);
+  });
+
+  it("has no pair for a PAF that aligns nothing", () => {
+    expect(defaultPair(summarizePaf("", "assembly"))).toBeUndefined();
+  });
+});
+
+describe("buildSyntenyConfig", () => {
+  const [fromPvp01] = listComparisons(PVP01_ASSETS, NAMES);
+  const [fromSali] = listComparisons(SALI_ASSETS, NAMES);
+  const track = {
+    adapter: {
+      pafLocation: {
+        locationType: "UriLocation",
+        uri: `${GALAXY}/ga-pvp01-sali-alignment/display?to_ext=paf`,
+      },
+      queryAssembly: SALI,
+      targetAssembly: PVP01,
+      type: "PAFAdapter",
+    },
+    assemblyNames: [SALI, PVP01],
+    name: "alignment (genome-alignment)",
+    trackId: "ga-pvp01-sali",
+    type: "SyntenyTrack",
+  };
+
+  it("reads both assemblies from UCSC and the PAF from Galaxy", () => {
+    const config = buildSyntenyConfig(fromPvp01);
+    expect(
+      config.assemblies.map(({ displayName, name }) => [name, displayName])
+    ).toEqual([
+      [PVP01, `PvP01 (${PVP01})`],
+      [SALI, `Salvador I (${SALI})`],
+    ]);
+    expect(config.assemblies[1].sequence.adapter.twoBitLocation.uri).toBe(
+      `https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/415/${SALI}/${SALI}.2bit`
+    );
+    expect(config.tracks).toEqual([track]);
+  });
+
+  it("keeps the PAF's query and target on the compared side's page", () => {
+    expect(buildSyntenyConfig(fromSali).tracks).toEqual([track]);
+  });
+
+  it("puts this assembly on the dotplot's x axis", () => {
+    expect(buildSyntenyConfig(fromSali).defaultSession).toEqual({
+      name: `Salvador I (${SALI}) vs PvP01 (${PVP01})`,
+      views: [
+        {
+          init: {
+            tracks: ["ga-pvp01-sali"],
+            views: [{ assembly: SALI }, { assembly: PVP01 }],
+          },
+          type: "DotplotView",
+        },
+      ],
+    });
+  });
+
+  it("puts this assembly on top of a linear synteny view of the pair", () => {
+    const pair = { other: "LT635625.2", self: "NC_009919.1" };
+    expect(buildSyntenyConfig(fromSali, pair).defaultSession.views).toEqual([
+      {
+        init: {
+          tracks: [["ga-pvp01-sali"]],
+          views: [
+            { assembly: SALI, loc: "NC_009919.1" },
+            { assembly: PVP01, loc: "LT635625.2" },
+          ],
+        },
+        type: "LinearSyntenyView",
+      },
+    ]);
+  });
+});
+
+describe("buildComparisonDownloads", () => {
+  it("offers the PAF and RO-Crate at their stable URLs", () => {
+    const [comparison] = listComparisons(SALI_ASSETS, NAMES);
+    expect(buildComparisonDownloads(comparison)).toEqual([
+      {
+        filename: "alignment.paf",
+        producer: "genome-alignment",
+        publishedAt: "2026-11-25T01:26:19Z",
+        url: "/api/v1/assets/files/bundles/ga-pvp01-sali/alignment.paf",
+      },
+      {
+        filename: "ro-crate.zip",
+        producer: "genome-alignment",
+        publishedAt: "2026-11-25T01:26:19Z",
+        url: "/api/v1/assets/files/bundles/ga-pvp01-sali/ro-crate.zip",
+      },
+    ]);
+  });
+});
+
+describe("formatLength", () => {
+  it("picks Mb, kb or bp", () => {
+    expect(formatLength(3153402)).toBe("3.15 Mb");
+    expect(formatLength(43672)).toBe("43.7 kb");
+    expect(formatLength(512)).toBe("512 bp");
+  });
+});

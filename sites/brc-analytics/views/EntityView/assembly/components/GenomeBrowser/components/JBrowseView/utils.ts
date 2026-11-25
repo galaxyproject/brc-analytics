@@ -75,11 +75,16 @@ export function buildTrack(
 /**
  * The JBrowse assembly for an accession: UCSC's 2bit, with its chromAlias
  * file so GenBank, RefSeq and UCSC sequence names all resolve.
- * @param accession - The assembly's accession.
+ * @param accession - The assembly's accession, which is also its JBrowse name.
+ * @param displayName - What JBrowse labels it with, if not the accession.
  * @returns The assembly config.
  */
-export function buildAssembly(accession: string): JBrowseAssembly {
+export function buildAssembly(
+  accession: string,
+  displayName?: string
+): JBrowseAssembly {
   return {
+    ...(displayName ? { displayName } : {}),
     name: accession,
     refNameAliases: {
       adapter: {
@@ -125,6 +130,6 @@ export async function openFirstSequence(
  * @param url - The URL.
  * @returns The location.
  */
-function uri(url: string): UriLocation {
+export function uri(url: string): UriLocation {
   return { locationType: "UriLocation", uri: url };
 }

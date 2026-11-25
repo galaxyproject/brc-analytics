@@ -52,6 +52,7 @@
     "@emotion/react": "^11.14.0",
     "@emotion/server": "^11",
     "@emotion/styled": "^11.14.1",
+    "@jbrowse/react-app2": "4.3.0",
     "@jbrowse/react-linear-genome-view2": "4.3.0",
     "@mdx-js/loader": "^3.0.1",
     "@mdx-js/react": "^3.0.1",
