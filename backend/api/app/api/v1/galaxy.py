@@ -9,7 +9,8 @@ from typing import Any, Dict, Optional
 from bioblend import ConnectionError as BioblendConnectionError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import ValidationError
 
 from app.core.cache import CacheService
 from app.core.config import get_settings
@@ -21,6 +22,7 @@ from app.core.dependencies import (
     get_sra_mirror_service,
 )
 from app.core.galaxy_credential import GalaxyCredential
+from app.core.rate_limit import client_ip
 from app.db.crud import create_galaxy_job, get_user_by_keycloak_sub
 from app.db.session import db_session
 from app.models.galaxy import (
@@ -35,9 +37,12 @@ from app.models.galaxy import (
     KmindexQueueStatus,
     KmindexResults,
     KmindexSort,
+    KmindexSubmitQueued,
     KmindexSummary,
+    KmindexToolRequestStatus,
 )
 from app.models.logan import JOB_ID_PATTERN
+from app.services import kmindex_pending
 from app.services.galaxy_service import (
     GalaxyAccountNotLinkedError,
     GalaxyJobAggregating,
@@ -45,10 +50,13 @@ from app.services.galaxy_service import (
     GalaxyJobNotComplete,
     GalaxyJobNotFound,
     GalaxyService,
+    GalaxySubmitNotStarted,
     KmindexFiltersUnavailable,
     KmindexQueryUnavailable,
     KmindexUnknownIndex,
     ShardFetchError,
+    ToolRequestNotFound,
+    ToolRequestPending,
     is_unlinked_account_error,
 )
 from app.services.kmindex_filters import (
@@ -58,6 +66,7 @@ from app.services.kmindex_filters import (
     subset_row_count,
 )
 from app.services.kmindex_submissions import record_submission
+from app.services.logan_jobs import submission_fingerprint
 from app.services.sra_mirror import (
     SRAMirrorService,
     export_download_name,
@@ -378,14 +387,163 @@ async def kmindex_queue_history(
         ) from e
 
 
-@router.post("/kmindex/submit", response_model=GalaxyJobResponse)
+async def _record_ownership(
+    *,
+    galaxy_instance_url: str,
+    galaxy_job_id: str,
+    indexes: list[str],
+    user_sub: Optional[str],
+) -> None:
+    """Put a signed-in visitor's job in their account. Never raises."""
+    if not user_sub or not get_settings().DATABASE_URL:
+        return
+    # Lazy DB access on purpose: a Depends(get_db_session) here would 500 this
+    # anonymous-capable route wherever DATABASE_URL is unset.
+    try:
+        async with db_session() as db:
+            user = await get_user_by_keycloak_sub(db, user_sub)
+            if user is not None:
+                await create_galaxy_job(
+                    db,
+                    user_id=user.id,
+                    galaxy_job_id=galaxy_job_id,
+                    galaxy_instance_url=galaxy_instance_url,
+                    tool="kmindex",
+                    params={"indexes": indexes},
+                )
+                await db.commit()
+    except Exception:
+        logger.exception("Failed to record ownership for job %s", galaxy_job_id)
+
+
+async def _book_kmindex_job(
+    galaxy_service: GalaxyService,
+    job_id: str,
+    submission: KmindexQuerySubmission,
+    credential: Optional[GalaxyCredential],
+) -> None:
+    """Everything a web search's job needs once Galaxy has made it."""
+    if credential is not None and credential.kind == "user":
+        await _record_ownership(
+            galaxy_instance_url=galaxy_service.target.base_url,
+            galaxy_job_id=job_id,
+            indexes=list(submission.indexes),
+            user_sub=credential.user_sub,
+        )
+    await record_submission(
+        credential=credential,
+        galaxy_job_id=job_id,
+        source="native",
+        submission=submission,
+    )
+
+
+class QueuedSearchNotYours(Exception):
+    """A queued search is being polled by someone other than its sender."""
+
+
+async def _job_for_queued_request(
+    galaxy_service: GalaxyService, tool_request_id: str
+) -> Optional[str]:
+    """
+    Look once for the job behind a queued search, booking it the first time
+    it turns up.
+
+    The booking uses what the submit kept -- whose search it was -- not the
+    credential polling for it. Galaxy's tool request lookup has no owner
+    check, so any credential sees the request.
+
+    @returns: the job id, or None while Galaxy still holds the request.
+    @raises QueuedSearchNotYours: a signed-in visitor's search polled on any
+        other credential, which couldn't follow the job it becomes.
+    @raises GalaxySubmitNotStarted: Galaxy failed the request.
+    @raises ToolRequestNotFound: Galaxy has no such request.
+    @raises Exception: Galaxy couldn't be asked.
+    """
+    cache = galaxy_service.cache
+    record = await kmindex_pending.request_record(cache, tool_request_id)
+    owner = record.get("user_sub") if record else None
+    caller = galaxy_service.credential
+    if owner and (caller is None or caller.kind != "user" or caller.user_sub != owner):
+        # Typically a session that lapsed and fell back to the service key.
+        # Galaxy would show the request, but the job it becomes is the
+        # sender's, and only their session can follow it; signing in again
+        # picks the wait back up. The gate lasts only as long as the record.
+        raise QueuedSearchNotYours(tool_request_id)
+    search = record.get("search") if record else None
+    try:
+        job_id = await galaxy_service.check_tool_request(tool_request_id)
+    except (GalaxySubmitNotStarted, ToolRequestNotFound):
+        # Gone, so the hold would only hand a resubmit the same dead
+        # request.
+        await kmindex_pending.forget(
+            cache, kmindex_pending.request_key(tool_request_id)
+        )
+        if search:
+            await kmindex_pending.release(cache, search, tool_request_id)
+        raise
+    if job_id is None:
+        return None
+    if record is None:
+        logger.warning(
+            f"Job {job_id} for tool request {tool_request_id} has no kept "
+            "record, so it goes unbooked"
+        )
+        return job_id
+    # From here the page follows the job, and the same search sent again is a
+    # new one, as it is for any search that started on time.
+    if search:
+        await kmindex_pending.release(cache, search, tool_request_id)
+    # Read before claiming: a claim taken for a record that won't read would
+    # block the booking for good and fail this poll for nothing.
+    try:
+        submission = KmindexQuerySubmission(**record.get("submission", {}))
+    except (TypeError, ValidationError):
+        logger.warning(f"Kept search for {tool_request_id} no longer reads")
+        return job_id
+    if await kmindex_pending.claim_booking(cache, tool_request_id):
+        credential = GalaxyCredential(
+            kind=record.get("identity") or "service",
+            secret="",
+            user_sub=owner,
+        )
+        await _book_kmindex_job(galaxy_service, job_id, submission, credential)
+    return job_id
+
+
+def _queued_response(
+    tool_request_id: str, credential: Optional[GalaxyCredential]
+) -> JSONResponse:
+    body = KmindexSubmitQueued(
+        identity=credential.kind if credential else None,
+        message=(
+            "Galaxy has the search but hasn't started a job for it yet. "
+            f"Poll /kmindex/requests/{tool_request_id} for the job."
+        ),
+        tool_request_id=tool_request_id,
+    )
+    return JSONResponse(status_code=202, content=body.model_dump())
+
+
+@router.post(
+    "/kmindex/submit",
+    response_model=GalaxyJobResponse,
+    responses={202: {"model": KmindexSubmitQueued}},
+)
 async def submit_kmindex_query(
+    request: Request,
     submission: KmindexQuerySubmission,
     galaxy_service: GalaxyService = Depends(get_galaxy_service),
     _rate_limit=Depends(check_rate_limit),
     _submit_limit=Depends(check_submit_rate_limit),
 ):
-    """Submit a Logan/kmindex sequence search. Poll the returned job_id for status."""
+    """
+    Submit a Logan/kmindex sequence search. Poll the returned job_id for status.
+
+    A 202 means Galaxy accepted the search but hasn't made its job yet: poll
+    the returned tool_request_id instead. Sending the same search again while
+    it waits attaches to it rather than queueing it twice.
+    """
     try:
         if not galaxy_service.is_available():
             raise HTTPException(
@@ -398,42 +556,50 @@ async def submit_kmindex_query(
                 status_code=400, detail="Query sequence cannot be empty"
             )
 
-        response = await galaxy_service.submit_kmindex_query(submission)
-        logger.info(f"kmindex query submitted successfully: {response.job_id}")
-
         credential = galaxy_service.credential
-        if (
-            credential is not None
-            and credential.kind == "user"
-            and get_settings().DATABASE_URL
-        ):
-            # Lazy DB access on purpose: a Depends(get_db_session) here would
-            # 500 this anonymous-capable route wherever DATABASE_URL is unset.
-            try:
-                async with db_session() as db:
-                    user = await get_user_by_keycloak_sub(db, credential.user_sub)
-                    if user is not None:
-                        await create_galaxy_job(
-                            db,
-                            user_id=user.id,
-                            galaxy_job_id=response.job_id,
-                            galaxy_instance_url=(galaxy_service.target.base_url),
-                            tool="kmindex",
-                            params={"indexes": submission.indexes},
-                        )
-                        await db.commit()
-            except Exception:
-                logger.exception(
-                    "Failed to record ownership for job %s", response.job_id
-                )
-
-        await record_submission(
-            credential=credential,
-            galaxy_job_id=response.job_id,
-            source="native",
-            submission=submission,
+        search = kmindex_pending.search_key(
+            kmindex_pending.requester(credential, client_ip(request)),
+            submission_fingerprint(submission),
         )
+        held = await kmindex_pending.queued_for(galaxy_service.cache, search)
+        if held:
+            try:
+                job_id = await _job_for_queued_request(galaxy_service, held)
+            except (GalaxySubmitNotStarted, ToolRequestNotFound):
+                # Galaxy dropped it, so nothing is running: start afresh. Let
+                # the hold go here too, since a record Redis evicted can't say
+                # which search it was, and the claim below would trip on it.
+                await kmindex_pending.release(galaxy_service.cache, search, held)
+                job_id = None
+                held = None
+            except Exception as e:
+                # Can't tell, and asking Galaxy again could run it twice.
+                logger.warning(f"Could not check queued tool request {held}: {e}")
+                job_id = None
+            if job_id:
+                return GalaxyJobResponse(
+                    job_id=job_id,
+                    identity=credential.kind if credential else None,
+                    message=f"kmindex job {job_id} from the search already queued",
+                )
+            if held:
+                return _queued_response(held, credential)
 
+        try:
+            response = await galaxy_service.submit_kmindex_query(
+                submission, wait=kmindex_pending.WEB_SUBMIT_WAIT
+            )
+        except ToolRequestPending as e:
+            await kmindex_pending.remember(
+                galaxy_service.cache,
+                e.tool_request_id,
+                submission,
+                credential,
+                search,
+            )
+            return _queued_response(e.tool_request_id, credential)
+        logger.info(f"kmindex query submitted successfully: {response.job_id}")
+        await _book_kmindex_job(galaxy_service, response.job_id, submission, credential)
         return response
 
     except HTTPException:
@@ -455,6 +621,58 @@ async def submit_kmindex_query(
         raise HTTPException(
             status_code=500, detail="Failed to submit kmindex query"
         ) from e
+
+
+@router.get(
+    "/kmindex/requests/{tool_request_id}", response_model=KmindexToolRequestStatus
+)
+async def get_kmindex_tool_request(
+    tool_request_id: str = PathParam(..., pattern=JOB_ID_PATTERN),
+    galaxy_service: GalaxyService = Depends(get_galaxy_service),
+    _rate_limit=Depends(check_rate_limit),
+):
+    """
+    Whether Galaxy has made the job for a search the submit answered 202 to.
+
+    Read on the Galaxy searches are submitted to, never routed by id length:
+    a tool request id is as short as a legacy job id. Not an ownership check:
+    any caller with the id learns the job id, which Galaxy's own job and
+    dataset checks still guard.
+    """
+    if not galaxy_service.is_available():
+        raise HTTPException(
+            status_code=503,
+            detail="Galaxy service is not available. Please check configuration.",
+        )
+    try:
+        job_id = await _job_for_queued_request(galaxy_service, tool_request_id)
+    except GalaxySubmitNotStarted as e:
+        raise HTTPException(
+            status_code=422,
+            detail="Galaxy could not start this search. Submit it again.",
+        ) from e
+    except ToolRequestNotFound as e:
+        raise HTTPException(
+            status_code=404, detail="Galaxy has no such queued search"
+        ) from e
+    except QueuedSearchNotYours as e:
+        # Not final: signing back in as the sender lets the page carry on.
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Sign in as the account that sent this search to keep following it."
+            ),
+        ) from e
+    except Exception as e:
+        logger.warning(f"Could not read tool request {tool_request_id}: {e}")
+        raise HTTPException(
+            status_code=502, detail="Could not reach Galaxy to check the search"
+        ) from e
+    return KmindexToolRequestStatus(
+        job_id=job_id,
+        status="submitted" if job_id else "queued",
+        tool_request_id=tool_request_id,
+    )
 
 
 @router.get("/kmindex/jobs/{job_id}/results", response_model=KmindexResults)
