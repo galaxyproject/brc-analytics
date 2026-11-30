@@ -27,6 +27,7 @@ from app.services.asset_galaxy import (
     AnonymousAccessError,
     AnonymousClient,
     GalaxyClient,
+    GalaxyRequestError,
 )
 from app.services.asset_publisher import (
     STALE_LOCK_AGE,
@@ -1770,6 +1771,66 @@ def test_anonymous_redirect_loop_is_an_access_error(method):
     with AnonymousClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(AnonymousAccessError):
             getattr(client, method)(f"{GALAXY}/api/datasets/1/display")
+
+
+def keyed_client(handler) -> GalaxyClient:
+    return GalaxyClient(GALAXY, KEY, transport=httpx.MockTransport(handler))
+
+
+def keyed_call(client: GalaxyClient, call: str):
+    if call == "get":
+        return client.get("/api/workflows")
+    return client.download("/api/datasets/1/display")
+
+
+# Somewhere a proxy might send the client instead, with credentials of its
+# own that mustn't reach an error message.
+REDIRECT_SECRET = "presigned-secret"
+REDIRECT_TARGET = f"https://user:{REDIRECT_SECRET}@s3.test/x?sig={REDIRECT_SECRET}"
+
+
+@pytest.mark.parametrize("call", ["get", "download"])
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_keyed_client_treats_a_redirect_as_a_failure(call, status):
+    def handler(request):
+        return httpx.Response(
+            status,
+            headers={"location": REDIRECT_TARGET},
+            content=f"<html>moved to {REDIRECT_TARGET}</html>".encode(),
+        )
+
+    with keyed_client(handler) as client:
+        with pytest.raises(GalaxyRequestError) as raised:
+            keyed_call(client, call)
+    assert raised.value.status_code == status
+    assert REDIRECT_SECRET not in str(raised.value)
+    assert KEY not in str(raised.value)
+
+
+def test_keyed_client_refuses_an_answer_that_isnt_json():
+    def handler(request):
+        return httpx.Response(200, content=b"<html>a login page</html>")
+
+    with keyed_client(handler) as client:
+        with pytest.raises(GalaxyRequestError, match="not JSON") as raised:
+            client.get("/api/workflows")
+    assert raised.value.status_code == 200
+    assert "login page" not in str(raised.value)
+
+
+@pytest.mark.parametrize("call", ["get", "download"])
+def test_keyed_client_wraps_a_body_it_cant_decode(call):
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"content-encoding": "gzip"},
+            stream=Body(b"not gzip at all"),
+        )
+
+    with keyed_client(handler) as client:
+        with pytest.raises(GalaxyRequestError) as raised:
+            keyed_call(client, call)
+    assert KEY not in str(raised.value)
 
 
 def test_cli_refuses_galaxy_url_with_credentials(galaxy, monkeypatch, capsys):

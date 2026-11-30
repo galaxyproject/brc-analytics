@@ -258,23 +258,39 @@ class GalaxyClient:
         self.close()
 
     def _check(self, response: httpx.Response, method: str, path: str) -> None:
-        if response.is_error:
-            raise GalaxyRequestError(
-                f"Galaxy: {method} {path} -> {response.status_code}: "
-                f"{_error_detail(response)}",
-                response.status_code,
-            )
+        """Refuse anything but a 2xx. Redirects aren't followed, since the
+        key would go along; a 3xx is reported by status alone, as its
+        target or body may carry credentials of its own."""
+        if response.is_success:
+            return
+        if 300 <= response.status_code < 400:
+            detail = "redirected elsewhere, which isn't followed"
+        else:
+            detail = _error_detail(response)
+        raise GalaxyRequestError(
+            f"Galaxy: {method} {path} -> {response.status_code}: {detail}",
+            response.status_code,
+        )
 
     def request(self, method: str, path: str, **kwargs: Any) -> Any:
         """An authenticated API call; its JSON response, or None if empty."""
         try:
             response = self._user.request(method, path, **kwargs)
-        except httpx.TransportError as exc:
+        except httpx.RequestError as exc:
             raise GalaxyRequestError(
                 f"Galaxy: {method} {path} failed: {exc}", 0
             ) from exc
         self._check(response, method, path)
-        return response.json() if response.content else None
+        if not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError:
+            raise GalaxyRequestError(
+                f"Galaxy: {method} {path} -> {response.status_code}: "
+                "the answer is not JSON",
+                response.status_code,
+            ) from None
 
     def get(self, path: str, **kwargs: Any) -> Any:
         return self.request("GET", path, **kwargs)
@@ -332,7 +348,7 @@ class GalaxyClient:
         size = 0
         try:
             with self._user.stream("GET", path, params=params) as response:
-                if response.is_error:
+                if not response.is_success:
                     response.read()
                 self._check(response, "GET", path)
                 with destination.open("wb") if destination else _Discard() as out:
@@ -340,7 +356,7 @@ class GalaxyClient:
                         digest.update(chunk)
                         size += len(chunk)
                         out.write(chunk)
-        except httpx.TransportError as exc:
+        except httpx.RequestError as exc:
             raise GalaxyRequestError(f"Galaxy: GET {path} failed: {exc}", 0) from exc
         return digest.hexdigest(), size
 
