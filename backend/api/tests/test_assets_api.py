@@ -5,7 +5,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app import main
 from app.api.v1 import assets
+from app.core import dependencies
+from app.core.config import get_settings
 from app.core.dependencies import get_asset_catalog
 from app.services.asset_catalog import AssetCatalog
 from tests.test_asset_catalog import OTHER_ACCESSION, make_manifest
@@ -16,12 +19,14 @@ PREFIX = "/api/v1/assets"
 
 @pytest.fixture
 def versions():
+    """Two runs of v1 and two of v2, published out of version order, so
+    ranking by date alone would put v1-new first."""
     return {
         "v1-old": make_manifest(
             published_at="2026-01-01T00:00:00Z", reads_sha="1" * 64
         ),
         "v1-new": make_manifest(
-            published_at="2026-02-01T00:00:00Z", reads_sha="2" * 64
+            published_at="2026-12-01T00:00:00Z", reads_sha="2" * 64
         ),
         "v2-old": make_manifest(
             version=2, published_at="2026-03-01T00:00:00Z", reads_sha="3" * 64
@@ -224,10 +229,6 @@ def test_resolver_routes_are_in_the_schema_once(client):
 @pytest.fixture
 def real_app(tmp_path, monkeypatch):
     """The app as main builds it, on an empty site catalog."""
-    from app import main
-    from app.core import dependencies
-    from app.core.config import get_settings
-
     for name in ("assemblies.json", "organisms.json", "workflows.json"):
         (tmp_path / name).write_text("[]")
     monkeypatch.setenv("CATALOG_PATH", str(tmp_path))
@@ -255,8 +256,6 @@ def test_app_resolves_through_its_catalog(real_app, versions):
 
 
 def test_asset_catalog_is_a_singleton_until_reset():
-    from app.core import dependencies
-
     dependencies.reset_all_services()
     catalog = dependencies.get_asset_catalog()
     assert dependencies.get_asset_catalog() is catalog

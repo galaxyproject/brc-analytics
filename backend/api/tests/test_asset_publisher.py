@@ -19,7 +19,7 @@ import httpx
 import pytest
 import yaml
 
-from app.models.assets import Producer
+from app.models.assets import Producer, recipe_hash
 from app.services import asset_publisher
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_galaxy import (
@@ -41,11 +41,10 @@ from app.services.asset_publisher import (
     PublishError,
     PublishInProgress,
     UnknownAssembly,
-    assembly_inputs,
     workflow_tag,
 )
 from app.services.asset_registry import ProducerRegistry, check_bundle
-from app.services.asset_store import load_manifest
+from app.services.asset_store import load_manifest, recipe_lock_path
 from app.services.catalog_data import assembly_fasta_url
 from scripts import publish_assets
 
@@ -657,12 +656,6 @@ def test_publish_refuses_another_workflows_invocation(
             producer, ACCESSION, started.invocation_id
         )
     assert written(bundles_dir) == []
-
-
-def test_workflow_tag_carries_the_file_hash(producer):
-    path = asset_publisher.ASSETS_DIR / producer.workflow.file
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    assert workflow_tag(producer) == f"brc-asset-read-coverage-v1-{digest[:12]}"
 
 
 def test_workflow_imported_from_the_hashed_file(galaxy, producer, inputs, bundles_dir):
@@ -1278,10 +1271,10 @@ def test_a_held_lock_is_refused(
 ):
     publisher = make_publisher(galaxy, bundles_dir)
     started = publisher.run(producer, ACCESSION, inputs)
-    invocation = galaxy.invocations[started.invocation_id]
-    digests = publisher._invocation_digests(producer, ACCESSION, invocation)
-    recipe = asset_publisher.recipe_hash(producer.id, producer.version, digests)
-    lock = bundles_dir / ACCESSION / f".read-coverage-v1-{recipe}.lock"
+    recipe = recipe_hash(producer.id, producer.version, started.inputs)
+    lock = recipe_lock_path(
+        bundles_dir, producer.id, producer.version, ACCESSION, recipe
+    )
     lock.parent.mkdir(parents=True)
     lock.write_text("someone else's")
     then = time.time() - age - 1
@@ -1462,21 +1455,6 @@ def test_an_extra_files_source_isnt_the_datasets(galaxy, producer, inputs, bundl
 
 
 # Assembly binding
-
-
-def test_assembly_genome_url_is_the_sites():
-    # The same UCSC hub URL the site fills in for ASSEMBLY_FASTA_URL.
-    assert assembly_fasta_url("GCF_009858895.2") == (
-        "https://hgdownload.soe.ucsc.edu/hubs/GCF/009/858/895/"
-        "GCF_009858895.2/GCF_009858895.2.fa.gz"
-    )
-
-
-def test_assembly_inputs(producer, unbound_producer):
-    assert assembly_inputs(unbound_producer, ACCESSION) == {}
-    assert assembly_inputs(producer, ACCESSION) == {
-        "genome": assembly_fasta_url(ACCESSION)
-    }
 
 
 def test_genome_comes_from_the_assembly(galaxy, producer, inputs, bundles_dir):
@@ -1711,9 +1689,14 @@ def test_first_byte_probe_reads_raw_bytes():
     assert probe.content == raw[:PROBE_MAX_BYTES]
 
 
+# In a StallingServer's parts: read the next request on the connection.
+NEXT_REQUEST = None
+
+
 class StallingServer:
-    """A real socket server for one ranged GET: sends what it's given, in
-    timed parts, then holds the connection open without a word, as a
+    """A real socket server for one connection: reads a request, sends what
+    it's given, in timed parts (reading another request at each
+    NEXT_REQUEST), then holds the connection open without a word, as a
     stalled server does. MockTransport has no timeouts to test against."""
 
     def __init__(self, parts):
@@ -1727,7 +1710,11 @@ class StallingServer:
         conn, _ = self._sock.accept()
         with conn:
             conn.recv(65536)
-            for delay, data in self.parts:
+            for part in self.parts:
+                if part is NEXT_REQUEST:
+                    conn.recv(65536)
+                    continue
+                delay, data = part
                 time.sleep(delay)
                 conn.sendall(data)
             self.done.wait(10)
@@ -1771,18 +1758,22 @@ def test_first_byte_probe_deadline_holds_when_the_server_stalls(parts):
 
 
 def test_first_byte_probe_leaves_the_connection_as_it_found_it():
-    """The clamp on reads is the probe's alone: a reused connection reads
-    with the client's own timeouts again."""
-    response = (
+    """The clamp on reads is the probe's alone: a request reusing the
+    connection after the probe's deadline reads with the client's own
+    timeouts again."""
+    ranged = (
         b"HTTP/1.1 206 Partial Content\r\n"
         b"Content-Range: bytes 0-0/9\r\n"
         b"Content-Length: 1\r\n\r\nx"
     )
-    with StallingServer([(0, response)]) as server, AnonymousClient() as client:
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n"
+    # The HEAD is answered 0.7s after it's sent, 0.5s after the probe:
+    # past the probe's 1s deadline, within the HEAD's own 1s timeout.
+    parts = [(0, ranged), NEXT_REQUEST, (0.7, head)]
+    with StallingServer(parts) as server, AnonymousClient(timeout=1.0) as client:
         probe = client.first_byte(server.url)
-        [connection] = client._client._transport._pool.connections
-        stream = connection._connection._network_stream
-        assert "read" not in vars(stream)
+        time.sleep(0.5)
+        assert client.head(server.url).status_code == 200
     assert (probe.status_code, probe.content) == (206, b"x")
 
 

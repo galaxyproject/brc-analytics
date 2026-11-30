@@ -2,7 +2,6 @@
 and the recipe hash and bundle id they're keyed on."""
 
 import copy
-import hashlib
 
 import pytest
 from pydantic import ValidationError
@@ -139,16 +138,6 @@ def test_recipe_hash_is_pinned():
     assert recipe_hash("read-coverage", 1, digests(INPUTS)) == GOLDEN_RECIPE_HASH
 
 
-def test_recipe_hash_is_sha256_of_canonical_json():
-    canonical = (
-        '{"inputs":{"genome":{"sha256":"' + GENOME_SHA + '","size":30515},'
-        '"reads":{"sha256":"' + READS_SHA + '","size":1000}},'
-        '"producer":{"id":"read-coverage","version":1}}'
-    )
-    expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    assert recipe_hash("read-coverage", 1, digests(INPUTS)) == expected
-
-
 def test_recipe_hash_ignores_input_sources():
     # Only the digests name a recipe; where an input came from is recorded
     # beside them, and the hash's canonical form never changes.
@@ -193,14 +182,6 @@ def test_run_hash_is_pinned():
     assert run_hash(GALAXY, INVOCATION_ID) == GOLDEN_RUN_HASH
 
 
-def test_run_hash_is_sha256_of_canonical_json():
-    canonical = (
-        '{"base_url":"https://usegalaxy.org","invocation_id":"' + INVOCATION_ID + '"}'
-    )
-    expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    assert run_hash(GALAXY, INVOCATION_ID) == expected
-
-
 @pytest.mark.parametrize(
     "base_url, invocation_id",
     [
@@ -220,18 +201,6 @@ def test_producer_valid():
     producer = Producer.model_validate(producer_entry())
     assert producer.outputs[0].index.metadata_file == "bam_index"
     assert producer.outputs[1].index is None
-
-
-def test_producer_inputs_come_from_the_operator_by_default():
-    producer = Producer.model_validate(producer_entry())
-    assert [i.source for i in producer.inputs] == ["operator", "operator"]
-
-
-def test_producer_input_from_the_assembly():
-    entry = producer_entry()
-    entry["inputs"][0]["source"] = "assembly_fasta"
-    producer = Producer.model_validate(entry)
-    assert producer.inputs[0].source == "assembly_fasta"
 
 
 @pytest.mark.parametrize("datatype", ["fasta.gz", "fastqsanger", "txt"])

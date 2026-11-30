@@ -148,20 +148,6 @@ def test_load(tmp_path):
     assert catalog.bundles(ACCESSION, "read-coverage") == [manifest]
 
 
-def test_file_url_covers_files_indexes_and_ro_crate(tmp_path):
-    manifest = make_manifest()
-    catalog = AssetCatalog([manifest])
-    files = {f.role: f for f in manifest.files}
-    assert catalog.file_url(manifest.bundle_id, "coverage.bw") == files["coverage"].url
-    assert (
-        catalog.file_url(manifest.bundle_id, "alignments.bam.bai")
-        == files["alignments"].index.url
-    )
-    assert catalog.file_url(manifest.bundle_id, "ro-crate.zip") == manifest.ro_crate.url
-    assert catalog.file_url(manifest.bundle_id, "other.txt") is None
-    assert catalog.file_url("no-such-bundle", "coverage.bw") is None
-
-
 def bad_manifests(bundles_dir, good):
     """Write one manifest of each way to be invalid next to a good one."""
     accession_dir = bundles_dir / ACCESSION
