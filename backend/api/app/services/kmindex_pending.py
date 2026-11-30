@@ -28,6 +28,11 @@ WEB_SUBMIT_WAIT = 25.0
 # lapses first turns the next resubmit back into a duplicate search.
 PENDING_TTL = 24 * 3600
 
+# How long a search stays reserved while it's being sent. Covers the submit
+# and its wait with room to spare, and no more: a reservation a crashed worker
+# leaves behind only blocks the same search for this long.
+CLAIM_TTL = 120
+
 _PREFIX = "kmindex:pending"
 
 
@@ -81,6 +86,22 @@ async def remember(
         await cache.set(search, {"tool_request_id": tool_request_id}, PENDING_TTL)
     except Exception:
         logger.exception("Could not keep queued tool request %s", tool_request_id)
+
+
+async def claim_search(cache: CacheService, search: str) -> bool:
+    """
+    Reserve a search before it's sent, so the same search sent meanwhile finds
+    the reservation instead of nothing. Never raises.
+
+    A cache that can't answer says yes: the dedupe is lost, not the search.
+    remember() replaces the reservation with the queued request; anything else
+    that ends the submit should forget() it.
+    """
+    try:
+        return await cache.set_if_absent(search, {"sending": True}, CLAIM_TTL)
+    except Exception:
+        logger.exception("Could not reserve a search")
+        return True
 
 
 async def queued_for(cache: CacheService, search: str) -> Optional[str]:

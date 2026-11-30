@@ -585,6 +585,19 @@ async def submit_kmindex_query(
             if held:
                 return _queued_response(held, credential)
 
+        if not await kmindex_pending.claim_search(galaxy_service.cache, search):
+            # The same search is being sent right now, from another tab or a
+            # reload mid-submit, and may have just been handed back.
+            held = await kmindex_pending.queued_for(galaxy_service.cache, search)
+            if held:
+                return _queued_response(held, credential)
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "The same search is being sent right now. "
+                    "Give it a moment, then send it again to follow it."
+                ),
+            )
         try:
             response = await galaxy_service.submit_kmindex_query(
                 submission, wait=kmindex_pending.WEB_SUBMIT_WAIT
@@ -598,6 +611,12 @@ async def submit_kmindex_query(
                 search,
             )
             return _queued_response(e.tool_request_id, credential)
+        except Exception:
+            # Nothing queued to attach to, so the same search may go again.
+            await kmindex_pending.forget(galaxy_service.cache, search)
+            raise
+        # The job is there; the same search sent after this is a new one.
+        await kmindex_pending.forget(galaxy_service.cache, search)
         logger.info(f"kmindex query submitted successfully: {response.job_id}")
         await _book_kmindex_job(galaxy_service, response.job_id, submission, credential)
         return response

@@ -182,6 +182,7 @@ def test_a_cache_that_wont_write_still_hands_the_request_back(galaxy):
     service, client = galaxy
     service.cache.set = AsyncMock(side_effect=RuntimeError("redis down"))
     service.cache.get = AsyncMock(side_effect=RuntimeError("redis down"))
+    service.cache.set_if_absent = AsyncMock(side_effect=RuntimeError("redis down"))
 
     response = _submit(client)
 
@@ -358,6 +359,36 @@ def test_a_signed_in_search_polled_by_its_sender_asks_galaxy(galaxy):
 
     assert _poll(client).status_code == 200
     service.check_tool_request.assert_awaited_once()
+
+
+def test_the_same_search_sent_while_the_first_is_still_going_isnt_sent_twice(
+    galaxy,
+):
+    # A second tab, or a reload mid-submit: the first is still inside its
+    # wait, so nothing has been handed back to attach to yet.
+    service, client = galaxy
+    mid_submit = {}
+
+    async def galaxy_still_answering(submission, wait):
+        mid_submit.update(
+            store=dict(service.cache.store), ttls=dict(service.cache.ttls)
+        )
+        return GalaxyJobResponse(job_id="job1")
+
+    service.submit_kmindex_query.side_effect = galaxy_still_answering
+
+    assert _submit(client).status_code == 200
+    # The claim goes once the job is there, as for any search that started
+    # on time.
+    assert not service.cache.store
+    # And a claim a crashed worker leaves behind doesn't lock the search out.
+    assert mid_submit["ttls"] and max(mid_submit["ttls"].values()) <= 300
+
+    service.cache.store.update(mid_submit["store"])
+    again = _submit(client)
+
+    assert again.status_code == 409
+    assert service.submit_kmindex_query.await_count == 1
 
 
 @pytest.mark.parametrize(
