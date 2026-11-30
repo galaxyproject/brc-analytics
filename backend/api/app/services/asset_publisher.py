@@ -64,10 +64,16 @@ from app.models.assets import (
     run_hash,
 )
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
-from app.services.asset_registry import ASSETS_DIR, check_bundle, pinned_tools
+from app.services.asset_registry import (
+    ASSETS_DIR,
+    RegistryError,
+    check_bundle,
+    pinned_tools,
+)
 from app.services.asset_store import (
     BUNDLES_DIR,
     bundle_path,
+    load_manifest,
     manifests_for_recipe,
     recipe_lock_path,
     write_manifest,
@@ -95,6 +101,8 @@ TERMINAL_JOB_STATES = {
     "stopped",
 }
 JOBS_PAGE = 500
+# What every BAI index starts with.
+BAI_MAGIC = b"BAI\x01"
 FAILED_INVOCATION_STATES = {"failed", "cancelled", "cancelling"}
 SCHEDULED_INVOCATION_STATES = {"scheduled", "completed"}
 
@@ -469,6 +477,23 @@ class AssetPublisher:
         if existing:
             raise AlreadyPublished(existing[-1], same_run=False)
 
+    def _refuse_published_invocation(
+        self, producer: Producer, accession: str, recipe: str, invocation_id: str
+    ) -> None:
+        """Refuse a run already published under another bundle id. The run
+        hash covers the base URL as given, so the same Galaxy spelled
+        another way (case, a default port) names the same invocation
+        differently; invocation ids don't collide in practice."""
+        for path in manifests_for_recipe(
+            self.bundles_dir, producer.id, producer.version, accession, recipe
+        ):
+            try:
+                manifest = load_manifest(path)
+            except (RegistryError, OSError):
+                continue
+            if manifest.galaxy.invocation_id == invocation_id:
+                raise AlreadyPublished(path, same_run=True)
+
     @contextmanager
     def _recipe_lock(
         self, producer: Producer, accession: str, recipe: str
@@ -665,6 +690,9 @@ class AssetPublisher:
                 for label, dataset in datasets.items()
             },
             "inputs_by": "name",
+            # Galaxy's default for the API, stated so it can't change under
+            # us: refuse to invoke unless every pinned tool version is there.
+            "require_exact_tool_versions": True,
         }
         if intermediate_object_store_id:
             payload["preferred_intermediate_object_store_id"] = (
@@ -695,13 +723,16 @@ class AssetPublisher:
     # wait
 
     def _invocation_jobs(self, invocation_id: str) -> List[Dict[str, Any]]:
-        # Galaxy returns at most `limit` jobs per call.
+        # Galaxy returns at most `limit` jobs per call. Ordered by creation
+        # time, which never changes: Galaxy's default, update_time, can move
+        # a job updated between two pages onto one already read.
         jobs: List[Dict[str, Any]] = []
         while True:
             page = self.client.get(
                 "/api/jobs",
                 params={
                     "invocation_id": invocation_id,
+                    "order_by": "create_time",
                     "limit": JOBS_PAGE,
                     "offset": len(jobs),
                 },
@@ -854,9 +885,11 @@ class AssetPublisher:
 
     def _check_tools(self, producer: Producer, invocation_id: str) -> None:
         """Refuse a run whose jobs didn't all run a tool the workflow file
-        pins, at the version it pins. Galaxy can run another installed
-        version of a step's tool when the pinned one isn't there, and
-        neither the workflow's tag nor its version count changes."""
+        pins, at the version it pins. run asks Galaxy for exact versions,
+        but an invocation made without that (from the UI, another client or
+        an older Galaxy) can run another installed version of a step's tool
+        when the pinned one isn't there, and neither the workflow's tag nor
+        its version count changes."""
         path = self.assets_dir / producer.workflow.file
         pinned = pinned_tools(
             yaml.safe_load(_workflow_bytes(producer, self.assets_dir)), path
@@ -932,9 +965,22 @@ class AssetPublisher:
         # Galaxy keeps no hash of metadata files, so this one is downloaded,
         # with the key, since the dataset may not be public yet.
         path = f"/api/datasets/{dataset_id}/metadata_file"
-        sha256, size = self.client.download(
-            path, params={"metadata_file": metadata_file}
-        )
+        with tempfile.TemporaryDirectory(prefix="brc-index-") as workdir:
+            local = Path(workdir) / filename
+            sha256, size = self.client.download(
+                path, local, params={"metadata_file": metadata_file}
+            )
+            with local.open("rb") as index:
+                magic = index.read(len(BAI_MAGIC))
+        # Galaxy indexes a BAM whose longest reference is over 2^29 - 1 bp
+        # as CSI, and stores that as its bam_index as well; viewers pick the
+        # parser by the .bai name and would fail on it.
+        if filename.endswith(".bai") and magic != BAI_MAGIC:
+            raise OutputMismatch(
+                f"dataset {dataset_id}'s {metadata_file} is published as "
+                f"{filename}, but {filename} isn't a BAI index (Galaxy makes a "
+                "CSI index for a reference longer than 2^29 - 1 bp)"
+            )
         url = f"{self.client.base_url}{path}?metadata_file={metadata_file}"
         return BundleIndexFile(filename=filename, url=url, size=size, sha256=sha256)
 
@@ -1045,7 +1091,11 @@ class AssetPublisher:
         path = bundle_path(self.bundles_dir, accession, bundle)
         if path.exists():
             raise AlreadyPublished(path, same_run=True)
-        if not force:
+        if force:
+            self._refuse_published_invocation(
+                producer, accession, recipe, invocation_id
+            )
+        else:
             self._refuse_published_recipe(producer, accession, recipe)
 
         outputs = invocation.get("outputs") or {}

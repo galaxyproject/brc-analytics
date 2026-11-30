@@ -136,10 +136,15 @@ class FakeGalaxy:
         self.job_tools = list(PILOT_TOOLS)
         # How many /api/jobs polls see every job still running.
         self.jobs_running_for = 0
+        # Whether the newest job is updated after the first page of a
+        # listing is read, which moves it to the front of Galaxy's default
+        # order (update_time, newest first).
+        self.job_updated_while_paging = False
         self.job_polls = 0
         self.output_extensions = {}
         self.missing_outputs = set()
         self.with_index = True
+        self.index_content = INDEX
         self.forbidden = set()
         self.ignore_range = False
         self.crate_ready_after = 1
@@ -187,7 +192,8 @@ class FakeGalaxy:
         content, extension = OUTPUT_CONTENT[label]
         if label in self.empty_outputs:
             content = b""
-        index = INDEX if label == "alignments" and self.with_index else None
+        with_index = label == "alignments" and self.with_index
+        index = self.index_content if with_index else None
         dataset_id = self.add_dataset(
             content, self.output_extensions.get(label, extension), history_id, index
         )
@@ -426,6 +432,11 @@ class FakeGalaxy:
                 jobs = [{**job, "state": "running"} for job in jobs]
             offset = int(request.url.params["offset"])
             limit = int(request.url.params["limit"])
+            if request.url.params.get("order_by") == "create_time":
+                # Newest created first; creation times never change.
+                jobs = jobs[::-1]
+            elif self.job_updated_while_paging and offset > 0:
+                jobs = [jobs[-1], *jobs[:-1]]
             # A pager stuck on one page would otherwise poll forever.
             assert self.job_polls < 100, "too many /api/jobs requests"
             return httpx.Response(200, json=jobs[offset : offset + limit])
@@ -489,8 +500,8 @@ def bundles_dir(tmp_path):
 CATALOG = frozenset({ACCESSION, OTHER_ACCESSION})
 
 
-def make_publisher(galaxy, bundles_dir, **kwargs) -> AssetPublisher:
-    client = GalaxyClient(GALAXY, KEY, transport=httpx.MockTransport(galaxy.handler))
+def make_publisher(galaxy, bundles_dir, base_url=GALAXY, **kwargs) -> AssetPublisher:
+    client = GalaxyClient(base_url, KEY, transport=httpx.MockTransport(galaxy.handler))
     kwargs.setdefault("assemblies", CATALOG)
     return AssetPublisher(
         client, bundles_dir=bundles_dir, poll_interval=0, sleep=lambda _: None, **kwargs
@@ -573,6 +584,8 @@ def test_run_invokes_by_label_in_a_named_history(galaxy, producer, inputs, bundl
     assert galaxy.history_names == [f"BRC assets: read-coverage v1 {ACCESSION}"]
     [payload] = galaxy.invoke_payloads
     assert payload["inputs_by"] == "name"
+    # Galaxy then refuses to invoke unless every pinned version is installed.
+    assert payload["require_exact_tool_versions"] is True
     assert set(payload["inputs"]) == {"genome", "reads"}
     assert "preferred_intermediate_object_store_id" not in payload
     assert "preferred_outputs_object_store_id" not in payload
@@ -991,6 +1004,22 @@ def test_jobs_are_read_page_by_page(galaxy, producer, inputs, bundles_dir, monke
     assert written(bundles_dir) == []
 
 
+def test_a_job_updated_mid_listing_is_still_read(
+    galaxy, producer, inputs, bundles_dir, monkeypatch
+):
+    """Galaxy lists jobs by update_time unless asked otherwise, so a job
+    updated between two pages could move to one already read."""
+    monkeypatch.setattr(asset_publisher, "JOBS_PAGE", 2)
+    galaxy.job_states = ["ok", "ok", "error"]
+    galaxy.job_updated_while_paging = True
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    errored = galaxy.jobs[started.invocation_id][2]["id"]
+    with pytest.raises(InvocationFailed, match=f"job {errored} is error"):
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert written(bundles_dir) == []
+
+
 def test_wait_waits_for_running_jobs(galaxy, producer, inputs, bundles_dir):
     galaxy.jobs_running_for = 3
     result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
@@ -1018,6 +1047,17 @@ def test_missing_output_label(galaxy, producer, inputs, bundles_dir):
 def test_index_missing_from_meta_files(galaxy, producer, inputs, bundles_dir):
     galaxy.with_index = False
     with pytest.raises(OutputMismatch, match="no bam_index metadata file"):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
+def test_a_csi_index_isnt_published_as_a_bai(galaxy, producer, inputs, bundles_dir):
+    """Galaxy indexes a BAM with a reference over 2^29 - 1 bp as CSI and
+    stores that as its bam_index too; under a .bai name, viewers would read
+    it as BAI and fail. A CSI file is BGZF, so it starts gzip's way."""
+    galaxy.index_content = b"\x1f\x8b\x08\x04 a csi index"
+    with pytest.raises(OutputMismatch, match="alignments.bam.bai isn't a BAI"):
         run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
     assert written(bundles_dir) == []
     assert galaxy.made_public == []
@@ -1163,6 +1203,22 @@ def test_force_publishes_a_new_bundle_beside(galaxy, producer, inputs, bundles_d
     assert catalog.latest(ACCESSION, producer.id).bundle_id == (
         second.manifest.bundle_id
     )
+
+
+def test_force_never_publishes_a_run_twice_under_another_galaxy_url(
+    galaxy, producer, inputs, bundles_dir
+):
+    """The run hash covers the base URL as given, so the same Galaxy spelled
+    another way gives the same invocation another bundle id. Force still
+    refuses it: it publishes another run of a recipe, never the same one."""
+    first = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    respelled = make_publisher(galaxy, bundles_dir, base_url="https://Galaxy.test")
+    with pytest.raises(AlreadyPublished, match="never published twice") as raised:
+        respelled.publish(
+            producer, ACCESSION, first.manifest.galaxy.invocation_id, force=True
+        )
+    assert raised.value.path == first.path and raised.value.same_run
+    assert written(bundles_dir) == [first.path]
 
 
 def test_a_manifest_written_mid_publish_is_not_replaced(
