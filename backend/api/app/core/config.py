@@ -166,8 +166,10 @@ class Settings:
         self.RATE_LIMIT_WINDOW: int = int(os.getenv("RATE_LIMIT_WINDOW", "60"))
 
         # Job submission is rate limited far more tightly than ordinary reads.
-        # One kmindex query takes a 96-core node for up to 48h, so the general
-        # budget (100/min) is no protection at all on those endpoints.
+        # Searches themselves are short; what this guards is the Galaxy service
+        # account every anonymous search runs in, its quota and its queue, which
+        # the general budget (100/min) would leave wide open. Deployments set
+        # their own numbers; these defaults are the conservative end.
         self.SUBMIT_RATE_LIMIT_REQUESTS: int = int(
             os.getenv("SUBMIT_RATE_LIMIT_REQUESTS", "5")
         )
