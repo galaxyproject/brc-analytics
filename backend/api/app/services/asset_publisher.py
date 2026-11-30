@@ -19,7 +19,6 @@ Three steps, each usable on its own:
 import hashlib
 import logging
 import os
-import re
 import socket
 import tempfile
 import time
@@ -46,6 +45,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import (
     ASSEMBLY_FASTA_SOURCE,
+    RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
     BundleFile,
@@ -66,6 +66,7 @@ from app.models.assets import (
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
 from app.services.asset_registry import (
     ASSETS_DIR,
+    TOOLSHED_ID,
     RegistryError,
     check_bundle,
     pinned_tools,
@@ -83,8 +84,6 @@ from app.services.catalog_data import assembly_fasta_url
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
-
-RO_CRATE_DATATYPE = "zip"
 
 # Dataset states that will never become ok.
 FAILED_DATASET_STATES = {"error", "failed_metadata", "discarded", "deleted", "paused"}
@@ -249,10 +248,6 @@ def _sha256_of(dataset: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
-# A tool shed tool's id: <shed>/repos/<owner>/<repository>/<tool>/<version>.
-_TOOLSHED_ID = re.compile(r"^[^/]+/repos/[^/]+/[^/]+/[^/]+/(?P<version>[^/]+)$")
-
-
 def _job_tool_version(job: Mapping[str, Any]) -> Optional[str]:
     """The version of the tool a job ran, or None if it can't be told.
 
@@ -263,7 +258,7 @@ def _job_tool_version(job: Mapping[str, Any]) -> Optional[str]:
     version = job.get("tool_version")
     if version is not None:
         return str(version)
-    match = _TOOLSHED_ID.match(str(job.get("tool_id") or ""))
+    match = TOOLSHED_ID.match(str(job.get("tool_id") or ""))
     return match.group("version") if match else None
 
 

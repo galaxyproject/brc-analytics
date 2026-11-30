@@ -106,6 +106,7 @@ def _require_unique(kind: str, values: Iterable[str]) -> None:
 # What every bundle's RO-Crate is published as, beside its outputs.
 RO_CRATE_ROLE = "ro-crate"
 RO_CRATE_FILENAME = "ro-crate.zip"
+RO_CRATE_DATATYPE = "zip"
 
 
 class ProducerWorkflow(_Record):

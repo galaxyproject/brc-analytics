@@ -226,6 +226,21 @@ def test_load_producer_rejects_missing_workflow_input(assets):
         load_producer(write_producer(assets, producer_entry()), assets)
 
 
+def test_load_producer_rejects_a_pinned_version_galaxy_cant_confirm(assets):
+    """Galaxy's job API gives no tool_version, so the publisher can only
+    confirm the version of a tool shed tool, from its id. A built-in tool
+    pinned at a version would be refused at every publish."""
+    steps = {"concat": {"tool_id": "cat1", "tool_version": "1.0.0"}}
+    write_workflow(assets, {**WORKFLOW, "steps": steps})
+    with pytest.raises(RegistryError, match="cat1 isn't a tool shed tool"):
+        load_producer(write_producer(assets, producer_entry()), assets)
+
+
+def test_load_producer_allows_an_unpinned_built_in_tool(assets):
+    write_workflow(assets, {**WORKFLOW, "steps": {"concat": {"tool_id": "cat1"}}})
+    load_producer(write_producer(assets, producer_entry()), assets)
+
+
 # The registry
 
 
@@ -286,6 +301,23 @@ def test_check_bundle(producer):
                 }
             ),
             "coverage's index is coverage.bw.idx",
+        ),
+        (lambda e: e["ro_crate"].update(role="provenance"), "its RO-Crate is"),
+        (
+            lambda e: e["ro_crate"].update(filename="provenance.tar"),
+            "its RO-Crate is",
+        ),
+        (lambda e: e["ro_crate"].update(datatype="bam"), "its RO-Crate is"),
+        (
+            lambda e: e["ro_crate"].update(
+                index={
+                    "filename": "ro-crate.zip.idx",
+                    "url": "https://usegalaxy.org/x",
+                    "size": 1,
+                    "sha256": "0" * 64,
+                }
+            ),
+            "its RO-Crate has an index",
         ),
     ],
 )

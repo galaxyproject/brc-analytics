@@ -1,9 +1,11 @@
 """Tests for the asset catalog: loading manifests, skipping bad ones, and
 picking a producer's latest and per-version bundles."""
 
+import ipaddress
 import json
 import logging
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -16,7 +18,13 @@ from app.services.asset_registry import (
     recipe_hash,
     run_hash,
 )
-from app.services.asset_store import BUNDLES_DIR, manifest_path, write_manifest
+from app.services.asset_store import (
+    BUNDLES_DIR,
+    load_manifest,
+    manifest_path,
+    manifest_paths,
+    write_manifest,
+)
 from tests.test_asset_models import ACCESSION, manifest_entry, producer_entry
 
 OTHER_ACCESSION = "GCA_000001405.29"
@@ -74,6 +82,41 @@ def test_shipped_manifests_are_all_valid():
 
 
 PILOT_BUNDLES_DIR = Path(__file__).parent / "data" / "assets" / "bundles"
+
+
+def _private_host(host: str) -> bool:
+    if host == "localhost" or host.endswith((".localhost", ".local")):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return not address.is_global
+
+
+def unservable_urls(bundles_dir):
+    """Every URL in bundles_dir's manifests that a deployment's users can't
+    fetch from an HTTPS page: plain http, or a local or private host."""
+    found = []
+    for path in manifest_paths(bundles_dir):
+        manifest = load_manifest(path)
+        urls = [manifest.galaxy.base_url, *(f.url for f in manifest.published())]
+        for url in urls:
+            parts = urlsplit(url)
+            if parts.scheme != "https" or _private_host(parts.hostname or ""):
+                found.append(f"{path.name}: {url}")
+    return found
+
+
+def test_shipped_manifests_point_at_a_public_https_galaxy():
+    # A local run that forgot --bundles-dir writes here, and passes the
+    # strict load above; the site would then link to it.
+    assert unservable_urls(BUNDLES_DIR) == []
+
+
+def test_a_local_run_is_unservable():
+    # The pilot ran against a local Galaxy over http.
+    assert unservable_urls(PILOT_BUNDLES_DIR) != []
 
 
 def test_pilot_bundle_loads_against_the_shipped_registry():

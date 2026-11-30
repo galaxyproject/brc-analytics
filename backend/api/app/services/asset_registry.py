@@ -7,6 +7,7 @@ inputs and outputs the producer relies on. Where manifests live, and reading
 and writing them, is asset_store's.
 """
 
+import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -14,6 +15,9 @@ import yaml
 from pydantic import ValidationError
 
 from app.models.assets import (
+    RO_CRATE_DATATYPE,
+    RO_CRATE_FILENAME,
+    RO_CRATE_ROLE,
     BundleManifest,
     Producer,
     bundle_id,
@@ -26,6 +30,7 @@ ASSETS_DIR = Path(__file__).resolve().parents[1] / "data" / "assets"
 # Re-exported so callers building a manifest need only this module.
 __all__ = [
     "ASSETS_DIR",
+    "TOOLSHED_ID",
     "ProducerRegistry",
     "RegistryError",
     "UnknownProducer",
@@ -98,6 +103,10 @@ def _steps(document: Any, path: Path) -> List[Any]:
     raise RegistryError(f"{path}: steps is neither a mapping nor a list")
 
 
+# A tool shed tool's id: <shed>/repos/<owner>/<repository>/<tool>/<version>.
+TOOLSHED_ID = re.compile(r"^[^/]+/repos/[^/]+/[^/]+/[^/]+/(?P<version>[^/]+)$")
+
+
 def pinned_tools(document: Any, path: Path) -> Dict[str, Optional[str]]:
     """The tool ids a gxformat2 workflow's steps run, each with the version
     it pins (None if it pins none)."""
@@ -116,6 +125,9 @@ def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:
     workflow outputs are declared. Subworkflow steps are refused: the
     publisher waits on and checks only the top-level invocation's jobs, and
     Galaxy doesn't list a subworkflow's jobs under its parent invocation.
+    So is a step pinning a version of a tool that isn't a tool shed tool:
+    Galaxy's job API gives no tool_version, so the publisher reads the
+    version a job ran from its tool shed id, and would refuse every run.
     """
     document = _read_yaml(path)
     if not isinstance(document, dict) or document.get("class") != "GalaxyWorkflow":
@@ -125,6 +137,13 @@ def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:
             "run" in step or step.get("type") == "subworkflow"
         ):
             raise RegistryError(f"{path}: subworkflow steps aren't supported")
+    for tool_id, version in pinned_tools(document, path).items():
+        if version is not None and not TOOLSHED_ID.match(tool_id):
+            raise RegistryError(
+                f"{path}: {tool_id} isn't a tool shed tool, so the version it "
+                f"pins ({version}) can't be confirmed from Galaxy's jobs; "
+                "leave its tool_version out"
+            )
     return (
         _labels(document.get("inputs"), path, "inputs"),
         _labels(document.get("outputs"), path, "outputs"),
@@ -203,7 +222,8 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
 
     The manifest model checks the manifest is consistent with itself; this
     checks it against the producer: the same inputs, and for every output
-    the same role, filename, datatype and index.
+    the same role, filename, datatype and index. Its RO-Crate is published
+    under the reserved role and filename every bundle's crate has.
     """
     where = f"bundle {manifest.bundle_id}"
     if (manifest.producer.id, manifest.producer.version) != (
@@ -238,3 +258,13 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                 f"{where}: {output.role}'s index is {index}, "
                 f"but the producer's is {expected_index}"
             )
+    crate = manifest.ro_crate
+    expected_crate = (RO_CRATE_ROLE, RO_CRATE_FILENAME, RO_CRATE_DATATYPE)
+    if (crate.role, crate.filename, crate.datatype) != expected_crate:
+        raise RegistryError(
+            f"{where}: its RO-Crate is {crate.role} {crate.filename} "
+            f"({crate.datatype}), but every bundle publishes it as "
+            f"{RO_CRATE_ROLE} {RO_CRATE_FILENAME} ({RO_CRATE_DATATYPE})"
+        )
+    if crate.index is not None:
+        raise RegistryError(f"{where}: its RO-Crate has an index")
