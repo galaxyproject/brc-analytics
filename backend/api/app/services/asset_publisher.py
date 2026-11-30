@@ -353,6 +353,7 @@ class AssetPublisher:
         self.export_timeout = export_timeout
         self._sleep = sleep
         self._clock = clock
+        self._username: Optional[str] = None
 
     # Polling and datasets
 
@@ -509,6 +510,20 @@ class AssetPublisher:
 
     # Workflows
 
+    def _account(self) -> str:
+        """The username of the account the key belongs to, which Galaxy
+        gives as a workflow's owner."""
+        if self._username is None:
+            user = self.client.get("/api/users/current")
+            username = user.get("username") if isinstance(user, dict) else None
+            if not isinstance(username, str) or not username:
+                raise PublishError(
+                    "Galaxy didn't say the publishing account's username, "
+                    "so whose workflows are whose can't be told"
+                )
+            self._username = username
+        return self._username
+
     def _unedited(self, stored_workflow_id: str) -> bool:
         """Whether a stored workflow still has only the version it was
         imported as. Editing it in Galaxy adds a version."""
@@ -524,12 +539,25 @@ class AssetPublisher:
         source = _workflow_bytes(producer, self.assets_dir)
         tag = _tag_for(producer, source)
         # search narrows the listing; the exact tag is checked here because
-        # Galaxy's tag search matches prefixes.
-        listed = self.client.get("/api/workflows", params={"search": f"tag:{tag}"})
+        # Galaxy's tag search matches prefixes. Only the publishing account's
+        # own workflows count: anyone can tag a workflow and share it with
+        # the account, so the owner is checked as well as asking Galaxy to
+        # leave shared and published ones out.
+        account = self._account()
+        listed = self.client.get(
+            "/api/workflows",
+            params={
+                "search": f"tag:{tag}",
+                "show_shared": "false",
+                "show_published": "false",
+            },
+        )
         tagged = [
             w
             for w in listed or []
-            if tag in (w.get("tags") or []) and not w.get("deleted")
+            if tag in (w.get("tags") or [])
+            and not w.get("deleted")
+            and w.get("owner") == account
         ]
         unedited = [w for w in tagged if self._unedited(w["id"])]
         if unedited:
@@ -796,13 +824,20 @@ class AssetPublisher:
         self, producer: Producer, invocation: Mapping[str, Any]
     ) -> None:
         """Refuse an invocation of anything but the producer's workflow: a
-        stored workflow tagged for this producer version and workflow file,
-        never edited since it was imported, so the version invoked is the
-        one imported from the file."""
+        stored workflow the publishing account owns, tagged for this
+        producer version and workflow file, never edited since it was
+        imported, so the version invoked is the one imported from the
+        file."""
         # instance=true looks the stored workflow up by the version invoked.
         workflow = self.client.get(
             f"/api/workflows/{invocation['workflow_id']}", params={"instance": "true"}
         )
+        account = self._account()
+        if workflow.get("owner") != account:
+            raise OutputMismatch(
+                f"invocation {invocation['id']} ran workflow {workflow.get('id')}, "
+                f"which isn't owned by {account}, the publishing account"
+            )
         tag = workflow_tag(producer, self.assets_dir)
         if tag not in (workflow.get("tags") or []):
             raise OutputMismatch(

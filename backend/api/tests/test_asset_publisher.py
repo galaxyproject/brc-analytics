@@ -37,6 +37,7 @@ from app.services.asset_publisher import (
     InputError,
     InvocationFailed,
     OutputMismatch,
+    PublishError,
     PublishInProgress,
     UnknownAssembly,
     assembly_inputs,
@@ -49,6 +50,8 @@ from scripts import publish_assets
 
 GALAXY = "https://galaxy.test"
 KEY = "not-a-real-key-0123456789"
+# The username of the account KEY belongs to.
+PUBLISHER = "publisher"
 ACCESSION = "GCF_009858895.2"
 # Another assembly in the catalog, whose genome isn't ACCESSION's.
 OTHER_ACCESSION = "GCF_000001405.40"
@@ -148,6 +151,8 @@ class FakeGalaxy:
         self.input_step_parameters = {}
         self.step_parameters = {}
         self.on_workflow_lookup = None
+        # The account the key belongs to, which owns what it imports.
+        self.username = PUBLISHER
 
     def new_id(self) -> str:
         return f"{next(self._ids):016x}"
@@ -309,6 +314,8 @@ class FakeGalaxy:
         if request.headers.get("x-api-key") != KEY:
             return httpx.Response(403, json={"err_msg": "needs a key"})
 
+        if (method, path) == ("GET", "/api/users/current"):
+            return httpx.Response(200, json={"id": "1", "username": self.username})
         if (method, path) == ("POST", "/api/histories"):
             self.history_names.append(json.loads(request.content)["name"])
             return httpx.Response(200, json={"id": self.new_id()})
@@ -360,6 +367,7 @@ class FakeGalaxy:
         if (method, path) == ("POST", "/api/workflows"):
             document = json.loads(request.content)["workflow"]
             stored = {"deleted": False, "id": self.new_id(), "tags": document["tags"]}
+            stored["owner"] = self.username
             stored["instance"] = self.new_id()
             stored["versions"] = 1
             self.imported.append(document)
@@ -695,6 +703,7 @@ def test_workflow_from_an_older_file_is_not_reused(
             "deleted": False,
             "id": galaxy.new_id(),
             "instance": galaxy.new_id(),
+            "owner": PUBLISHER,
             "tags": [f"brc-asset-{producer.id}-v{producer.version}"],
             "versions": 1,
         }
@@ -702,6 +711,70 @@ def test_workflow_from_an_older_file_is_not_reused(
     make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
     assert len(galaxy.workflows) == 2
     assert galaxy.invoked_workflows == [galaxy.workflows[1]["id"]]
+
+
+def test_workflow_lookup_leaves_out_shared_and_published_workflows(
+    galaxy, producer, inputs, bundles_dir
+):
+    make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    # The import POSTs to the same path, without a search.
+    lookups = [
+        httpx.URL(url).params
+        for url in galaxy.requests
+        if httpx.URL(url).path == "/api/workflows" and "search" in httpx.URL(url).params
+    ]
+    assert lookups
+    for params in lookups:
+        assert params["show_shared"] == "false"
+        assert params["show_published"] == "false"
+
+
+@pytest.mark.parametrize("owner", ["someone-else", None])
+def test_another_accounts_workflow_is_not_used(
+    galaxy, producer, inputs, bundles_dir, owner
+):
+    # Tagged right and never edited, but shared with or published to the
+    # publishing account (or with no owner said): Galaxy may list it even
+    # when asked not to, so the owner is checked here too.
+    foreign = {
+        "deleted": False,
+        "id": galaxy.new_id(),
+        "instance": galaxy.new_id(),
+        "tags": [workflow_tag(producer)],
+        "update_time": "2999-01-01T00:00:00",
+        "versions": 1,
+    }
+    if owner:
+        foreign["owner"] = owner
+    galaxy.workflows.append(foreign)
+    make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    assert len(galaxy.workflows) == 2
+    assert galaxy.invoked_workflows == [galaxy.workflows[1]["id"]]
+    assert galaxy.workflows[1]["owner"] == PUBLISHER
+
+
+@pytest.mark.parametrize("owner", ["someone-else", None])
+def test_publish_refuses_another_accounts_workflows_invocation(
+    galaxy, producer, inputs, bundles_dir, owner
+):
+    started = make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    if owner:
+        galaxy.workflows[0]["owner"] = owner
+    else:
+        del galaxy.workflows[0]["owner"]
+    with pytest.raises(OutputMismatch, match="isn't owned by publisher"):
+        make_publisher(galaxy, bundles_dir).publish(
+            producer, ACCESSION, started.invocation_id
+        )
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
+def test_publisher_needs_to_know_its_account(galaxy, producer, inputs, bundles_dir):
+    galaxy.username = None
+    with pytest.raises(PublishError, match="publishing account's username"):
+        make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
+    assert galaxy.invoke_payloads == []
 
 
 def test_publish_refuses_an_edited_workflows_invocation(
