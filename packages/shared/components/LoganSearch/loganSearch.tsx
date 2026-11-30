@@ -42,16 +42,35 @@ export const LoganSearch = ({ routes }: LoganSearchProps): JSX.Element => {
   // anything is the scrollbar changing.
   const progressRef = useRef<HTMLDivElement>(null);
   const awaitingRef = useRef(false);
+  // A search Galaxy holds gets its waiting card shown when the submit
+  // answers. onSubmitted only fires once the job exists, maybe hours later,
+  // and jumping the page then would pull a reader off whatever they're on.
+  const revealedHeldRef = useRef(false);
   const { record } = history;
   const onSubmitted = useCallback(
     (entry: RecentSearch): void => {
       record(entry);
       awaitingRef.current = true;
+      if (revealedHeldRef.current) return;
       // After the paint that renders the job card, so there is one to show.
       requestAnimationFrame(() => revealElement(progressRef.current));
     },
     [record]
   );
+  // Only for a search sent from this page, as for the job card: a reload
+  // that picks the wait up from ?request= stays where it is.
+  const sentRef = useRef(false);
+  const { isSubmitting, pendingRequestId } = search;
+  useEffect(() => {
+    if (!isSubmitting) return;
+    sentRef.current = true;
+    revealedHeldRef.current = false;
+  }, [isSubmitting]);
+  useEffect(() => {
+    if (!pendingRequestId || !sentRef.current) return;
+    revealedHeldRef.current = true;
+    revealElement(progressRef.current);
+  }, [pendingRequestId]);
   // A failed submit says why in the same spot, and is just as easy to miss.
   // Once per error, not again when the results change under it.
   const { error } = search;

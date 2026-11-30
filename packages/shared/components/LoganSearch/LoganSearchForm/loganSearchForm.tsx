@@ -187,6 +187,7 @@ export const LoganSearchForm = ({
   // error out of this leaves the form stuck "running" with no way back.
   const isRunning =
     search.isSubmitting ||
+    Boolean(search.pendingRequestId) ||
     Boolean(search.jobId && !search.results && !search.error);
 
   const canSubmit =
