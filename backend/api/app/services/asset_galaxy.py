@@ -71,6 +71,13 @@ class RangeProbe:
     content: bytes
 
 
+def content_length(response: httpx.Response) -> Optional[int]:
+    """A response's Content-Length, or None if it has none or it isn't
+    plain ASCII digits (int() would also read "+12", "1_2" or " 12 ")."""
+    length = response.headers.get("content-length", "")
+    return int(length) if length.isascii() and length.isdigit() else None
+
+
 def _error_detail(response: httpx.Response) -> str:
     try:
         body = response.json()
@@ -164,6 +171,23 @@ class AnonymousClient:
     def head(self, url: str) -> httpx.Response:
         return self._request("HEAD", url)
 
+    def size_problem(self, url: str, size: int) -> Optional[str]:
+        """What's wrong with an anonymous HEAD of a file of size bytes, or
+        None if it answers 200 with that Content-Length. Raises
+        AnonymousAccessError if the request itself fails."""
+        head = self.head(url)
+        if head.status_code != 200:
+            return f"anonymous HEAD {url} -> {head.status_code}"
+        given = head.headers.get("content-length")
+        if given is None:
+            return f"anonymous HEAD {url} gives no Content-Length"
+        if content_length(head) != size:
+            return (
+                f"anonymous HEAD {url} gives Content-Length {given!r}, "
+                f"but the manifest says {size}"
+            )
+        return None
+
     def first_byte(self, url: str) -> RangeProbe:
         """GET with Range: bytes=0-0, streamed so a server that ignores the
         range can't make this download the file: the body is read only on a
@@ -182,8 +206,7 @@ class AnonymousClient:
                 # if the deadline passed as its last byte came in. (It's
                 # still read to its end, which takes no more reads, so the
                 # connection can go back to the pool.)
-                length = response.headers.get("content-length", "")
-                whole = int(length) if length.isascii() and length.isdigit() else None
+                whole = content_length(response)
                 content = b""
 
                 def late() -> bool:
@@ -245,11 +268,12 @@ class GalaxyClient:
             transport=transport,
             timeout=timeout,
         )
-        self._anonymous = AnonymousClient(transport=transport, timeout=timeout)
+        # For checking files as anyone sees them, on the same transport.
+        self.anonymous = AnonymousClient(transport=transport, timeout=timeout)
 
     def close(self) -> None:
         self._user.close()
-        self._anonymous.close()
+        self.anonymous.close()
 
     def __enter__(self) -> "GalaxyClient":
         return self
@@ -359,12 +383,6 @@ class GalaxyClient:
         except httpx.RequestError as exc:
             raise GalaxyRequestError(f"Galaxy: GET {path} failed: {exc}", 0) from exc
         return digest.hexdigest(), size
-
-    def anonymous_head(self, url: str) -> httpx.Response:
-        return self._anonymous.head(url)
-
-    def anonymous_first_byte(self, url: str) -> RangeProbe:
-        return self._anonymous.first_byte(url)
 
 
 class _Discard:

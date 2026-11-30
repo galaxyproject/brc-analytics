@@ -13,8 +13,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
-import httpx
-
 from app.services.asset_catalog import BUNDLE_ERRORS, load_bundle
 from app.services.asset_galaxy import AnonymousAccessError, AnonymousClient
 from app.services.asset_registry import ProducerRegistry, RegistryError
@@ -70,27 +68,15 @@ def check_file(
 ) -> Optional[str]:
     """What's wrong with one published file, or None if nothing is."""
     try:
-        head = client.head(url)
-    # HTTPError too: a redirect loop isn't a TransportError.
-    except (AnonymousAccessError, httpx.HTTPError) as exc:
+        problem = client.size_problem(url, size)
+    except AnonymousAccessError as exc:
         return str(exc)
-    if head.status_code != 200:
-        return f"anonymous HEAD {url} -> {head.status_code}"
-    length = head.headers.get("content-length")
-    if length is None:
-        return f"anonymous HEAD {url} gives no Content-Length"
-    try:
-        head_size = int(length)
-    except ValueError:
-        return f"anonymous HEAD {url} gives Content-Length {length!r}"
-    if head_size != size:
-        return f"size is {head_size} bytes, the manifest says {size}"
-    if not deep:
-        return None
+    if problem is not None or not deep:
+        return problem
 
     try:
         digest, downloaded = client.digest(url)
-    except (AnonymousAccessError, httpx.HTTPError) as exc:
+    except AnonymousAccessError as exc:
         return str(exc)
     if downloaded != size:
         return f"downloaded {downloaded} bytes, the manifest says {size}"

@@ -8,8 +8,15 @@ import stat
 import pytest
 import yaml
 
-from app.models.assets import BundleManifest, Producer, RecipeInput
-from app.services import asset_registry, asset_store
+from app.models.assets import (
+    BundleManifest,
+    Producer,
+    RecipeInput,
+    bundle_id,
+    recipe_hash,
+    run_hash,
+)
+from app.services import asset_store
 from app.services.asset_registry import (
     ProducerRegistry,
     RegistryError,
@@ -337,19 +344,17 @@ def test_check_bundle_rejects_other_producer(producer):
 def test_check_bundle_rejects_other_inputs(producer):
     entry = manifest_entry()
     entry["recipe"]["inputs"]["extra"] = {"sha256": "0" * 64, "size": 1, "source": "x"}
-    entry["recipe"]["recipe_hash"] = asset_registry.recipe_hash(
+    entry["recipe"]["recipe_hash"] = recipe_hash(
         "read-coverage",
         1,
         {k: RecipeInput(**v) for k, v in entry["recipe"]["inputs"].items()},
     )
-    entry["bundle_id"] = asset_registry.bundle_id(
+    entry["bundle_id"] = bundle_id(
         "read-coverage",
         1,
         entry["subject"]["assembly"],
         entry["recipe"]["recipe_hash"],
-        asset_registry.run_hash(
-            entry["galaxy"]["base_url"], entry["galaxy"]["invocation_id"]
-        ),
+        run_hash(entry["galaxy"]["base_url"], entry["galaxy"]["invocation_id"]),
     )
     with pytest.raises(RegistryError, match="its inputs are"):
         check_bundle(BundleManifest.model_validate(entry), producer)

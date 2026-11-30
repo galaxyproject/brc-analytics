@@ -9,15 +9,16 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from app.models.assets import BundleManifest, Producer, RecipeInput
-from app.services.asset_catalog import AssetCatalog
-from app.services.asset_registry import (
-    ProducerRegistry,
-    RegistryError,
+from app.models.assets import (
+    BundleManifest,
+    Producer,
+    RecipeInput,
     bundle_id,
     recipe_hash,
     run_hash,
 )
+from app.services.asset_catalog import AssetCatalog
+from app.services.asset_registry import ProducerRegistry, RegistryError
 from app.services.asset_store import (
     BUNDLES_DIR,
     load_manifest,

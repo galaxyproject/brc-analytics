@@ -170,6 +170,32 @@ def test_missing_content_length(published):
     assert all("no Content-Length" in p.message for p in report.problems)
 
 
+@pytest.mark.parametrize(
+    "respell",
+    [
+        lambda n: f"+{n}",
+        lambda n: f"{n[0]}_{n[1:]}",
+        lambda n: f" {n} ",
+    ],
+    ids=["plus", "underscore", "spaces"],
+)
+def test_a_content_length_the_publisher_refuses_is_a_problem(published, respell):
+    """Only plain digits count, as when publishing: int() would also read
+    "+25", "2_5" and " 25 " as 25."""
+    manifest, bundles_dir, galaxy = published
+
+    def respelled(request):
+        response = galaxy.handler(request)
+        length = response.headers["content-length"]
+        response.headers["content-length"] = respell(length)
+        return response
+
+    with AnonymousClient(transport=httpx.MockTransport(respelled)) as client:
+        report = check_bundles(client, bundles_dir, make_registry())
+    assert len(report.problems) == 5
+    assert all("gives Content-Length" in p.message for p in report.problems)
+
+
 def test_invalid_manifest(published):
     manifest, bundles_dir, galaxy = published
     path = manifest_path(bundles_dir, manifest)

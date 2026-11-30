@@ -63,6 +63,7 @@ from app.models.assets import (
     recipe_hash,
     run_hash,
 )
+from app.models.galaxy import TERMINAL_JOB_STATES
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
 from app.services.asset_registry import (
     ASSETS_DIR,
@@ -87,18 +88,6 @@ T = TypeVar("T")
 
 # Dataset states that will never become ok.
 FAILED_DATASET_STATES = {"error", "failed_metadata", "discarded", "deleted", "paused"}
-# Job states that won't change on their own. A paused job is waiting on an
-# upstream job that failed, so it never runs.
-TERMINAL_JOB_STATES = {
-    "ok",
-    "error",
-    "failed",
-    "deleted",
-    "deleted_new",
-    "paused",
-    "skipped",
-    "stopped",
-}
 JOBS_PAGE = 500
 # What every BAI index starts with.
 BAI_MAGIC = b"BAI\x01"
@@ -196,9 +185,6 @@ class RunResult:
     bundle_id: str
     history_id: str
     invocation_id: str
-    # The stored workflow invoked; manifests record the invocation's
-    # workflow version id instead.
-    stored_workflow_id: str
     inputs: Dict[str, RecipeInput]
 
 
@@ -711,7 +697,6 @@ class AssetPublisher:
             bundle_id=bundle,
             history_id=history_id,
             invocation_id=invocation["id"],
-            stored_workflow_id=workflow_id,
             inputs=digests,
         )
 
@@ -900,21 +885,12 @@ class AssetPublisher:
 
     def _check_anonymous(self, url: str, size: int) -> None:
         """Anyone can HEAD the file, at its size, and fetch a byte range."""
-        head = self.client.anonymous_head(url)
-        if head.status_code != 200:
-            raise AnonymousAccessError(f"anonymous HEAD {url} -> {head.status_code}")
-        length = head.headers.get("content-length")
-        if (
-            length is None
-            or not (length.isascii() and length.isdigit())
-            or int(length) != size
-        ):
-            raise AnonymousAccessError(
-                f"anonymous HEAD {url} gives Content-Length {length!r}, not {size}"
-            )
+        problem = self.client.anonymous.size_problem(url, size)
+        if problem is not None:
+            raise AnonymousAccessError(problem)
         if size == 0:
             return
-        ranged = self.client.anonymous_first_byte(url)
+        ranged = self.client.anonymous.first_byte(url)
         if ranged.status_code != 206:
             raise AnonymousAccessError(
                 f"anonymous GET {url} with Range: bytes=0-0 -> {ranged.status_code}, "
@@ -1163,7 +1139,6 @@ class AssetPublisher:
             self._check_anonymous(file.url, file.size)
             logger.info("Checked %s", file.filename)
 
-        check_bundle(manifest, producer)
         try:
             write_manifest(manifest, path)
         except FileExistsError:
