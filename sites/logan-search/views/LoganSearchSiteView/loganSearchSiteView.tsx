@@ -14,7 +14,14 @@ import { LoganSearchStatus } from "@repo/shared/components/LoganSearch/LoganSear
 import { useKmindexSearch } from "@repo/shared/hooks/useKmindexSearch";
 import NextLink from "next/link";
 import { useRouter } from "next/router";
-import { Fragment, type JSX, useCallback, useEffect, useState } from "react";
+import {
+  Fragment,
+  type JSX,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { LOGAN_STATS } from "./constants";
 import { SearchContainer, SearchSection } from "./loganSearchSiteView.styles";
 
@@ -33,6 +40,23 @@ const LoganSearchStart = ({ initial }: LoganSearchStartProps): JSX.Element => {
   const router = useRouter();
   const search = useKmindexSearch();
   const { record } = useRecentSearches();
+  // A reload while Galaxy was still holding the search comes back with
+  // ?request=, and the hook picks the wait up without a submit, so nothing
+  // calls onSubmitted when the job appears. Send that one on to its results
+  // here instead -- unless a new search is sent first, which onSubmitted
+  // takes care of.
+  const resumingRef = useRef(
+    new URLSearchParams(window.location.search).has("request")
+  );
+  const { isSubmitting, jobId } = search;
+  useEffect(() => {
+    if (isSubmitting) resumingRef.current = false;
+  }, [isSubmitting]);
+  useEffect(() => {
+    if (!resumingRef.current || !jobId) return;
+    resumingRef.current = false;
+    router.replace(resultsHref(jobId)).catch(() => undefined);
+  }, [jobId, router]);
 
   const onSubmitted = useCallback(
     (entry: RecentSearch): void => {
