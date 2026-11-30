@@ -29,6 +29,7 @@ from app.services.galaxy_service import (
     GalaxyJobNotFound,
     GalaxySubmitNotStarted,
     KmindexUnknownIndex,
+    ToolRequestPending,
 )
 from tests.test_catalog_data import SAMPLE_ORGANISMS, SAMPLE_WORKFLOWS
 
@@ -343,14 +344,23 @@ class TestIdempotency:
         assert "NOPE" in refused.json()["detail"]
         assert retried.json()["job_id"] == JOB_ID
 
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            RuntimeError("read timed out"),
+            # Galaxy took the request and made no job in time: it may still.
+            ToolRequestPending("aaaaaaaaaaaaaaaa", 120),
+        ],
+        ids=["timeout", "still-queued"],
+    )
     def test_an_ambiguous_failure_keeps_the_key_so_a_retry_cannot_duplicate(
-        self, partner_env
+        self, partner_env, failure
     ):
         # run_tool can queue the job and then time out on the reply; a blind
         # retry under the same key must not start a second search.
         client, galaxy, _ = partner_env
         headers = {**HEADERS, "Idempotency-Key": "abc"}
-        galaxy.submit_kmindex_query.side_effect = RuntimeError("read timed out")
+        galaxy.submit_kmindex_query.side_effect = failure
 
         failed = client.post(f"{BASE}/jobs", json=PAYLOAD, headers=headers)
         retried = client.post(f"{BASE}/jobs", json=PAYLOAD, headers=headers)
