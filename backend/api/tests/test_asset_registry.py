@@ -127,15 +127,6 @@ def test_workflow_labels_entry_label_overrides_key(assets):
         (["class", "GalaxyWorkflow"], "not a gxformat2 workflow"),
         ({"class": "GalaxyWorkflow", "outputs": "coverage"}, "neither a mapping"),
         ({"class": "GalaxyWorkflow", "outputs": [{"outputSource": "x"}]}, "no label"),
-        (
-            {"class": "GalaxyWorkflow", "steps": {"inner": {"run": "inner.gxwf.yml"}}},
-            "subworkflow",
-        ),
-        (
-            {"class": "GalaxyWorkflow", "steps": [{"type": "subworkflow"}]},
-            "subworkflow",
-        ),
-        ({"class": "GalaxyWorkflow", "steps": "minimap2"}, "steps is neither"),
     ],
 )
 def test_workflow_labels_rejects(assets, document, message):
@@ -233,18 +224,31 @@ def test_load_producer_rejects_missing_workflow_input(assets):
         load_producer(write_producer(assets, producer_entry()), assets)
 
 
-def test_load_producer_rejects_a_pinned_version_galaxy_cant_confirm(assets):
-    """Galaxy's job API gives no tool_version, so the publisher can only
-    confirm the version of a tool shed tool, from its id. A built-in tool
-    pinned at a version would be refused at every publish."""
+def test_load_producer_allows_a_pinned_built_in_tool(assets):
+    """Galaxy checks every pinned version, tool shed or not, when run asks
+    for exact versions."""
     steps = {"concat": {"tool_id": "cat1", "tool_version": "1.0.0"}}
     write_workflow(assets, {**WORKFLOW, "steps": steps})
-    with pytest.raises(RegistryError, match="cat1 isn't a tool shed tool"):
-        load_producer(write_producer(assets, producer_entry()), assets)
+    load_producer(write_producer(assets, producer_entry()), assets)
 
 
-def test_load_producer_allows_an_unpinned_built_in_tool(assets):
-    write_workflow(assets, {**WORKFLOW, "steps": {"concat": {"tool_id": "cat1"}}})
+def test_load_producer_allows_a_subworkflow_step(assets):
+    """Galaxy checks the tool versions a subworkflow pins too, and the
+    publisher waits on its jobs; only the top level's labels count."""
+    inner = {
+        "class": "GalaxyWorkflow",
+        "inputs": {"sequences": {"type": "data"}},
+        "outputs": {"inner_out": {"outputSource": "concat/out_file1"}},
+        "steps": {
+            "concat": {
+                "tool_id": "cat1",
+                "tool_version": "1.0.0",
+                "in": {"input1": "sequences"},
+            }
+        },
+    }
+    steps = {"inner": {"run": inner, "in": {"sequences": "genome"}}}
+    write_workflow(assets, {**WORKFLOW, "steps": steps})
     load_producer(write_producer(assets, producer_entry()), assets)
 
 

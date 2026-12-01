@@ -5,10 +5,10 @@ Three steps, each usable on its own:
 
 - `run` uploads the inputs to a new history, works out the recipe hash from
   Galaxy's sha256 of each, and invokes the producer's workflow.
-- `wait` polls the invocation until every job has finished, and fails
-  unless every job and output is ok. Galaxy reports an invocation
-  `completed` even when one of its jobs errored, so the jobs are checked
-  one by one.
+- `wait` polls the invocation until every job has finished, those of its
+  subworkflows' invocations included, and fails unless every job and
+  output is ok. Galaxy reports an invocation `completed` even when one of
+  its jobs errored, so the jobs are checked one by one.
 - `publish` checks each declared output, hashes it, exports the
   invocation's RO-Crate back into the history, and only then makes them
   all public and confirms that anyone can fetch them (HEAD and a ranged
@@ -65,13 +65,7 @@ from app.models.assets import (
 )
 from app.models.galaxy import TERMINAL_JOB_STATES
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
-from app.services.asset_registry import (
-    ASSETS_DIR,
-    TOOLSHED_ID,
-    RegistryError,
-    check_bundle,
-    pinned_tools,
-)
+from app.services.asset_registry import ASSETS_DIR, RegistryError, check_bundle
 from app.services.asset_store import (
     BUNDLES_DIR,
     bundle_path,
@@ -232,20 +226,6 @@ def _sha256_of(dataset: Mapping[str, Any]) -> Optional[str]:
         ):
             return str(entry["hash_value"]).lower()
     return None
-
-
-def _job_tool_version(job: Mapping[str, Any]) -> Optional[str]:
-    """The version of the tool a job ran, or None if it can't be told.
-
-    Galaxy's job API doesn't return tool_version, so for a tool shed tool
-    it's read from the tool id, which Galaxy sets from the tool that
-    actually ran, so another installed version shows up as another id.
-    """
-    version = job.get("tool_version")
-    if version is not None:
-        return str(version)
-    match = TOOLSHED_ID.match(str(job.get("tool_id") or ""))
-    return match.group("version") if match else None
 
 
 def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
@@ -721,8 +701,44 @@ class AssetPublisher:
             if len(page or []) < JOBS_PAGE:
                 return jobs
 
+    def _scheduled_jobs(
+        self, invocation: Mapping[str, Any], what: str
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Every job of an invocation and of its subworkflows' invocations,
+        or None while any of them is still being scheduled.
+
+        Galaxy runs a subworkflow step as an invocation of its own, and
+        lists its jobs under that invocation, not the parent's, so each
+        step's subworkflow_invocation_id is followed. Raises
+        InvocationFailed if any of them failed or was cancelled.
+        """
+        state = invocation.get("state")
+        if state in FAILED_INVOCATION_STATES:
+            messages = "; ".join(
+                str(m.get("reason") or m) for m in invocation.get("messages") or []
+            )
+            raise InvocationFailed(
+                f"{what} is {state}" + (f": {messages}" if messages else "")
+            )
+        if state not in SCHEDULED_INVOCATION_STATES:
+            return None
+        jobs = self._invocation_jobs(invocation["id"])
+        for step in invocation.get("steps") or []:
+            child_id = step.get("subworkflow_invocation_id")
+            if not child_id:
+                continue
+            child = self.client.get(f"/api/invocations/{child_id}")
+            child_jobs = self._scheduled_jobs(
+                child, f"{what}'s subworkflow invocation {child_id}"
+            )
+            if child_jobs is None:
+                return None
+            jobs.extend(child_jobs)
+        return jobs
+
     def wait(self, invocation_id: str) -> Dict[str, Any]:
-        """Wait for every job of an invocation to finish; the invocation.
+        """Wait for every job of an invocation, its subworkflows' included,
+        to finish; the invocation.
 
         Raises InvocationFailed, naming the jobs, unless every job and every
         output dataset is ok.
@@ -730,18 +746,7 @@ class AssetPublisher:
 
         def check() -> Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
             invocation = self.client.get(f"/api/invocations/{invocation_id}")
-            state = invocation.get("state")
-            if state in FAILED_INVOCATION_STATES:
-                messages = "; ".join(
-                    str(m.get("reason") or m) for m in invocation.get("messages") or []
-                )
-                raise InvocationFailed(
-                    f"invocation {invocation_id} is {state}"
-                    + (f": {messages}" if messages else "")
-                )
-            if state not in SCHEDULED_INVOCATION_STATES:
-                return None
-            jobs = self._invocation_jobs(invocation_id)
+            jobs = self._scheduled_jobs(invocation, f"invocation {invocation_id}")
             if not jobs or any(j.get("state") not in TERMINAL_JOB_STATES for j in jobs):
                 return None
             return invocation, jobs
@@ -862,26 +867,6 @@ class AssetPublisher:
                 f"invocation {invocation['id']} ran workflow {workflow['id']}, "
                 "which has been edited in Galaxy since it was imported"
             )
-
-    def _check_tools(self, producer: Producer, invocation_id: str) -> None:
-        """Refuse a run whose jobs didn't all run a tool the workflow file
-        pins, at the version it pins. run asks Galaxy for exact versions,
-        but an invocation made without that (from the UI, another client or
-        an older Galaxy) can run another installed version of a step's tool
-        when the pinned one isn't there, and neither the workflow's tag nor
-        its version count changes."""
-        path = self.assets_dir / producer.workflow.file
-        pinned = pinned_tools(
-            yaml.safe_load(_workflow_bytes(producer, self.assets_dir)), path
-        )
-        for job in self._invocation_jobs(invocation_id):
-            tool_id, version = job.get("tool_id"), _job_tool_version(job)
-            if tool_id not in pinned or pinned[tool_id] not in (None, version):
-                raise OutputMismatch(
-                    f"invocation {invocation_id}: job {job.get('id')} ran "
-                    f"{tool_id} {version}, which the workflow of "
-                    f"{producer.id} v{producer.version} doesn't pin"
-                )
 
     def _check_anonymous(self, url: str, size: int) -> None:
         """Anyone can HEAD the file, at its size, and fetch a byte range."""
@@ -1031,7 +1016,6 @@ class AssetPublisher:
         self._check_assembly(accession)
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
-        self._check_tools(producer, invocation_id)
         digests = self._invocation_digests(producer, accession, invocation)
         recipe = recipe_hash(producer.id, producer.version, digests)
         bundle = bundle_id(

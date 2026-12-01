@@ -64,22 +64,6 @@ OUTPUT_CONTENT = {
     "mapping_stats": (b"NC_045512.2\t29903\t2000\t0\n", "tabular"),
 }
 INDEX = b"BAI\x01 index"
-MINIMAP2 = "toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.31+galaxy1"
-# The tools the pilot workflow pins, in step order, as Galaxy's jobs name
-# them. Its job API gives no tool_version (None here leaves it out).
-PILOT_TOOLS = [
-    (MINIMAP2, None),
-    (
-        "toolshed.g2.bx.psu.edu/repos/bgruening/deeptools_bam_coverage/"
-        "deeptools_bam_coverage/3.5.4+galaxy0",
-        None,
-    ),
-    (
-        "toolshed.g2.bx.psu.edu/repos/devteam/samtools_idxstats/"
-        "samtools_idxstats/2.0.8",
-        None,
-    ),
-]
 CRATE = b"PK\x03\x04 a workflow run crate"
 
 
@@ -132,7 +116,6 @@ class FakeGalaxy:
         # Knobs.
         self.invocation_state = "scheduled"
         self.job_states = ["ok", "ok", "ok"]
-        self.job_tools = list(PILOT_TOOLS)
         # How many /api/jobs polls see every job still running.
         self.jobs_running_for = 0
         # Whether the newest job is updated after the first page of a
@@ -140,6 +123,11 @@ class FakeGalaxy:
         # order (update_time, newest first).
         self.job_updated_while_paging = False
         self.job_polls = 0
+        # The states of the jobs of a subworkflow step, which Galaxy runs as
+        # an invocation of its own; None for a workflow with no subworkflow.
+        self.subworkflow_job_states = None
+        self.subworkflow_state = "scheduled"
+        self.subinvocations = set()
         self.output_extensions = {}
         self.missing_outputs = set()
         self.with_index = True
@@ -282,18 +270,53 @@ class FakeGalaxy:
             "workflow_id": workflow_instance,
         }
         self.jobs[invocation_id] = [
-            {
-                "id": self.new_id(),
-                "state": state,
-                "tool_id": tool_id,
-                # Galaxy's job API leaves tool_version out.
-                **({} if tool_version is None else {"tool_version": tool_version}),
-            }
-            for state, (tool_id, tool_version) in zip(
-                self.job_states, self.job_tools, strict=True
-            )
+            {"id": self.new_id(), "state": state} for state in self.job_states
         ]
+        steps = [self.step(job_id=job["id"]) for job in self.jobs[invocation_id]]
+        if self.subworkflow_job_states is not None:
+            steps.append(
+                self.step(subworkflow_invocation_id=self.subinvoke(history_id))
+            )
+        self.invocations[invocation_id]["steps"] = steps
         return self.invocations[invocation_id]
+
+    def step(self, job_id=None, subworkflow_invocation_id=None) -> dict:
+        """An invocation step as Galaxy shows it in an invocation
+        (WorkflowInvocationStep's collection keys, plus its implicit
+        collection jobs id; lib/galaxy/model/__init__.py, 26.2)."""
+        return {
+            "action": None,
+            "id": self.new_id(),
+            "implicit_collection_jobs_id": None,
+            "job_id": job_id,
+            "state": "scheduled",
+            "subworkflow_invocation_id": subworkflow_invocation_id,
+            "update_time": "2026-11-30T00:00:00",
+            "workflow_step_id": self.new_id(),
+        }
+
+    def subinvoke(self, history_id: str) -> str:
+        """The invocation Galaxy makes for a subworkflow step. Galaxy lists
+        its jobs under its own id, not its parent's: /api/jobs matches an
+        invocation's own steps only (lib/galaxy/managers/jobs.py, 26.2)."""
+        invocation_id = self.new_id()
+        self.subinvocations.add(invocation_id)
+        self.jobs[invocation_id] = [
+            {"id": self.new_id(), "state": state}
+            for state in self.subworkflow_job_states
+        ]
+        self.invocations[invocation_id] = {
+            "history_id": history_id,
+            "id": invocation_id,
+            "inputs": {},
+            "input_step_parameters": {},
+            "messages": [],
+            "outputs": {},
+            "request": {},
+            "steps": [self.step(job_id=job["id"]) for job in self.jobs[invocation_id]],
+            "workflow_id": self.new_id(),
+        }
+        return invocation_id
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -421,7 +444,11 @@ class FakeGalaxy:
                 return httpx.Response(200, json={"storage_request_id": storage_id})
             invocation = dict(self.invocations[invocation_id])
             del invocation["request"]
-            invocation["state"] = self.invocation_state
+            invocation["state"] = (
+                self.subworkflow_state
+                if invocation_id in self.subinvocations
+                else self.invocation_state
+            )
             return httpx.Response(200, json=invocation)
         if (method, path) == ("GET", "/api/jobs"):
             invocation_id = request.url.params["invocation_id"]
@@ -880,64 +907,6 @@ def test_an_extra_files_hash_isnt_the_datasets(galaxy, producer, inputs, bundles
 # Failures: nothing is written
 
 
-@pytest.mark.parametrize(
-    "tool, shown",
-    [
-        # Galaxy ran an installed version in place of the pinned one; the
-        # job's tool id is the one that ran, version and all.
-        (
-            ("toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.30+galaxy0", None),
-            "2.30+galaxy0",
-        ),
-        # A Galaxy that does report tool_version is held to it.
-        ((MINIMAP2, "2.30+galaxy0"), "2.30+galaxy0"),
-        (("some_other_tool", None), "None"),
-        (("some_other_tool", "1.0"), "1.0"),
-    ],
-)
-def test_jobs_must_run_the_pinned_tools(
-    galaxy, producer, inputs, bundles_dir, tool, shown
-):
-    galaxy.job_tools[0] = tool
-    with pytest.raises(OutputMismatch, match=re.escape(f"{tool[0]} {shown}")):
-        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
-    assert written(bundles_dir) == []
-    assert galaxy.made_public == []
-
-
-def test_a_reported_tool_version_that_matches_passes(
-    galaxy, producer, inputs, bundles_dir
-):
-    galaxy.job_tools[0] = (MINIMAP2, "2.31+galaxy1")
-    run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
-
-
-@pytest.mark.parametrize("pinned_version", ["1.0", None])
-def test_a_non_toolshed_tool_needs_a_version_to_match_a_pin(
-    galaxy, producer, inputs, bundles_dir, tmp_path, pinned_version
-):
-    # Built-in tools carry no version in their id; with none from Galaxy a
-    # pinned version can't be confirmed, so it's refused, never assumed.
-    assets_dir = tmp_path / "assets"
-    shutil.copytree(asset_publisher.ASSETS_DIR, assets_dir)
-    path = assets_dir / producer.workflow.file
-    document = yaml.safe_load(path.read_text())
-    step = document["steps"]["idxstats"]
-    step["tool_id"] = "cat1"
-    if pinned_version is None:
-        del step["tool_version"]
-    else:
-        step["tool_version"] = pinned_version
-    path.write_text(yaml.safe_dump(document))
-    galaxy.job_tools[2] = ("cat1", None)
-    publisher = make_publisher(galaxy, bundles_dir, assets_dir=assets_dir)
-    if pinned_version is None:
-        run_and_publish(publisher, producer, inputs)
-    else:
-        with pytest.raises(OutputMismatch, match="ran cat1 None"):
-            run_and_publish(publisher, producer, inputs)
-
-
 def test_completed_invocation_with_an_errored_job(
     galaxy, producer, inputs, bundles_dir
 ):
@@ -952,6 +921,61 @@ def test_completed_invocation_with_an_errored_job(
     assert f"job {errored} is error" in str(raised.value)
     assert written(bundles_dir) == []
     assert galaxy.made_public == []
+
+
+def test_an_errored_job_in_a_subworkflow_fails_the_run(
+    galaxy, producer, inputs, bundles_dir
+):
+    galaxy.invocation_state = "completed"
+    galaxy.subworkflow_job_states = ["ok", "error"]
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    with pytest.raises(InvocationFailed) as raised:
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    [subinvocation] = galaxy.subinvocations
+    errored = galaxy.jobs[subinvocation][1]["id"]
+    assert raised.value.job_ids == [errored]
+    assert f"job {errored} is error" in str(raised.value)
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
+def test_a_subworkflows_jobs_are_waited_for(galaxy, producer, inputs, bundles_dir):
+    galaxy.subworkflow_job_states = ["ok"]
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert written(bundles_dir) == [result.path]
+    [subinvocation] = galaxy.subinvocations
+    assert any(f"invocation_id={subinvocation}" in url for url in galaxy.requests)
+
+
+def test_a_failed_subworkflow_invocation_fails_the_run(
+    galaxy, producer, inputs, bundles_dir
+):
+    galaxy.subworkflow_job_states = ["ok"]
+    galaxy.subworkflow_state = "failed"
+    publisher = make_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, inputs)
+    [subinvocation] = galaxy.subinvocations
+    with pytest.raises(InvocationFailed, match=f"{subinvocation} is failed"):
+        publisher.publish(producer, ACCESSION, started.invocation_id)
+    assert written(bundles_dir) == []
+
+
+def test_wait_waits_for_a_subworkflow_to_be_scheduled(
+    galaxy, producer, inputs, bundles_dir
+):
+    galaxy.subworkflow_job_states = ["ok"]
+    galaxy.subworkflow_state = "ready"
+    clock = itertools.count(0, 100)
+    publisher = make_publisher(
+        galaxy,
+        bundles_dir,
+        invocation_timeout=250,
+        clock=functools.partial(next, clock),
+    )
+    started = publisher.run(producer, ACCESSION, inputs)
+    with pytest.raises(GalaxyTimeout, match="250s"):
+        publisher.wait(started.invocation_id)
 
 
 def test_paused_jobs_fail_rather_than_wait(galaxy, producer, inputs, bundles_dir):

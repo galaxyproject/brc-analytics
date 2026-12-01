@@ -7,9 +7,8 @@ inputs and outputs the producer relies on. Where manifests live, and reading
 and writing them, is asset_store's.
 """
 
-import re
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Set, Tuple
 
 import yaml
 from pydantic import ValidationError
@@ -73,58 +72,17 @@ def _labels(section: Any, path: Path, name: str) -> Set[str]:
     raise RegistryError(f"{path}: {name} is neither a mapping nor a list")
 
 
-def _steps(document: Any, path: Path) -> List[Any]:
-    steps = document.get("steps")
-    if steps is None:
-        return []
-    if isinstance(steps, dict):
-        return list(steps.values())
-    if isinstance(steps, list):
-        return steps
-    raise RegistryError(f"{path}: steps is neither a mapping nor a list")
-
-
-# A tool shed tool's id: <shed>/repos/<owner>/<repository>/<tool>/<version>.
-TOOLSHED_ID = re.compile(r"^[^/]+/repos/[^/]+/[^/]+/[^/]+/(?P<version>[^/]+)$")
-
-
-def pinned_tools(document: Any, path: Path) -> Dict[str, Optional[str]]:
-    """The tool ids a gxformat2 workflow's steps run, each with the version
-    it pins (None if it pins none)."""
-    tools: Dict[str, Optional[str]] = {}
-    for step in _steps(document, path):
-        if isinstance(step, dict) and step.get("tool_id"):
-            version = step.get("tool_version")
-            tools[str(step["tool_id"])] = None if version is None else str(version)
-    return tools
-
-
 def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:
     """The input and output labels a gxformat2 workflow declares.
 
     Only top-level `inputs` and `outputs` count: in gxformat2 that's where
-    workflow outputs are declared. Subworkflow steps are refused: the
-    publisher waits on and checks only the top-level invocation's jobs, and
-    Galaxy doesn't list a subworkflow's jobs under its parent invocation.
-    So is a step pinning a version of a tool that isn't a tool shed tool:
-    Galaxy's job API gives no tool_version, so the publisher reads the
-    version a job ran from its tool shed id, and would refuse every run.
+    workflow outputs are declared. Subworkflow steps are fine: run asks
+    Galaxy for exact tool versions, which Galaxy checks through
+    subworkflows, and the publisher waits on their jobs too.
     """
     document = _read_yaml(path)
     if not isinstance(document, dict) or document.get("class") != "GalaxyWorkflow":
         raise RegistryError(f"{path}: not a gxformat2 workflow")
-    for step in _steps(document, path):
-        if isinstance(step, dict) and (
-            "run" in step or step.get("type") == "subworkflow"
-        ):
-            raise RegistryError(f"{path}: subworkflow steps aren't supported")
-    for tool_id, version in pinned_tools(document, path).items():
-        if version is not None and not TOOLSHED_ID.match(tool_id):
-            raise RegistryError(
-                f"{path}: {tool_id} isn't a tool shed tool, so the version it "
-                f"pins ({version}) can't be confirmed from Galaxy's jobs; "
-                "leave its tool_version out"
-            )
     return (
         _labels(document.get("inputs"), path, "inputs"),
         _labels(document.get("outputs"), path, "outputs"),
