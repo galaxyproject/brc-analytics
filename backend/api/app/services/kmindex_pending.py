@@ -7,6 +7,8 @@ with what's needed to book the job once it appears, and the search, so the
 same search sent again attaches to the queued request instead of queueing a
 second copy. Both live in Redis and only ever degrade: a cache that can't be
 read or written costs the dedupe and the bookkeeping, never the answer.
+CacheService already turns a Redis error into a miss for get, set and delete;
+only set_if_absent raises, so only the claims below catch.
 """
 
 import hashlib
@@ -81,11 +83,8 @@ async def remember(
         "submission": submission.model_dump(),
         "user_sub": credential.user_sub if credential is not None else None,
     }
-    try:
-        await cache.set(request_key(tool_request_id), record, PENDING_TTL)
-        await cache.set(search, {"tool_request_id": tool_request_id}, PENDING_TTL)
-    except Exception:
-        logger.exception("Could not keep queued tool request %s", tool_request_id)
+    await cache.set(request_key(tool_request_id), record, PENDING_TTL)
+    await cache.set(search, {"tool_request_id": tool_request_id}, PENDING_TTL)
 
 
 async def claim_search(cache: CacheService, search: str) -> bool:
@@ -106,11 +105,7 @@ async def claim_search(cache: CacheService, search: str) -> bool:
 
 async def queued_for(cache: CacheService, search: str) -> Optional[str]:
     """The tool request already queued for this search, if any. Never raises."""
-    try:
-        held = await cache.get(search)
-    except Exception:
-        logger.exception("Could not read queued searches")
-        return None
+    held = await cache.get(search)
     if isinstance(held, dict):
         return held.get("tool_request_id")
     return None
@@ -120,11 +115,7 @@ async def request_record(
     cache: CacheService, tool_request_id: str
 ) -> Optional[dict[str, Any]]:
     """What was kept for a queued request, if anything. Never raises."""
-    try:
-        record = await cache.get(request_key(tool_request_id))
-    except Exception:
-        logger.exception("Could not read queued tool request %s", tool_request_id)
-        return None
+    record = await cache.get(request_key(tool_request_id))
     return record if isinstance(record, dict) else None
 
 
@@ -158,7 +149,4 @@ async def release(cache: CacheService, search: str, tool_request_id: str) -> Non
 async def forget(cache: CacheService, *keys: str) -> None:
     """Drop records once they've done their job. Never raises."""
     for key in keys:
-        try:
-            await cache.delete(key)
-        except Exception:
-            logger.exception("Could not drop %s", key)
+        await cache.delete(key)

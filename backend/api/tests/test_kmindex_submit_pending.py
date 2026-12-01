@@ -10,6 +10,7 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
+from redis.exceptions import RedisError
 
 from app.api.v1 import galaxy as galaxy_module
 from app.api.v1.galaxy import get_galaxy_service
@@ -178,11 +179,18 @@ def test_resubmitting_when_galaxy_cant_say_does_not_queue_it_again(galaxy):
     assert service.submit_kmindex_query.await_count == 1
 
 
+def _redis_down(cache):
+    # What CacheService does with Redis gone: get, set and delete log and
+    # miss; only set_if_absent lets the error through.
+    cache.get = AsyncMock(return_value=None)
+    cache.set = AsyncMock(return_value=False)
+    cache.delete = AsyncMock(return_value=False)
+    cache.set_if_absent = AsyncMock(side_effect=RedisError("redis down"))
+
+
 def test_a_cache_that_wont_write_still_hands_the_request_back(galaxy):
     service, client = galaxy
-    service.cache.set = AsyncMock(side_effect=RuntimeError("redis down"))
-    service.cache.get = AsyncMock(side_effect=RuntimeError("redis down"))
-    service.cache.set_if_absent = AsyncMock(side_effect=RuntimeError("redis down"))
+    _redis_down(service.cache)
 
     response = _submit(client)
 
