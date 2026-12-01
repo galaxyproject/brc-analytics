@@ -12,6 +12,7 @@ covers the other side, where the parameters are carried and no fetch happens.
 """
 
 import asyncio
+import dataclasses
 import json
 import logging
 import time
@@ -4475,6 +4476,18 @@ class TestMergedOutput:
 
         assert "could not delete" in caplog.text
         assert all(r.levelname == "WARNING" for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_an_empty_file_on_the_legacy_galaxy_is_left_alone(self, merged):
+        # The legacy Galaxy is read-only, and a resubmit goes to the primary,
+        # whose job cache is its own, so there's nothing to clear.
+        merged.target = dataclasses.replace(merged.target, legacy=True)
+        merged.gi.make_get_request = MagicMock(return_value=_archive_response(b""))
+
+        with pytest.raises(GalaxyJobFailed, match="empty"):
+            await merged._aggregate_shards("job1")
+
+        merged.gi.make_delete_request.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_an_empty_file_reaches_a_results_read_as_a_failed_job(self, merged):

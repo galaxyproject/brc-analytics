@@ -2450,13 +2450,16 @@ class GalaxyService:
                 # Galaxy's job cache only hands out original jobs, and skips
                 # one with a deleted output. Without this, the same search
                 # sent again comes back as a copy of this job and its file.
-                try:
-                    await asyncio.to_thread(self._delete_dataset, dataset_id)
-                except Exception as delete_error:
-                    logger.warning(
-                        f"kmindex job {job_id}: could not delete empty merged "
-                        f"results {dataset_id}: {delete_error}"
-                    )
+                # Not on the legacy Galaxy: it's read-only, and a resubmit
+                # goes to the primary, whose job cache never sees this job.
+                if not self.target.legacy:
+                    try:
+                        await asyncio.to_thread(self._delete_dataset, dataset_id)
+                    except Exception as delete_error:
+                        logger.warning(
+                            f"kmindex job {job_id}: could not delete empty merged "
+                            f"results {dataset_id}: {delete_error}"
+                        )
                 raise GalaxyJobFailed(
                     f"Job {job_id} finished, but its merged results "
                     f"{dataset_id} are empty; submit the search again"
