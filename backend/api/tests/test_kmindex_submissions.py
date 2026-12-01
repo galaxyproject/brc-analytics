@@ -24,7 +24,7 @@ from app.core.galaxy_credential import GalaxyCredential
 from app.db.crud import create_kmindex_submission, upsert_user_from_claims
 from app.db.models import Base, KmindexSubmission
 from app.models.galaxy import KmindexQuerySubmission, query_bases
-from app.services import kmindex_submissions
+from app.services import kmindex_booking, kmindex_submissions
 from tests.test_galaxy_submit_ownership import (  # noqa: F401
     SUBMISSION_PAYLOAD,
     _stub_service,
@@ -218,9 +218,8 @@ def test_the_native_submit_route_records_the_search(app_client, monkeypatch):  #
     credential = GalaxyCredential(kind="service", secret="k")
     app.dependency_overrides[get_galaxy_service] = lambda: _stub_service(credential)
     record = AsyncMock()
-    from app.api.v1 import galaxy as galaxy_module
 
-    monkeypatch.setattr(galaxy_module, "record_submission", record)
+    monkeypatch.setattr(kmindex_booking, "record_submission", record)
 
     response = client.post("/api/v1/galaxy/kmindex/submit", json=SUBMISSION_PAYLOAD)
 
