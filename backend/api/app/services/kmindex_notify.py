@@ -9,6 +9,7 @@ the logs.
 import hashlib
 import logging
 import re
+from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -16,9 +17,11 @@ from fastapi import HTTPException, Request
 
 from app.core.cache import CacheService
 from app.core.config import Settings, get_settings
+from app.core.galaxy_credential import GalaxyCredential
 from app.core.rate_limit import RateLimiter
 from app.db.crud import create_notification
 from app.db.session import db_session
+from app.services.notification_mailer import notifications_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -120,3 +123,68 @@ async def save_notification(
         logger.error(
             "Could not save the notification for %s (%s)", target, type(e).__name__
         )
+
+
+@dataclass(frozen=True)
+class NotificationAsk:
+    """A checked ask for an email, waiting for the search to have an id."""
+
+    address: str
+    result_url: str
+
+    async def save(
+        self,
+        *,
+        galaxy_job_id: Optional[str] = None,
+        tool_request_id: Optional[str] = None,
+    ) -> None:
+        """Save it against every id the search is known by so far."""
+        await save_notification(
+            address=self.address,
+            galaxy_job_id=galaxy_job_id,
+            result_url=self.result_url,
+            tool_request_id=tool_request_id,
+        )
+
+
+async def ask_from_request(
+    request: Request,
+    address: Optional[str],
+    credential: Optional[GalaxyCredential],
+    cache: CacheService,
+) -> Optional[NotificationAsk]:
+    """
+    Check a submit's request for an email, before anything is sent to Galaxy.
+
+    @returns: the ask to save once the search has a job or tool request, or
+        None when no email was asked for.
+    @raises HTTPException: 422 for an address that isn't one, a signed-in
+        submit or a server without notifications; 429 over the daily caps.
+    """
+    if address is None or not address.strip():
+        return None
+    settings = get_settings()
+    if credential is not None and credential.kind == "user":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Email notifications are only for searches made without "
+                "signing in, for now."
+            ),
+        )
+    if not notifications_enabled(settings):
+        raise HTTPException(
+            status_code=422,
+            detail="Email notifications aren't available on this server.",
+        )
+    try:
+        address = normalise_address(address)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=422, detail="That doesn't look like an email address."
+        ) from e
+    await check_caps(request, address, cache)
+    return NotificationAsk(
+        address=address,
+        result_url=result_url_for(request.headers.get("origin"), settings),
+    )

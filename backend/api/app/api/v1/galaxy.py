@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, NamedTuple, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from bioblend import ConnectionError as BioblendConnectionError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -437,72 +437,87 @@ def _queued_response(
     return JSONResponse(status_code=202, content=body.model_dump())
 
 
-class _NotificationAsk(NamedTuple):
-    address: str
-    result_url: str
-
-
-async def _notification_ask(
+async def _send_kmindex_search(
     request: Request,
-    address: Optional[str],
-    credential: Optional[GalaxyCredential],
-    cache: CacheService,
-) -> Optional[_NotificationAsk]:
+    submission: KmindexQuerySubmission,
+    galaxy_service: GalaxyService,
+) -> Tuple[Any, Optional[str], Optional[str]]:
     """
-    Check a submit's request for an email, before anything is sent to Galaxy.
+    Send a search to Galaxy, or attach it to the same search already waiting.
 
-    @returns: what to save once the search has a job or tool request, or None
-        when no email was asked for.
-    @raises HTTPException: 422 for an address that isn't one, a signed-in
-        submit or a server without notifications; 429 over the daily caps.
+    @returns: the response, and every id the search is known by: its job,
+        its held tool request, or both when a held search has just become a
+        job -- an email asked for on the request has to find this one.
     """
-    if address is None or not address.strip():
-        return None
-    settings = get_settings()
-    if credential is not None and credential.kind == "user":
+    credential = galaxy_service.credential
+    search = kmindex_pending.search_key(
+        kmindex_pending.requester(credential, client_ip(request)),
+        submission_fingerprint(submission),
+    )
+    held = await kmindex_pending.queued_for(galaxy_service.cache, search)
+    if held:
+        try:
+            job_id = await _job_for_queued_request(galaxy_service, held)
+        except (GalaxySubmitNotStarted, ToolRequestNotFound):
+            # Galaxy dropped it, so nothing is running: start afresh. Let
+            # the hold go here too, since a record Redis evicted can't say
+            # which search it was, and the claim below would trip on it.
+            await kmindex_pending.release(galaxy_service.cache, search, held)
+            job_id = None
+            held = None
+        except Exception as e:
+            # Can't tell, and asking Galaxy again could run it twice.
+            logger.warning(f"Could not check queued tool request {held}: {e}")
+            job_id = None
+        if job_id:
+            response = GalaxyJobResponse(
+                job_id=job_id,
+                identity=credential.kind if credential else None,
+                message=f"kmindex job {job_id} from the search already queued",
+            )
+            return response, job_id, held
+        if held:
+            return _queued_response(held, credential), None, held
+
+    if not await kmindex_pending.claim_search(galaxy_service.cache, search):
+        # The same search is being sent right now, from another tab or a
+        # reload mid-submit, and may have just been handed back.
+        held = await kmindex_pending.queued_for(galaxy_service.cache, search)
+        if held:
+            return _queued_response(held, credential), None, held
         raise HTTPException(
-            status_code=422,
+            status_code=409,
             detail=(
-                "Email notifications are only for searches made without "
-                "signing in, for now."
+                "The same search is being sent right now. "
+                "Give it a moment, then send it again to follow it."
             ),
         )
-    if not notifications_enabled(settings):
-        raise HTTPException(
-            status_code=422,
-            detail="Email notifications aren't available on this server.",
-        )
     try:
-        address = kmindex_notify.normalise_address(address)
-    except ValueError as e:
-        raise HTTPException(
-            status_code=422, detail="That doesn't look like an email address."
-        ) from e
-    await kmindex_notify.check_caps(request, address, cache)
-    return _NotificationAsk(
-        address=address,
-        result_url=kmindex_notify.result_url_for(
-            request.headers.get("origin"), settings
-        ),
-    )
-
-
-async def _ask_for_email(
-    notify: Optional[_NotificationAsk],
-    galaxy_job_id: Optional[str] = None,
-    tool_request_id: Optional[str] = None,
-) -> None:
-    """Save a checked ask against the job or held request it waits on."""
-    if notify is None:
-        return
-    target = (
-        {"galaxy_job_id": galaxy_job_id}
-        if galaxy_job_id
-        else {"tool_request_id": tool_request_id}
-    )
-    await kmindex_notify.save_notification(
-        address=notify.address, result_url=notify.result_url, **target
-    )
+        response = await galaxy_service.submit_kmindex_query(
+            submission, wait=kmindex_pending.WEB_SUBMIT_WAIT
+        )
+    except ToolRequestPending as e:
+        await kmindex_pending.remember(
+            galaxy_service.cache,
+            e.tool_request_id,
+            submission,
+            credential,
+            search,
+        )
+        return (
+            _queued_response(e.tool_request_id, credential),
+            None,
+            e.tool_request_id,
+        )
+    except Exception:
+        # Nothing queued to attach to, so the same search may go again.
+        await kmindex_pending.forget(galaxy_service.cache, search)
+        raise
+    # The job is there; the same search sent after this is a new one.
+    await kmindex_pending.forget(galaxy_service.cache, search)
+    logger.info(f"kmindex query submitted successfully: {response.job_id}")
+    await book_kmindex_job(galaxy_service, response.job_id, submission, credential)
+    return response, response.job_id, None
 
 
 @router.post(
@@ -544,76 +559,14 @@ async def submit_kmindex_query(
             )
 
         credential = galaxy_service.credential
-        notify = await _notification_ask(
+        notify = await kmindex_notify.ask_from_request(
             request, address, credential, galaxy_service.cache
         )
-        search = kmindex_pending.search_key(
-            kmindex_pending.requester(credential, client_ip(request)),
-            submission_fingerprint(submission),
+        response, job_id, tool_request_id = await _send_kmindex_search(
+            request, submission, galaxy_service
         )
-        held = await kmindex_pending.queued_for(galaxy_service.cache, search)
-        if held:
-            try:
-                job_id = await _job_for_queued_request(galaxy_service, held)
-            except (GalaxySubmitNotStarted, ToolRequestNotFound):
-                # Galaxy dropped it, so nothing is running: start afresh. Let
-                # the hold go here too, since a record Redis evicted can't say
-                # which search it was, and the claim below would trip on it.
-                await kmindex_pending.release(galaxy_service.cache, search, held)
-                job_id = None
-                held = None
-            except Exception as e:
-                # Can't tell, and asking Galaxy again could run it twice.
-                logger.warning(f"Could not check queued tool request {held}: {e}")
-                job_id = None
-            if job_id:
-                await _ask_for_email(notify, galaxy_job_id=job_id)
-                return GalaxyJobResponse(
-                    job_id=job_id,
-                    identity=credential.kind if credential else None,
-                    message=f"kmindex job {job_id} from the search already queued",
-                )
-            if held:
-                await _ask_for_email(notify, tool_request_id=held)
-                return _queued_response(held, credential)
-
-        if not await kmindex_pending.claim_search(galaxy_service.cache, search):
-            # The same search is being sent right now, from another tab or a
-            # reload mid-submit, and may have just been handed back.
-            held = await kmindex_pending.queued_for(galaxy_service.cache, search)
-            if held:
-                await _ask_for_email(notify, tool_request_id=held)
-                return _queued_response(held, credential)
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "The same search is being sent right now. "
-                    "Give it a moment, then send it again to follow it."
-                ),
-            )
-        try:
-            response = await galaxy_service.submit_kmindex_query(
-                submission, wait=kmindex_pending.WEB_SUBMIT_WAIT
-            )
-        except ToolRequestPending as e:
-            await kmindex_pending.remember(
-                galaxy_service.cache,
-                e.tool_request_id,
-                submission,
-                credential,
-                search,
-            )
-            await _ask_for_email(notify, tool_request_id=e.tool_request_id)
-            return _queued_response(e.tool_request_id, credential)
-        except Exception:
-            # Nothing queued to attach to, so the same search may go again.
-            await kmindex_pending.forget(galaxy_service.cache, search)
-            raise
-        # The job is there; the same search sent after this is a new one.
-        await kmindex_pending.forget(galaxy_service.cache, search)
-        logger.info(f"kmindex query submitted successfully: {response.job_id}")
-        await book_kmindex_job(galaxy_service, response.job_id, submission, credential)
-        await _ask_for_email(notify, galaxy_job_id=response.job_id)
+        if notify is not None:
+            await notify.save(galaxy_job_id=job_id, tool_request_id=tool_request_id)
         return response
 
     except HTTPException:

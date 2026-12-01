@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -456,25 +456,39 @@ async def create_notification(
 ) -> KmindexNotification | None:
     """Ask for an email when a search finishes. Caller commits.
 
-    @returns: the new row, or None when the same address is already waiting on
-        the same job or tool request -- sending a search again while it is
-        held lands here twice, and should still mean one email.
+    A search can be asked about first as a held tool request and again, once
+    Galaxy has made its job, by its job id -- sending it again while it waits
+    does exactly that. A pending row for the same address that shares either
+    id is the same ask: it learns the job id if it didn't know it, and no
+    second row (and no second email) is made.
+
+    @returns: the new row, or None when an existing pending row covers it.
     """
     if galaxy_job_id is None and tool_request_id is None:
         raise ValueError("A notification needs a job or a tool request")
-    target = (
-        KmindexNotification.galaxy_job_id == galaxy_job_id
-        if galaxy_job_id is not None
-        else KmindexNotification.tool_request_id == tool_request_id
-    )
-    existing = await session.execute(
-        select(KmindexNotification.id).where(
-            target,
-            KmindexNotification.email == email,
-            KmindexNotification.status == "pending",
+    same_search = []
+    if galaxy_job_id is not None:
+        same_search.append(KmindexNotification.galaxy_job_id == galaxy_job_id)
+    if tool_request_id is not None:
+        same_search.append(KmindexNotification.tool_request_id == tool_request_id)
+    existing = (
+        (
+            await session.execute(
+                select(KmindexNotification).where(
+                    or_(*same_search),
+                    KmindexNotification.email == email,
+                    KmindexNotification.status == "pending",
+                )
+            )
         )
+        .scalars()
+        .first()
     )
-    if existing.first() is not None:
+    if existing is not None:
+        if galaxy_job_id is not None and existing.galaxy_job_id is None:
+            existing.galaxy_job_id = galaxy_job_id
+        if tool_request_id is not None and existing.tool_request_id is None:
+            existing.tool_request_id = tool_request_id
         return None
     row = KmindexNotification(
         email=email,

@@ -492,3 +492,34 @@ async def test_lifecycle_cancels_cleanly(monkeypatch):
             await asyncio.wait_for(started.wait(), timeout=2)
     finally:
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_held_then_job_resubmit_sends_one_email(db, mail, galaxy, monkeypatch):
+    # Focus (1), end to end through the real save: the first ask lands on the
+    # held tool request, the resubmit after Galaxy made the job names both.
+    from app.services import kmindex_notify
+
+    @asynccontextmanager
+    async def same_db():
+        async with db() as session:
+            yield session
+
+    monkeypatch.setattr(kmindex_notify, "db_session", same_db)
+    monkeypatch.setattr(
+        kmindex_notifier, "resolve_queued_request", AsyncMock(return_value="job1")
+    )
+    primary, _ = galaxy
+    await kmindex_notify.save_notification(
+        address="ana@example.org", result_url=URL, tool_request_id="req1"
+    )
+    await kmindex_notify.save_notification(
+        address="ana@example.org",
+        result_url=URL,
+        galaxy_job_id="job1",
+        tool_request_id="req1",
+    )
+
+    await notify_pass(primary, now=NOW)
+
+    assert mail.await_count == 1

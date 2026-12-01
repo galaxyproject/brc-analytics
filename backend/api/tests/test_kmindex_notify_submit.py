@@ -170,7 +170,10 @@ def test_direct_job_writes_notification(notify):
     assert _submit(client).status_code == 200
 
     saves.assert_awaited_once_with(
-        address="ana@example.org", result_url=BRC, galaxy_job_id="job1"
+        address="ana@example.org",
+        galaxy_job_id="job1",
+        result_url=BRC,
+        tool_request_id=None,
     )
 
 
@@ -180,7 +183,10 @@ def test_queued_submit_writes_notification_by_tool_request(notify):
     assert _submit(client).status_code == 202
 
     saves.assert_awaited_once_with(
-        address="ana@example.org", result_url=BRC, tool_request_id="aaaaaaaaaaaaaaaa"
+        address="ana@example.org",
+        galaxy_job_id=None,
+        result_url=BRC,
+        tool_request_id="aaaaaaaaaaaaaaaa",
     )
 
 
@@ -196,7 +202,9 @@ def test_resubmit_while_held_asks_for_the_same_target(notify):
     assert saves.await_args_list[0] == saves.await_args_list[1]
 
 
-def test_resubmit_once_held_search_has_a_job_targets_the_job(notify):
+def test_resubmit_once_held_search_has_a_job_names_both_ids(notify):
+    # The first ask is on the tool request; naming both here is what lets the
+    # row it already made absorb this one instead of a second email going out.
     service, client, saves, _ = notify
     _submit(client)
     service.check_tool_request.return_value = "job7"
@@ -207,7 +215,34 @@ def test_resubmit_once_held_search_has_a_job_targets_the_job(notify):
         "address": "ana@example.org",
         "galaxy_job_id": "job7",
         "result_url": BRC,
+        "tool_request_id": "aaaaaaaaaaaaaaaa",
     }
+
+
+def test_claim_race_asks_on_the_held_request(notify, monkeypatch):
+    from app.services import kmindex_pending
+
+    _, client, saves, _ = notify
+    monkeypatch.setattr(
+        kmindex_pending, "queued_for", AsyncMock(side_effect=[None, "bbbbbbbbbbbbbbbb"])
+    )
+    monkeypatch.setattr(kmindex_pending, "claim_search", AsyncMock(return_value=False))
+
+    assert _submit(client).status_code == 202
+
+    assert saves.await_args.kwargs["tool_request_id"] == "bbbbbbbbbbbbbbbb"
+
+
+def test_address_is_not_part_of_the_search_fingerprint(notify):
+    # Held without an email, sent again with one: still the same search.
+    service, client, _, _ = notify
+    first = _submit(client, SUBMISSION_PAYLOAD)
+
+    again = _submit(client)
+
+    assert again.status_code == 202
+    assert again.json()["tool_request_id"] == first.json()["tool_request_id"]
+    assert service.submit_kmindex_query.await_count == 1
 
 
 @pytest.mark.parametrize(
@@ -274,3 +309,22 @@ def test_signed_in_submit_without_email_is_unaffected(notify):
 
     assert _submit(client, SUBMISSION_PAYLOAD).status_code == 200
     saves.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_save_notification_never_fails_or_logs_the_address(monkeypatch, caplog):
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def broken_db():
+        raise RuntimeError("database down for ana@example.org")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(kmindex_notify, "db_session", broken_db)
+    caplog.set_level("DEBUG")
+
+    await kmindex_notify.save_notification(
+        address="ana@example.org", result_url=BRC, galaxy_job_id="job1"
+    )
+
+    assert "ana" not in caplog.text and "example.org" not in caplog.text

@@ -149,3 +149,49 @@ async def test_purge_keeps_pending_rows(db):
 
     assert deleted == 1
     assert {row.galaxy_job_id for row in await _all(db)} == {"job2", "job3"}
+
+
+@pytest.mark.asyncio
+async def test_job_ask_joins_the_pending_tool_request_row(db):
+    first = await create_notification(
+        db, email="a@example.org", result_url=URL, tool_request_id="req1"
+    )
+    await db.commit()
+
+    again = await create_notification(
+        db,
+        email="a@example.org",
+        result_url=URL,
+        galaxy_job_id="job1",
+        tool_request_id="req1",
+    )
+    await db.commit()
+
+    assert again is None
+    [row] = await _all(db)
+    assert (row.id, row.galaxy_job_id) == (first.id, "job1")
+
+
+@pytest.mark.asyncio
+async def test_tool_request_ask_joins_a_row_that_already_has_the_job(db):
+    await create_notification(
+        db,
+        email="a@example.org",
+        result_url=URL,
+        galaxy_job_id="job1",
+        tool_request_id="req1",
+    )
+    await db.commit()
+
+    assert (
+        await create_notification(
+            db, email="a@example.org", result_url=URL, tool_request_id="req1"
+        )
+        is None
+    )
+    assert (
+        await create_notification(
+            db, email="a@example.org", result_url=URL, galaxy_job_id="job1"
+        )
+        is None
+    )
