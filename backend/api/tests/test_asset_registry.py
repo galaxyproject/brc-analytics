@@ -252,6 +252,18 @@ def test_load_producer_allows_a_subworkflow_step(assets):
     load_producer(write_producer(assets, producer_entry()), assets)
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_load_producer_refuses_a_subworkflow_in_another_file(assets, nested):
+    """Only the workflow file's own bytes are imported into Galaxy and
+    hashed into its tag, so a subworkflow must be written inline."""
+    run = "inner.gxwf.yml"
+    if nested:
+        run = {"class": "GalaxyWorkflow", "steps": [{"run": run}]}
+    write_workflow(assets, {**WORKFLOW, "steps": {"inner": {"run": run}}})
+    with pytest.raises(RegistryError, match="inline"):
+        load_producer(write_producer(assets, producer_entry()), assets)
+
+
 # The registry
 
 

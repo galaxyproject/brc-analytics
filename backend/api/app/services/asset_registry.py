@@ -72,6 +72,21 @@ def _labels(section: Any, path: Path, name: str) -> Set[str]:
     raise RegistryError(f"{path}: {name} is neither a mapping nor a list")
 
 
+def _check_inline_subworkflows(document: Dict[str, Any], path: Path) -> None:
+    # Only this file's bytes are imported into Galaxy and hashed into the
+    # workflow's tag, so a subworkflow in another file would be lost.
+    steps = document.get("steps") or {}
+    for step in steps.values() if isinstance(steps, dict) else steps:
+        run = step.get("run") if isinstance(step, dict) else None
+        if run is None:
+            continue
+        if not isinstance(run, dict):
+            raise RegistryError(
+                f"{path}: subworkflows must be written inline, not as run: {run!r}"
+            )
+        _check_inline_subworkflows(run, path)
+
+
 def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:
     """The input and output labels a gxformat2 workflow declares.
 
@@ -83,6 +98,7 @@ def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:
     document = _read_yaml(path)
     if not isinstance(document, dict) or document.get("class") != "GalaxyWorkflow":
         raise RegistryError(f"{path}: not a gxformat2 workflow")
+    _check_inline_subworkflows(document, path)
     return (
         _labels(document.get("inputs"), path, "inputs"),
         _labels(document.get("outputs"), path, "outputs"),
