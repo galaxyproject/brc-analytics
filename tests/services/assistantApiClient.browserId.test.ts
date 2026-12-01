@@ -1,3 +1,4 @@
+import type * as ApiClientModule from "@repo/shared/services/api-client/api-client";
 import type * as AssistantApiClientModule from "@repo/shared/services/assistant-api-client";
 import type * as AssistantBrowserIdModule from "@repo/shared/services/assistant-browser-id";
 
@@ -13,6 +14,12 @@ jest.mock("ky", () => ({
 
 type Client = typeof AssistantApiClientModule.assistantAPIClient;
 
+interface Modules {
+  apiClient: typeof ApiClientModule.apiClient;
+  client: Client;
+  forgetBrowserId: () => void;
+}
+
 /**
  * Import the client with no /info request made yet.
  * @returns The assistant API client.
@@ -22,17 +29,17 @@ function freshClient(): Client {
 }
 
 /**
- * Import the client, and the sign-out hook that shares its /info request, with
- * no /info request made yet.
- * @returns The assistant API client and `forgetBrowserId`.
+ * Import the clients, and the sign-out hook that shares their /info request,
+ * with no /info request made yet.
+ * @returns The API clients and `forgetBrowserId`.
  */
-function freshModules(): {
-  client: Client;
-  forgetBrowserId: () => void;
-} {
-  let modules: { client: Client; forgetBrowserId: () => void } | undefined;
+function freshModules(): Modules {
+  let modules: Modules | undefined;
   jest.isolateModules(() => {
     modules = {
+      apiClient: jest.requireActual<typeof ApiClientModule>(
+        "@repo/shared/services/api-client/api-client"
+      ).apiClient,
       client: jest.requireActual<typeof AssistantApiClientModule>(
         "@repo/shared/services/assistant-api-client"
       ).assistantAPIClient,
@@ -41,7 +48,7 @@ function freshModules(): {
       ).forgetBrowserId,
     };
   });
-  return modules as { client: Client; forgetBrowserId: () => void };
+  return modules as Modules;
 }
 
 /**
@@ -110,6 +117,20 @@ describe("assistant client and the browser id cookie", () => {
     );
   });
 
+  test("opening a saved analysis waits for /info before it is sent", async () => {
+    const info = deferredResponse();
+    mockGet.mockReturnValue(info.response);
+    const { apiClient } = freshModules();
+
+    const opened = apiClient.openSavedAnalysis("a1");
+    await Promise.resolve();
+    expect(mockPost).not.toHaveBeenCalled();
+
+    info.resolve(INFO);
+    await opened;
+    expect(mockPost).toHaveBeenCalledWith("saved_analyses/a1/open");
+  });
+
   test("the page's /info is fetched once and shared", async () => {
     mockGet.mockReturnValue({ json: () => Promise.resolve(INFO) });
     const client = freshClient();
@@ -159,6 +180,36 @@ describe("assistant client and the browser id cookie", () => {
     await chat;
     expect(mockGet).toHaveBeenCalledTimes(2);
     expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  test("sign-out before any /info leaves the next chat to fetch one", async () => {
+    mockGet.mockReturnValue({ json: () => Promise.resolve(INFO) });
+    const { client, forgetBrowserId } = freshModules();
+
+    forgetBrowserId();
+    await client.assistantChat({ message: "hi" });
+
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  test("an /info dropped at sign-out that fails leaves the fresh one shared", async () => {
+    const earlier = deferredResponse();
+    mockGet.mockReturnValueOnce(earlier.response);
+    mockGet.mockReturnValue({ json: () => Promise.resolve(INFO) });
+    const { client, forgetBrowserId } = freshModules();
+    const held = client.assistantInfo().catch(() => undefined);
+
+    forgetBrowserId();
+    const first = client.assistantChat({ message: "hi" });
+    earlier.reject(new Error("offline"));
+    await held;
+    await settle();
+    const second = client.assistantChat({ message: "again" });
+    await Promise.all([first, second]);
+
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockPost).toHaveBeenCalledTimes(2);
   });
 
   test("a failed /info lets the chat through and is fetched again next time", async () => {

@@ -53,7 +53,7 @@ function fetchInfo(): Promise<AssistantInfoResponse> {
  * session can't mint a second id alongside /info's. A failed /info doesn't
  * block: the bind then mints the id itself.
  */
-async function waitForBrowserId(): Promise<void> {
+export async function waitForBrowserId(): Promise<void> {
   await fetchInfo().catch(() => undefined);
 }
 
