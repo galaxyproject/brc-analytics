@@ -505,11 +505,17 @@ async def create_notification(
 async def pending_notifications(
     session: AsyncSession, limit: int
 ) -> list[KmindexNotification]:
-    """The oldest notifications still waiting on their search."""
+    """The pending notifications that have waited longest for a look."""
     result = await session.execute(
         select(KmindexNotification)
         .where(KmindexNotification.status == "pending")
-        .order_by(KmindexNotification.created_at, KmindexNotification.id)
+        # Least recently looked at first, so rows stuck behind a long queue
+        # take turns with newer ones instead of filling every batch.
+        .order_by(
+            KmindexNotification.last_checked_at.asc().nulls_first(),
+            KmindexNotification.created_at,
+            KmindexNotification.id,
+        )
         .limit(limit)
     )
     return list(result.scalars().all())

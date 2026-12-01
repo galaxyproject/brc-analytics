@@ -523,3 +523,48 @@ async def test_held_then_job_resubmit_sends_one_email(db, mail, galaxy, monkeypa
     await notify_pass(primary, now=NOW)
 
     assert mail.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_every_row_is_reached_when_more_than_a_batch_wait(db, mail, galaxy):
+    primary, reader = galaxy
+    reader.get_job_status.return_value = _status(False)
+    ids = [
+        await _add(db, created=NOW - timedelta(minutes=10 - n), galaxy_job_id=f"j{n}")
+        for n in range(3)
+    ]
+
+    await notify_pass(primary, now=NOW, batch=2)
+    await notify_pass(primary, now=NOW + timedelta(minutes=1), batch=2)
+
+    assert all([(await _row(db, i)).last_checked_at is not None for i in ids])
+
+
+@pytest.mark.asyncio
+async def test_retry_and_error_rows_also_go_to_the_back(db, mail, galaxy):
+    primary, reader = galaxy
+    mail.return_value = "retry"
+    retried = await _add(db, created=NOW - timedelta(minutes=5), galaxy_job_id="job1")
+    reader.get_job_status.side_effect = [_status(True, True), RuntimeError("blip")]
+    errored = await _add(db, created=NOW - timedelta(minutes=4), galaxy_job_id="job2")
+
+    await notify_pass(primary, now=NOW)
+
+    assert (await _row(db, retried)).last_checked_at is not None
+    assert (await _row(db, errored)).last_checked_at is not None
+
+
+@pytest.mark.asyncio
+async def test_galaxy_outage_logs_warnings_not_errors(db, mail, galaxy, caplog):
+    import logging
+
+    primary, reader = galaxy
+    reader.get_job_status.side_effect = RuntimeError("galaxy unreachable")
+    for n in range(3):
+        await _add(db, galaxy_job_id=f"job{n}")
+    caplog.set_level(logging.DEBUG)
+
+    counts = await notify_pass(primary, now=NOW)
+
+    assert counts["errors"] == 3
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]

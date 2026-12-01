@@ -195,3 +195,26 @@ async def test_tool_request_ask_joins_a_row_that_already_has_the_job(db):
         )
         is None
     )
+
+
+@pytest.mark.asyncio
+async def test_checked_rows_go_to_the_back_of_the_line(db):
+    ids = []
+    for n in range(3):
+        row = await create_notification(
+            db, email="a@example.org", result_url=URL, galaxy_job_id=f"job{n}"
+        )
+        row.created_at = datetime(2026, 12, 1, tzinfo=timezone.utc) + timedelta(
+            minutes=n
+        )
+        ids.append(row.id)
+    await db.commit()
+
+    first = await pending_notifications(db, limit=2)
+    for row in first:
+        await touch_notification(db, row.id)
+    await db.commit()
+    second = await pending_notifications(db, limit=2)
+
+    assert [row.id for row in first] == ids[:2]
+    assert second[0].id == ids[2]

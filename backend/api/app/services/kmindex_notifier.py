@@ -134,6 +134,7 @@ async def _advance(galaxy: GalaxyService, row: _Pending, now: datetime) -> str:
         return "waiting"
     sent = await notification_mailer.send(kind, row.email, _link(row), str(row.id))
     if sent == "retry":
+        await _write(touch_notification, row.id)
         return "waiting"
     status = _FINISHED_STATUS[kind] if sent == "sent" else "undeliverable"
     await _write(finish_notification, row.id, status)
@@ -205,10 +206,18 @@ async def notify_pass(
     for row in rows:
         try:
             counts[await _advance(galaxy, row, now)] += 1
-        except Exception:
-            # One search Galaxy can't answer for must not hold up the rest.
-            logger.exception("Notification %s: pass failed on this row", row.id)
+        except Exception as e:
+            # One search Galaxy can't answer for must not hold up the rest, and
+            # an outage is every row at once: a warning, not an error per row
+            # per minute.
+            logger.warning(
+                "Notification %s: couldn't move on this pass (%s)",
+                row.id,
+                type(e).__name__,
+            )
             counts["errors"] += 1
+            with suppress(Exception):
+                await _write(touch_notification, row.id)
 
     retention = timedelta(days=get_settings().NOTIFY_RETENTION_DAYS)
     async with db_session() as db:
