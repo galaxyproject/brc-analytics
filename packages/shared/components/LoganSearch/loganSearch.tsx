@@ -58,19 +58,20 @@ export const LoganSearch = ({ routes }: LoganSearchProps): JSX.Element => {
     [record]
   );
   // Only for a search sent from this page, as for the job card: a reload
-  // that picks the wait up from ?request= stays where it is.
+  // that picks the wait up from ?request= or ?hold= stays where it is.
   const sentRef = useRef(false);
-  const { isSubmitting, pendingRequestId } = search;
+  const { isSubmitting, pendingHoldId, pendingRequestId } = search;
+  const isHeld = Boolean(pendingHoldId || pendingRequestId);
   useEffect(() => {
     if (!isSubmitting) return;
     sentRef.current = true;
     revealedHeldRef.current = false;
   }, [isSubmitting]);
   useEffect(() => {
-    if (!pendingRequestId || !sentRef.current) return;
+    if (!isHeld || !sentRef.current) return;
     revealedHeldRef.current = true;
     revealElement(progressRef.current);
-  }, [pendingRequestId]);
+  }, [isHeld]);
   // A failed submit says why in the same spot, and is just as easy to miss.
   // Once per error, not again when the results change under it.
   const { error } = search;

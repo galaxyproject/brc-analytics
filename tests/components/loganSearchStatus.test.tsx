@@ -242,3 +242,35 @@ describe("a search Galaxy hasn't made a job for yet", () => {
     expect(screen.getByText("Waiting for Galaxy")).toBeTruthy();
   });
 });
+
+describe("a search kept while Galaxy isn't answering", () => {
+  /**
+   * A search whose submit answered that the backend is holding it.
+   * @returns The stubbed hook return.
+   */
+  function kept(): Search {
+    return {
+      ...unreachable(),
+      jobId: null,
+      jobStatus: null,
+      pendingHoldId: "0b9f6a52-1c3e-4c5e-9d1a-2f0e8b7c6d5a",
+      pendingRequestId: null,
+      pollWarning: null,
+    } as unknown as Search;
+  }
+
+  test("says Galaxy is down and the search is saved", () => {
+    render(<LoganSearchStatus search={kept()} />);
+
+    expect(screen.getByText("Galaxy isn't answering")).toBeTruthy();
+    expect(
+      screen.getByText(/Your search is saved and will start when it.s back/)
+    ).toBeTruthy();
+  });
+
+  test("reads as running, so the same search isn't sent again", () => {
+    render(<LoganSearchForm search={kept()} />);
+
+    expect(screen.getByRole("button", { name: "Searching..." })).toBeTruthy();
+  });
+});
