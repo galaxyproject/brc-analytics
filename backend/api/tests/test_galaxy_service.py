@@ -2354,11 +2354,18 @@ class TestExportEndpoint:
         finally:
             con.close()
 
-    def test_a_job_with_no_file_404s(self, tmp_path, monkeypatch):
-        client = self._client(tmp_path, monkeypatch)
+    def test_a_job_with_no_file_is_merged_on_demand(self, tmp_path, monkeypatch):
+        galaxy = MagicMock()
+        galaxy.for_job.return_value = galaxy
+        galaxy.source_job_id = AsyncMock(side_effect=lambda job_id: job_id)
+        galaxy.ensure_kmindex_export = AsyncMock(
+            side_effect=GalaxyJobNotFound("No Galaxy job job1")
+        )
+        client = self._client(tmp_path, monkeypatch, galaxy=galaxy)
 
         response = client.get("/galaxy/kmindex/jobs/job1/export")
 
+        galaxy.ensure_kmindex_export.assert_awaited_once_with("job1", lane="native")
         assert response.status_code == 404
         assert "job1" in response.json()["detail"]
 
@@ -2369,17 +2376,22 @@ class TestExportEndpoint:
 
         assert client.get("/galaxy/kmindex/jobs/job1/export").status_code == 404
 
-    def test_an_export_written_before_the_score_correction_404s(
+    def test_an_export_written_before_the_score_correction_is_remerged(
         self, tmp_path, monkeypatch
     ):
         # Its scores are the raw kmindex ratios and it has no ani column, and
-        # both formats take their header off the file -- so it downloads
-        # cleanly and disagrees with every score on the results page. Nothing
-        # else retires it: the retention sweep runs only from inside
-        # export_hits, so a job nobody re-searches serves it indefinitely.
+        # both formats take their header off the file -- so it would download
+        # cleanly and disagree with every score on the results page. It counts
+        # as missing, and a merge rewrites it.
         from app.services.sra_mirror import EXPORT_COLUMNS
 
-        client = self._client(tmp_path, monkeypatch)
+        galaxy = MagicMock()
+        galaxy.for_job.return_value = galaxy
+        galaxy.source_job_id = AsyncMock(side_effect=lambda job_id: job_id)
+        galaxy.ensure_kmindex_export = AsyncMock(
+            side_effect=GalaxyJobAggregating("Results for job job1 are being merged")
+        )
+        client = self._client(tmp_path, monkeypatch, galaxy=galaxy)
         self._export(
             tmp_path,
             columns=[c for c in EXPORT_COLUMNS if c not in ("ani", "fp_correction")],
@@ -2387,11 +2399,11 @@ class TestExportEndpoint:
 
         response = client.get("/galaxy/kmindex/jobs/job1/export")
 
-        assert response.status_code == 404
-        assert "job1" in response.json()["detail"]
+        assert response.status_code == 202
         assert (
-            client.get("/galaxy/kmindex/jobs/job1/export?format=tsv").status_code == 404
+            client.get("/galaxy/kmindex/jobs/job1/export?format=tsv").status_code == 202
         )
+        assert galaxy.ensure_kmindex_export.await_count == 2
 
     def test_a_copy_with_no_file_of_its_own_downloads_its_originals(
         self, tmp_path, monkeypatch

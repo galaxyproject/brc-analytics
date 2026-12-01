@@ -44,6 +44,7 @@ from app.models.galaxy import (
 from app.models.logan import JOB_ID_PATTERN
 from app.services import kmindex_pending
 from app.services.galaxy_service import (
+    AggregationLane,
     GalaxyAccountNotLinkedError,
     GalaxyJobAggregating,
     GalaxyJobFailed,
@@ -51,6 +52,7 @@ from app.services.galaxy_service import (
     GalaxyJobNotFound,
     GalaxyService,
     GalaxySubmitNotStarted,
+    KmindexExportTooLarge,
     KmindexFiltersUnavailable,
     KmindexQueryUnavailable,
     KmindexUnknownIndex,
@@ -825,10 +827,10 @@ async def export_kmindex_results(
 
     This is the whole match set, not the 50,000 the results endpoint pages and
     not the 25 rows it annotates -- on a real job, 1,133,516 rows against a
-    displayed 50,000. It was written once during aggregation, which is the only
-    moment the full list exists, so this only ever serves a finished file.
-    Galaxy is only asked when there is no file under the job asked for, to find
-    a job-cache copy's original, which the file was written under.
+    displayed 50,000. It is written during aggregation, the only moment the
+    full list exists, so a job nobody has opened yet is merged here first: 202
+    with Retry-After while it runs or merges, then the file. Galaxy is only
+    asked when there is no current file under the job or its job-cache original.
 
     parquet is the file as materialized, served byte for byte (16 MB on the
     measured job). tsv is converted on the way out for anything that wants a
@@ -927,14 +929,62 @@ def _usable_export(path: Path) -> bool:
         return False
 
 
+# How soon a downloader should ask again while a job runs or merges. A merge of
+# an all-index search takes tens of seconds; asking faster only spends the limit.
+EXPORT_RETRY_AFTER_SECONDS = 30
+
+
+async def _merged_export(
+    job_id: str, galaxy_service: GalaxyService, lane: AggregationLane
+) -> Path:
+    """
+    The export after merging the job's shards, or the HTTP answer for why not.
+
+    @param job_id: the kmindex job.
+    @param galaxy_service: on the Galaxy that holds it.
+    @param lane: whose merge slots the merge takes.
+    @returns: the path of a current export.
+    @raises HTTPException: 202 while running or merging, 404 for no such job or
+        no file even after merging, 409 when it can never have one, 422 for a
+        failed job, 502 when Galaxy couldn't be asked.
+    """
+    try:
+        return await galaxy_service.ensure_kmindex_export(job_id, lane=lane)
+    except (GalaxyJobNotComplete, GalaxyJobAggregating) as e:
+        raise HTTPException(
+            status_code=202,
+            detail=str(e),
+            headers={"Retry-After": str(EXPORT_RETRY_AFTER_SECONDS)},
+        ) from e
+    except GalaxyJobFailed as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except GalaxyJobNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except KmindexExportTooLarge as e:
+        raise HTTPException(
+            status_code=409, detail={"code": "export_too_large", "reason": str(e)}
+        ) from e
+    except KmindexFiltersUnavailable as e:
+        raise HTTPException(
+            status_code=404, detail=f"No downloadable export for job {job_id}"
+        ) from e
+    except Exception as e:
+        logger.warning(f"Could not prepare the kmindex export for {job_id}: {e}")
+        raise HTTPException(
+            status_code=502, detail="Could not reach Galaxy to prepare this export"
+        ) from e
+
+
 async def serve_kmindex_export(
     job_id: str,
     format: str,
     galaxy_service: GalaxyService,
     filters: Optional[KmindexFilters] = None,
+    lane: AggregationLane = "native",
 ) -> Response:
     """
-    The export as an attachment, or a 404 if there is no current one.
+    The export as an attachment, merging the job first when there is no
+    current file (see _merged_export for the answers while it can't be served).
 
     Shared with the partner API, which serves the same files and never passes
     a filter.
@@ -944,6 +994,7 @@ async def serve_kmindex_export(
     @param galaxy_service: to find a job-cache copy's original, which the file
         was written under, when there is no usable one under job_id itself.
     @param filters: a non-empty filter to narrow a TSV download, or None.
+    @param lane: whose merge slots a merge takes when there is no current file.
     @returns: the file response, named for job_id either way.
     """
     export_dir = get_settings().KMINDEX_EXPORT_DIR
@@ -966,26 +1017,13 @@ async def serve_kmindex_export(
         source_path = export_file_path(export_dir, source_job_id)
         if source_job_id != job_id and source_path is not None:
             path = source_path
-    if not path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail=f"No downloadable export for job {job_id}",
-        )
+    # Nothing current on disk: never merged, swept, or written before the score
+    # correction (which would serve cleanly and wrong). Merge it now rather than
+    # sending the caller off to open the results page first.
+    if not await asyncio.to_thread(_usable_export, path):
+        path = await _merged_export(job_id, galaxy_service, lane)
 
     try:
-        # A file left over from before the score correction shipped would serve
-        # cleanly and wrong, and nothing sweeps it while the job goes untouched.
-        # Reading it as absent sends the caller back to the results page, whose
-        # re-aggregation rewrites it.
-        if not await asyncio.to_thread(export_is_current, path):
-            logger.info(
-                f"kmindex export for {job_id} predates the score correction; "
-                "reporting no download so a re-aggregation rewrites it"
-            )
-            raise HTTPException(
-                status_code=404,
-                detail=f"No downloadable export for job {job_id}",
-            )
         # Read from the parquet footer, so the count in the filename describes
         # the bytes being sent rather than a cache entry that outlived them.
         if filters is not None:
