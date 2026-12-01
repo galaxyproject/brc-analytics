@@ -256,6 +256,35 @@ class Settings:
         # and the endpoint 404s. Must be writable, unlike SRA_MIRROR_PATH.
         self.KMINDEX_EXPORT_DIR: str = os.getenv("KMINDEX_EXPORT_DIR", "")
 
+        # Emailing a Logan searcher when their search finishes, through Resend.
+        # Off unless DATABASE_URL, RESEND_API_KEY and NOTIFY_FROM are all set.
+        self.RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
+        self.NOTIFY_FROM: str = os.getenv("NOTIFY_FROM", "")
+        # Where an email's link points, one results-URL prefix ending in job=
+        # per site, the first being the default for a request from anywhere
+        # else. There are two only because Logan Search is served both as
+        # brc-analytics.org/logan-search and as logan.brc-analytics.org, with
+        # different routes; once those are unified into one site this
+        # collapses to a single entry.
+        self.NOTIFY_RESULT_URLS: list[str] = [
+            url.strip()
+            for url in os.getenv(
+                "NOTIFY_RESULT_URLS", "http://localhost:3000/logan-search?job="
+            ).split(",")
+            if url.strip()
+        ]
+        self.NOTIFY_INTERVAL_SECONDS: float = float(
+            os.getenv("NOTIFY_INTERVAL_SECONDS", "60")
+        )
+        # A search still queued after this long gets one last email and is
+        # no longer watched.
+        self.NOTIFY_WATCH_DAYS: int = int(os.getenv("NOTIFY_WATCH_DAYS", "7"))
+        self.NOTIFY_RETENTION_DAYS: int = int(os.getenv("NOTIFY_RETENTION_DAYS", "30"))
+        self.NOTIFY_ADDRESS_DAILY_CAP: int = int(
+            os.getenv("NOTIFY_ADDRESS_DAILY_CAP", "10")
+        )
+        self.NOTIFY_IP_DAILY_CAP: int = int(os.getenv("NOTIFY_IP_DAILY_CAP", "20"))
+
         # How a session opened from a Logan search narrows the match set from
         # chat. "off" (the default) is the shipped behaviour. "tool" gives the
         # model a query_logan_hits tool over the job's export, read through the
