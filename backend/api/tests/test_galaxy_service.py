@@ -4434,13 +4434,15 @@ class TestMergedOutput:
         )
 
         with caplog.at_level("WARNING", logger=galaxy_service.logger.name):
-            with pytest.raises(GalaxyJobFailed, match="job1.*merged1.*empty"):
+            with pytest.raises(GalaxyJobFailed, match="job1.*empty") as failed:
                 await merged._aggregate_shards("job1")
 
         # The endpoints answer a failed job without logging, and this is
         # Galaxy misbehaving rather than the caller, so it leaves a trace here.
         assert [r.levelname for r in caplog.records] == ["WARNING"]
         assert "job1" in caplog.text and "merged1" in caplog.text
+        # Which dataset is for the log; the message goes out to callers.
+        assert "merged1" not in str(failed.value)
         assert len(sent) == 1
         sent[0].close.assert_called_once()
         merged.cache.set.assert_not_called()

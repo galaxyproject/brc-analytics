@@ -2460,9 +2460,11 @@ class GalaxyService:
                             f"kmindex job {job_id}: could not delete empty merged "
                             f"results {dataset_id}: {delete_error}"
                         )
+                # The dataset id is in the warning above; this message reaches
+                # the results page, partners and MCP clients, who can't use it.
                 raise GalaxyJobFailed(
-                    f"Job {job_id} finished, but its merged results "
-                    f"{dataset_id} are empty; submit the search again"
+                    f"Job {job_id} finished, but its merged results are empty; "
+                    "submit the search again"
                 ) from e
             except Exception as e:
                 # A stream cut short can arrive as truncated JSON rather than
