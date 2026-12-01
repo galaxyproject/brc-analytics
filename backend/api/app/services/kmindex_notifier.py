@@ -18,10 +18,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from app.core.cache import CacheService
 from app.core.config import get_settings
 from app.core.dependencies import get_service_galaxy
-from app.core.galaxy_credential import GalaxyCredential
 from app.db.crud import (
     expire_stale_notifications,
     finish_notification,
@@ -31,7 +29,7 @@ from app.db.crud import (
     touch_notification,
 )
 from app.db.session import db_session
-from app.services import notification_mailer
+from app.services import kmindex_pending, notification_mailer
 from app.services.galaxy_service import (
     GalaxyJobAggregating,
     GalaxyJobFailed,
@@ -41,7 +39,6 @@ from app.services.galaxy_service import (
     GalaxySubmitNotStarted,
     ToolRequestNotFound,
 )
-from app.services import kmindex_pending
 from app.services.kmindex_booking import resolve_queued_request
 from app.services.notification_mailer import NotifyKind, notifications_enabled
 
@@ -52,13 +49,6 @@ _FINISHED_STATUS: dict[str, str] = {
     "ready": "sent",
     "stopped": "stopped_sent",
 }
-
-
-def service_galaxy(cache: CacheService) -> GalaxyService:
-    """The service account's Galaxy, for work that isn't any visitor's request."""
-    key = get_settings().GALAXY_API_KEY
-    credential = GalaxyCredential(kind="service", secret=key) if key else None
-    return GalaxyService(cache, credential=credential)
 
 
 @dataclass
@@ -259,9 +249,9 @@ async def run_once(galaxy: GalaxyService) -> None:
 
 
 async def _loop() -> None:
-    # The process's own service Galaxy, not service_galaxy(): its merges must
-    # go through the SRA mirror, or they write no export and the job has no
-    # download until its aggregate expires.
+    # The process's own service Galaxy, which carries the SRA mirror: merges
+    # made without it write no export, and the job then has no download until
+    # its aggregate expires.
     galaxy = get_service_galaxy()
     interval = get_settings().NOTIFY_INTERVAL_SECONDS
     while True:

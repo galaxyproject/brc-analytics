@@ -277,7 +277,9 @@ async def test_one_bad_row_does_not_stop_the_pass(db, mail, galaxy):
 
 
 @pytest.mark.asyncio
-async def test_legacy_job_is_read_on_its_own_galaxy(db, mail, galaxy):
+async def test_each_job_is_read_through_for_job(db, mail, galaxy):
+    # for_job is what sends a legacy id to Test Galaxy; that routing itself is
+    # test_galaxy_legacy_target's to pin.
     primary, reader = galaxy
     await _add(db, galaxy_job_id="0123456789abcdef")
 
@@ -302,18 +304,6 @@ async def test_pass_purges_old_finished_rows(db, mail, galaxy):
     async with db() as session:
         left = (await session.execute(select(KmindexNotification))).scalars().all()
     assert left == []
-
-
-def test_service_galaxy_uses_the_service_key(monkeypatch):
-    monkeypatch.setenv("GALAXY_API_KEY", "svc-key")
-    get_settings.cache_clear()
-    try:
-        service = kmindex_notifier.service_galaxy(MagicMock())
-    finally:
-        get_settings.cache_clear()
-
-    assert service.credential.kind == "service"
-    assert service.credential.secret == "svc-key"
 
 
 class PendingCache:
