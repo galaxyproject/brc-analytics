@@ -39,7 +39,7 @@ from app.core.dependencies import (
 from app.core.mcp_rate_limit import MCPRateLimitMiddleware
 from app.core.sentry import before_send, before_send_transaction
 from app.db.session import close_db, init_db
-from app.services import turn_log
+from app.services import kmindex_notifier, turn_log
 from app.services.galaxy_service import cancel_kmindex_index_refreshes
 from app.services.mcp_server import create_mcp_server
 
@@ -156,8 +156,9 @@ def create_app() -> FastAPI:
             # on the first asset request.
             get_asset_catalog()
 
-            # Owns the retention sweep for the app's lifetime.
-            async with turn_log.lifecycle():
+            # Own the turn-log retention sweep and the Logan watcher (held-search
+            # booking and email notifications) for the app's lifetime.
+            async with turn_log.lifecycle(), kmindex_notifier.lifecycle():
                 yield
 
             # Awaited, not just cancelled: a warm still mid-read when Redis and

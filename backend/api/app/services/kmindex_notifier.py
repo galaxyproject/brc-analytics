@@ -10,14 +10,17 @@ Everything runs as the service account. Only anonymous searches can ask for an
 email for now, and those all run under it.
 """
 
+import asyncio
 import logging
 import uuid
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from app.core.cache import CacheService
 from app.core.config import get_settings
+from app.core.dependencies import get_service_galaxy
 from app.core.galaxy_credential import GalaxyCredential
 from app.db.crud import (
     finish_notification,
@@ -39,7 +42,7 @@ from app.services.galaxy_service import (
 )
 from app.services import kmindex_pending
 from app.services.kmindex_booking import resolve_queued_request
-from app.services.notification_mailer import NotifyKind
+from app.services.notification_mailer import NotifyKind, notifications_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -212,3 +215,55 @@ async def notify_pass(
         await purge_finished_notifications(db, now - retention)
         await db.commit()
     return counts
+
+
+async def run_once(galaxy: GalaxyService) -> None:
+    """One pass: book held searches, then send whatever emails are due."""
+    booked = await book_held_requests(galaxy)
+    if booked:
+        logger.info("Booked %d held Logan searches", booked)
+    if notifications_enabled(get_settings()):
+        counts = await notify_pass(galaxy, now=datetime.now(timezone.utc))
+        if any(counts.values()):
+            logger.info("Logan notification pass: %s", counts)
+
+
+async def _loop() -> None:
+    # The process's own service Galaxy, not service_galaxy(): its merges must
+    # go through the SRA mirror, or they write no export and the job has no
+    # download until its aggregate expires.
+    galaxy = get_service_galaxy()
+    interval = get_settings().NOTIFY_INTERVAL_SECONDS
+    while True:
+        try:
+            await run_once(galaxy)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Logan watcher pass failed")
+        await asyncio.sleep(interval)
+
+
+def start_notifier_task() -> Optional[asyncio.Task]:
+    """Start the watcher, or explain why there isn't one."""
+    if not get_settings().GALAXY_API_KEY:
+        logger.info("No Logan watcher: GALAXY_API_KEY is unset")
+        return None
+    if not notifications_enabled(get_settings()):
+        logger.info(
+            "Logan watcher books held searches only; email notifications are off"
+        )
+    return asyncio.create_task(_loop())
+
+
+@asynccontextmanager
+async def lifecycle():
+    """Run the watcher for the app's lifetime."""
+    task = start_notifier_task()
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task

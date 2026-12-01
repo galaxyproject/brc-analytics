@@ -394,3 +394,101 @@ async def test_held_request_with_job_is_booked_once(monkeypatch):
     # A signed-in visitor's held search is booked to them, with no gate.
     assert job_id == "job1"
     assert (credential.kind, credential.user_sub) == ("user", "sub-1")
+
+
+# --- the loop ------------------------------------------------------------------
+
+
+def _settings_env(monkeypatch, *, key="svc", notify=True):
+    monkeypatch.setenv("GALAXY_API_KEY", key)
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:" if notify else "")
+    monkeypatch.setenv("RESEND_API_KEY", "re_k" if notify else "")
+    monkeypatch.setenv("NOTIFY_FROM", "a@b.org" if notify else "")
+    monkeypatch.setenv("NOTIFY_INTERVAL_SECONDS", "0")
+    get_settings.cache_clear()
+
+
+def test_no_task_without_galaxy_key(monkeypatch):
+    _settings_env(monkeypatch, key="")
+    try:
+        assert kmindex_notifier.start_notifier_task() is None
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_loop_books_only_when_notifications_off(monkeypatch):
+    _settings_env(monkeypatch, notify=False)
+    book = AsyncMock(return_value=0)
+    notify = AsyncMock()
+    monkeypatch.setattr(kmindex_notifier, "book_held_requests", book)
+    monkeypatch.setattr(kmindex_notifier, "notify_pass", notify)
+    try:
+        await kmindex_notifier.run_once(MagicMock())
+    finally:
+        get_settings.cache_clear()
+
+    book.assert_awaited_once()
+    notify.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_loop_runs_both_when_notifications_on(monkeypatch):
+    _settings_env(monkeypatch)
+    book = AsyncMock(return_value=0)
+    notify = AsyncMock(return_value={})
+    monkeypatch.setattr(kmindex_notifier, "book_held_requests", book)
+    monkeypatch.setattr(kmindex_notifier, "notify_pass", notify)
+    try:
+        await kmindex_notifier.run_once(MagicMock())
+    finally:
+        get_settings.cache_clear()
+
+    book.assert_awaited_once()
+    notify.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_loop_survives_a_failing_pass(monkeypatch):
+    import asyncio
+
+    _settings_env(monkeypatch)
+    passes = []
+    done = asyncio.Event()
+
+    async def run_once(galaxy):
+        passes.append(galaxy)
+        if len(passes) == 1:
+            raise RuntimeError("galaxy blip")
+        done.set()
+
+    monkeypatch.setattr(kmindex_notifier, "run_once", run_once)
+    galaxy = MagicMock()
+    monkeypatch.setattr(kmindex_notifier, "get_service_galaxy", lambda: galaxy)
+    try:
+        task = kmindex_notifier.start_notifier_task()
+        await asyncio.wait_for(done.wait(), timeout=2)
+        task.cancel()
+    finally:
+        get_settings.cache_clear()
+
+    assert passes == [galaxy, galaxy]
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_cancels_cleanly(monkeypatch):
+    import asyncio
+
+    _settings_env(monkeypatch)
+    started = asyncio.Event()
+
+    async def run_once(galaxy):
+        started.set()
+
+    monkeypatch.setattr(kmindex_notifier, "run_once", run_once)
+    monkeypatch.setattr(kmindex_notifier, "get_service_galaxy", MagicMock)
+    try:
+        async with kmindex_notifier.lifecycle():
+            await asyncio.wait_for(started.wait(), timeout=2)
+    finally:
+        get_settings.cache_clear()
