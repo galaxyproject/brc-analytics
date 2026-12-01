@@ -55,6 +55,9 @@ class FakeCache:
     async def delete(self, key):
         return self.store.pop(key, None) is not None
 
+    async def exists(self, key):
+        return key in self.store
+
 
 @pytest.fixture()
 def galaxy(app_client, monkeypatch):  # noqa: F811 -- fixture

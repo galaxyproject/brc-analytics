@@ -155,11 +155,8 @@ async def book_held_requests(galaxy: GalaxyService, *, batch: int = 200) -> int:
     @param batch: how many held requests one pass looks at.
     @returns: how many turned into jobs this pass.
     """
-    prefix = kmindex_pending.request_key("")
-    keys = await galaxy.cache.keys_matching(f"{prefix}*", batch)
     found = 0
-    for key in keys:
-        tool_request_id = key.removeprefix(prefix)
+    for tool_request_id in await kmindex_pending.held_request_ids(galaxy.cache, batch):
         try:
             if await resolve_queued_request(galaxy, tool_request_id):
                 found += 1

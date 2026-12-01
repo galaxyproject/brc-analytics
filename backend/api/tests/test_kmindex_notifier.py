@@ -317,14 +317,19 @@ def test_service_galaxy_uses_the_service_key(monkeypatch):
 
 
 class PendingCache:
-    """Held-request records under their real keys, for book_held_requests."""
+    """Held-request records under their real keys, some already booked."""
 
-    def __init__(self, request_ids):
-        self.keys = [f"kmindex:pending:request:{rid}" for rid in request_ids]
+    def __init__(self, request_ids, booked=()):
+        from app.services import kmindex_pending
+
+        self.keys = [kmindex_pending.request_key(rid) for rid in request_ids]
+        self.booked = {kmindex_pending.recorded_key(rid) for rid in booked}
 
     async def keys_matching(self, pattern, limit):
-        assert pattern == "kmindex:pending:request:*"
-        return self.keys[:limit]
+        return [k for k in self.keys if k.startswith(pattern.rstrip("*"))][:limit]
+
+    async def exists(self, key):
+        return key in self.booked
 
 
 @pytest.mark.asyncio
@@ -568,3 +573,37 @@ async def test_galaxy_outage_logs_warnings_not_errors(db, mail, galaxy, caplog):
 
     assert counts["errors"] == 3
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.mark.asyncio
+async def test_booked_requests_are_not_asked_about_again(monkeypatch):
+    galaxy = MagicMock()
+    galaxy.cache = PendingCache(["req1", "req2"], booked=["req1"])
+    resolve = AsyncMock(return_value="job2")
+    monkeypatch.setattr(kmindex_notifier, "resolve_queued_request", resolve)
+
+    await kmindex_notifier.book_held_requests(galaxy)
+
+    assert [c.args[1] for c in resolve.await_args_list] == ["req2"]
+
+
+@pytest.mark.asyncio
+async def test_held_requests_past_a_batch_of_booked_ones_are_reached(monkeypatch):
+    booked = [f"old{n}" for n in range(250)]
+    galaxy = MagicMock()
+    galaxy.cache = PendingCache([*booked, "new1"], booked=booked)
+    resolve = AsyncMock(return_value=None)
+    monkeypatch.setattr(kmindex_notifier, "resolve_queued_request", resolve)
+
+    await kmindex_notifier.book_held_requests(galaxy, batch=200)
+
+    assert [c.args[1] for c in resolve.await_args_list] == ["new1"]
+
+
+@pytest.mark.asyncio
+async def test_held_request_ids_strip_the_key_layout():
+    from app.services import kmindex_pending
+
+    cache = PendingCache(["req1", "req2"], booked=["req2"])
+
+    assert await kmindex_pending.held_request_ids(cache, limit=10) == ["req1"]
