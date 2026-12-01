@@ -4506,6 +4506,45 @@ class TestMergedOutput:
         merged.cache.delete.assert_awaited_once_with(merged._aggregating_key("job1"))
 
     @pytest.mark.asyncio
+    async def test_an_empty_chunked_body_is_the_file(self, merged):
+        # Chunked encoding ends with an explicit last chunk, so a cut-off
+        # stream raises; an empty one that ends cleanly is the file.
+        merged.gi.make_get_request = MagicMock(
+            return_value=_archive_response(
+                b"", headers={"Transfer-Encoding": "chunked"}
+            )
+        )
+
+        with pytest.raises(GalaxyJobFailed, match="empty"):
+            await merged._aggregate_shards("job1")
+
+        assert merged.gi.make_get_request.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_file_where_no_shard_matched_is_zero_hits_not_a_failure(
+        self, merged
+    ):
+        # The line between "matched nothing" and "empty file": kmindex keys
+        # every shard it searched, so a search with no hits is still a file.
+        nothing = {
+            "GENOMIC_BCT_0": {},
+            "GENOMIC_BCT_1": {"q1": {}},
+            "GENOMIC_PHG_0": {},
+        }
+        merged.gi.make_get_request = MagicMock(
+            return_value=_archive_response(json.dumps(nothing).encode())
+        )
+
+        aggregate = await merged._aggregate_shards("job1")
+
+        assert aggregate["total_matches"] == 0
+        assert aggregate["hits"] == []
+        assert aggregate["shards_searched"] == 3
+        assert aggregate["shards_with_hits"] == 0
+        assert aggregate["shards_failed"] == 0
+        merged.gi.make_delete_request.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_an_unframed_empty_body_is_retried_not_a_failed_job(
         self, merged, monkeypatch
     ):
