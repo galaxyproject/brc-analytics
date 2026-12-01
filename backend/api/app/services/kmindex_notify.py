@@ -18,7 +18,7 @@ from fastapi import HTTPException, Request
 from app.core.cache import CacheService
 from app.core.config import Settings, get_settings
 from app.core.galaxy_credential import GalaxyCredential
-from app.core.rate_limit import RateLimiter
+from app.core.rate_limit import client_ip
 from app.db.crud import create_notification
 from app.db.session import db_session
 from app.services.notification_mailer import notifications_enabled
@@ -65,34 +65,51 @@ def result_url_for(origin: Optional[str], settings: Settings) -> str:
     return urls[0]
 
 
+async def _within_cap(cache: CacheService, key: str, cap: int) -> bool:
+    """Count one more against key's daily window; whether it's still in cap."""
+    count = await cache.redis.incr(key)
+    if count == 1:
+        await cache.redis.expire(key, DAY_SECONDS)
+    return count <= cap
+
+
 async def check_caps(request: Request, address: str, cache: CacheService) -> None:
     """
     Count this request against the per-address and per-IP daily caps.
 
-    @raises HTTPException: 429 when either is spent, saying it's about the
-        email, so the search can be sent again without one.
+    Unlike the general rate limits, these fail closed: they are what stops the
+    form being used to mail strangers, so when Redis can't count, the email is
+    refused and the search can still go without one.
+
+    @raises HTTPException: 429 when either cap is spent, 503 when they can't
+        be counted; both say to send the search without an email.
     """
     settings = get_settings()
     digest = hashlib.sha256(address.encode()).hexdigest()
     limits = (
-        (settings.NOTIFY_ADDRESS_DAILY_CAP, "notify-addr", digest),
-        (settings.NOTIFY_IP_DAILY_CAP, "notify-ip", None),
+        (f"notify-addr:{digest}", settings.NOTIFY_ADDRESS_DAILY_CAP),
+        (f"notify-ip:{client_ip(request)}", settings.NOTIFY_IP_DAILY_CAP),
     )
-    for cap, namespace, principal in limits:
-        limiter = RateLimiter(cache, cap, DAY_SECONDS, namespace=namespace)
+    for key, cap in limits:
         try:
-            await limiter.check(request, principal=principal)
-        except HTTPException as e:
-            if e.status_code != 429:
-                raise
+            within = await _within_cap(cache, key, cap)
+        except Exception as e:
+            logger.warning("Could not count notification caps (%s)", type(e).__name__)
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Email notifications aren't available right now. Send the "
+                    "search without an email, or try again later."
+                ),
+            ) from e
+        if not within:
             raise HTTPException(
                 status_code=429,
                 detail=(
                     "Too many email notifications asked for today. Send the "
                     "search without an email, or try again tomorrow."
                 ),
-                headers=e.headers,
-            ) from e
+            )
 
 
 async def save_notification(

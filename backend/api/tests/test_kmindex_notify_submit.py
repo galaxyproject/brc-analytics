@@ -73,49 +73,91 @@ def test_address_is_normalised_before_cap_and_storage(notify):
     assert caps.await_args.args[1] == "ana@example.org"
 
 
+class CountingRedis:
+    """INCR/EXPIRE as Redis does them, or failing every call when broken."""
+
+    def __init__(self, broken=False):
+        self.counts = {}
+        self.broken = broken
+
+    async def incr(self, key):
+        if self.broken:
+            raise ConnectionError("redis down")
+        self.counts[key] = self.counts.get(key, 0) + 1
+        return self.counts[key]
+
+    async def expire(self, key, seconds):
+        return True
+
+
+def _cache(broken=False):
+    cache = MagicMock()
+    cache.redis = CountingRedis(broken)
+    return cache
+
+
+def _from(ip):
+    request = MagicMock()
+    request.client.host = ip
+    request.headers = {}
+    return request
+
+
 @pytest.mark.asyncio
-async def test_caps_key_the_address_by_its_hash():
-    seen = []
-
-    class Limiter:
-        def __init__(self, cache, requests, window, namespace):
-            self.namespace = namespace
-
-        async def check(self, request, principal=None):
-            seen.append((self.namespace, principal))
-            return {}
-
-    original = kmindex_notify.RateLimiter
-    kmindex_notify.RateLimiter = Limiter
+async def test_address_cap_counts_across_ips_and_case(monkeypatch):
+    monkeypatch.setenv("NOTIFY_ADDRESS_DAILY_CAP", "3")
+    monkeypatch.setenv("NOTIFY_IP_DAILY_CAP", "100")
+    get_settings.cache_clear()
+    cache = _cache()
     try:
-        await kmindex_notify.check_caps(MagicMock(), "ana@example.org", MagicMock())
-    finally:
-        kmindex_notify.RateLimiter = original
-
-    digest = hashlib.sha256(b"ana@example.org").hexdigest()
-    assert ("notify-addr", digest) in seen
-    assert ("notify-ip", None) in seen
-
-
-@pytest.mark.asyncio
-async def test_over_the_cap_is_a_429_that_says_why():
-    class Limiter:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def check(self, request, principal=None):
-            raise HTTPException(status_code=429, detail={"error": "Rate limit"})
-
-    original = kmindex_notify.RateLimiter
-    kmindex_notify.RateLimiter = Limiter
-    try:
+        for n, raw in enumerate(
+            ["ana@example.org", "ANA@example.org", " Ana@Example.ORG"]
+        ):
+            await kmindex_notify.check_caps(
+                _from(f"10.0.0.{n}"), normalise_address(raw), cache
+            )
         with pytest.raises(HTTPException) as caught:
-            await kmindex_notify.check_caps(MagicMock(), "a@b.org", MagicMock())
+            await kmindex_notify.check_caps(_from("10.0.0.9"), "ana@example.org", cache)
     finally:
-        kmindex_notify.RateLimiter = original
+        get_settings.cache_clear()
 
     assert caught.value.status_code == 429
     assert "email" in caught.value.detail
+    digest = hashlib.sha256(b"ana@example.org").hexdigest()
+    assert any(digest in key for key in cache.redis.counts)
+    assert not any("ana" in key for key in cache.redis.counts)
+
+
+@pytest.mark.asyncio
+async def test_ip_cap_counts_across_addresses(monkeypatch):
+    monkeypatch.setenv("NOTIFY_ADDRESS_DAILY_CAP", "100")
+    monkeypatch.setenv("NOTIFY_IP_DAILY_CAP", "2")
+    get_settings.cache_clear()
+    cache = _cache()
+    try:
+        for n in range(2):
+            await kmindex_notify.check_caps(
+                _from("10.0.0.1"), f"a{n}@example.org", cache
+            )
+        with pytest.raises(HTTPException) as caught:
+            await kmindex_notify.check_caps(_from("10.0.0.1"), "z@example.org", cache)
+    finally:
+        get_settings.cache_clear()
+
+    assert caught.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_caps_fail_closed_when_redis_breaks():
+    # The caps are what keep the form from mailing strangers; when they can't
+    # be counted the email is refused, not waved through.
+    with pytest.raises(HTTPException) as caught:
+        await kmindex_notify.check_caps(
+            _from("10.0.0.1"), "a@b.org", _cache(broken=True)
+        )
+
+    assert caught.value.status_code == 503
+    assert "without an email" in caught.value.detail
 
 
 def test_bad_address_is_422(notify):
