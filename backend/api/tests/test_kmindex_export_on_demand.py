@@ -17,6 +17,10 @@ from app.services.galaxy_service import (
     KmindexExportTooLarge,
 )
 from app.services.sra_mirror import export_file_path
+from tests.test_partner_api import BASE as PARTNER_BASE
+from tests.test_partner_api import HEADERS as PARTNER_HEADERS
+from tests.test_partner_api import JOB_ID as PARTNER_JOB
+from tests.test_partner_api import partner_env  # noqa: F401
 
 AVAILABLE = {"export": {"rows": 3, "status": "available"}}
 
@@ -53,61 +57,178 @@ def write_file(tmp_path, job_id):
     return path
 
 
+class DictCache:
+    """Just enough of CacheService for _load_aggregate to run for real."""
+
+    def __init__(self):
+        self.values = {}
+
+    def make_key(self, prefix, params):
+        return f"{prefix}:{sorted(params.items())}"
+
+    async def get(self, key):
+        return self.values.get(key)
+
+    async def set(self, key, value, ttl=None):
+        self.values[key] = value
+        return True
+
+    async def delete(self, key):
+        return self.values.pop(key, None) is not None
+
+    async def claim(self, key, ttl=None):
+        if key in self.values:
+            return False
+        self.values[key] = 1
+        return True
+
+
+HIT = {"accession": "SRR1", "score": 1.0}
+
+
+@pytest.fixture()
+def merging(monkeypatch, tmp_path):
+    """A service whose real _load_aggregate runs over a dict cache.
+
+    Only the shard merge itself is faked. merges lists every merge it ran;
+    set result to the aggregate the next merge produces, and write to have it
+    leave an export file behind as the real writer would.
+    """
+    monkeypatch.setenv("GALAXY_API_KEY", "test-key")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    svc = GalaxyService(DictCache())
+    svc.gi = MagicMock()
+    svc._galaxy_available = True
+    monkeypatch.setattr(svc.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+    stale = set()
+    monkeypatch.setattr(
+        galaxy_service,
+        "export_is_current",
+        lambda p: p.is_file() and p not in stale,
+    )
+    svc._resolve_source = AsyncMock(side_effect=lambda job_id: (job_id, None))
+    svc.source_job_id = AsyncMock(side_effect=lambda job_id: job_id)
+    state = {"result": {**AVAILABLE, "hits": [HIT]}, "write": True}
+    merges = []
+
+    async def aggregate_shards(job_id, status=None):
+        merges.append(job_id)
+        if state["write"]:
+            write_file(tmp_path, job_id)
+            stale.discard(export_file_path(str(tmp_path), job_id))
+        result = dict(state["result"])
+        await svc.cache.set(svc._agg_cache_key(job_id), result)
+        return result
+
+    svc._aggregate_shards = aggregate_shards
+    yield svc, merges, state, stale
+    get_settings.cache_clear()
+
+
 @pytest.mark.asyncio
-async def test_missing_export_merges_and_returns_path(service, tmp_path):
-    async def merge(job_id, lane="native", wait=None):
-        write_file(tmp_path, "orig1")
-        return AVAILABLE, "orig1"
+async def test_missing_export_merges_and_returns_path(merging, tmp_path):
+    svc, merges, _, _ = merging
 
-    service._load_aggregate = AsyncMock(side_effect=merge)
+    path = await svc.ensure_kmindex_export("job1")
 
-    path = await service.ensure_kmindex_export("job1")
-
-    service._load_aggregate.assert_awaited_once_with("job1", lane="native", wait=False)
-    assert path == export_file_path(str(tmp_path), "orig1")
-
-
-@pytest.mark.asyncio
-async def test_cached_aggregate_without_file_is_dropped_and_remerged(service, tmp_path):
-    calls = []
-
-    async def merge(job_id, lane="native", wait=None):
-        calls.append(job_id)
-        # The first read is a cached aggregate whose file was swept; only the
-        # re-merge after the drop writes it again.
-        if len(calls) == 2:
-            write_file(tmp_path, "job1")
-        return AVAILABLE, "job1"
-
-    service._load_aggregate = AsyncMock(side_effect=merge)
-
-    path = await service.ensure_kmindex_export("job1")
-
-    service.cache.delete.assert_any_await(service._agg_cache_key("job1"))
-    assert len(calls) == 2
+    assert merges == ["job1"]
     assert path == export_file_path(str(tmp_path), "job1")
 
 
 @pytest.mark.asyncio
-async def test_remerge_happens_at_most_once(service, tmp_path):
-    service._load_aggregate = AsyncMock(return_value=(AVAILABLE, "job1"))
+async def test_cached_claim_without_file_is_remerged_once(merging, tmp_path):
+    # The aggregate outlived its file: swept, or a redeployed volume.
+    svc, merges, _, _ = merging
+    await svc.cache.set(svc._agg_cache_key("job1"), {**AVAILABLE, "hits": [HIT]})
 
-    with pytest.raises(galaxy_service.KmindexFiltersUnavailable):
-        await service.ensure_kmindex_export("job1")
+    path = await svc.ensure_kmindex_export("job1")
 
-    assert service._load_aggregate.await_count == 2
+    assert merges == ["job1"]
+    assert path == export_file_path(str(tmp_path), "job1")
 
 
 @pytest.mark.asyncio
-async def test_too_large_raises(service):
-    service._load_aggregate = AsyncMock(
-        return_value=({"export": {"status": "too_large"}}, "job1")
-    )
+async def test_stale_file_behind_cached_claim_is_remerged(merging, tmp_path):
+    # Written before the score correction: on disk, but not current.
+    svc, merges, _, stale = merging
+    stale.add(write_file(tmp_path, "job1"))
+    await svc.cache.set(svc._agg_cache_key("job1"), {**AVAILABLE, "hits": [HIT]})
+
+    path = await svc.ensure_kmindex_export("job1")
+
+    assert merges == ["job1"]
+    assert path == export_file_path(str(tmp_path), "job1")
+
+
+@pytest.mark.asyncio
+async def test_export_that_was_never_written_is_not_remerged(merging):
+    # No export capability, or the write failed: merging again can't help,
+    # and the cached aggregate is what the results page serves from.
+    svc, merges, state, _ = merging
+    state.update(result={"export": None, "hits": [HIT]}, write=False)
+
+    for _ in range(3):
+        with pytest.raises(galaxy_service.KmindexFiltersUnavailable):
+            await svc.ensure_kmindex_export("job1")
+
+    assert merges == ["job1"]
+
+
+@pytest.mark.asyncio
+async def test_zero_hits_is_empty_not_unavailable(merging):
+    svc, merges, state, _ = merging
+    state.update(result={"export": None, "hits": []}, write=False)
+
+    for _ in range(2):
+        with pytest.raises(galaxy_service.KmindexExportEmpty):
+            await svc.ensure_kmindex_export("job1")
+
+    assert merges == ["job1"]
+
+
+@pytest.mark.asyncio
+async def test_copy_with_both_claims_cached_remerges_its_original(merging, tmp_path):
+    svc, merges, _, _ = merging
+    svc._resolve_source = AsyncMock(side_effect=lambda job_id: ("orig1", None))
+    svc.source_job_id = AsyncMock(return_value="orig1")
+    for job_id in ("copy1", "orig1"):
+        await svc.cache.set(svc._agg_cache_key(job_id), {**AVAILABLE, "hits": [HIT]})
+
+    path = await svc.ensure_kmindex_export("copy1")
+
+    assert merges == ["orig1"]
+    assert path == export_file_path(str(tmp_path), "orig1")
+
+
+@pytest.mark.asyncio
+async def test_too_large_raises_without_remerging(merging):
+    svc, merges, state, _ = merging
+    state.update(result={"export": {"status": "too_large"}, "hits": [HIT]}, write=False)
 
     with pytest.raises(KmindexExportTooLarge):
-        await service.ensure_kmindex_export("job1")
+        await svc.ensure_kmindex_export("job1")
 
-    service._load_aggregate.assert_awaited_once()
+    assert merges == ["job1"]
+
+
+@pytest.mark.asyncio
+async def test_busy_lane_answers_aggregating_without_merging(merging):
+    svc, merges, _, _ = merging
+    slots = galaxy_service._AGGREGATION_LANES["partner"]
+    held = 0
+    while not slots.locked():
+        await slots.acquire()
+        held += 1
+    try:
+        with pytest.raises(galaxy_service.GalaxyJobAggregating):
+            await svc.ensure_kmindex_export("job1", lane="partner")
+    finally:
+        for _ in range(held):
+            slots.release()
+
+    assert merges == []
 
 
 @pytest.mark.asyncio
@@ -279,19 +400,32 @@ def test_existing_file_never_merges(tmp_path, monkeypatch):
     galaxy.ensure_kmindex_export.assert_not_awaited()
 
 
-def test_partner_export_uses_partner_lane(monkeypatch):
-    import asyncio
+def test_export_with_no_hits_is_404_no_hits(tmp_path, monkeypatch):
+    galaxy = stub_galaxy(side_effect=galaxy_service.KmindexExportEmpty("no runs"))
+    client = export_client(tmp_path, monkeypatch, galaxy)
 
-    from app.api.v1 import partner as partner_module
+    response = client.get("/galaxy/kmindex/jobs/job1/export")
 
-    seen = {}
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "no_hits"
 
-    async def serve(job_id, format, galaxy, filters=None, lane="native"):
-        seen["lane"] = lane
-        return "ok"
 
-    monkeypatch.setattr(partner_module, "serve_kmindex_export", serve)
+def test_partner_export_polls_on_the_partner_lane(partner_env, monkeypatch, tmp_path):
+    from app.core.config import get_settings
 
-    asyncio.run(partner_module.job_export(job_id="job1", format="tsv", galaxy=None))
+    client, galaxy, _ = partner_env
+    monkeypatch.setenv("KMINDEX_EXPORT_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    galaxy.ensure_kmindex_export = AsyncMock(
+        side_effect=galaxy_service.GalaxyJobAggregating(
+            "Results for job job1 are queued behind other merges"
+        )
+    )
 
-    assert seen["lane"] == "partner"
+    response = client.get(
+        f"{PARTNER_BASE}/jobs/{PARTNER_JOB}/export", headers=PARTNER_HEADERS
+    )
+
+    assert response.status_code == 202
+    assert response.headers["Retry-After"] == "30"
+    galaxy.ensure_kmindex_export.assert_awaited_once_with(PARTNER_JOB, lane="partner")

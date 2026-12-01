@@ -52,6 +52,7 @@ from app.services.galaxy_service import (
     GalaxyJobNotFound,
     GalaxyService,
     GalaxySubmitNotStarted,
+    KmindexExportEmpty,
     KmindexExportTooLarge,
     KmindexFiltersUnavailable,
     KmindexQueryUnavailable,
@@ -944,8 +945,9 @@ async def _merged_export(
     @param galaxy_service: on the Galaxy that holds it.
     @param lane: whose merge slots the merge takes.
     @returns: the path of a current export.
-    @raises HTTPException: 202 while running or merging, 404 for no such job or
-        no file even after merging, 409 when it can never have one, 422 for a
+    @raises HTTPException: 202 while running or merging, 404 for no such job,
+        a search that matched nothing (code no_hits) or no file even after
+        merging, 409 when it can never have one, 422 for a
         failed job, 502 when Galaxy couldn't be asked.
     """
     try:
@@ -963,6 +965,10 @@ async def _merged_export(
     except KmindexExportTooLarge as e:
         raise HTTPException(
             status_code=409, detail={"code": "export_too_large", "reason": str(e)}
+        ) from e
+    except KmindexExportEmpty as e:
+        raise HTTPException(
+            status_code=404, detail={"code": "no_hits", "reason": str(e)}
         ) from e
     except KmindexFiltersUnavailable as e:
         raise HTTPException(

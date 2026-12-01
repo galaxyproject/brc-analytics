@@ -113,6 +113,14 @@ class KmindexExportTooLarge(KmindexFiltersUnavailable):
     """
 
 
+class KmindexExportEmpty(KmindexFiltersUnavailable):
+    """The search finished and matched nothing, so there is no file to serve.
+
+    A normal outcome, not a fault, and as permanent as too-large: a download
+    should say so rather than read like a missing job.
+    """
+
+
 class GalaxyReadOnlyError(Exception):
     """A write was asked of the legacy Galaxy, which only serves old reads."""
 
@@ -1979,12 +1987,26 @@ class GalaxyService:
         except KmindexExportTooLarge:
             raise
         except KmindexFiltersUnavailable:
-            # Never a loop: one drop, one merge, then whatever it says stands.
-            await self.cache.delete(self._agg_cache_key(export_job_id))
-            aggregate, export_job_id = await self._load_aggregate(
-                job_id, lane=lane, wait=wait
-            )
-            return await self._filterable_export(aggregate, export_job_id)
+            claimed = (aggregate.get("export") or {}).get("status")
+            if claimed != EXPORT_AVAILABLE:
+                # The merge wrote nothing (no hits, no export capability, a
+                # failed write), so merging again would only repeat that --
+                # and the aggregate it would drop is what the results page
+                # serves from.
+                if not aggregate.get("hits"):
+                    raise KmindexExportEmpty(
+                        f"Job {job_id} matched no runs, so there is nothing to download"
+                    ) from None
+                raise
+        # The aggregate says a file was written, but it's gone or predates the
+        # score correction. Drop every claim this job reads through, so the one
+        # merge that follows is real, and let whatever it says stand.
+        for key in dict.fromkeys((job_id, export_job_id, source_job_id)):
+            await self.cache.delete(self._agg_cache_key(key))
+        aggregate, export_job_id = await self._load_aggregate(
+            job_id, lane=lane, wait=wait
+        )
+        return await self._filterable_export(aggregate, export_job_id)
 
     async def source_job_id(self, job_id: str) -> str:
         """
