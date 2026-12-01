@@ -227,6 +227,8 @@ export interface KmindexJobStatus {
 
 export interface KmindexSubmission {
   indexes: string[];
+  // Email this address once the search finishes. Anonymous searches only.
+  notify_email?: string;
   sequence: string;
   threshold: number;
   zvalue: number;
@@ -248,6 +250,9 @@ interface KmindexSearchState {
   isSubmitting: boolean;
   jobId: string | null;
   jobStatus: KmindexJobStatus | null;
+  // Whether this server can email someone when their search finishes, from
+  // the index list's notify_email.
+  notifyAvailable: boolean;
   // These mirror the refs, i.e. what the next request will send: the value a
   // setter asked for between the call and its response, and the last landed
   // page otherwise. The component reads the applied pair off `results.limit`
@@ -369,6 +374,7 @@ const INITIAL_STATE: KmindexSearchState = {
   isSubmitting: false,
   jobId: null,
   jobStatus: null,
+  notifyAvailable: false,
   pageSize: PAGE_SIZE,
   pendingRequestId: null,
   pollWarning: null,
@@ -632,10 +638,15 @@ export const useKmindexSearch = (
       credentials: "include",
       timeout: 120000,
     })
-      .json<{ count: number; indexes: string[] }>()
-      .then(({ indexes }) => {
+      .json<{ count: number; indexes: string[]; notify_email?: boolean }>()
+      .then(({ indexes, notify_email }) => {
         if (!cancelled)
-          setState((prev) => ({ ...prev, indexes, isLoadingIndexes: false }));
+          setState((prev) => ({
+            ...prev,
+            indexes,
+            isLoadingIndexes: false,
+            notifyAvailable: notify_email === true,
+          }));
       })
       .catch(async (error: unknown) => {
         const message = await toErrorMessage(error, "Failed to load indexes");
@@ -1184,6 +1195,7 @@ export const useKmindexSearch = (
       ...INITIAL_STATE,
       indexes: prev.indexes,
       isLoadingIndexes: false,
+      notifyAvailable: prev.notifyAvailable,
     }));
   }, [stopPolling]);
 
