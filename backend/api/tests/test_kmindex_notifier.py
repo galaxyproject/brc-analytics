@@ -607,3 +607,37 @@ async def test_held_request_ids_strip_the_key_layout():
     cache = PendingCache(["req1", "req2"], booked=["req2"])
 
     assert await kmindex_pending.held_request_ids(cache, limit=10) == ["req1"]
+
+
+@pytest.mark.asyncio
+async def test_an_address_never_outlives_the_hard_deadline(db, mail, galaxy):
+    # Resend keeps saying "try later": past the watch limit plus its grace the
+    # row is closed and the address dropped anyway.
+    primary, _ = galaxy
+    mail.return_value = "retry"
+    row_id = await _add(db, created=NOW - timedelta(days=10), galaxy_job_id="job1")
+
+    await notify_pass(primary, now=NOW)
+
+    row = await _row(db, row_id)
+    assert (row.status, row.email) == ("expired", None)
+
+
+@pytest.mark.asyncio
+async def test_sweep_runs_even_when_sending_is_off(monkeypatch):
+    _settings_env(monkeypatch, notify=False)
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    get_settings.cache_clear()
+    sweep = AsyncMock()
+    monkeypatch.setattr(kmindex_notifier, "sweep_notifications", sweep)
+    monkeypatch.setattr(
+        kmindex_notifier, "book_held_requests", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(kmindex_notifier, "notify_pass", AsyncMock())
+    try:
+        await kmindex_notifier.run_once(MagicMock())
+    finally:
+        get_settings.cache_clear()
+
+    sweep.assert_awaited_once()
+    kmindex_notifier.notify_pass.assert_not_awaited()

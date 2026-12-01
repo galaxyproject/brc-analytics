@@ -218,3 +218,27 @@ async def test_checked_rows_go_to_the_back_of_the_line(db):
 
     assert [row.id for row in first] == ids[:2]
     assert second[0].id == ids[2]
+
+
+@pytest.mark.asyncio
+async def test_expire_closes_old_pending_rows_and_clears_their_address(db):
+    from app.db.crud import expire_stale_notifications
+
+    old = await create_notification(
+        db, email="a@example.org", result_url=URL, galaxy_job_id="job1"
+    )
+    new = await create_notification(
+        db, email="b@example.org", result_url=URL, galaxy_job_id="job2"
+    )
+    old.created_at = datetime.now(timezone.utc) - timedelta(days=20)
+    await db.commit()
+
+    expired = await expire_stale_notifications(
+        db, older_than=datetime.now(timezone.utc) - timedelta(days=9)
+    )
+    await db.commit()
+
+    assert expired == 1
+    rows = {row.galaxy_job_id: row for row in await _all(db)}
+    assert (rows["job1"].status, rows["job1"].email) == ("expired", None)
+    assert rows["job2"].status == "pending"

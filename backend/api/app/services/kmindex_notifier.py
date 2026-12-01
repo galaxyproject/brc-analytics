@@ -23,6 +23,7 @@ from app.core.config import get_settings
 from app.core.dependencies import get_service_galaxy
 from app.core.galaxy_credential import GalaxyCredential
 from app.db.crud import (
+    expire_stale_notifications,
     finish_notification,
     pending_notifications,
     purge_finished_notifications,
@@ -216,11 +217,30 @@ async def notify_pass(
             with suppress(Exception):
                 await _write(touch_notification, row.id)
 
-    retention = timedelta(days=get_settings().NOTIFY_RETENTION_DAYS)
+    await sweep_notifications(now)
+    return counts
+
+
+# How long past the watch limit a row may still wait on the mailer before its
+# address is dropped regardless.
+DEADLINE_GRACE = timedelta(days=2)
+
+
+async def sweep_notifications(now: datetime) -> None:
+    """
+    Close what has outlived the hard deadline and delete what has outlived
+    retention. Runs whether or not sending is on, so switching email off never
+    leaves addresses sitting in the table.
+    """
+    settings = get_settings()
+    deadline = timedelta(days=settings.NOTIFY_WATCH_DAYS) + DEADLINE_GRACE
+    retention = timedelta(days=settings.NOTIFY_RETENTION_DAYS)
     async with db_session() as db:
+        expired = await expire_stale_notifications(db, now - deadline)
         await purge_finished_notifications(db, now - retention)
         await db.commit()
-    return counts
+    if expired:
+        logger.warning("Closed %d notifications past their deadline unsent", expired)
 
 
 async def run_once(galaxy: GalaxyService) -> None:
@@ -228,10 +248,14 @@ async def run_once(galaxy: GalaxyService) -> None:
     booked = await book_held_requests(galaxy)
     if booked:
         logger.info("Booked %d held Logan searches", booked)
-    if notifications_enabled(get_settings()):
-        counts = await notify_pass(galaxy, now=datetime.now(timezone.utc))
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    if notifications_enabled(settings):
+        counts = await notify_pass(galaxy, now=now)
         if any(counts.values()):
             logger.info("Logan notification pass: %s", counts)
+    elif settings.DATABASE_URL:
+        await sweep_notifications(now)
 
 
 async def _loop() -> None:

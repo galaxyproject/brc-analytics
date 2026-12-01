@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -552,6 +552,26 @@ async def finish_notification(
         row.status = status
         row.email = None
         row.sent_at = datetime.now(timezone.utc)
+
+
+async def expire_stale_notifications(
+    session: AsyncSession, older_than: datetime
+) -> int:
+    """Close pending notifications created before older_than and drop their
+    addresses, whatever became of the email. Caller commits.
+
+    The backstop for a row the mailer keeps deferring, or one left behind while
+    sending was switched off: an address is never kept past this.
+    """
+    result = await session.execute(
+        update(KmindexNotification)
+        .where(
+            KmindexNotification.status == "pending",
+            KmindexNotification.created_at < older_than,
+        )
+        .values(email=None, status="expired")
+    )
+    return result.rowcount or 0
 
 
 async def purge_finished_notifications(

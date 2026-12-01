@@ -408,7 +408,8 @@ class KmindexNotification(Base):
     email: Mapped[str | None] = mapped_column(String(254), nullable=True)
     # The results-URL prefix chosen at submit time, ending in job=.
     result_url: Mapped[str] = mapped_column(Text, nullable=False)
-    # pending, then one of sent / failed_sent / stopped_sent / undeliverable.
+    # pending, then one of sent / failed_sent / stopped_sent / undeliverable,
+    # or expired when it outlived the hard deadline without any of those.
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
