@@ -576,6 +576,14 @@ SERVICE_HISTORY_ID_TTL = 2 * CacheTTL.ONE_DAY
 _SERVICE_HISTORY_DAYS: Dict[object, str] = {}
 
 
+def _is_current_file(path: Path) -> bool:
+    """Whether path is an export file written by the current scorer."""
+    try:
+        return path.is_file() and export_is_current(path)
+    except Exception:
+        return False
+
+
 def _today() -> str:
     """Today's UTC date, which names the day's service history."""
     return datetime.now(timezone.utc).date().isoformat()
@@ -1920,6 +1928,63 @@ class GalaxyService:
             return None
         aggregate, export_job_id = cached
         return await self._filterable_export(aggregate, export_job_id)
+
+    async def ensure_kmindex_export(
+        self,
+        job_id: str,
+        lane: AggregationLane = "native",
+        wait: bool = False,
+    ) -> Path:
+        """The job's current export parquet, merging its shards first if needed.
+
+        The download's way onto the export. The file is only written by a merge,
+        and a merge used to start only when someone opened the results, so a
+        search handed straight from a script to a download had nothing to
+        serve. This merges on demand instead, on the caller's lane, and by
+        default without queueing for a slot: a downloader polls, so being told
+        to come back is better than a connection parked behind other merges.
+
+        A cached aggregate can outlive its file (swept, a redeployed volume, a
+        file from before the score correction). Re-reading it would only report
+        the same missing file, so it is dropped and the job merged once more.
+
+        @param job_id: the kmindex job, or a job-cache copy of one.
+        @param lane: whose merge slots a cold merge takes.
+        @param wait: whether a cold merge waits for a free slot.
+        @returns: the current export's path, under the job the file was
+            written for (a copy's original).
+        @raises GalaxyJobNotComplete, GalaxyJobAggregating, GalaxyJobFailed,
+            GalaxyJobNotFound: as _load_aggregate does.
+        @raises KmindexExportTooLarge: the search matched too many runs for an
+            export ever to be written.
+        @raises KmindexFiltersUnavailable: no export directory is configured, or
+            a fresh merge still left no current file.
+        """
+        export_dir = self.settings.KMINDEX_EXPORT_DIR
+        if export_file_path(export_dir, job_id) is None:
+            raise KmindexFiltersUnavailable("No export directory is configured")
+
+        # A file already on disk needs no merge, whoever asked for it last.
+        source_job_id = await self.source_job_id(job_id)
+        for candidate in dict.fromkeys((job_id, source_job_id)):
+            path = export_file_path(export_dir, candidate)
+            if path is not None and await asyncio.to_thread(_is_current_file, path):
+                return path
+
+        aggregate, export_job_id = await self._load_aggregate(
+            job_id, lane=lane, wait=wait
+        )
+        try:
+            return await self._filterable_export(aggregate, export_job_id)
+        except KmindexExportTooLarge:
+            raise
+        except KmindexFiltersUnavailable:
+            # Never a loop: one drop, one merge, then whatever it says stands.
+            await self.cache.delete(self._agg_cache_key(export_job_id))
+            aggregate, export_job_id = await self._load_aggregate(
+                job_id, lane=lane, wait=wait
+            )
+            return await self._filterable_export(aggregate, export_job_id)
 
     async def source_job_id(self, job_id: str) -> str:
         """
