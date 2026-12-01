@@ -2,8 +2,13 @@ import {
   AuthProvider,
   useAuth,
 } from "@repo/shared/providers/authentication/provider";
+import { forgetBrowserId } from "@repo/shared/services/assistant-browser-id";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { JSX, ReactNode } from "react";
+
+jest.mock("@repo/shared/services/assistant-browser-id", () => ({
+  forgetBrowserId: jest.fn(),
+}));
 
 const USER = {
   email: "user@example.org",
@@ -26,6 +31,7 @@ describe("AuthProvider logout", () => {
   let logoutRequest: { resolve: () => void };
 
   beforeEach(() => {
+    jest.clearAllMocks();
     global.fetch = jest.fn((url: RequestInfo | URL) => {
       if (String(url).endsWith("/auth/me")) {
         return Promise.resolve({
@@ -58,5 +64,24 @@ describe("AuthProvider logout", () => {
       await loggingOut;
     });
     expect(result.current.isAuthenticated).toBe(false);
+  });
+
+  test("drops the assistant's /info once the server has cleared its cookie", async () => {
+    // Dropped any earlier, a session-binding request in between would fetch
+    // /info against the cookie logout is about to clear.
+    const { result } = renderHook(() => useAuth(), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+
+    let loggingOut!: Promise<void>;
+    act(() => {
+      loggingOut = result.current.logout();
+    });
+    expect(forgetBrowserId).not.toHaveBeenCalled();
+
+    await act(async () => {
+      logoutRequest.resolve();
+      await loggingOut;
+    });
+    expect(forgetBrowserId).toHaveBeenCalledTimes(1);
   });
 });

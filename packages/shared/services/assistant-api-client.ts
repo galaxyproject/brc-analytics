@@ -7,6 +7,7 @@ import type {
   SessionRestoreResponse,
   SessionSaveResponse,
 } from "@repo/shared/services/api-client/types";
+import { fetchInfoOnce } from "@repo/shared/services/assistant-browser-id";
 import ky, { type HTTPError } from "ky";
 
 const httpClient = ky.create({
@@ -37,23 +38,14 @@ const httpClient = ky.create({
   timeout: 90000,
 });
 
-// The page's one /info request, which also issues the browser id cookie.
-let infoRequest: Promise<AssistantInfoResponse> | null = null;
-
 /**
- * Fetch /info once per page; a failed fetch is dropped so the next call retries.
+ * Fetch /info once per page, or once per sign-out; see `fetchInfoOnce`.
  * @returns Promise resolving to assistant info.
  */
-function fetchInfoOnce(): Promise<AssistantInfoResponse> {
-  if (!infoRequest) {
-    infoRequest = httpClient
-      .get("assistant/info")
-      .json<AssistantInfoResponse>();
-    infoRequest.catch(() => {
-      infoRequest = null;
-    });
-  }
-  return infoRequest;
+function fetchInfo(): Promise<AssistantInfoResponse> {
+  return fetchInfoOnce(() =>
+    httpClient.get("assistant/info").json<AssistantInfoResponse>()
+  );
 }
 
 /**
@@ -62,7 +54,7 @@ function fetchInfoOnce(): Promise<AssistantInfoResponse> {
  * block: the bind then mints the id itself.
  */
 async function waitForBrowserId(): Promise<void> {
-  await fetchInfoOnce().catch(() => undefined);
+  await fetchInfo().catch(() => undefined);
 }
 
 export const assistantAPIClient = {
@@ -113,7 +105,7 @@ export const assistantAPIClient = {
    * @returns Promise resolving to assistant info
    */
   assistantInfo: async (): Promise<AssistantInfoResponse> => {
-    return fetchInfoOnce();
+    return fetchInfo();
   },
 
   /**
