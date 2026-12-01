@@ -107,3 +107,29 @@ def test_startup_clears_caches_rather_than_flushing_the_database():
     assert "clear_caches()" in source
     assert "flushdb" not in source
     assert "flush_all" not in source
+
+
+@pytest.mark.asyncio
+async def test_keys_matching_stops_at_limit():
+    service = _service({f"kmindex:pending:request:r{n}": "{}" for n in range(5)})
+    service.redis.values["other:key"] = "{}"
+
+    keys = await service.keys_matching("kmindex:pending:request:*", limit=3)
+
+    assert len(keys) == 3
+    assert all(key.startswith("kmindex:pending:request:") for key in keys)
+
+
+@pytest.mark.asyncio
+async def test_keys_matching_redis_error_is_empty():
+    import redis.asyncio as redis
+
+    service = _service({"a": "1"})
+
+    async def broken(match, count=None):
+        raise redis.RedisError("down")
+        yield  # pragma: no cover -- makes this an async generator
+
+    service.redis.scan_iter = broken
+
+    assert await service.keys_matching("*", limit=10) == []

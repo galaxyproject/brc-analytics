@@ -314,3 +314,83 @@ def test_service_galaxy_uses_the_service_key(monkeypatch):
 
     assert service.credential.kind == "service"
     assert service.credential.secret == "svc-key"
+
+
+class PendingCache:
+    """Held-request records under their real keys, for book_held_requests."""
+
+    def __init__(self, request_ids):
+        self.keys = [f"kmindex:pending:request:{rid}" for rid in request_ids]
+
+    async def keys_matching(self, pattern, limit):
+        assert pattern == "kmindex:pending:request:*"
+        return self.keys[:limit]
+
+
+@pytest.mark.asyncio
+async def test_held_requests_are_resolved_and_counted(monkeypatch):
+    galaxy = MagicMock()
+    galaxy.cache = PendingCache(["req1", "req2", "req3"])
+    answers = {"req1": "job1", "req2": None, "req3": "job3"}
+    resolve = AsyncMock(side_effect=lambda _g, rid: answers[rid])
+    monkeypatch.setattr(kmindex_notifier, "resolve_queued_request", resolve)
+
+    booked = await kmindex_notifier.book_held_requests(galaxy)
+
+    assert booked == 2
+    assert [c.args[1] for c in resolve.await_args_list] == ["req1", "req2", "req3"]
+
+
+@pytest.mark.asyncio
+async def test_dead_and_broken_requests_do_not_stop_booking(monkeypatch):
+    galaxy = MagicMock()
+    galaxy.cache = PendingCache(["dead", "gone", "blip", "ok"])
+    errors = {
+        "dead": GalaxySubmitNotStarted("refused"),
+        "gone": kmindex_notifier.ToolRequestNotFound("gone"),
+        "blip": RuntimeError("galaxy down"),
+    }
+
+    async def resolve(_galaxy, rid):
+        if rid in errors:
+            raise errors[rid]
+        return "job9"
+
+    monkeypatch.setattr(kmindex_notifier, "resolve_queued_request", resolve)
+
+    assert await kmindex_notifier.book_held_requests(galaxy) == 1
+
+
+@pytest.mark.asyncio
+async def test_held_request_with_job_is_booked_once(monkeypatch):
+    # Through the real resolver: two passes over the same held request, and
+    # claim_booking keeps it to one booking.
+    from app.core.galaxy_credential import GalaxyCredential
+    from app.models.galaxy import KmindexQuerySubmission
+    from app.services import kmindex_booking, kmindex_pending
+    from tests.test_kmindex_submit_pending import FakeCache
+
+    cache = FakeCache()
+    cache.keys_matching = AsyncMock(return_value=[kmindex_pending.request_key("req1")])
+    submission = KmindexQuerySubmission(sequence="ACGT", indexes=["GENOMIC_BCT"])
+    await kmindex_pending.remember(
+        cache,
+        "req1",
+        submission,
+        GalaxyCredential(kind="user", secret="tok", user_sub="sub-1"),
+        "search-key",
+    )
+    galaxy = MagicMock()
+    galaxy.cache = cache
+    galaxy.check_tool_request = AsyncMock(return_value="job1")
+    book = AsyncMock()
+    monkeypatch.setattr(kmindex_booking, "book_kmindex_job", book)
+
+    await kmindex_notifier.book_held_requests(galaxy)
+    await kmindex_notifier.book_held_requests(galaxy)
+
+    book.assert_awaited_once()
+    job_id, credential = book.await_args.args[1], book.await_args.args[3]
+    # A signed-in visitor's held search is booked to them, with no gate.
+    assert job_id == "job1"
+    assert (credential.kind, credential.user_sub) == ("user", "sub-1")

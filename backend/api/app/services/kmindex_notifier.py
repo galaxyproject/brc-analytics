@@ -37,6 +37,7 @@ from app.services.galaxy_service import (
     GalaxySubmitNotStarted,
     ToolRequestNotFound,
 )
+from app.services import kmindex_pending
 from app.services.kmindex_booking import resolve_queued_request
 from app.services.notification_mailer import NotifyKind
 
@@ -134,6 +135,39 @@ async def _advance(galaxy: GalaxyService, row: _Pending, now: datetime) -> str:
     status = _FINISHED_STATUS[kind] if sent == "sent" else "undeliverable"
     await _write(finish_notification, row.id, status)
     return status
+
+
+async def book_held_requests(galaxy: GalaxyService, *, batch: int = 200) -> int:
+    """
+    Follow every held search to its job and book it, whether anyone is polling.
+
+    A held search used to be booked -- its kmindex_submissions row, and a
+    signed-in visitor's ownership -- only when its page polled or the same
+    search was sent again. A tab closed before Galaxy made the job left the
+    search running but never counted and never in the visitor's account.
+
+    @param galaxy: the service account's primary Galaxy; tool request lookups
+        have no owner check, so it sees every visitor's request.
+    @param batch: how many held requests one pass looks at.
+    @returns: how many turned into jobs this pass.
+    """
+    prefix = kmindex_pending.request_key("")
+    keys = await galaxy.cache.keys_matching(f"{prefix}*", batch)
+    found = 0
+    for key in keys:
+        tool_request_id = key.removeprefix(prefix)
+        try:
+            if await resolve_queued_request(galaxy, tool_request_id):
+                found += 1
+        except (GalaxySubmitNotStarted, ToolRequestNotFound):
+            # Dead in Galaxy; resolve_queued_request has already let it go.
+            continue
+        except Exception as e:
+            logger.warning(
+                f"Could not check held tool request {tool_request_id}: "
+                f"{type(e).__name__}"
+            )
+    return found
 
 
 async def notify_pass(
