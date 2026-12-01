@@ -541,14 +541,18 @@ class AssetPublisher:
         """Refuse a run already published under another bundle id. The run
         hash covers the base URL as given, so the same Galaxy spelled
         another way (case, a default port) names the same invocation
-        differently; invocation ids don't collide in practice."""
+        differently; invocation ids don't collide in practice. A manifest
+        that won't load might be this run, so it refuses too."""
         for path in manifests_for_recipe(
             self.bundles_dir, producer.id, producer.version, accession, recipe
         ):
             try:
                 manifest = load_manifest(path)
-            except (RegistryError, OSError):
-                continue
+            except (RegistryError, OSError) as exc:
+                raise PublishError(
+                    f"{path} doesn't load, so it can't be checked for invocation "
+                    f"{invocation_id}; fix it before forcing a publish: {exc}"
+                ) from exc
             if manifest.galaxy.invocation_id == invocation_id:
                 raise AlreadyPublished(path, same_run=True)
 

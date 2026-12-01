@@ -1451,6 +1451,21 @@ def test_force_never_publishes_a_run_twice_under_another_galaxy_url(
     assert written(bundles_dir) == [first.path]
 
 
+def test_force_refuses_when_a_manifest_of_the_recipe_wont_load(
+    galaxy, producer, inputs, bundles_dir
+):
+    """Force can't tell whether a manifest that won't load records the same
+    invocation, so it refuses rather than risk publishing that run twice."""
+    first = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    first.path.write_text("not a manifest", encoding="utf-8")
+    respelled = make_publisher(galaxy, bundles_dir, base_url="https://Galaxy.test")
+    with pytest.raises(PublishError, match="doesn't load"):
+        respelled.publish(
+            producer, ACCESSION, first.manifest.galaxy.invocation_id, force=True
+        )
+    assert written(bundles_dir) == [first.path]
+
+
 def test_a_manifest_written_mid_publish_is_not_replaced(
     galaxy, producer, inputs, bundles_dir, monkeypatch
 ):
