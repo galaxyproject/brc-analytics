@@ -114,6 +114,11 @@ async def test_send_uses_notification_id_as_idempotency_key(resend):
         (httpx.Response(422, json={"message": "invalid to"}), "undeliverable"),
         (httpx.Response(400, json={"message": "bad"}), "undeliverable"),
         (httpx.Response(429, json={"message": "slow down"}), "retry"),
+        # Our key or sender is wrong, not the address: keep the row for when
+        # the deploy is fixed.
+        (httpx.Response(401, json={"message": "missing key"}), "retry"),
+        (httpx.Response(403, json={"message": "domain not verified"}), "retry"),
+        (httpx.Response(409, json={"message": "concurrent idempotent"}), "retry"),
         (httpx.Response(500, json={"message": "oops"}), "retry"),
         (httpx.ReadTimeout("timed out"), "retry"),
     ],
@@ -144,3 +149,16 @@ async def test_send_never_logs_address(resend, caplog, response):
 
     assert "ana" not in caplog.text
     assert "example.org" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_misconfigured_key_is_logged_as_an_error(resend, caplog):
+    import logging
+
+    _, answer = resend
+    answer["response"] = httpx.Response(403, json={"message": "domain not verified"})
+    caplog.set_level(logging.DEBUG)
+
+    await send("ready", ADDRESS, LINK, "n-1")
+
+    assert any(r.levelno >= logging.ERROR for r in caplog.records)

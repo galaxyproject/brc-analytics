@@ -109,8 +109,19 @@ async def send(
         return "retry"
     if response.is_success:
         return "sent"
-    # 429 and 5xx are Resend's own state; any other 4xx is about this message.
-    if response.status_code == 429 or response.status_code >= 500:
+    if response.status_code in (401, 403):
+        # Our key or sending domain is wrong, not this address: keep the row
+        # for when the deploy is fixed, and say so where it will be seen.
+        logger.error(
+            "Notification %s: Resend refused our credentials (%s); check "
+            "RESEND_API_KEY and NOTIFY_FROM",
+            idempotency_key,
+            response.status_code,
+        )
+        return "retry"
+    # 409 is Resend still working on the same idempotency key; 429 and 5xx are
+    # Resend's own state. Any other 4xx is about this message.
+    if response.status_code in (409, 429) or response.status_code >= 500:
         logger.warning(
             "Notification %s: Resend answered %s, will retry",
             idempotency_key,
