@@ -1,0 +1,4 @@
+# Left behind only by a publisher that was killed mid-publish; see
+# docs/galaxy-asset-catalog.md before removing a lock.
+.*.lock
+.*.partial

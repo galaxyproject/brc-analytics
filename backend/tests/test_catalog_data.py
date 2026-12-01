@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from app.services.catalog_data import CatalogData
+from app.services.catalog_data import CatalogData, assembly_fasta_url
 
 CATALOG_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "catalog", "output")
 
@@ -359,14 +359,14 @@ class TestResolveWorkflowInputs:
         )
 
 
-class TestBuildFastaUrl:
-    def test_valid_accession(self, catalog):
-        url = catalog._build_fasta_url("GCF_000005845.2")
+class TestAssemblyFastaUrl:
+    def test_valid_accession(self):
+        url = assembly_fasta_url("GCF_000005845.2")
         assert url == (
             "https://hgdownload.soe.ucsc.edu/hubs/"
             "GCF/000/005/845/GCF_000005845.2/GCF_000005845.2.fa.gz"
         )
 
-    def test_invalid_accession_format(self, catalog):
+    def test_invalid_accession_format(self):
         with pytest.raises(ValueError, match="Invalid accession"):
-            catalog._build_fasta_url("bad-accession")
+            assembly_fasta_url("bad-accession")
