@@ -330,9 +330,8 @@ class TestDedupe:
         # that lapses first lets a retry start a second search. This pins the
         # usual path; a stale-history retry or a last poll past the deadline
         # can run longer, and the proxy's 300 s limit is what bounds those.
-        slowest = (
-            galaxy_service.KMINDEX_TOOL_REQUEST_TIMEOUT
-            + 3 * sum(galaxy_service.GALAXY_REQUEST_TIMEOUT)
+        slowest = galaxy_service.KMINDEX_TOOL_REQUEST_TIMEOUT + 3 * sum(
+            galaxy_service.GALAXY_REQUEST_TIMEOUT
         )
         assert logan_mcp.CLAIM_TTL > slowest
 

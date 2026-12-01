@@ -268,8 +268,9 @@ def is_galaxy_outage(e: BaseException) -> bool:
     unconfirmed = False
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if isinstance(current, (requests.exceptions.ConnectionError,
-                                requests.exceptions.Timeout)):
+        if isinstance(
+            current, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
+        ):
             return True
         if isinstance(current, BioblendConnectionError):
             return _outage_answer(current)

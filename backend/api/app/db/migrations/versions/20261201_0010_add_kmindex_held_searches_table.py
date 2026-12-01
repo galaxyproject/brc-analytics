@@ -63,8 +63,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DELETE FROM kmindex_notifications WHERE hold_id IS NOT NULL "
-               "AND galaxy_job_id IS NULL AND tool_request_id IS NULL")
+    op.execute(
+        "DELETE FROM kmindex_notifications WHERE hold_id IS NOT NULL "
+        "AND galaxy_job_id IS NULL AND tool_request_id IS NULL"
+    )
     _replace_target_check("galaxy_job_id IS NOT NULL OR tool_request_id IS NOT NULL")
     op.drop_index(
         "ix_kmindex_notifications_hold_id", table_name="kmindex_notifications"
