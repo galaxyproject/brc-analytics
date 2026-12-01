@@ -19,6 +19,8 @@ jest.mock("@repo/shared/services/assistant-api-client", () => ({
 jest.mock("@repo/shared/services/api-client/api-client", () => ({
   apiClient: { openSavedAnalysis: jest.fn() },
 }));
+let mockQuery: Record<string, string> = {};
+const mockReplace = jest.fn().mockResolvedValue(true);
 jest.mock("next/router", () => ({
   useRouter: (): {
     isReady: boolean;
@@ -28,8 +30,8 @@ jest.mock("next/router", () => ({
   } => ({
     isReady: true,
     pathname: "/assistant",
-    query: {},
-    replace: jest.fn().mockResolvedValue(true),
+    query: mockQuery,
+    replace: mockReplace,
   }),
 }));
 const mockClient = assistantAPIClient as jest.Mocked<typeof assistantAPIClient>;
@@ -101,15 +103,18 @@ function turn(
 
 /**
  * Render the hook on a restored session, waiting for the restore to land.
+ * @param initialSessionId - Session named in the URL, as the page passes it.
  * @returns The rendered hook.
  */
-async function renderRestored(): Promise<
+async function renderRestored(
+  initialSessionId?: string
+): Promise<
   ReturnType<typeof renderHook<ReturnType<typeof useAssistantChat>, unknown>>
 > {
   localStorage.setItem(SESSION_KEY, SESSION_ID);
   mockClient.assistantRestore.mockResolvedValue(session());
   const rendered = renderHook(() =>
-    useAssistantChat({ sessionKey: SESSION_KEY })
+    useAssistantChat({ initialSessionId, sessionKey: SESSION_KEY })
   );
   await waitFor(() =>
     expect(rendered.result.current.state.schema).not.toBeNull()
@@ -130,6 +135,7 @@ describe("useAssistantChat when a turn is refused with 403", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    mockQuery = {};
   });
 
   test("starts a new conversation and says why", async () => {
@@ -169,6 +175,23 @@ describe("useAssistantChat when a turn is refused with 403", () => {
       message: "start over",
       session_id: undefined,
     });
+  });
+
+  test("drops ?sessionId= so a reload doesn't restore the refused conversation", async () => {
+    mockQuery = { sessionId: SESSION_ID };
+    const { result } = await renderRestored(SESSION_ID);
+    mockClient.assistantChat.mockRejectedValueOnce(httpError(403));
+
+    await act(async () => {
+      await result.current.actions.onSendMessage("and now?");
+    });
+
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith(
+      { pathname: "/assistant", query: {} },
+      undefined,
+      { shallow: true }
+    );
   });
 
   test("keeps the session and offers a retry on a server error", async () => {
