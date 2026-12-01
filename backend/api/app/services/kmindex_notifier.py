@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from bioblend import ConnectionError as BioblendConnectionError
+
 from app.core.config import get_settings
 from app.core.dependencies import get_service_galaxy
 from app.db.crud import (
@@ -38,6 +40,7 @@ from app.services.galaxy_service import (
     GalaxyService,
     GalaxySubmitNotStarted,
     ToolRequestNotFound,
+    galaxy_says_missing,
 )
 from app.services.kmindex_booking import resolve_queued_request
 from app.services.notification_mailer import NotifyKind, notifications_enabled
@@ -96,8 +99,16 @@ async def _outcome(galaxy: GalaxyService, row: _Pending) -> Optional[NotifyKind]
     reader = galaxy.for_job(row.galaxy_job_id)
     try:
         status = await reader.get_job_status(row.galaxy_job_id)
-    except GalaxyJobNotFound:
-        return "failed"
+    except GalaxyJobNotFound as e:
+        # The job routes answer any 404 as missing; here a wrong call mails
+        # "failed" to everyone mid-outage, so only Galaxy's own word counts.
+        # A job that really is gone gets "stopped" at the watch limit.
+        cause = e.__cause__
+        if isinstance(cause, BioblendConnectionError) and galaxy_says_missing(
+            cause.status_code, cause.body
+        ):
+            return "failed"
+        return None
     if not status.is_complete:
         return None
     if not status.is_successful:

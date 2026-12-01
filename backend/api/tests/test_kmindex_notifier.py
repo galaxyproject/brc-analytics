@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
+from bioblend import ConnectionError as BioblendConnectionError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -169,15 +170,57 @@ async def test_failed_job_sends_failed(db, mail, galaxy):
     assert (await _row(db, row_id)).status == "failed_sent"
 
 
+def _not_found(status, body):
+    """GalaxyJobNotFound as get_job_status raises it, over bioblend's error."""
+    try:
+        raise BioblendConnectionError("GET failed", body=body, status_code=status)
+    except BioblendConnectionError as cause:
+        try:
+            raise GalaxyJobNotFound("No Galaxy job job1") from cause
+        except GalaxyJobNotFound as e:
+            return e
+
+
 @pytest.mark.asyncio
-async def test_vanished_job_sends_failed(db, mail, galaxy):
+@pytest.mark.parametrize(
+    "status, body",
+    [
+        (404, '{"err_msg": "Object not found", "err_code": 404001}'),
+        (400, b'{"err_msg": "Invalid id: malformed id", "err_code": 400009}'),
+    ],
+)
+async def test_vanished_job_sends_failed(db, mail, galaxy, status, body):
     primary, reader = galaxy
-    reader.get_job_status.side_effect = GalaxyJobNotFound("job1")
+    reader.get_job_status.side_effect = _not_found(status, body)
     row_id = await _add(db, galaxy_job_id="job1")
 
     await notify_pass(primary, now=NOW)
 
     assert (await _row(db, row_id)).status == "failed_sent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        _not_found(404, "<html><body>Down for maintenance</body></html>"),
+        _not_found(404, b""),
+        GalaxyJobNotFound("No Galaxy job job1"),
+    ],
+)
+async def test_a_404_galaxy_did_not_send_keeps_waiting(db, mail, galaxy, error):
+    # A maintenance page or a proxy answering 404 says nothing about the job;
+    # taking it at its word would mail "failed" to everyone mid-outage.
+    primary, reader = galaxy
+    reader.get_job_status.side_effect = error
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    counts = await notify_pass(primary, now=NOW)
+
+    mail.assert_not_awaited()
+    row = await _row(db, row_id)
+    assert (row.status, row.email) == ("pending", "ana@example.org")
+    assert counts["waiting"] == 1
 
 
 @pytest.mark.asyncio

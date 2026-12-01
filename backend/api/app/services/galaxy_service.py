@@ -221,6 +221,18 @@ def _names_missing_job(status: Optional[int], body: object) -> bool:
     return any(marker in lowered for marker in MALFORMED_ID_MARKERS)
 
 
+def galaxy_says_missing(status: Optional[int], body: object) -> bool:
+    """
+    Whether Galaxy itself says the id names nothing. A 404 without Galaxy's JSON
+    err_code came from a proxy or a maintenance page, which is what an outage
+    looks like, and says nothing about the id.
+    """
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", errors="replace")
+    body = str(body or "")
+    return _names_missing_job(status, body) and (status != 404 or "err_code" in body)
+
+
 def is_missing_job_error(e: BioblendConnectionError) -> bool:
     """Whether Galaxy is saying this job id names no job."""
     return _names_missing_job(getattr(e, "status_code", None), getattr(e, "body", None))
@@ -1494,10 +1506,7 @@ class GalaxyService:
         # from a proxy or a WAF -- what a brownout looks like, and no reason to
         # stop waiting. 400 too, when it's Galaxy saying it can't decode the
         # id: a link carried over from another Galaxy, say.
-        body = getattr(response, "text", "") or ""
-        if _names_missing_job(response.status_code, body) and (
-            response.status_code != 404 or "err_code" in body
-        ):
+        if galaxy_says_missing(response.status_code, getattr(response, "text", "")):
             raise ToolRequestNotFound(f"Galaxy has no tool request {tool_request_id}")
         if response.status_code != 200:
             raise Exception(
