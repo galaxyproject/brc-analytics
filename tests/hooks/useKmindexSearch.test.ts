@@ -1547,6 +1547,121 @@ describe("a search Galaxy is still holding", () => {
     expect(requestCalls()).toBe(0);
   });
 
+  it("a submit that fails after a reset says nothing", async () => {
+    const answer = deferred();
+    mockKy.post.mockReturnValue({ json: () => answer.promise });
+    const { result } = await renderSettled();
+    act(() => {
+      result.current.submit(SUBMISSION).catch(() => undefined);
+    });
+
+    act(() => {
+      result.current.reset();
+    });
+    await act(async () => {
+      answer.reject(new MockHTTPError(500, "Failed to submit kmindex query"));
+      await Promise.resolve();
+    });
+    await advance(0);
+
+    expect(result.current.error).toBeNull();
+  });
+
+  /**
+   * An error whose body is still being read when it's thrown.
+   * @param status - HTTP status.
+   * @returns The error, and a function that hands over its detail.
+   */
+  function errorReadSlowly(status: number): {
+    error: Error;
+    finishReading: (detail: string) => void;
+  } {
+    const body = deferred();
+    const error = new MockHTTPError(status, "");
+    (
+      error as unknown as { response: { json: () => Promise<unknown> } }
+    ).response.json = (): Promise<unknown> => body.promise;
+    return {
+      error,
+      finishReading: (detail): void => body.resolve({ detail }),
+    };
+  }
+
+  it.each<[string, () => { answer: () => unknown; settle: () => void }]>([
+    [
+      "the job Galaxy made",
+      (): { answer: () => unknown; settle: () => void } => {
+        const out = deferred();
+        return {
+          answer: (): unknown => ({ json: () => out.promise }),
+          settle: (): void =>
+            out.resolve({
+              job_id: JOB_ID,
+              status: "submitted",
+              tool_request_id: REQUEST_ID,
+            }),
+        };
+      },
+    ],
+    [
+      "an outage",
+      (): { answer: () => unknown; settle: () => void } => {
+        const out = deferred();
+        return {
+          answer: (): unknown => ({ json: () => out.promise }),
+          settle: (): void => out.reject(new MockHTTPError(502, "down")),
+        };
+      },
+    ],
+    [
+      "a dropped request's reason",
+      (): { answer: () => unknown; settle: () => void } => {
+        const { error, finishReading } = errorReadSlowly(404);
+        return {
+          answer: (): unknown => ({ json: () => Promise.reject(error) }),
+          settle: (): void => finishReading("Galaxy has no such queued search"),
+        };
+      },
+    ],
+    [
+      "a lapsed session's warning",
+      (): { answer: () => unknown; settle: () => void } => {
+        const { error, finishReading } = errorReadSlowly(403);
+        return {
+          answer: (): unknown => ({ json: () => Promise.reject(error) }),
+          settle: (): void => finishReading("Sign in again"),
+        };
+      },
+    ],
+  ])("%s, arriving after a reset, does not land", async (_name, make) => {
+    const { answer, settle } = make();
+    requestAnswers([answer]);
+    const { result } = await renderSettled();
+    act(() => {
+      result.current.submit(SUBMISSION).catch(() => undefined);
+    });
+    await advance(10000);
+    expect(requestCalls()).toBe(1);
+
+    act(() => {
+      result.current.reset();
+    });
+    await act(async () => {
+      settle();
+      await Promise.resolve();
+    });
+    await advance(5 * 60000);
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.pollWarning).toBeNull();
+    expect(result.current.jobId).toBeNull();
+    expect(result.current.pendingRequestId).toBeNull();
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("job")).toBeNull();
+    expect(params.get("request")).toBeNull();
+    expect(requestCalls()).toBe(1);
+  });
+
   it("gives up on a request Galaxy is still holding after a day", async () => {
     requestAnswers([stillQueued]);
     const { result } = await renderSettled();

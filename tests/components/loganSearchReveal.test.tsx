@@ -212,6 +212,10 @@ describe("LoganSearch after Search is pressed", () => {
       jest.advanceTimersByTime(10000);
     });
     await waitFor(() => expect(screen.getByText(`Job ${JOB_ID}`)).toBeTruthy());
+    // The reveal waits a frame, so let it run before counting.
+    await act(async () => {
+      jest.advanceTimersByTime(50);
+    });
 
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
