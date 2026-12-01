@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, NamedTuple, Optional
 
 from bioblend import ConnectionError as BioblendConnectionError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -37,9 +37,10 @@ from app.models.galaxy import (
     KmindexSubmitQueued,
     KmindexSummary,
     KmindexToolRequestStatus,
+    KmindexWebSubmission,
 )
 from app.models.logan import JOB_ID_PATTERN
-from app.services import kmindex_pending
+from app.services import kmindex_notify, kmindex_pending
 from app.services.galaxy_service import (
     AggregationLane,
     GalaxyAccountNotLinkedError,
@@ -60,14 +61,15 @@ from app.services.galaxy_service import (
     is_unlinked_account_error,
     usable_export_file,
 )
+from app.services.kmindex_booking import book_kmindex_job, resolve_queued_request
 from app.services.kmindex_filters import (
     KmindexFilters,
     iter_subset_tsv,
     parse_filter_params,
     subset_row_count,
 )
-from app.services.kmindex_booking import book_kmindex_job, resolve_queued_request
 from app.services.logan_jobs import submission_fingerprint
+from app.services.notification_mailer import notifications_enabled
 from app.services.sra_mirror import (
     SRAMirrorService,
     export_download_name,
@@ -328,7 +330,13 @@ async def list_kmindex_indexes(
 
     try:
         indexes = await galaxy_service.list_kmindex_indexes()
-        return {"count": len(indexes), "indexes": indexes}
+        # The search page reads this on load to decide whether to offer the
+        # email field.
+        return {
+            "count": len(indexes),
+            "indexes": indexes,
+            "notify_email": notifications_enabled(get_settings()),
+        }
     except Exception as e:
         # The detail is rendered on the search page, so it says what happened
         # and nothing more: pasting the upstream failure in put a proxy's HTML
@@ -430,6 +438,74 @@ def _queued_response(
     return JSONResponse(status_code=202, content=body.model_dump())
 
 
+class _NotificationAsk(NamedTuple):
+    address: str
+    result_url: str
+
+
+async def _notification_ask(
+    request: Request,
+    address: Optional[str],
+    credential: Optional[GalaxyCredential],
+    cache: CacheService,
+) -> Optional[_NotificationAsk]:
+    """
+    Check a submit's request for an email, before anything is sent to Galaxy.
+
+    @returns: what to save once the search has a job or tool request, or None
+        when no email was asked for.
+    @raises HTTPException: 422 for an address that isn't one, a signed-in
+        submit or a server without notifications; 429 over the daily caps.
+    """
+    if address is None or not address.strip():
+        return None
+    settings = get_settings()
+    if credential is not None and credential.kind == "user":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Email notifications are only for searches made without "
+                "signing in, for now."
+            ),
+        )
+    if not notifications_enabled(settings):
+        raise HTTPException(
+            status_code=422,
+            detail="Email notifications aren't available on this server.",
+        )
+    try:
+        address = kmindex_notify.normalise_address(address)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=422, detail="That doesn't look like an email address."
+        ) from e
+    await kmindex_notify.check_caps(request, address, cache)
+    return _NotificationAsk(
+        address=address,
+        result_url=kmindex_notify.result_url_for(
+            request.headers.get("origin"), settings
+        ),
+    )
+
+
+async def _ask_for_email(
+    notify: Optional[_NotificationAsk],
+    galaxy_job_id: Optional[str] = None,
+    tool_request_id: Optional[str] = None,
+) -> None:
+    """Save a checked ask against the job or held request it waits on."""
+    if notify is None:
+        return
+    target = (
+        {"galaxy_job_id": galaxy_job_id}
+        if galaxy_job_id
+        else {"tool_request_id": tool_request_id}
+    )
+    await kmindex_notify.save_notification(
+        address=notify.address, result_url=notify.result_url, **target
+    )
+
+
 @router.post(
     "/kmindex/submit",
     response_model=GalaxyJobResponse,
@@ -437,7 +513,7 @@ def _queued_response(
 )
 async def submit_kmindex_query(
     request: Request,
-    submission: KmindexQuerySubmission,
+    body: KmindexWebSubmission,
     galaxy_service: GalaxyService = Depends(get_galaxy_service),
     _rate_limit=Depends(check_rate_limit),
     _submit_limit=Depends(check_submit_rate_limit),
@@ -448,7 +524,14 @@ async def submit_kmindex_query(
     A 202 means Galaxy accepted the search but hasn't made its job yet: poll
     the returned tool_request_id instead. Sending the same search again while
     it waits attaches to it rather than queueing it twice.
+
+    notify_email asks for one email when the search finishes. Only for
+    searches made without signing in, for now.
     """
+    # The address goes no further than this: everything below, including the
+    # pending records and the fingerprint, sees a plain search.
+    address = body.notify_email
+    submission = KmindexQuerySubmission(**body.model_dump(exclude={"notify_email"}))
     try:
         if not galaxy_service.is_available():
             raise HTTPException(
@@ -462,6 +545,9 @@ async def submit_kmindex_query(
             )
 
         credential = galaxy_service.credential
+        notify = await _notification_ask(
+            request, address, credential, galaxy_service.cache
+        )
         search = kmindex_pending.search_key(
             kmindex_pending.requester(credential, client_ip(request)),
             submission_fingerprint(submission),
@@ -482,12 +568,14 @@ async def submit_kmindex_query(
                 logger.warning(f"Could not check queued tool request {held}: {e}")
                 job_id = None
             if job_id:
+                await _ask_for_email(notify, galaxy_job_id=job_id)
                 return GalaxyJobResponse(
                     job_id=job_id,
                     identity=credential.kind if credential else None,
                     message=f"kmindex job {job_id} from the search already queued",
                 )
             if held:
+                await _ask_for_email(notify, tool_request_id=held)
                 return _queued_response(held, credential)
 
         if not await kmindex_pending.claim_search(galaxy_service.cache, search):
@@ -495,6 +583,7 @@ async def submit_kmindex_query(
             # reload mid-submit, and may have just been handed back.
             held = await kmindex_pending.queued_for(galaxy_service.cache, search)
             if held:
+                await _ask_for_email(notify, tool_request_id=held)
                 return _queued_response(held, credential)
             raise HTTPException(
                 status_code=409,
@@ -515,6 +604,7 @@ async def submit_kmindex_query(
                 credential,
                 search,
             )
+            await _ask_for_email(notify, tool_request_id=e.tool_request_id)
             return _queued_response(e.tool_request_id, credential)
         except Exception:
             # Nothing queued to attach to, so the same search may go again.
@@ -524,6 +614,7 @@ async def submit_kmindex_query(
         await kmindex_pending.forget(galaxy_service.cache, search)
         logger.info(f"kmindex query submitted successfully: {response.job_id}")
         await book_kmindex_job(galaxy_service, response.job_id, submission, credential)
+        await _ask_for_email(notify, galaxy_job_id=response.job_id)
         return response
 
     except HTTPException:

@@ -1,0 +1,276 @@
+"""Asking, at submit time, for an email when a Logan search finishes."""
+
+import hashlib
+import json
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from fastapi import HTTPException
+
+from app.core.config import get_settings
+from app.core.galaxy_credential import GalaxyCredential
+from app.models.galaxy import GalaxyJobResponse
+from app.services import kmindex_notify
+from app.services.kmindex_notify import normalise_address, result_url_for
+from tests.test_galaxy_submit_ownership import (  # noqa: F401 -- fixture
+    SUBMISSION_PAYLOAD,
+    app_client,
+)
+from tests.test_kmindex_submit_pending import USER, galaxy  # noqa: F401
+
+BRC = "https://brc-analytics.org/logan-search?job="
+LOGAN = "https://logan.brc-analytics.org/results?job="
+WITH_EMAIL = {**SUBMISSION_PAYLOAD, "notify_email": "ana@example.org"}
+
+
+@pytest.fixture()
+def notify(galaxy, monkeypatch):  # noqa: F811 -- fixture
+    """Notifications switched on, with saves and caps recorded, not run."""
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.setenv("RESEND_API_KEY", "re_test")
+    monkeypatch.setenv("NOTIFY_FROM", "Logan Search <noreply@galaxyproject.org>")
+    monkeypatch.setenv("NOTIFY_RESULT_URLS", f"{BRC},{LOGAN}")
+    get_settings.cache_clear()
+    service, client = galaxy
+    saves = AsyncMock()
+    caps = AsyncMock()
+    monkeypatch.setattr(kmindex_notify, "save_notification", saves)
+    monkeypatch.setattr(kmindex_notify, "check_caps", caps)
+    yield service, client, saves, caps
+    get_settings.cache_clear()
+
+
+def _submit(client, payload=WITH_EMAIL, headers=None):
+    return client.post("/api/v1/galaxy/kmindex/submit", json=payload, headers=headers)
+
+
+def _job_now(service, job_id="job1"):
+    service.submit_kmindex_query = AsyncMock(
+        return_value=GalaxyJobResponse(job_id=job_id, upload_dataset_id="ds1")
+    )
+
+
+def test_normalise_strips_and_lowercases():
+    assert normalise_address("  Ana@Example.ORG ") == "ana@example.org"
+
+
+@pytest.mark.parametrize(
+    "raw", ["", "ana", "ana@", "@example.org", "ana@example", "a b@example.org"]
+)
+def test_normalise_rejects_what_is_not_an_address(raw):
+    with pytest.raises(ValueError):
+        normalise_address(raw)
+
+
+def test_address_is_normalised_before_cap_and_storage(notify):
+    service, client, saves, caps = notify
+    _job_now(service)
+
+    response = _submit(client, {**WITH_EMAIL, "notify_email": "  Ana@Example.ORG "})
+
+    assert response.status_code == 200
+    assert saves.await_args.kwargs["address"] == "ana@example.org"
+    assert caps.await_args.args[1] == "ana@example.org"
+
+
+@pytest.mark.asyncio
+async def test_caps_key_the_address_by_its_hash():
+    seen = []
+
+    class Limiter:
+        def __init__(self, cache, requests, window, namespace):
+            self.namespace = namespace
+
+        async def check(self, request, principal=None):
+            seen.append((self.namespace, principal))
+            return {}
+
+    original = kmindex_notify.RateLimiter
+    kmindex_notify.RateLimiter = Limiter
+    try:
+        await kmindex_notify.check_caps(MagicMock(), "ana@example.org", MagicMock())
+    finally:
+        kmindex_notify.RateLimiter = original
+
+    digest = hashlib.sha256(b"ana@example.org").hexdigest()
+    assert ("notify-addr", digest) in seen
+    assert ("notify-ip", None) in seen
+
+
+@pytest.mark.asyncio
+async def test_over_the_cap_is_a_429_that_says_why():
+    class Limiter:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def check(self, request, principal=None):
+            raise HTTPException(status_code=429, detail={"error": "Rate limit"})
+
+    original = kmindex_notify.RateLimiter
+    kmindex_notify.RateLimiter = Limiter
+    try:
+        with pytest.raises(HTTPException) as caught:
+            await kmindex_notify.check_caps(MagicMock(), "a@b.org", MagicMock())
+    finally:
+        kmindex_notify.RateLimiter = original
+
+    assert caught.value.status_code == 429
+    assert "email" in caught.value.detail
+
+
+def test_bad_address_is_422(notify):
+    service, client, saves, _ = notify
+
+    response = _submit(client, {**WITH_EMAIL, "notify_email": "not an address"})
+
+    assert response.status_code == 422
+    service.submit_kmindex_query.assert_not_awaited()
+    saves.assert_not_awaited()
+
+
+def test_email_from_signed_in_user_is_422(notify):
+    service, client, saves, _ = notify
+    service.credential = USER
+
+    response = _submit(client)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        "Email notifications are only for searches made without signing in, for now."
+    )
+    service.submit_kmindex_query.assert_not_awaited()
+
+
+def test_email_when_disabled_is_422(notify, monkeypatch):
+    service, client, _, _ = notify
+    monkeypatch.setenv("RESEND_API_KEY", "")
+    get_settings.cache_clear()
+
+    response = _submit(client)
+
+    assert response.status_code == 422
+    service.submit_kmindex_query.assert_not_awaited()
+
+
+def test_caps_return_429_before_submitting(notify):
+    service, client, saves, caps = notify
+    caps.side_effect = HTTPException(status_code=429, detail="Too many emails")
+
+    response = _submit(client)
+
+    assert response.status_code == 429
+    service.submit_kmindex_query.assert_not_awaited()
+    saves.assert_not_awaited()
+
+
+def test_direct_job_writes_notification(notify):
+    service, client, saves, _ = notify
+    _job_now(service)
+
+    assert _submit(client).status_code == 200
+
+    saves.assert_awaited_once_with(
+        address="ana@example.org", result_url=BRC, galaxy_job_id="job1"
+    )
+
+
+def test_queued_submit_writes_notification_by_tool_request(notify):
+    _, client, saves, _ = notify
+
+    assert _submit(client).status_code == 202
+
+    saves.assert_awaited_once_with(
+        address="ana@example.org", result_url=BRC, tool_request_id="aaaaaaaaaaaaaaaa"
+    )
+
+
+def test_resubmit_while_held_asks_for_the_same_target(notify):
+    # The row-level dedupe (one pending row per address and target) is
+    # create_notification's; here the held search must name the same target.
+    _, client, saves, _ = notify
+    _submit(client)
+
+    assert _submit(client).status_code == 202
+
+    assert saves.await_count == 2
+    assert saves.await_args_list[0] == saves.await_args_list[1]
+
+
+def test_resubmit_once_held_search_has_a_job_targets_the_job(notify):
+    service, client, saves, _ = notify
+    _submit(client)
+    service.check_tool_request.return_value = "job7"
+
+    assert _submit(client).status_code == 200
+
+    assert saves.await_args.kwargs == {
+        "address": "ana@example.org",
+        "galaxy_job_id": "job7",
+        "result_url": BRC,
+    }
+
+
+@pytest.mark.parametrize(
+    "origin, expected",
+    [
+        (None, BRC),
+        ("https://evil.example", BRC),
+        ("https://logan.brc-analytics.org", LOGAN),
+        ("https://brc-analytics.org", BRC),
+    ],
+)
+def test_missing_or_unknown_origin_uses_default_link(notify, origin, expected):
+    service, client, saves, _ = notify
+    _job_now(service)
+
+    _submit(client, headers={"Origin": origin} if origin else None)
+
+    assert saves.await_args.kwargs["result_url"] == expected
+
+
+def test_result_url_for_ignores_path_and_port_tricks():
+    settings = MagicMock(NOTIFY_RESULT_URLS=[BRC, LOGAN])
+    assert (
+        result_url_for("https://logan.brc-analytics.org.evil.example", settings) == BRC
+    )
+    assert result_url_for("http://logan.brc-analytics.org", settings) == BRC
+
+
+def test_address_never_reaches_pending_record_or_fingerprint(notify):
+    service, client, _, _ = notify
+
+    _submit(client)
+
+    stored = json.dumps(service.cache.store)
+    assert "@" not in stored
+    assert "notify_email" not in stored
+
+
+def test_indexes_reports_notify_flag(notify, monkeypatch):
+    service, client, _, _ = notify
+    service.list_kmindex_indexes = AsyncMock(return_value=["GENOMIC_BCT"])
+
+    assert client.get("/api/v1/galaxy/kmindex/indexes").json()["notify_email"] is True
+
+    monkeypatch.setenv("NOTIFY_FROM", "")
+    get_settings.cache_clear()
+    assert client.get("/api/v1/galaxy/kmindex/indexes").json()["notify_email"] is False
+
+
+def test_submit_without_email_saves_nothing(notify):
+    service, client, saves, caps = notify
+    _job_now(service)
+
+    assert _submit(client, SUBMISSION_PAYLOAD).status_code == 200
+
+    saves.assert_not_awaited()
+    caps.assert_not_awaited()
+
+
+def test_signed_in_submit_without_email_is_unaffected(notify):
+    service, client, saves, _ = notify
+    service.credential = GalaxyCredential(kind="user", secret="t", user_sub="s")
+    _job_now(service)
+
+    assert _submit(client, SUBMISSION_PAYLOAD).status_code == 200
+    saves.assert_not_awaited()

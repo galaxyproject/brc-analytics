@@ -1,0 +1,122 @@
+"""The submit side of emailing a Logan searcher when their search finishes.
+
+The address is taken off the request before anything else sees it, checked,
+capped, and written to kmindex_notifications on its own. It never reaches the
+pending-search records in Redis, the search fingerprint, kmindex_submissions or
+the logs.
+"""
+
+import hashlib
+import logging
+import re
+from typing import Optional
+from urllib.parse import urlsplit
+
+from fastapi import HTTPException, Request
+
+from app.core.cache import CacheService
+from app.core.config import Settings, get_settings
+from app.core.rate_limit import RateLimiter
+from app.db.crud import create_notification
+from app.db.session import db_session
+
+logger = logging.getLogger(__name__)
+
+DAY_SECONDS = 24 * 3600
+
+# Deliberately loose: one @, something on each side, a dot in the domain and no
+# whitespace. Resend is the real judge, and an address it refuses is marked
+# undeliverable rather than retried.
+_ADDRESS = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def normalise_address(raw: str) -> str:
+    """
+    The address as it is stored and capped.
+
+    Lowercased whole, so the per-address cap can't be dodged by case. The local
+    part is case-sensitive in theory and never in practice.
+
+    @raises ValueError: it doesn't look like an address.
+    """
+    address = raw.strip().lower()
+    if not _ADDRESS.match(address):
+        raise ValueError("not an email address")
+    return address
+
+
+def result_url_for(origin: Optional[str], settings: Settings) -> str:
+    """
+    The results-URL prefix for the site a search came from.
+
+    Matched on scheme and host only, against the configured list, so the link
+    in an email never names a host taken from the request.
+    """
+    urls = settings.NOTIFY_RESULT_URLS
+    if origin:
+        asked = urlsplit(origin)
+        for url in urls:
+            known = urlsplit(url)
+            if (asked.scheme, asked.netloc) == (known.scheme, known.netloc):
+                return url
+    return urls[0]
+
+
+async def check_caps(request: Request, address: str, cache: CacheService) -> None:
+    """
+    Count this request against the per-address and per-IP daily caps.
+
+    @raises HTTPException: 429 when either is spent, saying it's about the
+        email, so the search can be sent again without one.
+    """
+    settings = get_settings()
+    digest = hashlib.sha256(address.encode()).hexdigest()
+    limits = (
+        (settings.NOTIFY_ADDRESS_DAILY_CAP, "notify-addr", digest),
+        (settings.NOTIFY_IP_DAILY_CAP, "notify-ip", None),
+    )
+    for cap, namespace, principal in limits:
+        limiter = RateLimiter(cache, cap, DAY_SECONDS, namespace=namespace)
+        try:
+            await limiter.check(request, principal=principal)
+        except HTTPException as e:
+            if e.status_code != 429:
+                raise
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    "Too many email notifications asked for today. Send the "
+                    "search without an email, or try again tomorrow."
+                ),
+                headers=e.headers,
+            ) from e
+
+
+async def save_notification(
+    *,
+    address: str,
+    result_url: str,
+    galaxy_job_id: Optional[str] = None,
+    tool_request_id: Optional[str] = None,
+) -> None:
+    """
+    Record the ask. Never raises: the search is already in Galaxy, and a
+    missing email is better than a failed submit.
+    """
+    target = galaxy_job_id or tool_request_id
+    # Lazy DB access on purpose: a Depends(get_db_session) would 500 the
+    # submit wherever DATABASE_URL is unset.
+    try:
+        async with db_session() as db:
+            await create_notification(
+                db,
+                email=address,
+                galaxy_job_id=galaxy_job_id,
+                result_url=result_url,
+                tool_request_id=tool_request_id,
+            )
+            await db.commit()
+    except Exception as e:
+        logger.error(
+            "Could not save the notification for %s (%s)", target, type(e).__name__
+        )
