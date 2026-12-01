@@ -35,18 +35,27 @@ def resend(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "db, key, sender, expected",
+    "db, key, sender, urls, expected",
     [
-        ("sqlite://", "re_k", "a@b.org", True),
-        ("", "re_k", "a@b.org", False),
-        ("sqlite://", "", "a@b.org", False),
-        ("sqlite://", "re_k", "", False),
+        ("sqlite://", "re_k", "a@b.org", "https://x.org/r?job=", True),
+        ("", "re_k", "a@b.org", "https://x.org/r?job=", False),
+        ("sqlite://", "", "a@b.org", "https://x.org/r?job=", False),
+        ("sqlite://", "re_k", "", "https://x.org/r?job=", False),
+        # No links configured: an email would have nowhere to point.
+        ("sqlite://", "re_k", "a@b.org", "", False),
+        ("sqlite://", "re_k", "a@b.org", None, False),
     ],
 )
-def test_enabled_needs_db_key_and_sender(monkeypatch, db, key, sender, expected):
+def test_enabled_needs_db_key_sender_and_links(
+    monkeypatch, db, key, sender, urls, expected
+):
     monkeypatch.setenv("DATABASE_URL", db)
     monkeypatch.setenv("RESEND_API_KEY", key)
     monkeypatch.setenv("NOTIFY_FROM", sender)
+    if urls is None:
+        monkeypatch.delenv("NOTIFY_RESULT_URLS", raising=False)
+    else:
+        monkeypatch.setenv("NOTIFY_RESULT_URLS", urls)
     get_settings.cache_clear()
     try:
         assert notifications_enabled(get_settings()) is expected

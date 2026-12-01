@@ -257,7 +257,8 @@ class Settings:
         self.KMINDEX_EXPORT_DIR: str = os.getenv("KMINDEX_EXPORT_DIR", "")
 
         # Emailing a Logan searcher when their search finishes, through Resend.
-        # Off unless DATABASE_URL, RESEND_API_KEY and NOTIFY_FROM are all set.
+        # Off unless DATABASE_URL, RESEND_API_KEY, NOTIFY_FROM and
+        # NOTIFY_RESULT_URLS are all set.
         self.RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
         self.NOTIFY_FROM: str = os.getenv("NOTIFY_FROM", "")
         # Where an email's link points, one results-URL prefix ending in job=
@@ -268,9 +269,7 @@ class Settings:
         # collapses to a single entry.
         self.NOTIFY_RESULT_URLS: list[str] = [
             url.strip()
-            for url in os.getenv(
-                "NOTIFY_RESULT_URLS", "http://localhost:3000/logan-search?job="
-            ).split(",")
+            for url in os.getenv("NOTIFY_RESULT_URLS", "").split(",")
             if url.strip()
         ]
         self.NOTIFY_INTERVAL_SECONDS: float = float(

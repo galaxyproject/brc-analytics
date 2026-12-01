@@ -43,8 +43,13 @@ _WHY = "You asked to be emailed when this search finished."
 
 def notifications_enabled(settings: Settings) -> bool:
     """Whether a search can ask for an email here."""
+    # Without result links there is nothing to point the email at, and no
+    # default that would be right for every deploy.
     return bool(
-        settings.DATABASE_URL and settings.RESEND_API_KEY and settings.NOTIFY_FROM
+        settings.DATABASE_URL
+        and settings.RESEND_API_KEY
+        and settings.NOTIFY_FROM
+        and settings.NOTIFY_RESULT_URLS
     )
 
 

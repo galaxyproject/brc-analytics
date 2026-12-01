@@ -409,6 +409,7 @@ def _settings_env(monkeypatch, *, key="svc", notify=True):
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:" if notify else "")
     monkeypatch.setenv("RESEND_API_KEY", "re_k" if notify else "")
     monkeypatch.setenv("NOTIFY_FROM", "a@b.org" if notify else "")
+    monkeypatch.setenv("NOTIFY_RESULT_URLS", URL if notify else "")
     monkeypatch.setenv("NOTIFY_INTERVAL_SECONDS", "0")
     get_settings.cache_clear()
 
