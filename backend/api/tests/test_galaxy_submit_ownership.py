@@ -14,7 +14,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.v1 import galaxy as galaxy_module
 from app.api.v1.galaxy import get_galaxy_service
 from app.core.config import get_settings
 from app.core.dependencies import check_rate_limit, check_submit_rate_limit
