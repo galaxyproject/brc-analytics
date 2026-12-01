@@ -198,6 +198,45 @@ def test_a_cache_that_wont_write_still_hands_the_request_back(galaxy):
     assert response.json()["tool_request_id"] == "aaaaaaaaaaaaaaaa"
 
 
+def test_a_job_found_while_redis_is_down_is_handed_back_unbooked(galaxy):
+    service, client = galaxy
+    _submit(client)
+    record = service.cache.store["kmindex:pending:request:aaaaaaaaaaaaaaaa"]
+    _redis_down(service.cache)
+    service.cache.get = AsyncMock(return_value=json.loads(record))
+    service.check_tool_request.return_value = "job1"
+
+    response = _poll(client)
+
+    assert response.json()["job_id"] == "job1"
+    # Better a row missing from the stats than the same search counted twice.
+    service.recorded.assert_not_awaited()
+
+
+def test_a_copy_sent_mid_submit_attaches_once_the_first_is_handed_back(galaxy):
+    # The second copy's claim lost to the first, which has since come back
+    # with a queued request: attach to that rather than refuse.
+    service, client = galaxy
+    _submit(client)
+    search = next(k for k in service.cache.store if ":search:" in k)
+    held = service.cache.store[search]
+    service.cache.get = AsyncMock(side_effect=[None, json.loads(held)])
+
+    again = _submit(client)
+
+    assert again.status_code == 202
+    assert again.json()["tool_request_id"] == "aaaaaaaaaaaaaaaa"
+    assert service.submit_kmindex_query.await_count == 1
+
+
+def test_polling_without_galaxy_configured_is_unavailable(galaxy):
+    service, client = galaxy
+    service.is_available.return_value = False
+
+    assert _poll(client).status_code == 503
+    service.check_tool_request.assert_not_awaited()
+
+
 def test_polling_a_queued_request_says_so(galaxy):
     service, client = galaxy
     _submit(client)
