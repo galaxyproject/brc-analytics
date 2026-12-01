@@ -285,6 +285,14 @@ export type KmindexSortColumn =
   | "release_date";
 export type KmindexSortOrder = "asc" | "desc";
 
+/**
+ * What the submit answers: the job (200), or the tool request Galaxy is still
+ * holding (202).
+ */
+type KmindexSubmitAnswer =
+  | { identity?: string | null; job_id: string; status?: "submitted" }
+  | { identity?: string | null; status: "queued"; tool_request_id: string };
+
 export interface KmindexSort {
   column: KmindexSortColumn;
   order: KmindexSortOrder;
@@ -1049,16 +1057,12 @@ export const useKmindexSearch = (
             json: submission,
             timeout: 120000,
           })
-          .json<{
-            identity?: string | null;
-            job_id?: string | null;
-            tool_request_id?: string | null;
-          }>();
+          .json<KmindexSubmitAnswer>();
         if (generation !== pollGenerationRef.current) return null;
         const identity = answer.identity ?? null;
 
         // A 202: Galaxy took the search but hasn't made its job yet.
-        if (!answer.job_id && answer.tool_request_id) {
+        if (answer.status === "queued") {
           const requestId = answer.tool_request_id;
           setState((prev) => ({
             ...prev,
@@ -1072,8 +1076,7 @@ export const useKmindexSearch = (
           return await waitForJob(requestId, REQUEST_POLLING_INTERVAL);
         }
 
-        const jobId = answer.job_id ?? null;
-        if (!jobId) throw new Error("The submit answered with no job");
+        const jobId = answer.job_id;
         setState((prev) => ({
           ...prev,
           identity,
