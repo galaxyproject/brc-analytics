@@ -616,6 +616,29 @@ class GalaxyJobResponse(BaseModel):
     )
 
 
+class KmindexSubmitQueued(BaseModel):
+    """A search Galaxy accepted but hasn't made a job for yet (HTTP 202)."""
+
+    identity: Optional[str] = Field(
+        default=None, description="Which credential the search runs as"
+    )
+    message: str
+    status: Literal["queued"] = "queued"
+    tool_request_id: str = Field(
+        ..., description="Poll /kmindex/requests/{id} for the job"
+    )
+
+
+class KmindexToolRequestStatus(BaseModel):
+    """Whether Galaxy has made the job for a queued search yet."""
+
+    job_id: Optional[str] = Field(
+        default=None, description="Set once Galaxy has made the job"
+    )
+    status: Literal["queued", "submitted"]
+    tool_request_id: str
+
+
 class GalaxyAccountStatus(BaseModel):
     """Whether the caller can run Galaxy jobs as themselves."""
 

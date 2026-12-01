@@ -84,6 +84,16 @@ function deferred(): {
   return { promise, reject, resolve };
 }
 
+/**
+ * Advance fake time, letting each request settle before the next timer.
+ * @param ms - Milliseconds to advance.
+ */
+async function advance(ms: number): Promise<void> {
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+}
+
 const INDEXES = { count: 2, indexes: ["GENOMIC_BCT", "METAGENOMIC_ENV"] };
 
 const RESULTS = {
@@ -1146,16 +1156,6 @@ describe("polling a job while Galaxy is unreachable", () => {
   });
   const running = (): unknown => jsonOf(RUNNING_STATUS);
 
-  /**
-   * Advance fake time, letting each request settle before the next timer.
-   * @param ms - Milliseconds to advance.
-   */
-  async function advance(ms: number): Promise<void> {
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(ms);
-    });
-  }
-
   it("backs off on consecutive failures, capped at a minute", async () => {
     await pollingWith([galaxyDown]);
 
@@ -1292,5 +1292,445 @@ describe("polling a job while Galaxy is unreachable", () => {
     await advance(60000);
     expect(statusCalls()).toBe(1);
     expect(result.current.jobStatus).toBeNull();
+  });
+});
+
+describe("a search Galaxy is still holding", () => {
+  const REQUEST_ID = "aaaaaaaaaaaaaaaa";
+  const SUBMISSION = {
+    indexes: ["GENOMIC_BCT"],
+    sequence: ">q\nACGT",
+    threshold: 0.5,
+    zvalue: 6,
+  };
+  const QUEUED = {
+    identity: "service",
+    message: "queued",
+    status: "queued",
+    tool_request_id: REQUEST_ID,
+  };
+
+  /**
+   * Answer each poll of the queued request in turn; the last answer repeats.
+   * @param answers - One per request poll.
+   */
+  function requestAnswers(answers: (() => unknown)[]): void {
+    let asked = 0;
+    mockKy.get.mockImplementation((url: string) => {
+      if (url.includes("/kmindex/indexes")) return jsonOf(INDEXES);
+      if (url.includes("/kmindex/requests/")) {
+        const answer = answers[Math.min(asked, answers.length - 1)];
+        asked += 1;
+        return answer();
+      }
+      if (url.includes("/status")) return jsonOf(COMPLETE_STATUS);
+      return jsonOf(RESULTS);
+    });
+  }
+
+  const stillQueued = (): unknown =>
+    jsonOf({ job_id: null, status: "queued", tool_request_id: REQUEST_ID });
+  const jobMade = (): unknown =>
+    jsonOf({
+      job_id: JOB_ID,
+      status: "submitted",
+      tool_request_id: REQUEST_ID,
+    });
+
+  /**
+   * Request polls made so far.
+   * @returns How many times the queued request was asked about.
+   */
+  function requestCalls(): number {
+    return mockKy.get.mock.calls.filter(([url]) =>
+      String(url).includes("/kmindex/requests/")
+    ).length;
+  }
+
+  beforeEach(() => {
+    mockKy.post.mockReturnValue(jsonOf(QUEUED));
+  });
+
+  it("waits on the request instead of reporting a failure", async () => {
+    requestAnswers([stillQueued]);
+    const { result } = await renderSettled();
+
+    let settled = false;
+    act(() => {
+      result.current.submit(SUBMISSION).then(() => {
+        settled = true;
+      });
+    });
+    await advance(0);
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.isSubmitting).toBe(false);
+    expect(result.current.pendingRequestId).toBe(REQUEST_ID);
+    expect(result.current.jobId).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("request")).toBe(
+      REQUEST_ID
+    );
+    // The caller is still waiting for the job, not told the search failed.
+    expect(settled).toBe(false);
+  });
+
+  it("follows the job once Galaxy makes it, and submit resolves to it", async () => {
+    requestAnswers([stillQueued, stillQueued, jobMade]);
+    const { result } = await renderSettled();
+
+    let submitted: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      submitted = result.current.submit(SUBMISSION);
+    });
+    await advance(60000);
+
+    await expect(submitted).resolves.toBe(JOB_ID);
+    expect(result.current.pendingRequestId).toBeNull();
+    expect(result.current.jobId).toBe(JOB_ID);
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("job")).toBe(JOB_ID);
+    expect(params.get("request")).toBeNull();
+    expect(result.current.results).not.toBeNull();
+  });
+
+  it("picks the wait back up from ?request= after a reload", async () => {
+    setUrl(`?request=${REQUEST_ID}`);
+    requestAnswers([stillQueued, jobMade]);
+
+    const { result } = await renderSettled();
+    expect(result.current.pendingRequestId).toBe(REQUEST_ID);
+
+    await advance(60000);
+    expect(result.current.jobId).toBe(JOB_ID);
+  });
+
+  it("keeps asking through a Galaxy outage, backing off", async () => {
+    const down = (): unknown => ({
+      json: (): Promise<unknown> =>
+        Promise.reject(new MockHTTPError(502, "Could not reach Galaxy")),
+    });
+    requestAnswers([down]);
+    const { result } = await renderSettled();
+    let settled = false;
+    act(() => {
+      result.current.submit(SUBMISSION).then(() => {
+        settled = true;
+      });
+    });
+
+    await advance(10 * 60000);
+    // Every few seconds for ten minutes would be well over a hundred.
+    expect(requestCalls()).toBeLessThan(20);
+    expect(requestCalls()).toBeGreaterThan(5);
+    expect(result.current.error).toBeNull();
+    expect(result.current.pollWarning).toMatch(/still trying/);
+    expect(result.current.pendingRequestId).toBe(REQUEST_ID);
+    expect(settled).toBe(false);
+  });
+
+  it.each([
+    [404, "Galaxy has no such queued search"],
+    [422, "Galaxy could not start this search. Submit it again."],
+  ])("stops with the reason on a %i", async (status, detail) => {
+    requestAnswers([
+      (): unknown => ({
+        json: (): Promise<unknown> =>
+          Promise.reject(new MockHTTPError(status, detail)),
+      }),
+    ]);
+    const { result } = await renderSettled();
+
+    let submitted: Promise<string | null> = Promise.resolve("unset");
+    act(() => {
+      submitted = result.current.submit(SUBMISSION);
+    });
+    await advance(60000);
+
+    await expect(submitted).resolves.toBeNull();
+    expect(result.current.error).toBe(detail);
+    expect(result.current.pendingRequestId).toBeNull();
+    const calls = requestCalls();
+    await advance(5 * 60000);
+    expect(requestCalls()).toBe(calls);
+  });
+
+  it("a reset ends the wait, and submit resolves to nothing", async () => {
+    requestAnswers([stillQueued]);
+    const { result } = await renderSettled();
+    let submitted: Promise<string | null> = Promise.resolve("unset");
+    act(() => {
+      submitted = result.current.submit(SUBMISSION);
+    });
+    await advance(0);
+
+    act(() => {
+      result.current.reset();
+    });
+
+    await expect(submitted).resolves.toBeNull();
+    expect(result.current.pendingRequestId).toBeNull();
+    expect(
+      new URLSearchParams(window.location.search).get("request")
+    ).toBeNull();
+    const calls = requestCalls();
+    await advance(5 * 60000);
+    expect(requestCalls()).toBe(calls);
+  });
+
+  it("a new search ends the wait on the old one", async () => {
+    requestAnswers([stillQueued]);
+    const { result } = await renderSettled();
+    let first: Promise<string | null> = Promise.resolve("unset");
+    act(() => {
+      first = result.current.submit(SUBMISSION);
+    });
+    await advance(0);
+
+    mockKy.post.mockReturnValue(jsonOf({ job_id: JOB_ID }));
+    await act(async () => {
+      await result.current.submit(SUBMISSION);
+    });
+
+    await expect(first).resolves.toBeNull();
+    expect(result.current.pendingRequestId).toBeNull();
+    expect(result.current.jobId).toBe(JOB_ID);
+    expect(
+      new URLSearchParams(window.location.search).get("request")
+    ).toBeNull();
+  });
+
+  it("a held search sent after a finished one survives a reload", async () => {
+    setUrl(`?job=${JOB_ID}`);
+    requestAnswers([stillQueued]);
+    const first = await renderSettled();
+    let submitted: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      submitted = first.result.current.submit(SUBMISSION);
+    });
+    await advance(0);
+
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("request")).toBe(REQUEST_ID);
+    expect(params.get("job")).toBeNull();
+
+    first.unmount();
+    await expect(submitted).resolves.toBeNull();
+    const { result } = await renderSettled();
+    expect(result.current.pendingRequestId).toBe(REQUEST_ID);
+    expect(result.current.jobId).toBeNull();
+  });
+
+  it("a 202 that lands after a reset does not start the wait", async () => {
+    requestAnswers([stillQueued]);
+    const answer = deferred();
+    mockKy.post.mockReturnValue({ json: () => answer.promise });
+    const { result } = await renderSettled();
+    let submitted: Promise<string | null> = Promise.resolve("unset");
+    act(() => {
+      submitted = result.current.submit(SUBMISSION);
+    });
+
+    act(() => {
+      result.current.reset();
+    });
+    await act(async () => {
+      answer.resolve(QUEUED);
+      await Promise.resolve();
+    });
+
+    await expect(submitted).resolves.toBeNull();
+    expect(result.current.pendingRequestId).toBeNull();
+    expect(
+      new URLSearchParams(window.location.search).get("request")
+    ).toBeNull();
+    await advance(5 * 60000);
+    expect(requestCalls()).toBe(0);
+  });
+
+  it("a submit that fails after a reset says nothing", async () => {
+    const answer = deferred();
+    mockKy.post.mockReturnValue({ json: () => answer.promise });
+    const { result } = await renderSettled();
+    act(() => {
+      result.current.submit(SUBMISSION).catch(() => undefined);
+    });
+
+    act(() => {
+      result.current.reset();
+    });
+    await act(async () => {
+      answer.reject(new MockHTTPError(500, "Failed to submit kmindex query"));
+      await Promise.resolve();
+    });
+    await advance(0);
+
+    expect(result.current.error).toBeNull();
+  });
+
+  /**
+   * An error whose body is still being read when it's thrown.
+   * @param status - HTTP status.
+   * @returns The error, and a function that hands over its detail.
+   */
+  function errorReadSlowly(status: number): {
+    error: Error;
+    finishReading: (detail: string) => void;
+  } {
+    const body = deferred();
+    const error = new MockHTTPError(status, "");
+    (
+      error as unknown as { response: { json: () => Promise<unknown> } }
+    ).response.json = (): Promise<unknown> => body.promise;
+    return {
+      error,
+      finishReading: (detail): void => body.resolve({ detail }),
+    };
+  }
+
+  it.each<[string, () => { answer: () => unknown; settle: () => void }]>([
+    [
+      "the job Galaxy made",
+      (): { answer: () => unknown; settle: () => void } => {
+        const out = deferred();
+        return {
+          answer: (): unknown => ({ json: () => out.promise }),
+          settle: (): void =>
+            out.resolve({
+              job_id: JOB_ID,
+              status: "submitted",
+              tool_request_id: REQUEST_ID,
+            }),
+        };
+      },
+    ],
+    [
+      "an outage",
+      (): { answer: () => unknown; settle: () => void } => {
+        const out = deferred();
+        return {
+          answer: (): unknown => ({ json: () => out.promise }),
+          settle: (): void => out.reject(new MockHTTPError(502, "down")),
+        };
+      },
+    ],
+    [
+      "a dropped request's reason",
+      (): { answer: () => unknown; settle: () => void } => {
+        const { error, finishReading } = errorReadSlowly(404);
+        return {
+          answer: (): unknown => ({ json: () => Promise.reject(error) }),
+          settle: (): void => finishReading("Galaxy has no such queued search"),
+        };
+      },
+    ],
+    [
+      "a lapsed session's warning",
+      (): { answer: () => unknown; settle: () => void } => {
+        const { error, finishReading } = errorReadSlowly(403);
+        return {
+          answer: (): unknown => ({ json: () => Promise.reject(error) }),
+          settle: (): void => finishReading("Sign in again"),
+        };
+      },
+    ],
+  ])("%s, arriving after a reset, does not land", async (_name, make) => {
+    const { answer, settle } = make();
+    requestAnswers([answer]);
+    const { result } = await renderSettled();
+    act(() => {
+      result.current.submit(SUBMISSION).catch(() => undefined);
+    });
+    await advance(10000);
+    expect(requestCalls()).toBe(1);
+
+    act(() => {
+      result.current.reset();
+    });
+    await act(async () => {
+      settle();
+      await Promise.resolve();
+    });
+    await advance(5 * 60000);
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.pollWarning).toBeNull();
+    expect(result.current.jobId).toBeNull();
+    expect(result.current.pendingRequestId).toBeNull();
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("job")).toBeNull();
+    expect(params.get("request")).toBeNull();
+    expect(requestCalls()).toBe(1);
+  });
+
+  it("gives up on a request Galaxy is still holding after a day", async () => {
+    requestAnswers([stillQueued]);
+    const { result } = await renderSettled();
+    let submitted: Promise<string | null> = Promise.resolve("unset");
+    act(() => {
+      submitted = result.current.submit(SUBMISSION);
+    });
+    await advance(0);
+
+    jest.setSystemTime(Date.now() + 23 * 60 * 60 * 1000);
+    await advance(10000);
+    expect(result.current.pendingRequestId).toBe(REQUEST_ID);
+    expect(result.current.error).toBeNull();
+
+    jest.setSystemTime(Date.now() + 60 * 60 * 1000);
+    await advance(10000);
+
+    await expect(submitted).resolves.toBeNull();
+    expect(result.current.error).toBe(
+      "Galaxy still hasn't started this search after a day. Send it again."
+    );
+    expect(result.current.pendingRequestId).toBeNull();
+    expect(
+      new URLSearchParams(window.location.search).get("request")
+    ).toBeNull();
+    const calls = requestCalls();
+    await advance(5 * 60000);
+    expect(requestCalls()).toBe(calls);
+  });
+});
+
+describe("waiting on a held search through a lapsed session", () => {
+  const REQUEST_ID = "aaaaaaaaaaaaaaaa";
+  const SIGN_IN =
+    "Sign in as the account that sent this search to keep following it.";
+
+  it("says to sign in, keeps the link, and carries on once it can", async () => {
+    setUrl(`?request=${REQUEST_ID}`);
+    let asked = 0;
+    mockKy.get.mockImplementation((url: string) => {
+      if (url.includes("/kmindex/indexes")) return jsonOf(INDEXES);
+      if (url.includes("/kmindex/requests/")) {
+        asked += 1;
+        if (asked === 1)
+          return {
+            json: (): Promise<unknown> =>
+              Promise.reject(new MockHTTPError(403, SIGN_IN)),
+          };
+        return jsonOf({
+          job_id: null,
+          status: "queued",
+          tool_request_id: REQUEST_ID,
+        });
+      }
+      return jsonOf(RESULTS);
+    });
+
+    const { result } = await renderSettled();
+    await advance(0);
+
+    expect(result.current.pollWarning).toBe(SIGN_IN);
+    expect(result.current.error).toBeNull();
+    expect(result.current.pendingRequestId).toBe(REQUEST_ID);
+    expect(new URLSearchParams(window.location.search).get("request")).toBe(
+      REQUEST_ID
+    );
+
+    await advance(60000);
+    expect(result.current.pollWarning).toBeNull();
+    expect(result.current.pendingRequestId).toBe(REQUEST_ID);
   });
 });

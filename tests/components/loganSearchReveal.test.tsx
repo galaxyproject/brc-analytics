@@ -173,4 +173,50 @@ describe("LoganSearch after Search is pressed", () => {
 
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
+
+  it("scrolls a held search's waiting card into view, and not again hours later", async () => {
+    mockKy.post.mockReturnValue(
+      jsonOf({
+        identity: "service",
+        message: "queued",
+        status: "queued",
+        tool_request_id: "aaaaaaaaaaaaaaaa",
+      })
+    );
+    mockKy.get.mockImplementation((url: string) => {
+      if (url.includes("/kmindex/indexes"))
+        return jsonOf({ count: 1, indexes: ["GENOMIC_BCT"] });
+      if (url.includes("/kmindex/requests/"))
+        return jsonOf({ job_id: null, status: "queued" });
+      return jsonOf({});
+    });
+
+    await search();
+
+    const waiting = screen.getByText("Waiting for Galaxy");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrolledTo()[0].contains(waiting)).toBe(true);
+    jest
+      .spyOn(scrolledTo()[0], "getBoundingClientRect")
+      .mockReturnValue({ top: -400 } as DOMRect);
+
+    // The reader has gone back up to the form by the time Galaxy gets to it.
+    mockKy.get.mockImplementation((url: string) => {
+      if (url.includes("/kmindex/requests/"))
+        return jsonOf({ job_id: JOB_ID, status: "submitted" });
+      if (url.includes("/status"))
+        return jsonOf({ is_complete: false, job_id: JOB_ID, state: "queued" });
+      return jsonOf({});
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(10000);
+    });
+    await waitFor(() => expect(screen.getByText(`Job ${JOB_ID}`)).toBeTruthy());
+    // The reveal waits a frame, so let it run before counting.
+    await act(async () => {
+      jest.advanceTimersByTime(50);
+    });
+
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
 });

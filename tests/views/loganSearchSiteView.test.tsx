@@ -145,4 +145,61 @@ describe("LoganSearchSiteView", () => {
       sequence: ">q\nACGTACGTACGTACGTACGT",
     });
   });
+
+  test("a reload while Galaxy held the search goes to its results once it starts", async () => {
+    window.history.replaceState(null, "", "/?request=aaaaaaaaaaaaaaaa");
+    mockKy.get.mockImplementation((url: string) => {
+      if (url.includes("/kmindex/indexes"))
+        return jsonOf({ count: 2, indexes: ["GENOMIC_BCT", "GENOMIC_INV"] });
+      if (url.includes("/kmindex/requests/"))
+        return jsonOf({
+          job_id: "late1",
+          status: "submitted",
+          tool_request_id: "aaaaaaaaaaaaaaaa",
+        });
+      return jsonOf({ is_complete: false, job_id: "late1", state: "queued" });
+    });
+
+    renderPage();
+
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/results?job=late1")
+    );
+  });
+
+  test("a new search sent after dropping a resumed wait goes to its results once", async () => {
+    window.history.replaceState(null, "", "/?request=aaaaaaaaaaaaaaaa");
+    mockKy.get.mockImplementation((url: string) => {
+      if (url.includes("/kmindex/indexes"))
+        return jsonOf({ count: 2, indexes: ["GENOMIC_BCT", "GENOMIC_INV"] });
+      if (url.includes("/kmindex/requests/"))
+        return jsonOf({
+          job_id: null,
+          status: "queued",
+          tool_request_id: "aaaaaaaaaaaaaaaa",
+        });
+      return jsonOf({ is_complete: false, job_id: "new1", state: "queued" });
+    });
+    mockKy.post.mockReturnValue(jsonOf({ job_id: "new1" }));
+
+    renderPage();
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Reset" }));
+    });
+    fireEvent.change(await screen.findByRole("textbox"), {
+      target: { value: ">q\nACGTACGTACGTACGTACGT" },
+    });
+    const button = screen.getByRole("button", { name: "Search Logan" });
+    await waitFor(() => expect(button).toHaveProperty("disabled", false));
+    await act(async () => {
+      fireEvent.click(button);
+    });
+
+    await waitFor(() =>
+      expect(mockRouter.push).toHaveBeenCalledWith("/results?job=new1")
+    );
+    // Through onSubmitted only, not the resume path as well.
+    expect(mockRouter.push).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).not.toHaveBeenCalledWith("/results?job=new1");
+  });
 });

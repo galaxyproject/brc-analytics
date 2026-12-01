@@ -29,8 +29,19 @@ async def _no_rate_limit():
     return {"limit": 100, "remaining": 100, "reset": 60}
 
 
+def empty_cache():
+    """A cache with nothing in it, answering the way CacheService does."""
+    cache = MagicMock()
+    cache.get = AsyncMock(return_value=None)
+    cache.set = AsyncMock(return_value=True)
+    cache.set_if_absent = AsyncMock(return_value=True)
+    cache.delete = AsyncMock(return_value=False)
+    return cache
+
+
 def _stub_service(credential):
     service = MagicMock()
+    service.cache = empty_cache()
     service.credential = credential
     service.settings = get_settings()
     service.is_available.return_value = True

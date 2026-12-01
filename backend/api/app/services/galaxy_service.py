@@ -132,6 +132,29 @@ class ToolRequestUnconfirmed(Exception):
     """A tool request went out and its answer never came back."""
 
 
+class ToolRequestPending(Exception):
+    """Galaxy accepted a tool request but made no job for it in time.
+
+    Ambiguous, like any failure after the request went out: the request is
+    still queued and may become a job hours later. The id is the only way back
+    to it, so it rides along rather than being folded into a message.
+    """
+
+    def __init__(self, tool_request_id: str, waited: float):
+        super().__init__(
+            f"Galaxy accepted tool request {tool_request_id} but created no job "
+            f"within {waited:.0f}s"
+        )
+        self.tool_request_id = tool_request_id
+
+
+class ToolRequestNotFound(Exception):
+    """Galaxy has no such tool request.
+
+    Galaxy's own 404, or the 400 it gives an id it cannot decode.
+    """
+
+
 def _normalized_fasta(sequence: str) -> str:
     """The query as Galaxy should see it: one line ending, no trailing blanks.
 
@@ -1246,9 +1269,19 @@ class GalaxyService:
         return list(FALLBACK_INDEX_NAMES)
 
     async def submit_kmindex_query(
-        self, submission: KmindexQuerySubmission
+        self,
+        submission: KmindexQuerySubmission,
+        wait: Optional[float] = None,
     ) -> GalaxyJobResponse:
-        """Run kmindex against Logan indexes for a FASTA query."""
+        """
+        Run kmindex against Logan indexes for a FASTA query.
+
+        @param submission: the search.
+        @param wait: seconds to wait for Galaxy to make the job once it has
+            accepted the request; KMINDEX_TOOL_REQUEST_TIMEOUT if None.
+        @raises ToolRequestPending: no job within `wait`; the request is still
+            queued in Galaxy.
+        """
         self._require_writable()
         if not self.is_available():
             raise Exception(
@@ -1291,7 +1324,7 @@ class GalaxyService:
                     submission, history_id
                 )
             tool_requested = True
-            job_id = await self._job_for_tool_request(tool_request_id)
+            job_id = await self._job_for_tool_request(tool_request_id, timeout=wait)
 
             return GalaxyJobResponse(
                 job_id=job_id,
@@ -1303,6 +1336,10 @@ class GalaxyService:
                 ),
             )
 
+        except ToolRequestPending as e:
+            # Not a failure yet; the caller decides whether it becomes one.
+            logger.warning(f"kmindex query still queued: {e}")
+            raise
         except Exception as e:
             if (
                 isinstance(e, BioblendConnectionError)
@@ -1409,44 +1446,83 @@ class GalaxyService:
             raise ToolRequestUnconfirmed(f"No tool request id in {response!r:.200}")
         return tool_request_id
 
-    async def _job_for_tool_request(self, tool_request_id: str) -> str:
+    async def check_tool_request(self, tool_request_id: str) -> Optional[str]:
+        """
+        Look once at a tool request for the job Galaxy made from it.
+
+        Always on this service's Galaxy: tool request ids are short like a
+        legacy job id, so for_job would send them to the wrong server.
+
+        @param tool_request_id: from _request_kmindex_job.
+        @returns: the job id, or None while the request is still queued.
+        @raises GalaxySubmitNotStarted: Galaxy failed the request, so no job
+            exists.
+        @raises ToolRequestNotFound: Galaxy has no such request.
+        @raises Exception: Galaxy couldn't be asked, or didn't say.
+        """
+        response = await asyncio.to_thread(
+            self.gi.make_get_request,
+            f"{self.gi.url}/tool_requests/{tool_request_id}",
+        )
+        # Only Galaxy's own answer counts. Its lookup has no owner check and
+        # never answers 403, so a 403, or a 404 without its JSON err_code, came
+        # from a proxy or a WAF -- what a brownout looks like, and no reason to
+        # stop waiting. 400 too, when it's Galaxy saying it can't decode the
+        # id: a link carried over from another Galaxy, say.
+        body = getattr(response, "text", "") or ""
+        if _names_missing_job(response.status_code, body) and (
+            response.status_code != 404 or "err_code" in body
+        ):
+            raise ToolRequestNotFound(f"Galaxy has no tool request {tool_request_id}")
+        if response.status_code != 200:
+            raise Exception(
+                f"Reading tool request {tool_request_id}: HTTP {response.status_code}"
+            )
+        detail = response.json() or {}
+        jobs = detail.get("jobs") or []
+        if jobs:
+            return jobs[0]["id"]
+        if detail.get("state") == "failed":
+            message = detail.get("state_message") or {}
+            if isinstance(message, dict):
+                message = message.get("err_msg")
+            raise GalaxySubmitNotStarted(
+                f"Galaxy could not queue the kmindex query: {message}"
+            )
+        return None
+
+    async def _job_for_tool_request(
+        self, tool_request_id: str, timeout: Optional[float] = None
+    ) -> str:
         """
         Wait for Galaxy to create the job a tool request asked for.
 
         @param tool_request_id: from _request_kmindex_job.
+        @param timeout: seconds to wait; KMINDEX_TOOL_REQUEST_TIMEOUT if None.
         @returns: the job id.
         @raises GalaxySubmitNotStarted: Galaxy failed the request, so no job
             exists.
-        @raises Exception: no job within KMINDEX_TOOL_REQUEST_TIMEOUT. The
-            request may still become one, so this is ambiguous.
+        @raises ToolRequestPending: no job within the timeout. The request may
+            still become one, so this is ambiguous.
         """
+        if timeout is None:
+            timeout = KMINDEX_TOOL_REQUEST_TIMEOUT
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + KMINDEX_TOOL_REQUEST_TIMEOUT
+        deadline = loop.time() + timeout
         while True:
             try:
-                response = await asyncio.to_thread(
-                    self.gi.make_get_request,
-                    f"{self.gi.url}/tool_requests/{tool_request_id}",
-                )
-                detail = response.json() if response.status_code == 200 else {}
+                job_id = await self.check_tool_request(tool_request_id)
+            except GalaxySubmitNotStarted:
+                raise
             except Exception as e:
+                # Moments after Galaxy took the request, any refusal to show
+                # it is more likely a blip than an answer.
                 logger.warning(f"Reading tool request {tool_request_id} failed: {e}")
-                detail = {}
-            jobs = detail.get("jobs") or []
-            if jobs:
-                return jobs[0]["id"]
-            if detail.get("state") == "failed":
-                message = detail.get("state_message") or {}
-                if isinstance(message, dict):
-                    message = message.get("err_msg")
-                raise GalaxySubmitNotStarted(
-                    f"Galaxy could not queue the kmindex query: {message}"
-                )
+                job_id = None
+            if job_id:
+                return job_id
             if loop.time() >= deadline:
-                raise Exception(
-                    f"Galaxy accepted tool request {tool_request_id} but created no "
-                    f"job within {KMINDEX_TOOL_REQUEST_TIMEOUT:.0f}s"
-                )
+                raise ToolRequestPending(tool_request_id, timeout)
             await asyncio.sleep(KMINDEX_TOOL_REQUEST_POLL)
 
     def _fetch_shard(self, dataset_id: str) -> bytes:

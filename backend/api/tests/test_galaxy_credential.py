@@ -805,6 +805,179 @@ async def test_a_tool_request_that_never_makes_a_job_gives_up():
         await svc._job_for_tool_request("tr1")
 
 
+def _tool_request_answers(galaxy, *answers):
+    """Galaxy answering each GET of a tool request with the next (status, body)."""
+    replies = iter(answers)
+
+    def reply(url, **kw):
+        status, body = next(replies)
+        return MagicMock(
+            status_code=status,
+            json=MagicMock(return_value=body),
+            text=json.dumps(body),
+        )
+
+    galaxy.gi.make_get_request = MagicMock(side_effect=reply)
+
+
+@pytest.mark.asyncio
+async def test_a_request_with_no_job_by_the_deadline_is_handed_back_pending():
+    from app.services.galaxy_service import GalaxySubmitNotStarted, ToolRequestPending
+
+    galaxy = FakeGalaxy()
+    galaxy.gi.make_get_request = MagicMock(
+        return_value=MagicMock(
+            status_code=200, json=MagicMock(return_value={"jobs": [], "state": "new"})
+        )
+    )
+    svc = _service(galaxy)
+
+    with (
+        patch.object(galaxy_service, "KMINDEX_TOOL_REQUEST_POLL", 0),
+        pytest.raises(ToolRequestPending) as excinfo,
+    ):
+        await svc._job_for_tool_request("tr1", timeout=0.05)
+    assert excinfo.value.tool_request_id == "tr1"
+    # Still ambiguous to every other caller: it may yet become a job.
+    assert not isinstance(excinfo.value, GalaxySubmitNotStarted)
+
+
+@pytest.mark.asyncio
+async def test_submit_hands_back_the_pending_request_it_stopped_waiting_on():
+    from app.services.galaxy_service import ToolRequestPending
+
+    galaxy = FakeGalaxy()
+    galaxy.gi.make_get_request = MagicMock(
+        return_value=MagicMock(
+            status_code=200, json=MagicMock(return_value={"jobs": [], "state": "new"})
+        )
+    )
+    svc = _service(galaxy)
+    svc.list_kmindex_indexes = AsyncMock(return_value=["GENOMIC_BCT"])
+    svc._get_or_create_shared_history = AsyncMock(return_value="h1")
+    svc._request_kmindex_job = AsyncMock(return_value="tr1")
+
+    # Only the caller's own wait is short; the default is left at two minutes.
+    with (
+        patch.object(galaxy_service, "KMINDEX_TOOL_REQUEST_POLL", 0),
+        pytest.raises(ToolRequestPending) as excinfo,
+    ):
+        await svc.submit_kmindex_query(_submission(), wait=0.05)
+    assert excinfo.value.tool_request_id == "tr1"
+
+
+@pytest.mark.asyncio
+async def test_one_look_at_a_tool_request_finds_its_job():
+    galaxy = FakeGalaxy()
+    _tool_request_answers(
+        galaxy, (200, {"jobs": [{"id": "job9", "src": "job"}], "state": "submitted"})
+    )
+    svc = _service(galaxy)
+
+    assert await svc.check_tool_request("tr1") == "job9"
+    assert galaxy.gi.make_get_request.call_args.args[0].endswith("/tool_requests/tr1")
+
+
+@pytest.mark.asyncio
+async def test_one_look_at_a_queued_tool_request_finds_nothing_yet():
+    galaxy = FakeGalaxy()
+    _tool_request_answers(galaxy, (200, {"jobs": [], "state": "new"}))
+    svc = _service(galaxy)
+
+    assert await svc.check_tool_request("tr1") is None
+
+
+@pytest.mark.asyncio
+async def test_one_look_at_a_failed_tool_request_says_it_never_started():
+    from app.services.galaxy_service import GalaxySubmitNotStarted
+
+    galaxy = FakeGalaxy()
+    _tool_request_answers(
+        galaxy,
+        (200, {"jobs": [], "state": "failed", "state_message": {"err_msg": "bad"}}),
+    )
+    svc = _service(galaxy)
+
+    with pytest.raises(GalaxySubmitNotStarted, match="bad"):
+        await svc.check_tool_request("tr1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,body",
+    [
+        (404, {"err_code": 404001, "err_msg": "Object not found"}),
+        # An id Galaxy can't decode, e.g. a link from another Galaxy.
+        (400, {"err_code": 400009, "err_msg": "Malformed id"}),
+    ],
+    ids=["missing", "undecodable"],
+)
+async def test_a_tool_request_galaxy_has_no_record_of_is_not_found(status, body):
+    # A mistyped ?request= link, or one from another Galaxy. Asking again
+    # won't change Galaxy's answer.
+    from app.services.galaxy_service import ToolRequestNotFound
+
+    galaxy = FakeGalaxy()
+    _tool_request_answers(galaxy, (status, body))
+    svc = _service(galaxy)
+
+    with pytest.raises(ToolRequestNotFound):
+        await svc.check_tool_request("tr1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,body",
+    [
+        (502, {}),
+        (400, {"err_msg": "something else"}),
+        # Galaxy's lookup has no owner check and never answers 403, and its
+        # own 404 carries err_code: these came from a proxy or a WAF in front
+        # of it, which says nothing about the request.
+        (403, {"err_msg": "nope"}),
+        (404, "<html>Not Found</html>"),
+    ],
+    ids=["outage", "other-400", "forbidden", "proxy-404"],
+)
+async def test_a_tool_request_galaxy_cant_answer_for_is_not_called_missing(
+    status, body
+):
+    from app.services.galaxy_service import ToolRequestNotFound
+
+    galaxy = FakeGalaxy()
+    _tool_request_answers(galaxy, (status, body))
+    svc = _service(galaxy)
+
+    with pytest.raises(Exception) as excinfo:
+        await svc.check_tool_request("tr1")
+    assert not isinstance(excinfo.value, ToolRequestNotFound)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first",
+    [
+        (502, {}),
+        (403, {"err_msg": "nope"}),
+        # Moments after Galaxy took the request, even its own not-found is
+        # more likely a replica lagging than an answer.
+        (404, {"err_code": 404001, "err_msg": "Object not found"}),
+    ],
+    ids=["outage", "forbidden", "missing"],
+)
+async def test_the_wait_rides_out_a_tool_request_read_that_fails(first):
+    galaxy = FakeGalaxy()
+    _tool_request_answers(
+        galaxy,
+        first,
+        (200, {"jobs": [{"id": "job9", "src": "job"}], "state": "submitted"}),
+    )
+    svc = _service(galaxy)
+
+    with patch.object(galaxy_service, "KMINDEX_TOOL_REQUEST_POLL", 0):
+        assert await svc._job_for_tool_request("tr1") == "job9"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("use_cached", [True, False])
 async def test_the_query_goes_to_galaxy_as_a_hashed_url(monkeypatch, use_cached):
