@@ -68,6 +68,7 @@ from app.services.kmindex_filters import (
     parse_filter_params,
     subset_row_count,
 )
+from app.services.kmindex_notifier import service_galaxy
 from app.services.logan_jobs import submission_fingerprint
 from app.services.notification_mailer import notifications_enabled
 from app.services.sra_mirror import (
@@ -355,9 +356,7 @@ def get_queue_galaxy_service(
     The queue is the service account's jobs, so a signed-in reader still has
     to read them as the service account -- their own token would list theirs.
     """
-    key = get_settings().GALAXY_API_KEY
-    credential = GalaxyCredential(kind="service", secret=key) if key else None
-    return GalaxyService(cache, credential=credential)
+    return service_galaxy(cache)
 
 
 @router.get("/kmindex/queue", response_model=KmindexQueueStatus)

@@ -1,0 +1,180 @@
+"""The background pass that tells Logan searchers how their search ended.
+
+Every minute or so it walks the pending notifications, oldest first: follows a
+held tool request to its job, asks the job's Galaxy whether it has finished,
+merges a finished one so the link opens on ready results, and sends the one
+email. The merge takes the native lane without waiting, so it only runs when no
+one viewing results needs the slot; otherwise it tries again next pass.
+
+Everything runs as the service account. Only anonymous searches can ask for an
+email for now, and those all run under it.
+"""
+
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from app.core.cache import CacheService
+from app.core.config import get_settings
+from app.core.galaxy_credential import GalaxyCredential
+from app.db.crud import (
+    finish_notification,
+    pending_notifications,
+    purge_finished_notifications,
+    set_notification_job,
+    touch_notification,
+)
+from app.db.session import db_session
+from app.services import notification_mailer
+from app.services.galaxy_service import (
+    GalaxyJobAggregating,
+    GalaxyJobFailed,
+    GalaxyJobNotComplete,
+    GalaxyJobNotFound,
+    GalaxyService,
+    GalaxySubmitNotStarted,
+    ToolRequestNotFound,
+)
+from app.services.kmindex_booking import resolve_queued_request
+from app.services.notification_mailer import NotifyKind
+
+logger = logging.getLogger(__name__)
+
+_FINISHED_STATUS: dict[str, str] = {
+    "failed": "failed_sent",
+    "ready": "sent",
+    "stopped": "stopped_sent",
+}
+
+
+def service_galaxy(cache: CacheService) -> GalaxyService:
+    """The service account's Galaxy, for work that isn't any visitor's request."""
+    key = get_settings().GALAXY_API_KEY
+    credential = GalaxyCredential(kind="service", secret=key) if key else None
+    return GalaxyService(cache, credential=credential)
+
+
+@dataclass
+class _Pending:
+    """What the pass needs of a row, read once so no session stays open."""
+
+    id: uuid.UUID
+    email: str
+    result_url: str
+    created_at: datetime
+    galaxy_job_id: Optional[str]
+    tool_request_id: Optional[str]
+
+
+def _aware(moment: datetime) -> datetime:
+    # SQLite hands timezone-aware columns back naive; they were written as UTC.
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _link(row: _Pending) -> str:
+    if row.galaxy_job_id:
+        return row.result_url + row.galaxy_job_id
+    # No job ever existed, so there are no results to open: the search page.
+    return row.result_url.removesuffix("job=").rstrip("?&")
+
+
+async def _write(action, *args) -> None:
+    async with db_session() as db:
+        await action(db, *args)
+        await db.commit()
+
+
+async def _outcome(galaxy: GalaxyService, row: _Pending) -> Optional[NotifyKind]:
+    """How the row's search ended, or None while it hasn't."""
+    if not row.galaxy_job_id:
+        try:
+            job_id = await resolve_queued_request(galaxy, row.tool_request_id)
+        except (GalaxySubmitNotStarted, ToolRequestNotFound):
+            return "failed"
+        if job_id is None:
+            return None
+        row.galaxy_job_id = job_id
+        await _write(set_notification_job, row.id, job_id)
+
+    reader = galaxy.for_job(row.galaxy_job_id)
+    try:
+        status = await reader.get_job_status(row.galaxy_job_id)
+    except GalaxyJobNotFound:
+        return "failed"
+    if not status.is_complete:
+        return None
+    if not status.is_successful:
+        return "failed"
+    try:
+        await reader.get_kmindex_results(
+            row.galaxy_job_id, limit=1, lane="native", wait=False
+        )
+    except (GalaxyJobAggregating, GalaxyJobNotComplete):
+        return None
+    except GalaxyJobFailed:
+        return "failed"
+    return "ready"
+
+
+async def _advance(galaxy: GalaxyService, row: _Pending, now: datetime) -> str:
+    """Move one row on; returns the count it lands in."""
+    settings = get_settings()
+    if now - _aware(row.created_at) > timedelta(days=settings.NOTIFY_WATCH_DAYS):
+        kind: Optional[NotifyKind] = "stopped"
+    else:
+        kind = await _outcome(galaxy, row)
+    if kind is None:
+        await _write(touch_notification, row.id)
+        return "waiting"
+    sent = await notification_mailer.send(kind, row.email, _link(row), str(row.id))
+    if sent == "retry":
+        return "waiting"
+    status = _FINISHED_STATUS[kind] if sent == "sent" else "undeliverable"
+    await _write(finish_notification, row.id, status)
+    return status
+
+
+async def notify_pass(
+    galaxy: GalaxyService, *, now: datetime, batch: int = 50
+) -> dict[str, int]:
+    """
+    One pass over the pending notifications.
+
+    @param galaxy: the service account's Galaxy, where searches are submitted;
+        each job is read on its own Galaxy through for_job.
+    @param now: the time to judge the watch limit against.
+    @param batch: how many rows one pass takes, oldest first.
+    @returns: how many rows ended in each state this pass.
+    """
+    counts = dict.fromkeys(
+        ("sent", "failed_sent", "stopped_sent", "undeliverable", "waiting", "errors"),
+        0,
+    )
+    async with db_session() as db:
+        rows = [
+            _Pending(
+                created_at=row.created_at,
+                email=row.email,
+                galaxy_job_id=row.galaxy_job_id,
+                id=row.id,
+                result_url=row.result_url,
+                tool_request_id=row.tool_request_id,
+            )
+            for row in await pending_notifications(db, batch)
+            if row.email
+        ]
+    for row in rows:
+        try:
+            counts[await _advance(galaxy, row, now)] += 1
+        except Exception:
+            # One search Galaxy can't answer for must not hold up the rest.
+            logger.exception("Notification %s: pass failed on this row", row.id)
+            counts["errors"] += 1
+
+    retention = timedelta(days=get_settings().NOTIFY_RETENTION_DAYS)
+    async with db_session() as db:
+        await purge_finished_notifications(db, now - retention)
+        await db.commit()
+    return counts

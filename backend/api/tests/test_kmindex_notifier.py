@@ -1,0 +1,316 @@
+"""The background pass that emails Logan searchers when their search ends."""
+
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.config import get_settings
+from app.db.crud import create_notification, finish_notification
+from app.db.models import Base, KmindexNotification
+from app.models.galaxy import GalaxyJobStatus
+from app.services import kmindex_notifier
+from app.services.galaxy_service import (
+    GalaxyJobAggregating,
+    GalaxyJobNotFound,
+    GalaxySubmitNotStarted,
+)
+from app.services.kmindex_notifier import notify_pass
+
+URL = "https://brc-analytics.org/logan-search?job="
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest_asyncio.fixture()
+async def db(monkeypatch):
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def fake_db_session():
+        async with factory() as session:
+            yield session
+
+    monkeypatch.setattr(kmindex_notifier, "db_session", fake_db_session)
+    get_settings.cache_clear()
+    yield factory
+    get_settings.cache_clear()
+    await engine.dispose()
+
+
+@pytest.fixture()
+def mail(monkeypatch):
+    sent = AsyncMock(return_value="sent")
+    monkeypatch.setattr(kmindex_notifier.notification_mailer, "send", sent)
+    return sent
+
+
+def _status(complete, successful=False):
+    return GalaxyJobStatus(
+        created_time="t0",
+        is_complete=complete,
+        is_successful=successful,
+        job_id="job1",
+        state="ok" if successful else ("error" if complete else "running"),
+        updated_time="t1",
+    )
+
+
+@pytest.fixture()
+def galaxy():
+    """A primary Galaxy whose for_job hands back one shared job reader."""
+    primary = MagicMock()
+    reader = MagicMock()
+    primary.for_job = MagicMock(return_value=reader)
+    reader.get_job_status = AsyncMock(return_value=_status(True, True))
+    reader.get_kmindex_results = AsyncMock(return_value=MagicMock())
+    return primary, reader
+
+
+async def _add(factory, created=NOW, **target):
+    async with factory() as session:
+        row = await create_notification(
+            session, email="ana@example.org", result_url=URL, **target
+        )
+        row.created_at = created
+        await session.commit()
+        return row.id
+
+
+async def _row(factory, notification_id):
+    async with factory() as session:
+        return await session.get(KmindexNotification, notification_id)
+
+
+@pytest.mark.asyncio
+async def test_tool_request_becomes_job_then_ready(db, mail, galaxy, monkeypatch):
+    primary, reader = galaxy
+    resolve = AsyncMock(return_value="job9")
+    monkeypatch.setattr(kmindex_notifier, "resolve_queued_request", resolve)
+    row_id = await _add(db, tool_request_id="req1")
+
+    counts = await notify_pass(primary, now=NOW)
+
+    resolve.assert_awaited_once_with(primary, "req1")
+    mail.assert_awaited_once_with("ready", "ana@example.org", URL + "job9", str(row_id))
+    row = await _row(db, row_id)
+    assert (row.galaxy_job_id, row.status, row.email) == ("job9", "sent", None)
+    assert counts["sent"] == 1
+
+
+@pytest.mark.asyncio
+async def test_still_held_tool_request_waits(db, mail, galaxy, monkeypatch):
+    primary, _ = galaxy
+    monkeypatch.setattr(
+        kmindex_notifier, "resolve_queued_request", AsyncMock(return_value=None)
+    )
+    row_id = await _add(db, tool_request_id="req1")
+
+    counts = await notify_pass(primary, now=NOW)
+
+    mail.assert_not_awaited()
+    row = await _row(db, row_id)
+    assert row.status == "pending" and row.last_checked_at is not None
+    assert counts["waiting"] == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_tool_request_sends_failed(db, mail, galaxy, monkeypatch):
+    primary, _ = galaxy
+    monkeypatch.setattr(
+        kmindex_notifier,
+        "resolve_queued_request",
+        AsyncMock(side_effect=GalaxySubmitNotStarted("refused")),
+    )
+    row_id = await _add(db, tool_request_id="req1")
+
+    await notify_pass(primary, now=NOW)
+
+    # No job ever existed, so the link is the search page.
+    mail.assert_awaited_once_with(
+        "failed",
+        "ana@example.org",
+        "https://brc-analytics.org/logan-search",
+        str(row_id),
+    )
+    assert (await _row(db, row_id)).status == "failed_sent"
+
+
+@pytest.mark.asyncio
+async def test_running_job_waits_and_touches(db, mail, galaxy):
+    primary, reader = galaxy
+    reader.get_job_status.return_value = _status(False)
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    await notify_pass(primary, now=NOW)
+
+    mail.assert_not_awaited()
+    reader.get_kmindex_results.assert_not_awaited()
+    assert (await _row(db, row_id)).last_checked_at is not None
+
+
+@pytest.mark.asyncio
+async def test_failed_job_sends_failed(db, mail, galaxy):
+    primary, reader = galaxy
+    reader.get_job_status.return_value = _status(True, False)
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    await notify_pass(primary, now=NOW)
+
+    mail.assert_awaited_once_with(
+        "failed", "ana@example.org", URL + "job1", str(row_id)
+    )
+    assert (await _row(db, row_id)).status == "failed_sent"
+
+
+@pytest.mark.asyncio
+async def test_vanished_job_sends_failed(db, mail, galaxy):
+    primary, reader = galaxy
+    reader.get_job_status.side_effect = GalaxyJobNotFound("job1")
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    await notify_pass(primary, now=NOW)
+
+    assert (await _row(db, row_id)).status == "failed_sent"
+
+
+@pytest.mark.asyncio
+async def test_finished_job_merges_then_sends_ready(db, mail, galaxy):
+    primary, reader = galaxy
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    await notify_pass(primary, now=NOW)
+
+    reader.get_kmindex_results.assert_awaited_once_with(
+        "job1", limit=1, lane="native", wait=False
+    )
+    mail.assert_awaited_once_with("ready", "ana@example.org", URL + "job1", str(row_id))
+
+
+@pytest.mark.asyncio
+async def test_merge_in_progress_waits(db, mail, galaxy):
+    primary, reader = galaxy
+    reader.get_kmindex_results.side_effect = GalaxyJobAggregating("merging")
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    counts = await notify_pass(primary, now=NOW)
+
+    mail.assert_not_awaited()
+    assert (await _row(db, row_id)).status == "pending"
+    assert counts["waiting"] == 1
+
+
+@pytest.mark.asyncio
+async def test_too_large_still_sends_ready(db, mail, galaxy):
+    # The results page works for a search too big to export; only the
+    # download doesn't, and the email says nothing about downloads.
+    primary, reader = galaxy
+    reader.get_kmindex_results.return_value = MagicMock(export_status="too_large")
+    await _add(db, galaxy_job_id="job1")
+
+    await notify_pass(primary, now=NOW)
+
+    assert mail.await_args.args[0] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_mailer_retry_leaves_pending(db, mail, galaxy):
+    primary, _ = galaxy
+    mail.return_value = "retry"
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    await notify_pass(primary, now=NOW)
+
+    row = await _row(db, row_id)
+    assert row.status == "pending" and row.email == "ana@example.org"
+
+
+@pytest.mark.asyncio
+async def test_mailer_undeliverable_finishes(db, mail, galaxy):
+    primary, _ = galaxy
+    mail.return_value = "undeliverable"
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    counts = await notify_pass(primary, now=NOW)
+
+    row = await _row(db, row_id)
+    assert (row.status, row.email) == ("undeliverable", None)
+    assert counts["undeliverable"] == 1
+
+
+@pytest.mark.asyncio
+async def test_watch_limit_sends_stopped(db, mail, galaxy):
+    primary, reader = galaxy
+    reader.get_job_status.return_value = _status(False)
+    row_id = await _add(db, created=NOW - timedelta(days=8), galaxy_job_id="job1")
+
+    await notify_pass(primary, now=NOW)
+
+    mail.assert_awaited_once_with(
+        "stopped", "ana@example.org", URL + "job1", str(row_id)
+    )
+    assert (await _row(db, row_id)).status == "stopped_sent"
+    reader.get_job_status.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_one_bad_row_does_not_stop_the_pass(db, mail, galaxy):
+    primary, reader = galaxy
+    reader.get_job_status.side_effect = [
+        RuntimeError("galaxy blip"),
+        _status(True, True),
+    ]
+    bad = await _add(db, created=NOW - timedelta(minutes=2), galaxy_job_id="job1")
+    good = await _add(db, galaxy_job_id="job2")
+
+    counts = await notify_pass(primary, now=NOW)
+
+    assert (await _row(db, bad)).status == "pending"
+    assert (await _row(db, good)).status == "sent"
+    assert counts["errors"] == 1
+
+
+@pytest.mark.asyncio
+async def test_legacy_job_is_read_on_its_own_galaxy(db, mail, galaxy):
+    primary, reader = galaxy
+    await _add(db, galaxy_job_id="0123456789abcdef")
+
+    await notify_pass(primary, now=NOW)
+
+    primary.for_job.assert_called_with("0123456789abcdef")
+    reader.get_job_status.assert_awaited_once_with("0123456789abcdef")
+    primary.get_job_status.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_pass_purges_old_finished_rows(db, mail, galaxy):
+    primary, reader = galaxy
+    reader.get_job_status.return_value = _status(False)
+    old = await _add(db, created=NOW - timedelta(days=40), galaxy_job_id="job1")
+    async with db() as session:
+        await finish_notification(session, old, "sent")
+        await session.commit()
+
+    await notify_pass(primary, now=NOW)
+
+    async with db() as session:
+        left = (await session.execute(select(KmindexNotification))).scalars().all()
+    assert left == []
+
+
+def test_service_galaxy_uses_the_service_key(monkeypatch):
+    monkeypatch.setenv("GALAXY_API_KEY", "svc-key")
+    get_settings.cache_clear()
+    try:
+        service = kmindex_notifier.service_galaxy(MagicMock())
+    finally:
+        get_settings.cache_clear()
+
+    assert service.credential.kind == "service"
+    assert service.credential.secret == "svc-key"
