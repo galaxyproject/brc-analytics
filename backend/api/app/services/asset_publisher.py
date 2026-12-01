@@ -10,18 +10,22 @@ Three steps, each usable on its own:
   output is ok. Galaxy reports an invocation `completed` even when one of
   its jobs errored, so the jobs are checked one by one.
 - `publish` checks each declared output, hashes it, exports the
-  invocation's RO-Crate back into the history, and only then makes them
-  all public and confirms that anyone can fetch them (HEAD and a ranged
-  GET, with no key) before writing the manifest. A failure at any point
-  leaves no manifest behind.
+  invocation's RO-Crate, strips its jobs' command lines, output streams
+  and tracebacks (and the job output in its datasets' info), uploads it
+  back into the history, and only then makes them all public and confirms
+  that anyone can fetch them (HEAD and a ranged GET, with no key) before
+  writing the manifest. A failure at any point leaves no manifest behind.
 """
 
 import hashlib
+import json
 import logging
 import os
 import socket
 import tempfile
 import time
+import zipfile
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -87,6 +91,26 @@ JOBS_PAGE = 500
 BAI_MAGIC = b"BAI\x01"
 FAILED_INVOCATION_STATES = {"failed", "cancelled", "cancelling"}
 SCHEDULED_INVOCATION_STATES = {"scheduled", "completed"}
+# Where Galaxy's model-store export keeps its job and dataset records.
+JOBS_ATTRS = "jobs_attrs.txt"
+DATASETS_ATTRS = ("datasets_attrs.txt", "datasets_attrs.txt.provenance")
+# A job record's command line, output streams (job_messages quote them),
+# traceback and object stores. The crate is public, and by default Galaxy
+# shows command lines and tracebacks only to admins. Galaxy's import reads
+# each with .get, so a crate without them still imports.
+JOB_INTERNALS = frozenset(
+    {
+        "command_line",
+        "job_messages",
+        "job_stderr",
+        "job_stdout",
+        "object_store_id",
+        "object_store_id_overrides",
+        "tool_stderr",
+        "tool_stdout",
+        "traceback",
+    }
+)
 
 
 class GalaxyTimeout(PublishError):
@@ -226,6 +250,79 @@ def _sha256_of(dataset: Mapping[str, Any]) -> Optional[str]:
         ):
             return str(entry["hash_value"]).lower()
     return None
+
+
+def _records(content: bytes, name: str) -> List[Dict[str, Any]]:
+    try:
+        records = json.loads(content)
+    except ValueError:
+        records = None
+    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+        raise DatasetError(f"the RO-Crate's {name} isn't a JSON list of objects")
+    return records
+
+
+def _strip_jobs(content: bytes) -> bytes:
+    """A crate's job records without JOB_INTERNALS; the bytes as they were
+    if no record has any."""
+    jobs = _records(content, JOBS_ATTRS)
+    if not any(JOB_INTERNALS & job.keys() for job in jobs):
+        return content
+    stripped = [
+        {key: value for key, value in job.items() if key not in JOB_INTERNALS}
+        for job in jobs
+    ]
+    return json.dumps(stripped).encode()
+
+
+def _blank_dataset_info(content: bytes, name: str) -> bytes:
+    """A crate's dataset records with each info blanked: Galaxy appends a
+    job's stdout and stderr to its outputs' info. Blanked rather than
+    dropped, since Galaxy's import reads it as dataset_attrs["info"]. The
+    bytes as they were if no info has anything in it."""
+    datasets = _records(content, name)
+    if not any(dataset.get("info") for dataset in datasets):
+        return content
+    blanked = [
+        {**dataset, "info": ""} if dataset.get("info") else dataset
+        for dataset in datasets
+    ]
+    return json.dumps(blanked).encode()
+
+
+def _strip_crate(exported: Path, stripped: Path) -> None:
+    """Write Galaxy's RO-Crate export without its jobs' internals or the
+    job output in its datasets' info. Every entry keeps its place, name,
+    timestamp, attributes and compression; only the job and dataset
+    records' content changes."""
+    try:
+        with (
+            zipfile.ZipFile(exported) as source,
+            zipfile.ZipFile(stripped, "w") as target,
+        ):
+            for entry in source.infolist():
+                content = source.read(entry)
+                name = PurePosixPath(entry.filename).name
+                if name == JOBS_ATTRS:
+                    content = _strip_jobs(content)
+                elif name in DATASETS_ATTRS:
+                    content = _blank_dataset_info(content, name)
+                info = zipfile.ZipInfo(entry.filename, date_time=entry.date_time)
+                info.compress_type = entry.compress_type
+                info.external_attr = entry.external_attr
+                info.create_system = entry.create_system
+                info.comment = entry.comment
+                target.writestr(info, content)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
+        raise DatasetError(
+            f"the RO-Crate Galaxy exported isn't a zip that opens: {exc}"
+        ) from exc
+
+
+def _file_digest(path: Path) -> Tuple[str, int]:
+    with path.open("rb") as file:
+        digest = hashlib.file_digest(file, "sha256")
+    return digest.hexdigest(), path.stat().st_size
 
 
 def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
@@ -941,9 +1038,10 @@ class AssetPublisher:
         return BundleIndexFile(filename=filename, url=url, size=size, sha256=sha256)
 
     def _ro_crate(self, invocation: Mapping[str, Any]) -> BundleFile:
-        """Export the invocation's Workflow Run RO-Crate, upload it back into
-        its history, and check Galaxy has the bytes exported. Making it
-        public is left to the caller, with everything else."""
+        """Export the invocation's Workflow Run RO-Crate, strip its jobs'
+        internals, upload it back into its history, and check Galaxy has
+        the stripped bytes. Making it public is left to the caller, with
+        everything else."""
         invocation_id = invocation["id"]
         request = self.client.post(
             f"/api/invocations/{invocation_id}/prepare_store_download",
@@ -966,10 +1064,11 @@ class AssetPublisher:
         # be, not in the history's default (maybe scratch) store.
         request = self.client.get(f"/api/invocations/{invocation_id}/request") or {}
         with tempfile.TemporaryDirectory(prefix="brc-ro-crate-") as workdir:
+            exported = Path(workdir) / "exported.zip"
+            self.client.download(f"/api/short_term_storage/{storage_id}", exported)
             local = Path(workdir) / RO_CRATE_FILENAME
-            sha256, size = self.client.download(
-                f"/api/short_term_storage/{storage_id}", local
-            )
+            _strip_crate(exported, local)
+            sha256, size = _file_digest(local)
             dataset = self._upload(
                 invocation["history_id"],
                 str(local),
@@ -983,7 +1082,7 @@ class AssetPublisher:
         )
         if (crate.sha256, crate.size) != (sha256, size):
             raise DatasetError(
-                f"the RO-Crate changed on upload: exported {size} bytes "
+                f"the RO-Crate changed on upload: sent {size} bytes "
                 f"{sha256}, Galaxy has {crate.size} bytes {crate.sha256}"
             )
         logger.info("Uploaded the RO-Crate as dataset %s", dataset["id"])

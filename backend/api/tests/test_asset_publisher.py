@@ -4,6 +4,7 @@ through httpx.MockTransport."""
 import functools
 import gzip
 import hashlib
+import io
 import itertools
 import json
 import os
@@ -12,6 +13,7 @@ import shutil
 import socket
 import threading
 import time
+import zipfile
 from email.parser import BytesParser
 from email.policy import HTTP
 
@@ -64,7 +66,124 @@ OUTPUT_CONTENT = {
     "mapping_stats": (b"NC_045512.2\t29903\t2000\t0\n", "tabular"),
 }
 INDEX = b"BAI\x01 index"
-CRATE = b"PK\x03\x04 a workflow run crate"
+# Two jobs as Galaxy 26.2 writes them to an invocation export's
+# jobs_attrs.txt (Job._serialize in lib/galaxy/model/__init__.py, plus the
+# dataset mappings export_jobs adds in lib/galaxy/model/store/__init__.py).
+EXPORTED_JOBS = [
+    {
+        "command_line": "minimap2 -a /galaxy/files/dataset_1.dat > /galaxy/jobs/1/out",
+        "create_time": "2026-11-30T00:00:00",
+        "encoded_id": "a1",
+        "exit_code": 0,
+        "galaxy_version": "26.2",
+        "info": None,
+        "job_messages": [
+            {"desc": "Warning: Matched on [M::main] 0.1 sec", "error_level": 2}
+        ],
+        "job_stderr": "",
+        "job_stdout": "running on node12 under /scratch/galaxy/1",
+        "model_class": "Job",
+        "object_store_id": "corral4",
+        "object_store_id_overrides": {"output": "corral4-scratch"},
+        "output_dataset_mapping": {"alignment_output": ["d3"]},
+        "params": {
+            "chromInfo": '"/galaxy/tool-data/shared/ucsc/chrom/?.len"',
+            "fastq_input": {"analysis_type_selector": "sr"},
+        },
+        "state": "ok",
+        "tool_id": "toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.31+galaxy1",
+        "tool_state": '{"fastq_input": {"analysis_type_selector": "sr"}}',
+        "tool_stderr": "[M::main] Real time: 0.1 sec",
+        "tool_stdout": "",
+        "tool_version": "2.31+galaxy1",
+        "traceback": None,
+        "update_time": "2026-11-30T00:00:01",
+    },
+    {
+        "command_line": "python /galaxy/tools/data_fetch.py --request /galaxy/jobs/2",
+        "encoded_id": "a2",
+        "job_messages": [],
+        "job_stderr": "",
+        "job_stdout": "",
+        "model_class": "Job",
+        "object_store_id": "corral4-scratch",
+        "params": {"request_json": "{}"},
+        "state": "ok",
+        "tool_id": "__DATA_FETCH__",
+        "tool_state": "{}",
+        "tool_stderr": "",
+        "tool_stdout": "",
+        "tool_version": "0.1.0",
+        "traceback": "Traceback (most recent call last): /galaxy/lib/galaxy/x.py",
+    },
+]
+# What Galaxy writes to datasets_attrs.txt with include_files false: no
+# file_name or extra_files_path (DatasetInstance._serialize, 26.2). A tool
+# output's info has its job's stdout and stderr appended
+# (lib/galaxy/jobs/__init__.py, 26.2).
+EXPORTED_DATASETS = [
+    {
+        "blurb": "1 sequence",
+        "encoded_id": "d3",
+        "extension": "bam",
+        "info": "[M::main] Real time: 0.1 sec; /scratch/galaxy/1",
+        "name": "alignments",
+        "peek": "BAM",
+    },
+    {"encoded_id": "d4", "extension": "bigwig", "info": None, "name": "coverage"},
+]
+# And to datasets_attrs.txt.provenance, for a dataset exported without its
+# files; Galaxy's import reads both.
+EXPORTED_PROVENANCE = [
+    {"encoded_id": "d5", "extension": "fasta", "info": "uploaded", "name": "genome"}
+]
+
+
+def make_crate(jobs_attrs=None, datasets=None, provenance=None) -> bytes:
+    """A Workflow Run RO-Crate zip shaped like Galaxy's: the export
+    directory zipped whole, entries at the root, a directory entry for
+    workflows/ (make_fast_zipfile in lib/galaxy/util/compression_utils.py,
+    26.2). One entry is stored rather than deflated, to check each keeps
+    its compression."""
+    if jobs_attrs is None:
+        jobs_attrs = json.dumps(EXPORTED_JOBS).encode()
+    if datasets is None:
+        datasets = json.dumps(EXPORTED_DATASETS).encode()
+    if provenance is None:
+        provenance = json.dumps(EXPORTED_PROVENANCE).encode()
+    entries = [
+        ("workflows/", b"", zipfile.ZIP_STORED),
+        (
+            "workflows/read-coverage.gxwf.yml",
+            b"class: GalaxyWorkflow\n",
+            zipfile.ZIP_STORED,
+        ),
+        ("datasets_attrs.txt", datasets, zipfile.ZIP_DEFLATED),
+        ("datasets_attrs.txt.provenance", provenance, zipfile.ZIP_DEFLATED),
+        ("jobs_attrs.txt", jobs_attrs, zipfile.ZIP_DEFLATED),
+        ("ro-crate-metadata.json", b'{"@graph": []}', zipfile.ZIP_DEFLATED),
+    ]
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as crate:
+        for name, content, compression in entries:
+            info = zipfile.ZipInfo(name, date_time=(2026, 11, 30, 12, 0, 0))
+            info.compress_type = compression
+            info.external_attr = (
+                (0o40755 << 16 | 0x10) if name.endswith("/") else (0o100644 << 16)
+            )
+            crate.writestr(info, content)
+    return buffer.getvalue()
+
+
+def crate_entries(content: bytes):
+    with zipfile.ZipFile(io.BytesIO(content)) as crate:
+        return [
+            (i.filename, i.compress_type, i.date_time, i.external_attr, crate.read(i))
+            for i in crate.infolist()
+        ]
+
+
+CRATE = make_crate()
 
 
 def _multipart(request: httpx.Request):
@@ -141,6 +260,8 @@ class FakeGalaxy:
         self.range_body = None
         self.empty_outputs = set()
         self.corrupt_crate_upload = False
+        # What the RO-Crate export comes out as.
+        self.crate = CRATE
         self.input_step_parameters = {}
         self.step_parameters = {}
         self.on_workflow_lookup = None
@@ -475,7 +596,7 @@ class FakeGalaxy:
                 return httpx.Response(
                     200, json=self.storage[storage_id] > self.crate_ready_after
                 )
-            return httpx.Response(200, content=CRATE)
+            return httpx.Response(200, content=self.crate)
 
         return httpx.Response(404, json={"err_msg": f"no route {method} {path}"})
 
@@ -597,8 +718,9 @@ def test_run_and_publish(galaxy, producer, inputs, bundles_dir):
         "ro-crate.zip",
         "zip",
     )
-    assert (crate.sha256, crate.size) == (sha(CRATE), len(CRATE))
     crate_dataset = galaxy.datasets[crate.dataset_id]
+    content = crate_dataset["content"]
+    assert (crate.sha256, crate.size) == (sha(content), len(content))
     assert crate_dataset["history_id"] == started.history_id
     assert crate_dataset["public"]
     for file in manifest.files:
@@ -1146,6 +1268,97 @@ def test_ro_crate_export_failing(galaxy, producer, inputs, bundles_dir):
     )
     with pytest.raises(GalaxyTimeout, match="RO-Crate"):
         run_and_publish(publisher, producer, inputs)
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
+# Job fields that carry the command line, the job's output streams, a
+# traceback or where Galaxy stored things.
+JOB_INTERNALS = {
+    "command_line",
+    "job_messages",
+    "job_stderr",
+    "job_stdout",
+    "object_store_id",
+    "object_store_id_overrides",
+    "tool_stderr",
+    "tool_stdout",
+    "traceback",
+}
+
+
+def test_ro_crate_is_published_without_job_internals(
+    galaxy, producer, inputs, bundles_dir
+):
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    crate = result.manifest.ro_crate
+    published = galaxy.datasets[crate.dataset_id]["content"]
+
+    exported, stripped = crate_entries(CRATE), crate_entries(published)
+    # Same entries, in the same order, each stored the same way.
+    assert [e[:4] for e in stripped] == [e[:4] for e in exported]
+    rewritten = {
+        "jobs_attrs.txt",
+        "datasets_attrs.txt",
+        "datasets_attrs.txt.provenance",
+    }
+    for before, after in zip(exported, stripped, strict=True):
+        if before[0] not in rewritten:
+            assert after[4] == before[4]
+    content = dict((e[0], e[4]) for e in stripped)
+    jobs = json.loads(content["jobs_attrs.txt"])
+    assert jobs == [
+        {key: value for key, value in job.items() if key not in JOB_INTERNALS}
+        for job in EXPORTED_JOBS
+    ]
+    # Parameters stay, even one naming a server path.
+    assert jobs[0]["params"] == EXPORTED_JOBS[0]["params"]
+    assert jobs[0]["tool_state"] == EXPORTED_JOBS[0]["tool_state"]
+    # A dataset's info, which carries its job's output, is blanked, not
+    # dropped: Galaxy's import reads it as dataset_attrs["info"].
+    for name, exported_datasets in [
+        ("datasets_attrs.txt", EXPORTED_DATASETS),
+        ("datasets_attrs.txt.provenance", EXPORTED_PROVENANCE),
+    ]:
+        assert json.loads(content[name]) == [
+            {**dataset, "info": "" if dataset["info"] else dataset["info"]}
+            for dataset in exported_datasets
+        ]
+
+    # The manifest records the stripped crate Galaxy has, not the export.
+    assert (crate.sha256, crate.size) == (sha(published), len(published))
+    assert crate.sha256 != sha(CRATE)
+
+
+def test_a_crate_with_nothing_to_strip_keeps_its_bytes(
+    galaxy, producer, inputs, bundles_dir
+):
+    jobs_attrs = b'[{"params": {}, "tool_id": "cat1"}]'
+    datasets = b'[{"info": "", "name": "alignments"}]'
+    galaxy.crate = make_crate(jobs_attrs, datasets, provenance=b"[]")
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    published = galaxy.datasets[result.manifest.ro_crate.dataset_id]["content"]
+    assert crate_entries(published) == crate_entries(galaxy.crate)
+
+
+@pytest.mark.parametrize(
+    "crate, message",
+    [
+        pytest.param(b"PK\x03\x04 not really a zip", "isn't a zip", id="not-a-zip"),
+        pytest.param(make_crate(b"[{not json"), "jobs_attrs.txt isn't", id="bad-json"),
+        pytest.param(make_crate(b'{"jobs": []}'), "jobs_attrs.txt isn't", id="no-list"),
+        pytest.param(make_crate(b'["a job"]'), "jobs_attrs.txt isn't", id="no-objects"),
+        pytest.param(
+            make_crate(datasets=b"{"), "datasets_attrs.txt isn't", id="bad-datasets"
+        ),
+    ],
+)
+def test_an_unreadable_crate_isnt_published(
+    galaxy, producer, inputs, bundles_dir, crate, message
+):
+    galaxy.crate = crate
+    with pytest.raises(DatasetError, match=message):
+        run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
     assert written(bundles_dir) == []
     assert galaxy.made_public == []
 
