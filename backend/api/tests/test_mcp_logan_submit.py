@@ -332,7 +332,7 @@ class TestDedupe:
         # can run longer, and the proxy's 300 s limit is what bounds those.
         slowest = (
             galaxy_service.KMINDEX_TOOL_REQUEST_TIMEOUT
-            + 3 * galaxy_service.GALAXY_REQUEST_TIMEOUT
+            + 3 * sum(galaxy_service.GALAXY_REQUEST_TIMEOUT)
         )
         assert logan_mcp.CLAIM_TTL > slowest
 

@@ -243,6 +243,41 @@ def galaxy_says_missing(status: Optional[int], body: object) -> bool:
     return _names_missing_job(status, body) and (status != 404 or "err_code" in body)
 
 
+def _outage_answer(e: BioblendConnectionError) -> bool:
+    status = getattr(e, "status_code", None)
+    if status is None or status >= 500:
+        return True
+    if status == 429:
+        return False
+    body = getattr(e, "body", None)
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", errors="replace")
+    # A 4xx without Galaxy's JSON came from a proxy, a WAF or a holding page.
+    return "err_code" not in str(body or "")
+
+
+def is_galaxy_outage(e: BaseException) -> bool:
+    """
+    Whether a failure means Galaxy isn't there to answer, rather than Galaxy
+    answering no: nothing connected, a timeout, a 5xx, or a page Galaxy didn't
+    write. Galaxy's own JSON errors and 429 are answers, as is a request Galaxy
+    failed itself. Follows the cause chain, since the submit path wraps.
+    """
+    seen = set()
+    current: Optional[BaseException] = e
+    unconfirmed = False
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (requests.exceptions.ConnectionError,
+                                requests.exceptions.Timeout)):
+            return True
+        if isinstance(current, BioblendConnectionError):
+            return _outage_answer(current)
+        unconfirmed = unconfirmed or isinstance(current, ToolRequestUnconfirmed)
+        current = current.__cause__ or current.__context__
+    return unconfirmed
+
+
 def is_missing_job_error(e: BioblendConnectionError) -> bool:
     """Whether Galaxy is saying this job id names no job."""
     return _names_missing_job(getattr(e, "status_code", None), getattr(e, "body", None))
@@ -517,8 +552,11 @@ KMINDEX_STUCK_AFTER = timedelta(hours=24)
 # here because requests' timeout is connect + inter-byte read, not total transfer
 # time. This means a download that is actually progressing will never trip it,
 # only a silent socket will. Therefore, a single timeout value is safe for every
-# call site, both short RPCs and long dataset downloads.
-GALAXY_REQUEST_TIMEOUT = 30.0
+# call site, both short RPCs and long dataset downloads. Connecting gets its own
+# shorter limit: a Galaxy whose VM is off never answers the SYN, and every call
+# would otherwise wait the full read timeout to find that out.
+GALAXY_CONNECT_TIMEOUT = 5.0
+GALAXY_REQUEST_TIMEOUT = (GALAXY_CONNECT_TIMEOUT, 30.0)
 
 # /api/jobs queues a tool request and creates the job in a background task, so a
 # submit polls for the job id. It showed up in about 2 s on
@@ -1128,6 +1166,18 @@ class GalaxyService:
     def is_available(self) -> bool:
         """Check if Galaxy service is available."""
         return self._galaxy_available and self.gi is not None
+
+    async def is_reachable(self) -> bool:
+        """Whether Galaxy answers at all: one cheap read, never raises."""
+        if not self.is_available():
+            return False
+        try:
+            response = await asyncio.to_thread(
+                self.gi.make_get_request, f"{self.gi.url}/version"
+            )
+        except Exception:
+            return False
+        return getattr(response, "status_code", None) == 200
 
     def galaxy_login_url(self) -> str:
         """The Galaxy OIDC login URL that links the user's account (302 flow)."""
