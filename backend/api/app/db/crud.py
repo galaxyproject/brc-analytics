@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -12,6 +12,7 @@ from app.db.models import (
     AssistantTurnLog,
     Favorite,
     GalaxyJob,
+    KmindexNotification,
     KmindexSubmission,
     SavedAnalysis,
     User,
@@ -442,4 +443,109 @@ async def purge_assistant_turn_logs_before(
         delete(AssistantTurnLog).where(AssistantTurnLog.created_at < cutoff)
     )
     await session.commit()
+    return result.rowcount or 0
+
+
+async def create_notification(
+    session: AsyncSession,
+    *,
+    email: str,
+    result_url: str,
+    galaxy_job_id: str | None = None,
+    tool_request_id: str | None = None,
+) -> KmindexNotification | None:
+    """Ask for an email when a search finishes. Caller commits.
+
+    @returns: the new row, or None when the same address is already waiting on
+        the same job or tool request -- sending a search again while it is
+        held lands here twice, and should still mean one email.
+    """
+    if galaxy_job_id is None and tool_request_id is None:
+        raise ValueError("A notification needs a job or a tool request")
+    target = (
+        KmindexNotification.galaxy_job_id == galaxy_job_id
+        if galaxy_job_id is not None
+        else KmindexNotification.tool_request_id == tool_request_id
+    )
+    existing = await session.execute(
+        select(KmindexNotification.id).where(
+            target,
+            KmindexNotification.email == email,
+            KmindexNotification.status == "pending",
+        )
+    )
+    if existing.first() is not None:
+        return None
+    row = KmindexNotification(
+        email=email,
+        galaxy_job_id=galaxy_job_id,
+        result_url=result_url,
+        status="pending",
+        tool_request_id=tool_request_id,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def pending_notifications(
+    session: AsyncSession, limit: int
+) -> list[KmindexNotification]:
+    """The oldest notifications still waiting on their search."""
+    result = await session.execute(
+        select(KmindexNotification)
+        .where(KmindexNotification.status == "pending")
+        .order_by(KmindexNotification.created_at, KmindexNotification.id)
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def _notification(
+    session: AsyncSession, notification_id: uuid.UUID
+) -> KmindexNotification | None:
+    return await session.get(KmindexNotification, notification_id)
+
+
+async def set_notification_job(
+    session: AsyncSession, notification_id: uuid.UUID, galaxy_job_id: str
+) -> None:
+    """Record the job a held tool request turned into. Caller commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.galaxy_job_id = galaxy_job_id
+
+
+async def touch_notification(session: AsyncSession, notification_id: uuid.UUID) -> None:
+    """Note that the watcher looked and the search isn't done. Caller commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.last_checked_at = datetime.now(timezone.utc)
+
+
+async def finish_notification(
+    session: AsyncSession, notification_id: uuid.UUID, status: str
+) -> None:
+    """Close a notification and forget its address. Caller commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.status = status
+        row.email = None
+        row.sent_at = datetime.now(timezone.utc)
+
+
+async def purge_finished_notifications(
+    session: AsyncSession, older_than: datetime
+) -> int:
+    """Delete closed notifications created before older_than. Caller commits.
+
+    Pending rows are left for the watcher, which closes them itself once they
+    pass the watch limit.
+    """
+    result = await session.execute(
+        delete(KmindexNotification).where(
+            KmindexNotification.status != "pending",
+            KmindexNotification.created_at < older_than,
+        )
+    )
     return result.rowcount or 0
