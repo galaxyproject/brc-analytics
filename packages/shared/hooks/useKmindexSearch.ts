@@ -312,6 +312,12 @@ const POLLING_FAILURES_BEFORE_WARNING = 3;
 // A search Galaxy is holding has been held for hours, so there's no hurry, and
 // the backend has just looked when the submit answers.
 const REQUEST_POLLING_INTERVAL = 10000;
+// The backend forgets a held search after a day, and the same search sent
+// after that queues a fresh copy, so the wait ends there too and says so. The
+// clock is the page's: a reload of a ?request= link starts it again.
+const REQUEST_WAIT_BUDGET_MS = 24 * 60 * 60 * 1000;
+const REQUEST_WAIT_GAVE_UP =
+  "Galaxy still hasn't started this search after a day. Send it again.";
 // Merging the shards of a search that fanned out over many indexes runs well
 // past the 300 s this request and dev's nginx both give up at. The backend
 // finishes the merge regardless and caches what it got, so asking again is
@@ -902,13 +908,13 @@ export const useKmindexSearch = (
         resolve(jobId);
       };
 
+      const startedAt = Date.now();
+
       /**
-       * Give up on a request Galaxy won't make a job from.
-       * @param error - Error thrown by ky.
+       * Stop waiting and say why.
+       * @param message - What the page shows in place of the wait.
        */
-      const fail = async (error: unknown): Promise<void> => {
-        const message = await toErrorMessage(error, "Lost track of the search");
-        if (generation !== pollGenerationRef.current) return;
+      const stop = (message: string): void => {
         syncRequestParam(null);
         setState((prev) => ({
           ...prev,
@@ -919,9 +925,32 @@ export const useKmindexSearch = (
       };
 
       /**
+       * Give up on a request Galaxy won't make a job from.
+       * @param error - Error thrown by ky.
+       */
+      const fail = async (error: unknown): Promise<void> => {
+        const message = await toErrorMessage(error, "Lost track of the search");
+        if (generation !== pollGenerationRef.current) return;
+        stop(message);
+      };
+
+      /**
+       * Galaxy is still holding the request: ask again, unless it has been
+       * holding it for a day.
+       */
+      const askAgainOrGiveUp = (): void => {
+        if (Date.now() - startedAt >= REQUEST_WAIT_BUDGET_MS) {
+          stop(REQUEST_WAIT_GAVE_UP);
+          return;
+        }
+        bookTick(pollRef, tick, REQUEST_POLLING_INTERVAL);
+      };
+
+      /**
        * Ask once whether Galaxy has made the job. A chained timeout, as for
-       * job status, with the same backoff and no give-up: the request itself
-       * is what is waiting, not the page.
+       * job status, with the same backoff. An outage never ends the wait,
+       * since the request itself is what is waiting, not the page; a request
+       * still queued after a day does.
        */
       const tick = async (): Promise<void> => {
         let answer: { job_id?: string | null };
@@ -976,7 +1005,7 @@ export const useKmindexSearch = (
         setState((prev) => ({ ...prev, pollWarning: null }));
         const jobId = answer.job_id;
         if (!jobId) {
-          bookTick(pollRef, tick, REQUEST_POLLING_INTERVAL);
+          askAgainOrGiveUp();
           return;
         }
         // Settled before startPolling, whose stopPolling would settle it

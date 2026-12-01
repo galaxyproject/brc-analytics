@@ -1546,6 +1546,36 @@ describe("a search Galaxy is still holding", () => {
     await advance(5 * 60000);
     expect(requestCalls()).toBe(0);
   });
+
+  it("gives up on a request Galaxy is still holding after a day", async () => {
+    requestAnswers([stillQueued]);
+    const { result } = await renderSettled();
+    let submitted: Promise<string | null> = Promise.resolve("unset");
+    act(() => {
+      submitted = result.current.submit(SUBMISSION);
+    });
+    await advance(0);
+
+    jest.setSystemTime(Date.now() + 23 * 60 * 60 * 1000);
+    await advance(10000);
+    expect(result.current.pendingRequestId).toBe(REQUEST_ID);
+    expect(result.current.error).toBeNull();
+
+    jest.setSystemTime(Date.now() + 60 * 60 * 1000);
+    await advance(10000);
+
+    await expect(submitted).resolves.toBeNull();
+    expect(result.current.error).toBe(
+      "Galaxy still hasn't started this search after a day. Send it again."
+    );
+    expect(result.current.pendingRequestId).toBeNull();
+    expect(
+      new URLSearchParams(window.location.search).get("request")
+    ).toBeNull();
+    const calls = requestCalls();
+    await advance(5 * 60000);
+    expect(requestCalls()).toBe(calls);
+  });
 });
 
 describe("waiting on a held search through a lapsed session", () => {
