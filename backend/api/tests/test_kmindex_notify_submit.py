@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from contextlib import suppress
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -74,10 +75,15 @@ def test_address_is_normalised_before_cap_and_storage(notify):
 
 
 class CountingRedis:
-    """INCR/EXPIRE as Redis does them, or failing every call when broken."""
+    """
+    The counting commands as Redis does them, or failing every call when
+    broken. A lone EXPIRE always fails: it stands for the connection dropping
+    between two commands, which must not leave a key counting with no expiry.
+    """
 
     def __init__(self, broken=False):
         self.counts = {}
+        self.ttls = {}
         self.broken = broken
 
     async def incr(self, key):
@@ -87,7 +93,50 @@ class CountingRedis:
         return self.counts[key]
 
     async def expire(self, key, seconds):
-        return True
+        raise ConnectionError("connection lost")
+
+    def pipeline(self, transaction=True):
+        assert transaction
+        return _Transaction(self)
+
+
+class _Transaction:
+    """SET NX EX and INCR, queued and then applied together."""
+
+    def __init__(self, redis):
+        self.redis = redis
+        self.queued = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def set(self, key, value, ex=None, nx=False):
+        self.queued.append(("set", key, value, ex, nx))
+        return self
+
+    def incr(self, key):
+        self.queued.append(("incr", key))
+        return self
+
+    async def execute(self):
+        if self.redis.broken:
+            raise ConnectionError("redis down")
+        results = []
+        for command, key, *args in self.queued:
+            if command == "incr":
+                results.append(await self.redis.incr(key))
+                continue
+            value, ex, nx = args
+            if nx and key in self.redis.counts:
+                results.append(None)
+                continue
+            self.redis.counts[key] = value
+            self.redis.ttls[key] = ex
+            results.append(True)
+        return results
 
 
 def _cache(broken=False):
@@ -186,6 +235,28 @@ async def test_ip_cap_counts_across_addresses(monkeypatch):
         get_settings.cache_clear()
 
     assert caught.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_every_cap_key_expires_in_a_day():
+    # The caps fail closed, so a key left without an expiry never resets:
+    # notify-all would refuse every email once it reached its cap.
+    cache = _cache()
+    for n in range(2):
+        with suppress(HTTPException):
+            await kmindex_notify.check_caps(
+                _from("10.0.0.1"), f"a{n}@example.org", cache
+            )
+
+    assert sorted(key.split(":")[0] for key in cache.redis.counts) == [
+        "notify-addr",
+        "notify-addr",
+        "notify-all",
+        "notify-ip",
+    ]
+    assert cache.redis.ttls == dict.fromkeys(
+        cache.redis.counts, kmindex_notify.DAY_SECONDS
+    )
 
 
 @pytest.mark.asyncio

@@ -68,9 +68,10 @@ def result_url_for(origin: Optional[str], settings: Settings) -> str:
 
 async def _within_cap(cache: CacheService, key: str, cap: int) -> bool:
     """Count one more against key's daily window; whether it's still in cap."""
-    count = await cache.redis.incr(key)
-    if count == 1:
-        await cache.redis.expire(key, DAY_SECONDS)
+    # One transaction: a key that got its count and then lost the connection
+    # before its expiry would never reset, and these caps fail closed.
+    async with cache.redis.pipeline(transaction=True) as pipe:
+        _, count = await pipe.set(key, 0, ex=DAY_SECONDS, nx=True).incr(key).execute()
     return count <= cap
 
 
