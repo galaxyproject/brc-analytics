@@ -166,10 +166,13 @@ class Settings:
         self.RATE_LIMIT_WINDOW: int = int(os.getenv("RATE_LIMIT_WINDOW", "60"))
 
         # Job submission is rate limited far more tightly than ordinary reads.
-        # Searches themselves are short; what this guards is the Galaxy service
-        # account every anonymous search runs in, its quota and its queue, which
-        # the general budget (100/min) would leave wide open. Deployments set
-        # their own numbers; these defaults are the conservative end.
+        # Searches themselves are short; the cost lands on the Galaxy service
+        # account every anonymous search runs in, its quota and its queue. The
+        # budget counts per caller (IP, or account when signed in), so it caps
+        # what one caller can queue there, which the general budget (100/min)
+        # would not. It doesn't cap the account's total -- many IPs still add
+        # up -- and it fails open if Redis errors. Deployments set their own
+        # numbers; these defaults are the conservative end.
         self.SUBMIT_RATE_LIMIT_REQUESTS: int = int(
             os.getenv("SUBMIT_RATE_LIMIT_REQUESTS", "5")
         )
