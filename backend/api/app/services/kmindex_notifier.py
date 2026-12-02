@@ -18,8 +18,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from bioblend import ConnectionError as BioblendConnectionError
-
 from app.core.config import get_settings
 from app.core.dependencies import get_service_galaxy
 from app.db.crud import (
@@ -41,7 +39,6 @@ from app.services.galaxy_service import (
     GalaxyService,
     GalaxySubmitNotStarted,
     ToolRequestNotFound,
-    galaxy_says_missing,
 )
 from app.services.kmindex_booking import resolve_queued_request
 from app.services.notification_mailer import NotifyKind, notifications_enabled
@@ -104,12 +101,7 @@ async def _outcome(galaxy: GalaxyService, row: _Pending) -> Optional[NotifyKind]
         # The job routes answer any 404 as missing; here a wrong call mails
         # "failed" to everyone mid-outage, so only Galaxy's own word counts.
         # A job that really is gone gets "stopped" at the watch limit.
-        cause = e.__cause__
-        if isinstance(cause, BioblendConnectionError) and galaxy_says_missing(
-            cause.status_code, cause.body
-        ):
-            return "failed"
-        return None
+        return "failed" if e.confirmed else None
     # is_complete counts a paused job, so that a page stops polling it. It can
     # still be resumed -- every job pauses when the service account is over
     # quota -- and the watcher can wait: the watch limit sends "stopped".

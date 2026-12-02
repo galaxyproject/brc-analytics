@@ -91,7 +91,17 @@ class GalaxyJobAggregating(Exception):
 
 
 class GalaxyJobNotFound(Exception):
-    """Galaxy has no job under this id (or could not decode it as one)."""
+    """
+    Galaxy has no job under this id (or could not decode it as one).
+
+    confirmed says whether Galaxy itself said so. A 404 from a proxy or a
+    maintenance page raises this too, which is right for a route answering
+    one caller and wrong for anything that acts on the job being gone.
+    """
+
+    def __init__(self, message: str, *, confirmed: bool = False):
+        super().__init__(message)
+        self.confirmed = confirmed
 
 
 class KmindexQueryUnavailable(Exception):
@@ -236,6 +246,16 @@ def galaxy_says_missing(status: Optional[int], body: object) -> bool:
 def is_missing_job_error(e: BioblendConnectionError) -> bool:
     """Whether Galaxy is saying this job id names no job."""
     return _names_missing_job(getattr(e, "status_code", None), getattr(e, "body", None))
+
+
+def job_not_found(job_id: str, e: BioblendConnectionError) -> GalaxyJobNotFound:
+    """The GalaxyJobNotFound for a show_job that is_missing_job_error accepted."""
+    return GalaxyJobNotFound(
+        f"No Galaxy job {job_id}",
+        confirmed=galaxy_says_missing(
+            getattr(e, "status_code", None), getattr(e, "body", None)
+        ),
+    )
 
 
 # bioblend logs a GET's final failure at ERROR before raising it, and Sentry
@@ -2091,7 +2111,7 @@ class GalaxyService:
                 job = await asyncio.to_thread(self.gi.jobs.show_job, job_id)
             except BioblendConnectionError as e:
                 if is_missing_job_error(e):
-                    raise GalaxyJobNotFound(f"No Galaxy job {job_id}") from e
+                    raise job_not_found(job_id, e) from e
                 raise
         tool_id = job.get("tool_id") if isinstance(job, dict) else None
         if not isinstance(tool_id, str) or "kmindex_query" not in tool_id:
@@ -3613,7 +3633,7 @@ class GalaxyService:
 
         except BioblendConnectionError as e:
             if is_missing_job_error(e):
-                raise GalaxyJobNotFound(f"No Galaxy job {job_id}") from e
+                raise job_not_found(job_id, e) from e
             logger.error("BioBLEND error getting job status for %s: %s", job_id, e)
             raise Exception(f"Failed to get job status using BioBLEND: {str(e)}") from e
         except Exception as e:

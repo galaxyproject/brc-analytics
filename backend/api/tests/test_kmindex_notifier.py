@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
-from bioblend import ConnectionError as BioblendConnectionError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -194,28 +193,12 @@ async def test_paused_job_waits(db, mail, galaxy):
     assert counts["waiting"] == 1
 
 
-def _not_found(status, body):
-    """GalaxyJobNotFound as get_job_status raises it, over bioblend's error."""
-    try:
-        raise BioblendConnectionError("GET failed", body=body, status_code=status)
-    except BioblendConnectionError as cause:
-        try:
-            raise GalaxyJobNotFound("No Galaxy job job1") from cause
-        except GalaxyJobNotFound as e:
-            return e
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "status, body",
-    [
-        (404, '{"err_msg": "Object not found", "err_code": 404001}'),
-        (400, b'{"err_msg": "Invalid id: malformed id", "err_code": 400009}'),
-    ],
-)
-async def test_vanished_job_sends_failed(db, mail, galaxy, status, body):
+async def test_vanished_job_sends_failed(db, mail, galaxy):
     primary, reader = galaxy
-    reader.get_job_status.side_effect = _not_found(status, body)
+    reader.get_job_status.side_effect = GalaxyJobNotFound(
+        "No Galaxy job job1", confirmed=True
+    )
     row_id = await _add(db, galaxy_job_id="job1")
 
     await notify_pass(primary, now=NOW)
@@ -224,19 +207,11 @@ async def test_vanished_job_sends_failed(db, mail, galaxy, status, body):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "error",
-    [
-        _not_found(404, "<html><body>Down for maintenance</body></html>"),
-        _not_found(404, b""),
-        GalaxyJobNotFound("No Galaxy job job1"),
-    ],
-)
-async def test_a_404_galaxy_did_not_send_keeps_waiting(db, mail, galaxy, error):
+async def test_a_404_galaxy_did_not_send_keeps_waiting(db, mail, galaxy):
     # A maintenance page or a proxy answering 404 says nothing about the job;
     # taking it at its word would mail "failed" to everyone mid-outage.
     primary, reader = galaxy
-    reader.get_job_status.side_effect = error
+    reader.get_job_status.side_effect = GalaxyJobNotFound("No Galaxy job job1")
     row_id = await _add(db, galaxy_job_id="job1")
 
     counts = await notify_pass(primary, now=NOW)
