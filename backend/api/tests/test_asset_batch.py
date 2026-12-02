@@ -781,6 +781,21 @@ def test_cli_batch_dry_run_touches_nothing(
     assert sorted(p for p in bundles_dir.rglob("*")) == before
 
 
+def test_cli_batch_reports_a_summary_it_cant_write(
+    cli_galaxy, reads, bundles_dir, tmp_path, capsys
+):
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"))
+    summary = tmp_path / "no-such-dir" / "summary.json"
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir)]
+    argv += ["--poll-interval", "0", "--summary", str(summary)]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    out = capsys.readouterr()
+    # The run is still reported, and published.
+    assert f"item 1  {ACCESSION}  published: " in out.out
+    assert out.err.splitlines()[-1].startswith("error: can't write the summary: ")
+    assert len(list((bundles_dir / ACCESSION).glob("*.json"))) == 1
+
+
 def test_cli_batch_refuses_a_bad_file_before_galaxy(
     cli_galaxy, reads, bundles_dir, tmp_path, capsys
 ):

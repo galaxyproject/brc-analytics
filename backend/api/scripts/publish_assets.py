@@ -343,7 +343,14 @@ def batch(args: argparse.Namespace) -> int:
     print(summary_line(outcomes))
     if args.summary is not None:
         report = summary_report(loaded, outcomes, dry_run=args.dry_run)
-        args.summary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        try:
+            args.summary.write_text(
+                json.dumps(report, indent=2) + "\n", encoding="utf-8"
+            )
+        except OSError as exc:
+            # The items' lines are printed by now; only the JSON is lost.
+            print(f"error: can't write the summary: {exc}", file=sys.stderr)
+            return EXIT_FAILED
     return EXIT_FAILED if any(o.status == FAILED for o in outcomes) else 0
 
 
