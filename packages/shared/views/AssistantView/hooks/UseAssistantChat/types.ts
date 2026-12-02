@@ -2,7 +2,6 @@ import type {
   AnalysisSchema,
   ChatMessageRole,
   ClearableField,
-  LoganContext,
   SuggestionChip,
 } from "@repo/shared/services/api-client/types";
 
@@ -82,7 +81,6 @@ export interface UseAssistantChatState {
   isSaved: boolean;
   lastSave: LastSave | null;
   loading: boolean;
-  logan: LoganContext | null;
   messages: ChatMessageDisplay[];
   savedAnalysisId: string | null;
   schema: AnalysisSchema | null;

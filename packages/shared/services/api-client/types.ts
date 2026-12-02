@@ -24,15 +24,6 @@ export interface SuggestionChip {
   message: string;
 }
 
-export interface LoganContext {
-  in_mirror: number;
-  job_id: string;
-  results_url: string;
-  top_organism: string | null;
-  top_organism_share: number | null;
-  total_matches: number;
-}
-
 export interface LoganSessionRequest {
   logan_job_id: string;
 }
@@ -85,7 +76,6 @@ export type ClearableField =
 export interface AssistantChatResponse {
   handoff_url: string | null;
   is_complete: boolean;
-  logan?: LoganContext | null;
   /** The app's own line for this turn, e.g. "Organism cleared.", if any. */
   note?: string | null;
   reply: string;
@@ -106,7 +96,6 @@ export interface SessionSaveResponse {
 export interface SessionRestoreResponse {
   handoff_url: string | null;
   is_complete: boolean;
-  logan?: LoganContext | null;
   messages: ChatMessage[];
   saved: boolean;
   /** The saved analysis this conversation belongs to, whoever is asking. */

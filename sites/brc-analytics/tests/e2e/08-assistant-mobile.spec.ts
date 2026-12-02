@@ -13,7 +13,7 @@ import { HEADING as SUGGESTIONS_HEADING } from "@repo/shared/views/AssistantView
 import { TABS_LABEL } from "@repo/shared/views/AssistantView/components/Layout/constants";
 import { expect, test } from "./utils/fixtures";
 
-const ASSISTANT_URL = "/assistant?assistant-ui=true";
+const ASSISTANT_URL = "/assistant";
 
 const QUESTION = "Haploid variant calling on Plasmodium vivax";
 
@@ -117,7 +117,7 @@ async function mockBackend(
 }
 
 /**
- * Opens the new assistant UI and asks a question whose reply completes the
+ * Opens the assistant and asks a question whose reply completes the
  * setup.
  * @param page - The Playwright page.
  * @param reply - The reply that completes the setup.
@@ -140,7 +140,7 @@ async function completeSetup(
 }
 
 /**
- * Opens the new assistant UI and waits until the pinned tab bar's height
+ * Opens the assistant and waits until the pinned tab bar's height
  * reaches the page's scroll padding, which happens once it is measured.
  * @param page - The Playwright page.
  * @returns The pinned tab bar.

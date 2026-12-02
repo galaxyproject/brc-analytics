@@ -35,7 +35,6 @@ export function chatState(
     isSaved: false,
     lastSave: null,
     loading: false,
-    logan: null,
     messages: [],
     savedAnalysisId: null,
     schema: null,
