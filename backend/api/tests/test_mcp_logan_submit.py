@@ -329,9 +329,22 @@ class TestDedupe:
         assert (await _submit())["status"] == "reused"
 
     @pytest.mark.asyncio
-    async def test_ambiguous_failure_is_not_blindly_retried(self, env, monkeypatch):
+    @pytest.mark.parametrize(
+        "failure", ["reply-lost", "read-timeout", "gateway-timeout"]
+    )
+    async def test_ambiguous_failure_is_not_blindly_retried(
+        self, env, monkeypatch, failure
+    ):
+        from tests.test_partner_api import _maybe_received_error, _unconfirmed_504
+
+        errors = {
+            "reply-lost": lambda: RuntimeError("reply lost"),
+            # Galaxy looks down, but the POST connected: it may have it.
+            "read-timeout": _maybe_received_error,
+            "gateway-timeout": _unconfirmed_504,
+        }
         _as(monkeypatch, _request())
-        env.galaxy.submit_kmindex_query.side_effect = RuntimeError("reply lost")
+        env.galaxy.submit_kmindex_query.side_effect = errors[failure]()
         first = await _submit()
         again = await _submit()
         assert first["status_code"] == 502

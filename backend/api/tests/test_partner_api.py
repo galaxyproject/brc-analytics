@@ -42,6 +42,23 @@ PAYLOAD = {"indexes": ["GENOMIC_BCT"], "sequence": ">q\nACGTACGTAC\n"}
 SUNSET = (datetime.now(timezone.utc) + timedelta(days=90)).replace(microsecond=0)
 
 
+def _maybe_received_error():
+    from tests.test_kmindex_notifier import _maybe_received_error as build
+
+    return build()
+
+
+def _unconfirmed_504():
+    from app.services.galaxy_service import ToolRequestUnconfirmed
+    from tests.test_galaxy_outage import _bioblend, _wrapped
+
+    return _wrapped(
+        _bioblend(504, ""),
+        ToolRequestUnconfirmed("no answer"),
+        Exception("kmindex query submission failed"),
+    )
+
+
 class FakeCache:
     """Enough of CacheService for the router: JSON values, SET NX."""
 
@@ -378,8 +395,11 @@ class TestIdempotency:
             RuntimeError("read timed out"),
             # Galaxy took the request and made no job in time: it may still.
             ToolRequestPending("aaaaaaaaaaaaaaaa", 120),
+            # Galaxy looks down, but the POST connected: it may have it.
+            _maybe_received_error(),
+            _unconfirmed_504(),
         ],
-        ids=["timeout", "still-queued"],
+        ids=["timeout", "still-queued", "read-timeout", "gateway-timeout"],
     )
     def test_an_ambiguous_failure_keeps_the_key_so_a_retry_cannot_duplicate(
         self, partner_env, failure
