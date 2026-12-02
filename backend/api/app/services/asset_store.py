@@ -110,15 +110,23 @@ def manifests_for_subject(
 
     A manifest named for this producer version and assembly that doesn't
     load raises RegistryError rather than being skipped: it might be this
-    subject's, and either guess could be wrong.
+    subject's, and either guess could be wrong. For the same reason, a
+    directory that can't be read raises OSError.
     """
     prefix = assembly_id_prefix(producer_id, version, subject.assembly)
     directory = bundles_dir / subject.assembly
-    if not directory.is_dir():
+    try:
+        # Not is_dir and glob, which take a directory that can't be read
+        # for one with nothing in it.
+        with os.scandir(directory) as entries:
+            names = sorted(entry.name for entry in entries)
+    except (FileNotFoundError, NotADirectoryError):
         return []
     found = []
-    for path in sorted(directory.glob(f"{prefix}*.json")):
-        manifest = load_manifest(path)
+    for name in names:
+        if not (name.startswith(prefix) and name.endswith(".json")):
+            continue
+        manifest = load_manifest(directory / name)
         same = (
             manifest.producer.id,
             manifest.producer.version,

@@ -3,6 +3,7 @@ publisher's fake Galaxy."""
 
 import functools
 import json
+import os
 import re
 from pathlib import Path
 
@@ -681,17 +682,30 @@ def test_an_unreadable_manifest_fails_its_item_rather_than_guess(
     assert broken.name in planned[0].error
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read anything")
+@pytest.mark.parametrize("unreadable", ["bundles dir", "assembly's dir", "manifest"])
 def test_a_bundles_dir_that_cant_be_read_fails_its_item(
-    reads, bundles_dir, tmp_path, monkeypatch
+    galaxy, producer, reads, bundles_dir, tmp_path, unreadable
 ):
-    def unreadable(*args):
-        raise PermissionError("bundles: permission denied")
-
-    monkeypatch.setattr(asset_batch, "manifests_for_subject", unreadable)
+    # A bundle may be there, so the item isn't run on the guess that none is.
+    published = make_publisher(galaxy, bundles_dir).run_and_publish(
+        producer, ACCESSION, {"reads": str(reads["good"])}
+    )
     batch = batch_of(tmp_path, reads, (ACCESSION, "good"))
-    [planned] = plan_batch(batch, bundles_dir)
+    locked = {
+        "bundles dir": bundles_dir,
+        "assembly's dir": bundles_dir / ACCESSION,
+        "manifest": published.path,
+    }[unreadable]
+    mode = locked.stat().st_mode
+    locked.chmod(0)
+    try:
+        [planned] = plan_batch(batch, bundles_dir)
+    finally:
+        locked.chmod(mode)
     assert planned.status == FAILED
-    assert "permission denied" in planned.error
+    assert "can't tell whether it's published" in planned.error
+    assert "Permission denied" in planned.error
 
 
 def test_a_bug_in_the_skip_check_isnt_an_items_problem(
