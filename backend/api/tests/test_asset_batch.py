@@ -3,7 +3,6 @@ publisher's fake Galaxy."""
 
 import functools
 import json
-import threading
 from pathlib import Path
 
 import httpx
@@ -23,7 +22,7 @@ from app.services.asset_batch import (
     run_batch,
 )
 from app.services.asset_galaxy import GalaxyClient
-from app.services.asset_publisher import AssetPublisher
+from app.services.asset_publisher import AlreadyPublished, AssetPublisher
 from app.services.asset_registry import ASSETS_DIR, ProducerRegistry, RegistryError
 from app.services.asset_store import load_manifest, manifests_for_subject
 from scripts import publish_assets
@@ -428,16 +427,31 @@ def test_a_recipe_published_meanwhile_is_skipped(
     assert len(galaxy.invoke_payloads) == invoked
 
 
-@pytest.mark.parametrize("jobs", [1, 2])
-def test_a_failing_item_doesnt_stop_the_rest(
-    galaxy, reads, bundles_dir, tmp_path, jobs
+def test_a_recipe_published_while_its_run_ran_keeps_the_run(
+    galaxy, reads, bundles_dir, tmp_path, monkeypatch
 ):
+    """Invoked, but the same recipe was published before this run was:
+    skipped, with the invocation kept in case it's wanted."""
+    publisher = make_publisher(galaxy, bundles_dir)
+    existing = bundles_dir / ACCESSION / "read-coverage-v1-x.json"
+
+    def beaten(*args, **kwargs):
+        raise AlreadyPublished(existing, same_run=False)
+
+    monkeypatch.setattr(publisher, "publish", beaten)
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    outcomes = run_batch(publisher, batch, plan_batch(batch, bundles_dir))
+    assert by_status(outcomes) == [SKIPPED, SKIPPED]
+    assert {o.bundle_id for o in outcomes} == {"read-coverage-v1-x"}
+    assert [o.invocation_id for o in outcomes] == list(galaxy.invocations)
+
+
+def test_a_failing_item_doesnt_stop_the_rest(galaxy, reads, bundles_dir, tmp_path):
     batch = batch_of(tmp_path, reads, (OTHER_ACCESSION, "bad"), (ACCESSION, "good"))
     outcomes = run_batch(
         make_publisher(galaxy, bundles_dir),
         batch,
         plan_batch(batch, bundles_dir),
-        jobs=jobs,
     )
     assert by_status(outcomes) == [FAILED, PUBLISHED]
     failed = outcomes[0]
@@ -464,25 +478,43 @@ def test_an_unexpected_error_is_one_items_failure(galaxy, reads, bundles_dir, tm
     assert "KeyError" in outcomes[0].error
 
 
-def test_items_run_concurrently(galaxy, reads, bundles_dir, tmp_path):
-    # Each item creates its history and waits here for the other: run one
-    # at a time, the barrier would time out.
-    barrier = threading.Barrier(2, timeout=10)
+def test_every_item_is_invoked_before_any_is_waited_on(
+    galaxy, reads, bundles_dir, tmp_path
+):
+    # Galaxy runs the invocations side by side; the batch only waits on
+    # them, one at a time, once they've all started.
+    seen = []
 
-    def meet(request):
-        if request.method == "POST" and request.url.path == "/api/histories":
-            barrier.wait()
+    def record(request):
+        seen.append((request.method, request.url.path))
 
-    galaxy.before = meet
-    batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    galaxy.before = record
+    assemblies = CATALOG | {THIRD_ACCESSION}
+    items = [
+        {"assembly": accession, "inputs": {"reads": str(reads["good"])}}
+        for accession in (ACCESSION, OTHER_ACCESSION, THIRD_ACCESSION)
+    ]
+    batch = load_batch(
+        write_batch(tmp_path, items), ProducerRegistry.load(), assemblies
+    )
     outcomes = run_batch(
-        make_publisher(galaxy, bundles_dir),
+        make_publisher(galaxy, bundles_dir, assemblies),
         batch,
         plan_batch(batch, bundles_dir),
-        jobs=2,
     )
-    assert by_status(outcomes) == [PUBLISHED, PUBLISHED]
-    assert len(galaxy.imported) == 1
+    assert by_status(outcomes) == [PUBLISHED] * 3
+    invoked = [
+        i
+        for i, (method, path) in enumerate(seen)
+        if method == "POST" and path.endswith("/invocations")
+    ]
+    waited = [
+        i
+        for i, (method, path) in enumerate(seen)
+        if method == "GET" and path.startswith("/api/invocations/")
+    ]
+    assert len(invoked) == 3
+    assert max(invoked) < min(waited)
 
 
 def test_the_workflow_is_found_before_any_item_starts(
@@ -742,12 +774,6 @@ def test_cli_batch_refuses_a_bad_galaxy_url(
     assert "s3cret" not in err
     assert cli_galaxy.requests == []
     assert not bundles_dir.exists()
-
-
-@pytest.mark.parametrize("jobs", ["0", "-1", "x"])
-def test_cli_batch_jobs_must_be_positive(jobs, tmp_path):
-    with pytest.raises(SystemExit):
-        publish_assets.build_parser().parse_args(["batch", "b.yml", "--jobs", jobs])
 
 
 def test_relative_paths_resolve_from_the_batch_files_directory(

@@ -21,11 +21,12 @@ genome, isn't passed: Galaxy fetches it from the URL the accession names.
 A producer that compares two assemblies also takes --compare-to, the other
 assembly, whose genome is fetched the same way; any other refuses it.
 
-`batch` runs one producer version on every item of a batch file, a few at a
-time, skipping items whose subject already has a bundle in the bundles dir,
-so it can be run again after a failure; see app/services/asset_batch.py.
+`batch` runs one producer version on every item of a batch file, invoking
+them all before publishing each in turn, and skipping items whose subject
+already has a bundle in the bundles dir, so it can be run again after a
+failure; see app/services/asset_batch.py.
 
-    python -m scripts.publish_assets batch batch.yml [--jobs 2] [--dry-run]
+    python -m scripts.publish_assets batch batch.yml [--dry-run]
 
 `check` confirms that every published file, index and RO-Crate can still be
 fetched by anyone at its recorded size (and, with --deep, sha256), and that
@@ -116,16 +117,6 @@ def _galaxy_id(value: str) -> str:
         return TypeAdapter(GalaxyId).validate_python(value)
     except ValidationError:
         raise argparse.ArgumentTypeError(f"not a Galaxy id: {value}") from None
-
-
-def _jobs(value: str) -> int:
-    try:
-        jobs = int(value)
-    except ValueError:
-        jobs = 0
-    if jobs < 1:
-        raise argparse.ArgumentTypeError(f"not a positive number: {value}")
-    return jobs
 
 
 def parse_inputs(values: List[str]) -> Dict[str, str]:
@@ -224,9 +215,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=BUNDLES_DIR,
         help="where manifests are read and written (default: the shipped bundles)",
-    )
-    batch.add_argument(
-        "--jobs", type=_jobs, default=2, help="items run at once (default: 2)"
     )
     batch.add_argument(
         "--rerun",
@@ -345,7 +333,6 @@ def batch(args: argparse.Namespace) -> int:
                 publisher,
                 loaded,
                 outcomes,
-                jobs=args.jobs,
                 force=args.rerun,
                 intermediate_object_store_id=args.intermediate_object_store,
                 outputs_object_store_id=args.outputs_object_store,
@@ -363,9 +350,7 @@ def batch(args: argparse.Namespace) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     """Run the command; the process exit status."""
     args = build_parser().parse_args(argv)
-    # A batch runs items at once; the thread name says whose line it is.
-    log_format = "[%(threadName)s] %(message)s" if args.command == "batch" else None
-    logging.basicConfig(level=logging.INFO, format=log_format or "%(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     # httpx logs every request line; the publisher logs what matters.
     logging.getLogger("httpx").setLevel(logging.WARNING)
 

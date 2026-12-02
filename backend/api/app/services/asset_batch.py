@@ -16,14 +16,12 @@ Every item is checked as `run` checks it, all before anything runs, and a
 file with any bad item is refused whole. An item whose subject already has a
 bundle from this producer version in the bundles dir is skipped without
 asking Galaxy anything, so a batch can be run again after a failure and
-only what's missing runs. The rest go through the publisher's
-run_and_publish, a few at a time, and one item's failure never stops
-another's.
+only what's missing runs. The rest are all invoked first, so Galaxy runs
+them side by side, then each is waited on and published in turn, and one
+item's failure never stops another's.
 """
 
 import logging
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, Collection, Dict, List, Optional, Tuple
@@ -273,21 +271,20 @@ def _describe_error(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def _run_item(
+def _invoke_item(
     publisher: AssetPublisher,
     producer: Producer,
     outcome: ItemOutcome,
     force: bool,
     intermediate_object_store_id: Optional[str],
     outputs_object_store_id: Optional[str],
-) -> ItemOutcome:
+) -> Tuple[ItemOutcome, Optional[RunResult]]:
+    """Upload an item's inputs and invoke the workflow on them; the run, or
+    the item's outcome if it went no further."""
     item = outcome.item
-    # Names the item in the publisher's log lines, which interleave.
-    threading.current_thread().name = f"item {outcome.number}"
-    logger.info("Running %s", item.describe())
-    started: List[RunResult] = []
+    logger.info("item %d (%s): running", outcome.number, item.describe())
     try:
-        result = publisher.run_and_publish(
+        started = publisher.run(
             producer,
             item.assembly,
             item.inputs,
@@ -295,59 +292,83 @@ def _run_item(
             intermediate_object_store_id=intermediate_object_store_id,
             outputs_object_store_id=outputs_object_store_id,
             compared_to=item.compare_to,
-            on_invoked=started.append,
         )
     except AlreadyPublished as exc:
-        # The same recipe was published since the plan was made; if that
-        # was noticed only at publish, the run it started is kept too.
-        return replace(
-            outcome,
-            status=SKIPPED,
-            bundle_id=exc.path.stem,
-            invocation_id=started[0].invocation_id if started else None,
-        )
+        # The same recipe was published since the plan was made.
+        return replace(outcome, status=SKIPPED, bundle_id=exc.path.stem), None
     except Exception as exc:
-        if not isinstance(exc, PublishError):
-            logger.exception("%s failed unexpectedly", item.describe())
-        return replace(
-            outcome,
-            status=FAILED,
-            error=_describe_error(exc),
-            invocation_id=started[0].invocation_id if started else None,
-        )
-    logger.info("Published %s", result.manifest.bundle_id)
-    return replace(
-        outcome,
-        status=PUBLISHED,
-        bundle_id=result.manifest.bundle_id,
-        invocation_id=result.manifest.galaxy.invocation_id,
+        return _failed(outcome, exc), None
+    return outcome, started
+
+
+def _publish_item(
+    publisher: AssetPublisher,
+    producer: Producer,
+    outcome: ItemOutcome,
+    started: RunResult,
+    force: bool,
+) -> ItemOutcome:
+    """Wait on an item's invocation and publish it."""
+    item = outcome.item
+    outcome = replace(outcome, invocation_id=started.invocation_id)
+    logger.info(
+        "item %d (%s): publishing invocation %s",
+        outcome.number,
+        item.describe(),
+        started.invocation_id,
     )
+    try:
+        result = publisher.publish(
+            producer,
+            item.assembly,
+            started.invocation_id,
+            force=force,
+            compared_to=item.compare_to,
+        )
+    except AlreadyPublished as exc:
+        # Published since this run was invoked; the run is kept too.
+        return replace(outcome, status=SKIPPED, bundle_id=exc.path.stem)
+    except Exception as exc:
+        return _failed(outcome, exc)
+    logger.info(
+        "item %d (%s): published %s",
+        outcome.number,
+        item.describe(),
+        result.manifest.bundle_id,
+    )
+    return replace(outcome, status=PUBLISHED, bundle_id=result.manifest.bundle_id)
+
+
+def _failed(outcome: ItemOutcome, exc: Exception) -> ItemOutcome:
+    if not isinstance(exc, PublishError):
+        logger.exception(
+            "item %d (%s) failed unexpectedly", outcome.number, outcome.item.describe()
+        )
+    return replace(outcome, status=FAILED, error=_describe_error(exc))
 
 
 def run_batch(
     publisher: AssetPublisher,
     batch: Batch,
     planned: List[ItemOutcome],
-    jobs: int = 2,
     force: bool = False,
     intermediate_object_store_id: Optional[str] = None,
     outputs_object_store_id: Optional[str] = None,
 ) -> List[ItemOutcome]:
-    """Run the planned items, at most jobs at a time; every item's outcome,
-    in order.
+    """Run the planned items; every item's outcome, in order.
+
+    Every item is invoked before any is waited on, so Galaxy runs them side
+    by side, then each is waited on and published in turn.
 
     force is passed to the publisher, so an item whose recipe is already
     published still publishes a new bundle beside it (what --rerun wants).
     Without it, such an item is skipped once its inputs are hashed.
-    Items with different subjects have different recipes, so they never
-    contend for the publisher's recipe lock.
     """
-    pending = [o for o in planned if o.status == WOULD_RUN]
-    if not pending:
+    if not any(o.status == WOULD_RUN for o in planned):
         return planned
     try:
-        # Found or imported once up front: items looking it up at the same
-        # moment on a Galaxy that doesn't have it would each import it.
+        # Found or imported once up front, so a workflow Galaxy can't take
+        # fails every item before any item's inputs are uploaded.
         publisher.workflow(batch.producer)
     except Exception as exc:
         error = f"couldn't get the workflow: {_describe_error(exc)}"
@@ -356,20 +377,25 @@ def run_batch(
             for o in planned
         ]
 
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        futures = {
-            o.number: pool.submit(
-                _run_item,
+    invoked = []
+    for outcome in planned:
+        started = None
+        if outcome.status == WOULD_RUN:
+            outcome, started = _invoke_item(
                 publisher,
                 batch.producer,
-                o,
+                outcome,
                 force,
                 intermediate_object_store_id,
                 outputs_object_store_id,
             )
-            for o in pending
-        }
-    return [futures[o.number].result() if o.number in futures else o for o in planned]
+        invoked.append((outcome, started))
+    return [
+        outcome
+        if started is None
+        else _publish_item(publisher, batch.producer, outcome, started, force)
+        for outcome, started in invoked
+    ]
 
 
 def summary_line(outcomes: List[ItemOutcome]) -> str:

@@ -1204,15 +1204,9 @@ class AssetPublisher:
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
         compared_to: Optional[str] = None,
-        on_invoked: Optional[Callable[[RunResult], None]] = None,
     ) -> PublishResult:
         """run, then publish the invocation it started: what the CLI's run
-        and each item of a batch do.
-
-        on_invoked is told about the run as soon as the workflow is invoked,
-        so a caller still has the invocation id to finish with publish if
-        publishing then fails.
-        """
+        does."""
         started = self.run(
             producer,
             accession,
@@ -1222,8 +1216,6 @@ class AssetPublisher:
             outputs_object_store_id=outputs_object_store_id,
             compared_to=compared_to,
         )
-        if on_invoked is not None:
-            on_invoked(started)
         return self.publish(
             producer,
             accession,
