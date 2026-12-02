@@ -23,7 +23,7 @@ from app.services.asset_batch import (
 )
 from app.services.asset_galaxy import GalaxyClient
 from app.services.asset_publisher import AssetPublisher
-from app.services.asset_registry import ASSETS_DIR, ProducerRegistry
+from app.services.asset_registry import ASSETS_DIR, ProducerRegistry, RegistryError
 from app.services.asset_store import load_manifest, manifests_for_subject
 from scripts import publish_assets
 from tests.test_asset_publisher import (
@@ -190,6 +190,25 @@ def test_a_yaml_error_does_not_quote_the_file(tmp_path):
         load_batch(path, ProducerRegistry.load(), CATALOG)
     assert "SECRET" not in str(raised.value)
     assert "line 4" in str(raised.value)
+
+
+def test_a_yaml_error_with_no_place_still_refuses_the_file(tmp_path):
+    # A control character stops PyYAML's reader, whose error has no problem
+    # or mark to report.
+    path = tmp_path / "b.yml"
+    path.write_text("producer: read-coverage\x07\nversion: 1\n")
+    with pytest.raises(BatchError) as raised:
+        load_batch(path, ProducerRegistry.load(), CATALOG)
+    assert raised.value.problems == ["isn't YAML: can't be parsed"]
+
+
+def test_a_file_that_isnt_utf8_is_refused(tmp_path):
+    path = tmp_path / "b.yml"
+    path.write_bytes(b"producer: read-coverage\nversion: \xff\n")
+    with pytest.raises(BatchError) as raised:
+        load_batch(path, ProducerRegistry.load(), CATALOG)
+    [problem] = raised.value.problems
+    assert problem.startswith("can't read it: 'utf-8' codec can't decode")
 
 
 def test_an_unknown_home_directory_is_an_item_problem(tmp_path, reads):
@@ -631,6 +650,50 @@ def test_cli_batch_needs_galaxy_only_to_run_something(
     path = cli_batch(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
     assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
     assert "GALAXY_URL and GALAXY_API_KEY" in capsys.readouterr().err
+
+
+def test_cli_batch_refuses_when_the_catalog_cant_load(
+    cli_galaxy, reads, bundles_dir, tmp_path, monkeypatch, capsys
+):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("CATALOG_PATH", str(empty))
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"))
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir)]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    assert "error: no assemblies in " in capsys.readouterr().err
+    assert cli_galaxy.requests == []
+
+
+def test_cli_batch_refuses_when_the_registry_cant_load(
+    cli_galaxy, reads, bundles_dir, tmp_path, monkeypatch, capsys
+):
+    def broken():
+        raise RegistryError("producers/read-coverage/v1.yml: bad")
+
+    monkeypatch.setattr(publish_assets.ProducerRegistry, "load", broken)
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"))
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir)]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    assert capsys.readouterr().err == "error: producers/read-coverage/v1.yml: bad\n"
+    assert cli_galaxy.requests == []
+
+
+@pytest.mark.parametrize(
+    "url", ["ftp://galaxy.test", "https://user:s3cret@galaxy.test"]
+)
+def test_cli_batch_refuses_a_bad_galaxy_url(
+    cli_galaxy, reads, bundles_dir, tmp_path, monkeypatch, capsys, url
+):
+    monkeypatch.setenv("GALAXY_URL", url)
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"))
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir)]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    err = capsys.readouterr().err
+    assert err.startswith("error: GALAXY_URL must")
+    assert "s3cret" not in err
+    assert cli_galaxy.requests == []
+    assert not bundles_dir.exists()
 
 
 @pytest.mark.parametrize("jobs", ["0", "-1", "x"])
