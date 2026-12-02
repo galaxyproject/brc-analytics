@@ -681,6 +681,12 @@ def test_an_unreadable_manifest_fails_its_item_rather_than_guess(
     assert by_status(planned) == [FAILED, WOULD_RUN]
     assert broken.name in planned[0].error
 
+    # Running the plan leaves that item alone: it isn't run on a guess.
+    outcomes = run_batch(make_publisher(galaxy, bundles_dir), batch, planned)
+    assert by_status(outcomes) == [FAILED, PUBLISHED]
+    assert outcomes[0] == planned[0]
+    assert galaxy.history_names == [f"BRC assets: read-coverage v1 {OTHER_ACCESSION}"]
+
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read anything")
 @pytest.mark.parametrize("unreadable", ["bundles dir", "assembly's dir", "manifest"])
