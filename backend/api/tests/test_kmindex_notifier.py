@@ -952,6 +952,25 @@ async def test_an_email_saved_after_its_hold_was_sent_still_follows_the_job(db, 
 
 
 @pytest.mark.asyncio
+async def test_an_email_on_an_expired_hold_says_stopped(db, mail):
+    # Dated after its hold, as when the search was sent again with an
+    # address; an older row gets "stopped" from the watch limit on its own.
+    hold_id = await _hold(db, "a", created=NOW - timedelta(days=8))
+    row_id = await _add(db, hold_id=hold_id)
+    galaxy = _holding_galaxy()
+
+    await kmindex_notifier.sweep_notifications(NOW)
+    await notify_pass(galaxy, now=NOW)
+
+    mail.assert_awaited_once_with(
+        "stopped",
+        "ana@example.org",
+        "https://brc-analytics.org/logan-search",
+        str(row_id),
+    )
+
+
+@pytest.mark.asyncio
 async def test_sweep_expires_old_holds(db):
     old = await _hold(db, "old", created=NOW - timedelta(days=8))
     new = await _hold(db, "new")
