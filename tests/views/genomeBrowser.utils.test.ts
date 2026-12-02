@@ -222,14 +222,15 @@ describe("partitionLatest's downloads", () => {
     ).toEqual([]);
   });
 
-  it("falls back to the first bundle when the latest isn't listed", () => {
+  it("offers nothing from a producer whose latest bundle isn't listed", () => {
     const assets = {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], latest: "rc-gone" }],
     };
-    expect(partitionLatest(assets).downloads).toEqual(
-      partitionLatest(ASSETS).downloads
-    );
+    expect(partitionLatest(assets)).toEqual({
+      config: undefined,
+      downloads: [],
+    });
   });
 
   it("prefixes stable URLs with the backend's origin when it has its own", async () => {

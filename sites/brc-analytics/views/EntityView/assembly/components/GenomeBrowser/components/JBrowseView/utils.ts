@@ -12,16 +12,16 @@ import {
 } from "./types";
 
 /**
- * Each producer's latest bundle.
+ * Each producer's latest bundle. The API always names one of the bundles it
+ * lists, so a producer whose latest isn't there shows nothing.
  * @param assets - The assembly's published bundles.
  * @returns The bundle each producer names as its latest.
  */
 export function latestBundles(assets: AssemblyAssetsResponse): AssetBundle[] {
-  return assets.producers.flatMap(({ bundles, latest }) => {
-    const bundle =
-      bundles.find(({ bundle_id }) => bundle_id === latest) ?? bundles[0];
-    return bundle ? [bundle] : [];
-  });
+  return assets.producers.flatMap(
+    ({ bundles, latest }) =>
+      bundles.find(({ bundle_id }) => bundle_id === latest) ?? []
+  );
 }
 
 /**
