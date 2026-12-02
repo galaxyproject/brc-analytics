@@ -3,6 +3,7 @@ publisher's fake Galaxy."""
 
 import functools
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -476,6 +477,72 @@ def test_an_unexpected_error_is_one_items_failure(galaxy, reads, bundles_dir, tm
     assert by_status(outcomes) == [FAILED, PUBLISHED]
     assert outcomes[0].invocation_id is None
     assert "KeyError" in outcomes[0].error
+
+
+def test_an_interrupted_batch_still_reports_every_invocation(
+    galaxy, reads, bundles_dir, tmp_path
+):
+    # Ctrl-C while the second item is waited on: the first is published,
+    # and the other two keep the invocations they can be finished from.
+    waited = set()
+
+    def interrupt(request):
+        path = request.url.path
+        if request.method == "GET" and re.fullmatch(r"/api/invocations/\w+", path):
+            waited.add(path)
+            if len(waited) == 2:
+                raise KeyboardInterrupt
+
+    galaxy.before = interrupt
+    assemblies = CATALOG | {THIRD_ACCESSION}
+    items = [
+        {"assembly": accession, "inputs": {"reads": str(reads["good"])}}
+        for accession in (ACCESSION, OTHER_ACCESSION, THIRD_ACCESSION)
+    ]
+    batch = load_batch(
+        write_batch(tmp_path, items), ProducerRegistry.load(), assemblies
+    )
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir, assemblies),
+        batch,
+        plan_batch(batch, bundles_dir),
+    )
+    assert by_status(outcomes) == [PUBLISHED, FAILED, FAILED]
+    assert [o.invocation_id for o in outcomes] == list(galaxy.invocations)
+    for outcome in outcomes[1:]:
+        assert outcome.error == "interrupted"
+        assert f"publish --invocation {outcome.invocation_id}" in outcome.line()
+    # The third item was never waited on.
+    assert len(waited) == 2
+
+
+def test_a_batch_interrupted_while_invoking_invokes_nothing_more(
+    galaxy, reads, bundles_dir, tmp_path
+):
+    def interrupt(request):
+        if request.method == "POST" and request.url.path.endswith("/invocations"):
+            if len(galaxy.invoke_payloads) == 1:
+                raise KeyboardInterrupt
+
+    galaxy.before = interrupt
+    assemblies = CATALOG | {THIRD_ACCESSION}
+    items = [
+        {"assembly": accession, "inputs": {"reads": str(reads["good"])}}
+        for accession in (ACCESSION, OTHER_ACCESSION, THIRD_ACCESSION)
+    ]
+    batch = load_batch(
+        write_batch(tmp_path, items), ProducerRegistry.load(), assemblies
+    )
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir, assemblies),
+        batch,
+        plan_batch(batch, bundles_dir),
+    )
+    assert by_status(outcomes) == [FAILED, FAILED, FAILED]
+    assert all(o.error == "interrupted" for o in outcomes)
+    [invocation_id] = galaxy.invocations
+    assert [o.invocation_id for o in outcomes] == [invocation_id, None, None]
+    assert not bundles_dir.exists() or not list(bundles_dir.rglob("*.json"))
 
 
 def test_every_item_is_invoked_before_any_is_waited_on(

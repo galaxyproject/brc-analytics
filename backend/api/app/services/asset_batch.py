@@ -52,6 +52,8 @@ SKIPPED = "skipped"
 FAILED = "failed"
 WOULD_RUN = "would-run"
 
+INTERRUPTED = "interrupted"
+
 
 class BatchError(ValueError):
     """A batch file that can't run, with every problem found in it."""
@@ -358,7 +360,9 @@ def run_batch(
     """Run the planned items; every item's outcome, in order.
 
     Every item is invoked before any is waited on, so Galaxy runs them side
-    by side, then each is waited on and published in turn.
+    by side, then each is waited on and published in turn. Interrupted
+    (Ctrl-C), it stops there and still returns every outcome: an item not
+    yet published has failed, with its invocation if it was invoked.
 
     force is passed to the publisher, so an item whose recipe is already
     published still publishes a new bundle beside it (what --rerun wants).
@@ -378,24 +382,48 @@ def run_batch(
         ]
 
     invoked = []
+    interrupted = False
     for outcome in planned:
         started = None
         if outcome.status == WOULD_RUN:
-            outcome, started = _invoke_item(
-                publisher,
-                batch.producer,
-                outcome,
-                force,
-                intermediate_object_store_id,
-                outputs_object_store_id,
-            )
+            if interrupted:
+                outcome = replace(outcome, status=FAILED, error=INTERRUPTED)
+            else:
+                try:
+                    outcome, started = _invoke_item(
+                        publisher,
+                        batch.producer,
+                        outcome,
+                        force,
+                        intermediate_object_store_id,
+                        outputs_object_store_id,
+                    )
+                except KeyboardInterrupt:
+                    interrupted = True
+                    outcome = replace(outcome, status=FAILED, error=INTERRUPTED)
         invoked.append((outcome, started))
-    return [
-        outcome
-        if started is None
-        else _publish_item(publisher, batch.producer, outcome, started, force)
-        for outcome, started in invoked
-    ]
+
+    outcomes = []
+    for outcome, started in invoked:
+        if started is not None:
+            # Once interrupted, nothing more is waited on, but every item
+            # invoked still reports its invocation, to finish it from.
+            if not interrupted:
+                try:
+                    outcome = _publish_item(
+                        publisher, batch.producer, outcome, started, force
+                    )
+                except KeyboardInterrupt:
+                    interrupted = True
+            if interrupted:
+                outcome = replace(
+                    outcome,
+                    status=FAILED,
+                    invocation_id=started.invocation_id,
+                    error=INTERRUPTED,
+                )
+        outcomes.append(outcome)
+    return outcomes
 
 
 def summary_line(outcomes: List[ItemOutcome]) -> str:
