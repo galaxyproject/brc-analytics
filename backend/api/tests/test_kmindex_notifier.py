@@ -883,8 +883,13 @@ async def test_a_hold_a_proxy_refuses_does_not_block_the_rest(db, monkeypatch):
 
     assert await kmindex_notifier.send_held_searches(galaxy) == 1
 
-    assert (await _get_hold(db, stuck)).status == "waiting"
+    hold = await _get_hold(db, stuck)
+    # Counted, so it sits out the resend delay and fails after the limit
+    # instead of taking a batch slot every pass until it expires.
+    assert (hold.status, hold.attempts) == ("waiting", 1)
     assert (await _get_hold(db, other)).galaxy_job_id == "job2"
+    await kmindex_notifier.send_held_searches(galaxy)
+    assert galaxy.submit_kmindex_query.await_count == 2
 
 
 @pytest.mark.asyncio

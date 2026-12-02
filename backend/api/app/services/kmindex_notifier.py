@@ -380,19 +380,21 @@ async def send_held_searches(
                     hold_id,
                     type(e).__name__,
                 )
+                turned_away = _answered_4xx(e)
                 # Nothing reached Galaxy, so the next pass is free to try again.
-                if galaxy_never_got_it(e):
-                    if _answered_4xx(e):
-                        # Galaxy answered the probe, so this is about the one
-                        # search: the rest of the batch still goes.
-                        continue
+                if galaxy_never_got_it(e) and not turned_away:
                     break
                 if unconfirmed + 1 >= HELD_UNCONFIRMED_SENDS:
-                    # Sending it yet again could queue a third copy; the
-                    # email says it failed, and asking again is the user's call.
+                    # Sending it yet again could queue a third copy, or meet
+                    # the same proxy again; the email says it failed, and
+                    # asking again is the user's call.
                     await _write(mark_hold_failed, hold_id)
                 else:
                     await _write(touch_hold, hold_id)
+                if turned_away:
+                    # Galaxy answered the probe, so this is about the one
+                    # search: the rest of the batch still goes.
+                    continue
                 break
             logger.warning(
                 "Held search %s: Galaxy refused it (%s)", hold_id, type(e).__name__

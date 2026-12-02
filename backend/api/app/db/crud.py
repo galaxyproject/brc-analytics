@@ -711,8 +711,8 @@ async def mark_hold_failed(session: AsyncSession, hold_id: uuid.UUID) -> None:
 
 
 async def touch_hold(session: AsyncSession, hold_id: uuid.UUID) -> None:
-    """Count one more send Galaxy may have received without answering.
-    Caller commits."""
+    """Count one more send that didn't go through: one Galaxy may have
+    received without answering, or one a proxy turned away. Caller commits."""
     row = await get_hold(session, hold_id)
     if row is not None:
         row.attempts = (row.attempts or 0) + 1
