@@ -34,8 +34,8 @@ def upgrade() -> None:
             name="ck_kmindex_notifications_target",
         ),
     )
-    # The watcher reads pending rows oldest first; the purge reads the rest by
-    # age.
+    # The watcher filters on status = 'pending'; the deadline sweep and the
+    # purge read each status by age.
     op.create_index(
         "ix_kmindex_notifications_status_created_at",
         "kmindex_notifications",
