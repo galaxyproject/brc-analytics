@@ -78,6 +78,9 @@ def test_compose_subjects_are_fixed(kind, subject):
     assert LINK in text
     assert f'href="{LINK}"' in html
     assert "You asked to be emailed when this search finished." in text
+    # Anyone can type any address into the form.
+    assert "If you didn't ask for this, you can ignore it." in text
+    assert "If you didn&#x27;t ask for this, you can ignore it." in html
 
 
 def test_compose_carries_no_other_variable_text():

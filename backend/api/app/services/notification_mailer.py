@@ -39,6 +39,8 @@ _OPENINGS: dict[str, str] = {
 }
 
 _WHY = "You asked to be emailed when this search finished."
+# The form takes any address, so this may reach someone who didn't.
+_IGNORE = "If you didn't ask for this, you can ignore it."
 
 
 def notifications_enabled(settings: Settings) -> bool:
@@ -62,12 +64,12 @@ def compose(kind: NotifyKind, link: str) -> tuple[str, str, str]:
     @returns: (subject, text, html).
     """
     opening = _OPENINGS[kind]
-    text = f"{opening}\n\n{link}\n\n{_WHY}\n"
+    text = f"{opening}\n\n{link}\n\n{_WHY} {_IGNORE}\n"
     safe = html.escape(link, quote=True)
     body = (
         f"<p>{html.escape(opening)}</p>"
         f'<p><a href="{safe}">{safe}</a></p>'
-        f"<p>{html.escape(_WHY)}</p>"
+        f"<p>{html.escape(_WHY)} {html.escape(_IGNORE)}</p>"
     )
     return _SUBJECTS[kind], text, body
 
