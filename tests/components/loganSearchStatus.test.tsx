@@ -273,4 +273,16 @@ describe("a search kept while Galaxy isn't answering", () => {
 
     expect(screen.getByRole("button", { name: "Searching..." })).toBeTruthy();
   });
+
+  test("says when checking on it keeps failing", () => {
+    const warning = "Bad Gateway -- still trying.";
+    render(
+      <LoganSearchStatus
+        search={{ ...kept(), pollWarning: warning } as unknown as Search}
+      />
+    );
+
+    expect(screen.getByText(warning)).toBeTruthy();
+    expect(screen.getByText("Search saved")).toBeTruthy();
+  });
 });

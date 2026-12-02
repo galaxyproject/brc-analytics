@@ -342,10 +342,13 @@ const REQUEST_WAIT_GAVE_UP =
 // A held search waits on an outage, which is measured in hours, and the
 // backend only sends held searches once a minute.
 const HOLD_POLLING_INTERVAL = 30000;
-const HOLD_ENDED: Record<string, string> = {
+// "failed" also covers a send whose answer was lost twice, when Galaxy may
+// in fact be running it, so it doesn't say Galaxy refused it.
+const HOLD_ENDED: Partial<Record<KmindexHoldAnswer["status"], string>> = {
   expired:
     "Galaxy didn't come back in time for this search to run. Send it again.",
-  failed: "Galaxy turned this search down when it came back. Send it again.",
+  failed:
+    "This search couldn't be started when Galaxy came back. Send it again.",
 };
 // Merging the shards of a search that fanned out over many indexes runs well
 // past the 300 s this request and dev's nginx both give up at. The backend
@@ -1093,6 +1096,35 @@ export const useKmindexSearch = (
       };
 
       /**
+       * Ask again after a failed check, backing off as any poll does, and
+       * say so once it keeps happening, so the card doesn't promise it's
+       * checking while every check fails.
+       * @param error - Why the check failed.
+       */
+      const retry = async (error: unknown): Promise<void> => {
+        failures += 1;
+        if (failures >= POLLING_FAILURES_BEFORE_WARNING) {
+          const message = await toErrorMessage(
+            error,
+            "Lost touch with the server"
+          );
+          if (generation !== pollGenerationRef.current) return;
+          setState((prev) => ({
+            ...prev,
+            pollWarning: `${message} -- still trying.`,
+          }));
+        }
+        bookTick(
+          pollRef,
+          tick,
+          Math.min(
+            HOLD_POLLING_INTERVAL * 2 ** failures,
+            POLLING_BACKOFF_CAP_MS
+          )
+        );
+      };
+
+      /**
        * Ask once where the hold has got to. The backend answers even while
        * Galaxy is down, so a failure here is the backend's own, and is
        * retried with the same backoff as any poll.
@@ -1118,19 +1150,12 @@ export const useKmindexSearch = (
             stop(message);
             return;
           }
-          failures += 1;
-          bookTick(
-            pollRef,
-            tick,
-            Math.min(
-              HOLD_POLLING_INTERVAL * 2 ** failures,
-              POLLING_BACKOFF_CAP_MS
-            )
-          );
+          await retry(error);
           return;
         }
         if (generation !== pollGenerationRef.current) return;
         failures = 0;
+        setState((prev) => ({ ...prev, pollWarning: null }));
         const ended = HOLD_ENDED[answer.status];
         if (ended) {
           stop(ended);

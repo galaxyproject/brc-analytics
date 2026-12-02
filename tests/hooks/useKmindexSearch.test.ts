@@ -1857,7 +1857,7 @@ describe("a search held while Galaxy isn't answering", () => {
   });
 
   it.each([
-    ["failed", "turned this search down"],
+    ["failed", "couldn't be started"],
     ["expired", "didn't come back"],
   ])("stops with a reason when the hold is %s", async (status, words) => {
     setUrl(`?hold=${HOLD_ID}`);
@@ -1880,6 +1880,41 @@ describe("a search held while Galaxy isn't answering", () => {
 
     expect(result.current.pendingHoldId).toBeNull();
     expect(result.current.error).toContain("No such held search");
+  });
+
+  it("keeps checking a hold through a failed poll", async () => {
+    setUrl(`?hold=${HOLD_ID}`);
+    holdAnswers([
+      new MockHTTPError(500, "Internal Server Error"),
+      held,
+      queued,
+    ]);
+
+    const { result } = await renderSettled();
+    await advance(0);
+    expect(result.current.pendingHoldId).toBe(HOLD_ID);
+    expect(result.current.error).toBeNull();
+
+    await advance(240000);
+    expect(result.current.jobId).toBe(JOB_ID);
+  });
+
+  it("says when checks on a hold keep failing, until one answers", async () => {
+    setUrl(`?hold=${HOLD_ID}`);
+    const down = new MockHTTPError(502, "Bad Gateway");
+    holdAnswers([down, down, down, held]);
+
+    const { result } = await renderSettled();
+    await advance(0);
+    await advance(60000);
+    expect(result.current.pollWarning).toBeNull();
+    await advance(60000);
+    expect(result.current.pollWarning).toContain("still trying");
+    expect(result.current.pendingHoldId).toBe(HOLD_ID);
+
+    await advance(60000);
+    expect(result.current.pollWarning).toBeNull();
+    expect(result.current.pendingHoldId).toBe(HOLD_ID);
   });
 
   it("is cleared by reset", async () => {

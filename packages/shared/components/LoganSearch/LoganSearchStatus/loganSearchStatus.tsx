@@ -84,6 +84,11 @@ export const LoganSearchStatus = ({
             <Chip color="warning" label="Galaxy isn't answering" size="small" />
           </ControlRow>
           <LinearProgress sx={{ mt: 2 }} />
+          {pollWarning && (
+            <Alert severity="warning" sx={{ mt: 2 }}>
+              {pollWarning}
+            </Alert>
+          )}
           <Typography color="textSecondary" sx={{ mt: 1 }} variant="body2">
             Galaxy isn&apos;t answering right now, usually because it&apos;s
             down for maintenance. Your search is saved and will start when
