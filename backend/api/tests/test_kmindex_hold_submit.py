@@ -262,22 +262,25 @@ async def test_no_database_means_a_quick_503(held, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_an_email_asked_for_waits_on_the_hold(held, monkeypatch):
-    _, client, _ = held
+    # Through the real save: it never raises, so a hold id lost on the way to
+    # the row would still answer 202 and the email would never be sent.
+    _, client, factory = held
     monkeypatch.setenv("RESEND_API_KEY", "re_test")
     monkeypatch.setenv("NOTIFY_FROM", "Logan Search <noreply@galaxyproject.org>")
     monkeypatch.setenv("NOTIFY_RESULT_URLS", "https://x.org/r?job=")
     get_settings.cache_clear()
-    saves = AsyncMock()
-    monkeypatch.setattr(kmindex_notify, "save_notification", saves)
+    monkeypatch.setattr(kmindex_notify, "db_session", kmindex_holds.db_session)
     monkeypatch.setattr(kmindex_notify, "check_caps", AsyncMock())
 
     body = _submit(
         client, {**SUBMISSION_PAYLOAD, "notify_email": "ana@example.org"}
     ).json()
 
-    kwargs = saves.await_args.kwargs
-    assert str(kwargs["hold_id"]) == body["hold_id"]
-    assert kwargs["galaxy_job_id"] is None and kwargs["tool_request_id"] is None
+    async with factory() as session:
+        [row] = (await session.execute(select(KmindexNotification))).scalars().all()
+    assert str(row.hold_id) == body["hold_id"]
+    assert row.email == "ana@example.org"
+    assert row.galaxy_job_id is None and row.tool_request_id is None
 
 
 @pytest.mark.asyncio
