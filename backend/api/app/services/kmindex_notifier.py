@@ -147,10 +147,8 @@ async def book_held_requests(galaxy: GalaxyService, *, batch: int = 200) -> int:
     """
     Follow every held search to its job and book it, whether anyone is polling.
 
-    A held search used to be booked -- its kmindex_submissions row, and a
-    signed-in visitor's ownership -- only when its page polled or the same
-    search was sent again. A tab closed before Galaxy made the job left the
-    search running but never counted and never in the visitor's account.
+    Booking is its kmindex_submissions row and a signed-in visitor's
+    ownership, so a tab closed before Galaxy makes the job still gets both.
 
     @param galaxy: the service account's primary Galaxy; tool request lookups
         have no owner check, so it sees every visitor's request.
