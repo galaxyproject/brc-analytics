@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app.api.v1 import galaxy as galaxy_api
 from app.services import galaxy_service
 from app.services.galaxy_service import (
     GalaxyJobNotComplete,
@@ -422,6 +423,20 @@ def test_export_galaxy_unreachable_is_502(tmp_path, monkeypatch):
     client = export_client(tmp_path, monkeypatch, galaxy)
 
     assert client.get("/galaxy/kmindex/jobs/job1/export").status_code == 502
+
+
+def test_export_without_galaxy_is_503_unless_the_file_is_there(tmp_path, monkeypatch):
+    # No Galaxy to merge from is the 503 the results routes answer, not a 502
+    # that reads as "ask again"; a file already on disk is still served.
+    monkeypatch.delenv("GALAXY_API_KEY", raising=False)
+    client = export_client(tmp_path, monkeypatch, MagicMock())
+    # Built after export_client has pointed the settings at tmp_path.
+    galaxy = GalaxyService(DictCache())
+    client.app.dependency_overrides[galaxy_api.get_galaxy_service] = lambda: galaxy
+    write_parquet(tmp_path / "job2.parquet")
+
+    assert client.get("/galaxy/kmindex/jobs/job1/export").status_code == 503
+    assert client.get("/galaxy/kmindex/jobs/job2/export").status_code == 200
 
 
 def test_export_merged_on_demand_streams_file(tmp_path, monkeypatch):

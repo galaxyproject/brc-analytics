@@ -1024,6 +1024,12 @@ async def serve_kmindex_export(
     # correction (which would serve cleanly and wrong). Merge it now rather than
     # sending the caller off to open the results page first.
     if not await asyncio.to_thread(usable_export_file, path):
+        # Without Galaxy there is nothing to merge from: the 503 the results
+        # routes answer, not a 502 a downloader's loop would retry forever.
+        if not galaxy_service.is_available():
+            raise HTTPException(
+                status_code=503, detail="Galaxy service is not available"
+            )
         path = await _merged_export(job_id, galaxy_service, lane)
 
     try:
