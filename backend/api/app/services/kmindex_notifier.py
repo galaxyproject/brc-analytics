@@ -22,6 +22,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from bioblend import ConnectionError as BioblendConnectionError
+from pydantic import ValidationError
+
 from app.core.config import get_settings
 from app.core.dependencies import get_service_galaxy
 from app.db.crud import (
@@ -308,6 +311,20 @@ async def expire_held_searches(now: datetime) -> int:
     return expired
 
 
+def _answered_4xx(e: BaseException) -> bool:
+    """Whether the failed send got an HTTP 4xx back: a proxy turning the one
+    request away, not a Galaxy nobody can reach."""
+    seen = set()
+    current: Optional[BaseException] = e
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, BioblendConnectionError):
+            status = current.status_code
+            return status is not None and 400 <= status < 500
+        current = current.__cause__ or current.__context__
+    return False
+
+
 async def send_held_searches(
     galaxy: GalaxyService, *, batch: int = HELD_SEND_BATCH
 ) -> int:
@@ -315,7 +332,8 @@ async def send_held_searches(
     Send the searches kept while Galaxy wasn't answering, oldest first.
 
     A search Galaxy refuses is dropped as failed. One that meets Galaxy still
-    down ends the batch, since the rest would only time out behind it.
+    down ends the batch, since the rest would only time out behind it; one a
+    proxy turns away with a 4xx stays waiting without holding up the rest.
 
     @returns: how many Galaxy took this pass.
     """
@@ -330,7 +348,14 @@ async def send_held_searches(
         if not raw:
             await _write(mark_hold_failed, hold_id)
             continue
-        submission = KmindexQuerySubmission.model_validate_json(raw)
+        try:
+            submission = KmindexQuerySubmission.model_validate_json(raw)
+        except ValidationError:
+            # Kept under rules a deploy has since changed: it can never be
+            # sent, and raising here would end every pass before the emails.
+            logger.warning("Held search %s no longer validates; dropped", hold_id)
+            await _write(mark_hold_failed, hold_id)
+            continue
         try:
             response = await galaxy.submit_kmindex_query(submission, wait=0)
         except ToolRequestPending as e:
@@ -357,6 +382,10 @@ async def send_held_searches(
                 )
                 # Nothing reached Galaxy, so the next pass is free to try again.
                 if galaxy_never_got_it(e):
+                    if _answered_4xx(e):
+                        # Galaxy answered the probe, so this is about the one
+                        # search: the rest of the batch still goes.
+                        continue
                     break
                 if unconfirmed + 1 >= HELD_UNCONFIRMED_SENDS:
                     # Sending it yet again could queue a third copy; the

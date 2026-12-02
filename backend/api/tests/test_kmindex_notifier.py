@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.config import get_settings
 from app.db.crud import create_notification, finish_notification
 from app.db.models import Base, KmindexHeldSearch, KmindexNotification
-from app.models.galaxy import GalaxyJobStatus
+from app.models.galaxy import GalaxyJobResponse, GalaxyJobStatus
 from app.services import kmindex_notifier
 from app.services.galaxy_service import (
     GalaxyJobAggregating,
@@ -21,6 +21,7 @@ from app.services.galaxy_service import (
     GalaxySubmitNotStarted,
 )
 from app.services.kmindex_notifier import notify_pass
+from tests.test_galaxy_outage import _bioblend, _wrapped
 
 URL = "https://brc-analytics.org/logan-search?job="
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -863,6 +864,46 @@ async def test_a_maintenance_page_does_not_fail_a_held_search(db):
 
     hold = await _get_hold(db, hold_id)
     assert (hold.status, hold.attempts) == ("waiting", 0)
+
+
+@pytest.mark.asyncio
+async def test_a_hold_a_proxy_refuses_does_not_block_the_rest(db, monkeypatch):
+    # Galaxy answered the probe, so a 4xx page for one search (too large for
+    # the proxy, say) is about that search: the ones behind it still go.
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", AsyncMock())
+    stuck = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    other = await _hold(db, "b")
+    galaxy = _holding_galaxy(
+        _wrapped(
+            _bioblend(413, "<html>Request Entity Too Large</html>"),
+            GalaxySubmitNotStarted("kmindex query submission failed"),
+        ),
+        GalaxyJobResponse(job_id="job2"),
+    )
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 1
+
+    assert (await _get_hold(db, stuck)).status == "waiting"
+    assert (await _get_hold(db, other)).galaxy_job_id == "job2"
+
+
+@pytest.mark.asyncio
+async def test_a_hold_that_no_longer_validates_is_failed_not_raised(db, monkeypatch):
+    # A deploy during the outage can change what a search may hold; the pass
+    # must not die on it every minute, taking booking and emails with it.
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", AsyncMock())
+    broken = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    other = await _hold(db, "b")
+    async with db() as session:
+        hold = await session.get(KmindexHeldSearch, broken)
+        hold.submission = '{"sequence": "ACGT", "indexes": []}'
+        await session.commit()
+    galaxy = _holding_galaxy(GalaxyJobResponse(job_id="job2"))
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 1
+
+    assert (await _get_hold(db, broken)).status == "failed"
+    assert (await _get_hold(db, other)).galaxy_job_id == "job2"
 
 
 @pytest.mark.asyncio
