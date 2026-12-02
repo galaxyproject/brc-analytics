@@ -685,9 +685,7 @@ async def mark_hold_sent(
 ) -> None:
     """Record that Galaxy has the search, drop the search itself, and hand its
     ids to every email waiting on it. Caller commits."""
-    row = await get_hold(session, hold_id)
-    if row is None:
-        return
+    row = await session.get_one(KmindexHeldSearch, hold_id)
     row.status = "sent"
     row.submission = None
     row.search_key = None
@@ -703,20 +701,18 @@ async def mark_hold_sent(
 
 async def mark_hold_failed(session: AsyncSession, hold_id: uuid.UUID) -> None:
     """Galaxy refused the search: drop it. Caller commits."""
-    row = await get_hold(session, hold_id)
-    if row is not None:
-        row.status = "failed"
-        row.submission = None
-        row.search_key = None
+    row = await session.get_one(KmindexHeldSearch, hold_id)
+    row.status = "failed"
+    row.submission = None
+    row.search_key = None
 
 
 async def touch_hold(session: AsyncSession, hold_id: uuid.UUID) -> None:
     """Count one more send that didn't go through: one Galaxy may have
     received without answering, or one a proxy turned away. Caller commits."""
-    row = await get_hold(session, hold_id)
-    if row is not None:
-        row.attempts = (row.attempts or 0) + 1
-        row.last_attempt_at = datetime.now(timezone.utc)
+    row = await session.get_one(KmindexHeldSearch, hold_id)
+    row.attempts += 1
+    row.last_attempt_at = datetime.now(timezone.utc)
 
 
 async def expire_stale_holds(session: AsyncSession, older_than: datetime) -> int:

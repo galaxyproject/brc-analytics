@@ -346,14 +346,11 @@ async def send_held_searches(
     resend_before = datetime.now(timezone.utc) - HELD_RESEND_DELAY
     async with db_session() as db:
         holds = [
-            (hold.id, hold.search_key, hold.submission, hold.attempts or 0)
+            (hold.id, hold.search_key, hold.submission, hold.attempts)
             for hold in await waiting_holds(db, batch, resend_before=resend_before)
         ]
     sent = 0
     for hold_id, search_key, raw, unconfirmed in holds:
-        if not raw:
-            await _write(mark_hold_failed, hold_id)
-            continue
         try:
             submission = KmindexQuerySubmission.model_validate_json(raw)
         except ValidationError:
@@ -414,17 +411,7 @@ async def send_held_searches(
             continue
         await _mark_sent(hold_id, tool_request_id=None, galaxy_job_id=response.job_id)
         sent += 1
-        try:
-            await book_kmindex_job(
-                galaxy, response.job_id, submission, galaxy.credential
-            )
-        except Exception as e:
-            logger.warning(
-                "Held search %s: could not book job %s (%s)",
-                hold_id,
-                response.job_id,
-                type(e).__name__,
-            )
+        await book_kmindex_job(galaxy, response.job_id, submission, galaxy.credential)
     return sent
 
 
