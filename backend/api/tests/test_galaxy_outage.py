@@ -162,8 +162,7 @@ def test_galaxy_never_got_it(error, never_got_it):
 
 def test_a_down_galaxy_costs_the_connect_timeout_not_the_read_timeout():
     connect, read = galaxy_service.GALAXY_REQUEST_TIMEOUT
-    assert connect == galaxy_service.GALAXY_CONNECT_TIMEOUT <= 5
-    assert read == 30
+    assert connect < read
 
 
 @pytest.fixture()

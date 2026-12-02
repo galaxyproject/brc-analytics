@@ -12,6 +12,7 @@ import uuid
 from typing import Optional
 
 from app.core.config import get_settings
+from app.core.galaxy_credential import GalaxyCredential
 from app.db.crud import get_hold, hold_search, waiting_hold
 from app.db.session import db_session
 from app.models.galaxy import KmindexHoldStatus, KmindexQuerySubmission
@@ -25,6 +26,12 @@ HELD_MESSAGE = (
 # What a search that can't be held is told, with Retry-After.
 DOWN_MESSAGE = "Galaxy isn't answering right now. Try the search again later."
 RETRY_AFTER_SECONDS = 300
+
+
+def can_hold(credential: Optional[GalaxyCredential]) -> bool:
+    """Whether a search sent with this credential may be held: not a signed-in
+    visitor's, whose token wouldn't outlast the wait."""
+    return credential is None or credential.kind != "user"
 
 
 async def hold_for_outage(

@@ -516,7 +516,7 @@ async def _send_kmindex_search(
         if held:
             return _SentSearch(_queued_response(held, credential), tool_request_id=held)
 
-    if credential is None or credential.kind != "user":
+    if kmindex_holds.can_hold(credential):
         # Held through an outage and not sent yet: sending it to Galaxy now as
         # well would run it twice once the watcher gets to the hold.
         hold_id = await kmindex_holds.waiting_hold_for(search)
@@ -559,7 +559,7 @@ async def _send_kmindex_search(
             raise
         logger.warning(f"Galaxy isn't answering a submit: {type(e).__name__}")
         hold_id = None
-        if credential is None or credential.kind != "user":
+        if kmindex_holds.can_hold(credential):
             hold_id = await kmindex_holds.hold_for_outage(
                 search, submission, maybe_sent=not galaxy_never_got_it(e)
             )

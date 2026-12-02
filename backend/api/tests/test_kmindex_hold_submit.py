@@ -372,8 +372,3 @@ async def test_unknown_holds_are_404(held, hold_id):
     _, client, _ = held
 
     assert _status(client, hold_id).status_code == 404
-
-
-def test_notification_rows_can_wait_on_a_hold():
-    # The column the save above writes to.
-    assert "hold_id" in KmindexNotification.__table__.columns

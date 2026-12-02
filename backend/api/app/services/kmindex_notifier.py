@@ -417,7 +417,12 @@ async def send_held_searches(
 
 async def run_once(galaxy: GalaxyService) -> None:
     """One pass: send held searches, book held tool requests, then send
-    whatever emails are due -- or, while Galaxy doesn't answer, only sweep."""
+    whatever emails are due -- or, while Galaxy doesn't answer, only sweep.
+
+    Every email waits on the primary Galaxy, including ones for jobs on the
+    legacy Galaxy and the "stopped" ones that ask Galaxy nothing; an outage
+    only delays them.
+    """
     settings = get_settings()
     now = datetime.now(timezone.utc)
     if not await galaxy.is_reachable():
