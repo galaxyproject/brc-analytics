@@ -381,6 +381,12 @@ describe("Synteny's pickers", () => {
         expect.anything()
       )
     );
+    // And starts from its own default pair, not the one picked in the last.
+    await waitFor(() =>
+      expect(screen.getByTestId("synteny-app").textContent).toBe(
+        "LT635625.2 NC_009919.1"
+      )
+    );
   });
 
   it("switch the other assembly's sequence, keeping this one's", async () => {
