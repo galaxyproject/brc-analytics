@@ -17,6 +17,7 @@ from app.models.galaxy import GalaxyJobStatus
 from app.services import kmindex_notifier
 from app.services.galaxy_service import (
     GalaxyJobAggregating,
+    GalaxyJobFailed,
     GalaxyJobNotFound,
     GalaxySubmitNotStarted,
 )
@@ -247,6 +248,22 @@ async def test_merge_in_progress_waits(db, mail, galaxy):
     mail.assert_not_awaited()
     assert (await _row(db, row_id)).status == "pending"
     assert counts["waiting"] == 1
+
+
+@pytest.mark.asyncio
+async def test_job_that_fails_its_merge_sends_failed(db, mail, galaxy):
+    # Galaxy said ok, but reading the results finds the job failed after all.
+    primary, reader = galaxy
+    reader.get_kmindex_results.side_effect = GalaxyJobFailed("kmindex failed")
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    counts = await notify_pass(primary, now=NOW)
+
+    mail.assert_awaited_once_with(
+        "failed", "ana@example.org", URL + "job1", str(row_id)
+    )
+    assert (await _row(db, row_id)).status == "failed_sent"
+    assert counts["failed_sent"] == 1
 
 
 @pytest.mark.asyncio
