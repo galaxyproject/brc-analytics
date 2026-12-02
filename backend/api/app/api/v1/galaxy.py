@@ -3,8 +3,9 @@
 import asyncio
 import json
 import logging
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from bioblend import ConnectionError as BioblendConnectionError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -438,18 +439,25 @@ def _queued_response(
     return JSONResponse(status_code=202, content=body.model_dump())
 
 
+@dataclass(frozen=True)
+class _SentSearch:
+    """
+    A submit's response, and every id the search is known by: its job, its
+    held tool request, or both when a held search has just become a job -- an
+    email asked for on the request has to find this one.
+    """
+
+    response: Any
+    job_id: Optional[str] = None
+    tool_request_id: Optional[str] = None
+
+
 async def _send_kmindex_search(
     request: Request,
     submission: KmindexQuerySubmission,
     galaxy_service: GalaxyService,
-) -> Tuple[Any, Optional[str], Optional[str]]:
-    """
-    Send a search to Galaxy, or attach it to the same search already waiting.
-
-    @returns: the response, and every id the search is known by: its job,
-        its held tool request, or both when a held search has just become a
-        job -- an email asked for on the request has to find this one.
-    """
+) -> _SentSearch:
+    """Send a search to Galaxy, or attach it to the same search already waiting."""
     credential = galaxy_service.credential
     search = kmindex_pending.search_key(
         kmindex_pending.requester(credential, client_ip(request)),
@@ -476,16 +484,16 @@ async def _send_kmindex_search(
                 identity=credential.kind if credential else None,
                 message=f"kmindex job {job_id} from the search already queued",
             )
-            return response, job_id, held
+            return _SentSearch(response, job_id=job_id, tool_request_id=held)
         if held:
-            return _queued_response(held, credential), None, held
+            return _SentSearch(_queued_response(held, credential), tool_request_id=held)
 
     if not await kmindex_pending.claim_search(galaxy_service.cache, search):
         # The same search is being sent right now, from another tab or a
         # reload mid-submit, and may have just been handed back.
         held = await kmindex_pending.queued_for(galaxy_service.cache, search)
         if held:
-            return _queued_response(held, credential), None, held
+            return _SentSearch(_queued_response(held, credential), tool_request_id=held)
         raise HTTPException(
             status_code=409,
             detail=(
@@ -505,10 +513,9 @@ async def _send_kmindex_search(
             credential,
             search,
         )
-        return (
+        return _SentSearch(
             _queued_response(e.tool_request_id, credential),
-            None,
-            e.tool_request_id,
+            tool_request_id=e.tool_request_id,
         )
     except Exception:
         # Nothing queued to attach to, so the same search may go again.
@@ -518,7 +525,7 @@ async def _send_kmindex_search(
     await kmindex_pending.forget(galaxy_service.cache, search)
     logger.info(f"kmindex query submitted successfully: {response.job_id}")
     await book_kmindex_job(galaxy_service, response.job_id, submission, credential)
-    return response, response.job_id, None
+    return _SentSearch(response, job_id=response.job_id)
 
 
 @router.post(
@@ -563,12 +570,12 @@ async def submit_kmindex_query(
         notify = await kmindex_notify.ask_from_request(
             request, address, credential, galaxy_service.cache
         )
-        response, job_id, tool_request_id = await _send_kmindex_search(
-            request, submission, galaxy_service
-        )
+        sent = await _send_kmindex_search(request, submission, galaxy_service)
         if notify is not None:
-            await notify.save(galaxy_job_id=job_id, tool_request_id=tool_request_id)
-        return response
+            await notify.save(
+                galaxy_job_id=sent.job_id, tool_request_id=sent.tool_request_id
+            )
+        return sent.response
 
     except HTTPException:
         raise
