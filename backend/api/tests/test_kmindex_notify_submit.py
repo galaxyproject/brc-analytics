@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.core.galaxy_credential import GalaxyCredential
 from app.db.models import Base, KmindexNotification
 from app.models.galaxy import GalaxyJobResponse
-from app.services import kmindex_notify
+from app.services import kmindex_holds, kmindex_notify
 from app.services.kmindex_notify import normalise_address, result_url_for
 from tests.test_galaxy_submit_ownership import (  # noqa: F401 -- fixture
     SUBMISSION_PAYLOAD,
@@ -44,6 +44,8 @@ def notify(galaxy, monkeypatch):  # noqa: F811 -- fixture
     caps = AsyncMock()
     monkeypatch.setattr(kmindex_notify, "save_notification", saves)
     monkeypatch.setattr(kmindex_notify, "check_caps", caps)
+    # No table behind the in-memory URL; holds have their own tests.
+    monkeypatch.setattr(kmindex_holds, "waiting_hold_for", AsyncMock(return_value=None))
     yield service, client, saves, caps
     get_settings.cache_clear()
 

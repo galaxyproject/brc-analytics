@@ -1,12 +1,16 @@
 """Searches kept while Galaxy is down, and what's kept of them afterwards."""
 
+import logging
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core.config import get_settings
 from app.db.crud import (
     create_notification,
     expire_stale_holds,
@@ -19,6 +23,8 @@ from app.db.crud import (
     waiting_holds,
 )
 from app.db.models import Base, KmindexHeldSearch, KmindexNotification
+from app.models.galaxy import KmindexQuerySubmission
+from app.services import kmindex_holds
 
 URL = "https://brc-analytics.org/logan-search?job="
 SEARCH = '{"sequence": "ACGT", "indexes": ["a"]}'
@@ -148,3 +154,40 @@ async def test_purge_deletes_old_finished_holds_only(db):
 
     left = (await db.execute(select(KmindexHeldSearch))).scalars().all()
     assert [h.id for h in left] == [waiting.id]
+
+
+@asynccontextmanager
+async def _broken_session():
+    raise OperationalError("SELECT", {}, Exception("no such table"))
+    yield  # pragma: no cover
+
+
+@pytest.fixture()
+def broken_db(monkeypatch, caplog):
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    get_settings.cache_clear()
+    monkeypatch.setattr(kmindex_holds, "db_session", _broken_session)
+    caplog.set_level(logging.WARNING)
+    yield caplog
+    get_settings.cache_clear()
+
+
+def _loud(caplog):
+    """Logged as an error with its traceback, so Sentry sees the cause."""
+    return [r for r in caplog.records if r.levelno >= logging.ERROR and r.exc_info]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_hold_lookup_is_loud_and_lets_the_search_go(broken_db):
+    # A broken database shouldn't stop Logan searches, which don't otherwise
+    # need it, but it mustn't pass quietly either.
+    assert await kmindex_holds.waiting_hold_for("k1") is None
+    assert _loud(broken_db)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_hold_is_loud_and_the_caller_says_try_later(broken_db):
+    submission = KmindexQuerySubmission(sequence="ACGT", indexes=["GENOMIC_BCT"])
+
+    assert await kmindex_holds.hold_for_outage("k1", submission) is None
+    assert _loud(broken_db)

@@ -37,8 +37,8 @@ async def hold_for_outage(
         Galaxy may have it; the watcher then resends it only once, later.
 
     @returns: the hold's id, the same one for the same search sent again while
-        it waits; None when it can't be kept (no database), so the caller says
-        to try later instead.
+        it waits; None when it can't be kept (no database, or one that
+        failed), so the caller says to try later instead.
     """
     if not get_settings().DATABASE_URL:
         return None
@@ -52,10 +52,10 @@ async def hold_for_outage(
             )
             await db.commit()
             return hold.id
-    except Exception as e:
-        logger.error(
-            "Could not hold a search through the outage (%s)", type(e).__name__
-        )
+    except Exception:
+        # The visitor is told to try later either way; the traceback is what
+        # says why the search couldn't be kept.
+        logger.exception("Could not hold a search through the outage")
         return None
 
 
@@ -64,15 +64,17 @@ async def waiting_hold_for(search_key: str) -> Optional[uuid.UUID]:
     The hold the same search is already waiting in, if any.
 
     @returns: its id, or None when there's none or no way to look; the caller
-        then sends the search as usual.
+        then sends the search as usual, since a broken database shouldn't stop
+        searches that otherwise don't need it.
     """
     if not get_settings().DATABASE_URL:
         return None
     try:
         async with db_session() as db:
             hold = await waiting_hold(db, search_key)
-    except Exception as e:
-        logger.warning("Could not look for a held search (%s)", type(e).__name__)
+    except Exception:
+        # Loud, since sending anyway can run a held search twice.
+        logger.exception("Could not look for a held search; sending it anyway")
         return None
     return hold.id if hold is not None else None
 
