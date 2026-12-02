@@ -638,14 +638,14 @@ export const useKmindexSearch = (
       credentials: "include",
       timeout: 120000,
     })
-      .json<{ count: number; indexes: string[]; notify_email?: boolean }>()
-      .then(({ indexes, notify_email }) => {
+      .json<{ count: number; indexes: string[]; notify_available?: boolean }>()
+      .then(({ indexes, notify_available }) => {
         if (!cancelled)
           setState((prev) => ({
             ...prev,
             indexes,
             isLoadingIndexes: false,
-            notifyAvailable: notify_email === true,
+            notifyAvailable: notify_available === true,
           }));
       })
       .catch(async (error: unknown) => {

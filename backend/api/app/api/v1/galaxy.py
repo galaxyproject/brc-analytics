@@ -336,7 +336,7 @@ async def list_kmindex_indexes(
         return {
             "count": len(indexes),
             "indexes": indexes,
-            "notify_email": notifications_enabled(get_settings()),
+            "notify_available": notifications_enabled(get_settings()),
         }
     except Exception as e:
         # The detail is rendered on the search page, so it says what happened

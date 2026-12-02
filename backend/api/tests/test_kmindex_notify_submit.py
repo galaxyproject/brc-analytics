@@ -519,11 +519,15 @@ def test_indexes_reports_notify_flag(notify, monkeypatch):
     service, client, _, _ = notify
     service.list_kmindex_indexes = AsyncMock(return_value=["GENOMIC_BCT"])
 
-    assert client.get("/api/v1/galaxy/kmindex/indexes").json()["notify_email"] is True
+    assert (
+        client.get("/api/v1/galaxy/kmindex/indexes").json()["notify_available"] is True
+    )
 
     monkeypatch.setenv("NOTIFY_FROM", "")
     get_settings.cache_clear()
-    assert client.get("/api/v1/galaxy/kmindex/indexes").json()["notify_email"] is False
+    assert (
+        client.get("/api/v1/galaxy/kmindex/indexes").json()["notify_available"] is False
+    )
 
 
 def test_submit_without_email_saves_nothing(notify):

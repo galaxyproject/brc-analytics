@@ -26,10 +26,10 @@ describe("whether the search page offers an email", () => {
     [false, false],
     [undefined, false],
   ])(
-    "reads notify_email %s from the index list as %s",
+    "reads notify_available %s from the index list as %s",
     async (flag, expected) => {
       mockKy.get.mockReturnValue(
-        jsonOf({ count: 1, indexes: ["GENOMIC_BCT"], notify_email: flag })
+        jsonOf({ count: 1, indexes: ["GENOMIC_BCT"], notify_available: flag })
       );
 
       const { result } = renderHook(() => useKmindexSearch());
@@ -41,7 +41,7 @@ describe("whether the search page offers an email", () => {
 
   test("a reset keeps the email field", async () => {
     mockKy.get.mockReturnValue(
-      jsonOf({ count: 1, indexes: ["GENOMIC_BCT"], notify_email: true })
+      jsonOf({ count: 1, indexes: ["GENOMIC_BCT"], notify_available: true })
     );
     const { result } = renderHook(() => useKmindexSearch());
     await waitFor(() => expect(result.current.notifyAvailable).toBe(true));
