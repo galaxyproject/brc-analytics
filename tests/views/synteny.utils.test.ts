@@ -217,6 +217,13 @@ describe("listComparisons", () => {
       []
     );
   });
+
+  it("skips a comparison whose latest bundle isn't listed", () => {
+    const gone = { ...entry([VS_SALI], "assembly"), latest: "ga-gone" };
+    expect(
+      listComparisons({ accession: PVP01, producers: [gone] }, NAMES)
+    ).toEqual([]);
+  });
 });
 
 describe("summarizePaf", () => {
