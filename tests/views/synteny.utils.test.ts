@@ -353,6 +353,64 @@ describe("buildSyntenyConfig", () => {
     type: "SyntenyTrack",
   };
 
+  it("is the whole config for one comparison", () => {
+    /**
+     * An assembly as JBrowse reads it from its UCSC GenArk hub.
+     * @param accession - The assembly's accession.
+     * @param hub - Its hub directory.
+     * @param displayName - Its short name.
+     * @returns The assembly config.
+     */
+    const assembly = (
+      accession: string,
+      hub: string,
+      displayName: string
+    ): unknown => ({
+      displayName,
+      name: accession,
+      refNameAliases: {
+        adapter: {
+          location: {
+            locationType: "UriLocation",
+            uri: `https://hgdownload.soe.ucsc.edu/hubs/${hub}/${accession}/${accession}.chromAlias.txt`,
+          },
+          type: "RefNameAliasAdapter",
+        },
+      },
+      sequence: {
+        adapter: {
+          twoBitLocation: {
+            locationType: "UriLocation",
+            uri: `https://hgdownload.soe.ucsc.edu/hubs/${hub}/${accession}/${accession}.2bit`,
+          },
+          type: "TwoBitAdapter",
+        },
+        trackId: `${accession}-reference`,
+        type: "ReferenceSequenceTrack",
+      },
+    });
+    expect(buildSyntenyConfig(fromPvp01)).toEqual({
+      assemblies: [
+        assembly(PVP01, "GCA/900/093/555", "PvP01"),
+        assembly(SALI, "GCF/000/002/415", "Salvador I"),
+      ],
+      defaultSession: {
+        name: "PvP01 vs Salvador I",
+        useWorkspaces: false,
+        views: [
+          {
+            init: {
+              tracks: ["ga-pvp01-sali"],
+              views: [{ assembly: PVP01 }, { assembly: SALI }],
+            },
+            type: "DotplotView",
+          },
+        ],
+      },
+      tracks: [track],
+    });
+  });
+
   it("reads both assemblies from UCSC and the PAF from Galaxy", () => {
     const config = buildSyntenyConfig(fromPvp01);
     expect(
@@ -478,6 +536,27 @@ describe("showPair", () => {
     expect(rows[1].navToLocString).toHaveBeenCalledWith("NC_009911.1", SALI);
     expect(setInit).not.toHaveBeenCalled();
     expect(fake.addView).not.toHaveBeenCalled();
+  });
+
+  it("warns, rather than throwing, when a row can't be moved", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const rows = [row(), row()];
+      const error = new Error("no such sequence");
+      rows[0].navToLocString.mockRejectedValue(error);
+      const fake = session([{ type: "LinearSyntenyView", views: rows }]);
+      showPair(fake, init);
+      // The other row still moves.
+      expect(rows[1].navToLocString).toHaveBeenCalledWith("NC_009911.1", SALI);
+      await Promise.resolve();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        "Couldn't show LT635617.2 in the synteny view",
+        error
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("gives a view that's still opening the new pair to open instead", () => {

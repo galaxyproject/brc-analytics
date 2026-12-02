@@ -353,6 +353,34 @@ describe("Synteny's pickers", () => {
     );
   });
 
+  it("switch the other assembly's sequence, keeping this one's", async () => {
+    // PvP01's LT635625.2 matches two of Sal-I's sequences.
+    mockFetch.mockImplementation(async () =>
+      streamed(
+        [
+          PAF,
+          "NC_009918.1\t2066432\t0\t500000\t+\tLT635625.2\t3153402\t0\t500000\t400000\t500000\t60",
+        ].join("\n")
+      )
+    );
+    mockGet.mockReturnValue(
+      respond({ accession: PVP01, producers: [comparison(SALI, "assembly")] })
+    );
+    renderSection(PVP01);
+    await waitFor(() =>
+      expect(screen.getByTestId("synteny-app").textContent).toBe(
+        "LT635625.2 NC_009919.1"
+      )
+    );
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: `Salvador I (${SALI}) sequence` })
+    );
+    fireEvent.click(screen.getByRole("option", { name: /^NC_009918.1/ }));
+    expect(screen.getByTestId("synteny-app").textContent).toBe(
+      "LT635625.2 NC_009918.1"
+    );
+  });
+
   it("keep the section's height while another comparison loads", async () => {
     // Remounting JBrowse empties the section for a while; if it shrank, the
     // browser would pull the page's scroll position up with it.
