@@ -30,7 +30,7 @@ def upgrade() -> None:
     op.create_table(
         "kmindex_held_searches",
         sa.Column("id", _uuid_type(), primary_key=True, nullable=False),
-        sa.Column("search_key", sa.Text(), nullable=False),
+        sa.Column("search_key", sa.Text(), nullable=True),
         sa.Column("submission", sa.Text(), nullable=True),
         sa.Column("status", sa.String(length=16), nullable=False),
         sa.Column("tool_request_id", sa.Text(), nullable=True),

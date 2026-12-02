@@ -79,7 +79,7 @@ async def test_sending_drops_the_search_and_tells_its_notifications(db):
     await mark_hold_sent(db, hold.id, tool_request_id="req1", galaxy_job_id="job1")
 
     hold = await get_hold(db, hold.id)
-    assert (hold.status, hold.submission) == ("sent", None)
+    assert (hold.status, hold.submission, hold.search_key) == ("sent", None, None)
     assert (hold.tool_request_id, hold.galaxy_job_id) == ("req1", "job1")
     [note] = (await db.execute(select(KmindexNotification))).scalars().all()
     assert (note.tool_request_id, note.galaxy_job_id) == ("req1", "job1")
@@ -105,7 +105,7 @@ async def test_failing_drops_the_search(db):
     await mark_hold_failed(db, hold.id)
 
     hold = await get_hold(db, hold.id)
-    assert (hold.status, hold.submission) == ("failed", None)
+    assert (hold.status, hold.submission, hold.search_key) == ("failed", None, None)
 
 
 @pytest.mark.asyncio
@@ -130,7 +130,7 @@ async def test_expire_drops_old_waiting_searches_only(db):
     assert await expire_stale_holds(db, now - timedelta(days=7)) == 1
 
     old = await get_hold(db, old.id)
-    assert (old.status, old.submission) == ("expired", None)
+    assert (old.status, old.submission, old.search_key) == ("expired", None, None)
     assert (await get_hold(db, new.id)).status == "waiting"
 
 

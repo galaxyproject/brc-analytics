@@ -667,6 +667,7 @@ async def mark_hold_sent(
         return
     row.status = "sent"
     row.submission = None
+    row.search_key = None
     row.tool_request_id = tool_request_id
     row.galaxy_job_id = galaxy_job_id
     row.sent_at = datetime.now(timezone.utc)
@@ -683,6 +684,7 @@ async def mark_hold_failed(session: AsyncSession, hold_id: uuid.UUID) -> None:
     if row is not None:
         row.status = "failed"
         row.submission = None
+        row.search_key = None
 
 
 async def touch_hold(session: AsyncSession, hold_id: uuid.UUID) -> None:
@@ -703,7 +705,7 @@ async def expire_stale_holds(session: AsyncSession, older_than: datetime) -> int
             KmindexHeldSearch.status == "waiting",
             KmindexHeldSearch.created_at < older_than,
         )
-        .values(status="expired", submission=None)
+        .values(status="expired", submission=None, search_key=None)
     )
     return result.rowcount or 0
 
