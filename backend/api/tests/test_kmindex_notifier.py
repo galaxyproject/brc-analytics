@@ -757,6 +757,8 @@ async def test_held_searches_go_to_galaxy_oldest_first(db, monkeypatch):
     assert book.await_args.args[1] == "job1"
     # The held tool request is followed and booked like any other.
     assert await kmindex_pending.request_record(galaxy.cache, "req2")
+    # Remembered under its search, so the same search sent again attaches to it.
+    assert await kmindex_pending.queued_for(galaxy.cache, "newer") == "req2"
 
 
 @pytest.mark.asyncio
