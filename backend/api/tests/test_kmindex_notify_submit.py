@@ -2,14 +2,19 @@
 
 import hashlib
 import json
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import create_engine, select
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.core.galaxy_credential import GalaxyCredential
+from app.db.models import Base, KmindexNotification
 from app.models.galaxy import GalaxyJobResponse
 from app.services import kmindex_notify
 from app.services.kmindex_notify import normalise_address, result_url_for
@@ -19,6 +24,8 @@ from tests.test_galaxy_submit_ownership import (  # noqa: F401 -- fixture
 )
 from tests.test_kmindex_submit_pending import USER, galaxy  # noqa: F401
 
+CHECK_CAPS = kmindex_notify.check_caps
+SAVE_NOTIFICATION = kmindex_notify.save_notification
 BRC = "https://brc-analytics.org/logan-search?job="
 LOGAN = "https://logan.brc-analytics.org/results?job="
 WITH_EMAIL = {**SUBMISSION_PAYLOAD, "notify_email": "ana@example.org"}
@@ -270,6 +277,79 @@ async def test_caps_fail_closed_when_redis_breaks():
 
     assert caught.value.status_code == 503
     assert "without an email" in caught.value.detail
+
+
+@pytest.fixture()
+def unmocked(notify, monkeypatch, tmp_path):
+    """The notify fixture with the real caps and the real save put back."""
+    service, client, _, _ = notify
+    monkeypatch.setattr(kmindex_notify, "check_caps", CHECK_CAPS)
+    monkeypatch.setattr(kmindex_notify, "save_notification", SAVE_NOTIFICATION)
+    service.cache.redis = CountingRedis()
+    # A file, since every request of the sync test client has its own loop.
+    path = tmp_path / "notifications.db"
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+
+    @asynccontextmanager
+    async def on_file():
+        async_engine = create_async_engine(
+            f"sqlite+aiosqlite:///{path}", poolclass=NullPool
+        )
+        async with AsyncSession(async_engine) as session:
+            yield session
+        await async_engine.dispose()
+
+    monkeypatch.setattr(kmindex_notify, "db_session", on_file)
+
+    def rows():
+        with Session(engine) as session:
+            return [
+                (row.email, row.galaxy_job_id, row.tool_request_id, row.status)
+                for row in session.scalars(select(KmindexNotification))
+            ]
+
+    yield service, client, rows
+    engine.dispose()
+
+
+def test_submit_counts_each_cap_and_saves_a_pending_row(unmocked):
+    service, client, rows = unmocked
+    _job_now(service)
+
+    assert _submit(client).status_code == 200
+
+    assert rows() == [("ana@example.org", "job1", None, "pending")]
+    counts = service.cache.redis.counts
+    assert sorted(key.split(":")[0] for key in counts) == [
+        "notify-addr",
+        "notify-all",
+        "notify-ip",
+    ]
+    assert set(counts.values()) == {1}
+
+
+def test_resubmit_of_a_held_search_keeps_one_row(unmocked):
+    # Asked first on the held tool request, again while it waits, and again
+    # once Galaxy has made its job: one row, so one email.
+    service, client, rows = unmocked
+    assert _submit(client).status_code == 202
+    assert _submit(client).status_code == 202
+    service.check_tool_request.return_value = "job7"
+
+    assert _submit(client).status_code == 200
+
+    assert rows() == [("ana@example.org", "job7", "aaaaaaaaaaaaaaaa", "pending")]
+
+
+def test_refused_ask_spends_no_cap(unmocked):
+    service, client, rows = unmocked
+
+    response = _submit(client, {**WITH_EMAIL, "notify_email": "not an address"})
+
+    assert response.status_code == 422
+    assert service.cache.redis.counts == {}
+    assert rows() == []
 
 
 def test_bad_address_is_422(notify):
