@@ -602,16 +602,14 @@ class AssetPublisher:
         both accessions in the BRC catalog, never the same one twice, and a
         compared assembly exactly when the producer compares two."""
         self._check_assembly(accession)
-        try:
-            subject = Subject(assembly=accession, compared_to=compared_to)
-        except ValidationError:
-            if compared_to == accession:
-                raise InputError(
-                    f"{producer.id} v{producer.version} can't compare "
-                    f"{accession} with itself"
-                ) from None
-            # The CLI types --compare-to as an accession.
-            raise
+        if compared_to == accession:
+            raise InputError(
+                f"{producer.id} v{producer.version} can't compare "
+                f"{accession} with itself"
+            )
+        # A compared_to that isn't an accession fails validation here; the
+        # CLI types --compare-to as one.
+        subject = Subject(assembly=accession, compared_to=compared_to)
         try:
             genome_inputs(producer, subject)
         except RegistryError as exc:
