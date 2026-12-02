@@ -123,9 +123,50 @@ async def test_address_cap_counts_across_ips_and_case(monkeypatch):
 
     assert caught.value.status_code == 429
     assert "email" in caught.value.detail
-    digest = hashlib.sha256(b"ana@example.org").hexdigest()
-    assert any(digest in key for key in cache.redis.counts)
     assert not any("ana" in key for key in cache.redis.counts)
+
+
+@pytest.mark.asyncio
+async def test_address_key_is_not_a_bare_hash(monkeypatch):
+    # A bare SHA-256 of an address can be reversed by hashing a list of
+    # addresses, so the key is keyed with a server secret.
+    keys = []
+    for secret in ("one-secret", "another-secret"):
+        monkeypatch.setenv("SESSION_COOKIE_SECRET", secret)
+        get_settings.cache_clear()
+        cache = _cache()
+        try:
+            await kmindex_notify.check_caps(_from("10.0.0.1"), "ana@example.org", cache)
+        finally:
+            get_settings.cache_clear()
+        [key] = [k for k in cache.redis.counts if k.startswith("notify-addr:")]
+        keys.append(key)
+
+    bare = hashlib.sha256(b"ana@example.org").hexdigest()
+    assert not any(bare in key for key in keys)
+    assert keys[0] != keys[1]
+
+
+@pytest.mark.asyncio
+async def test_daily_cap_counts_across_addresses_and_ips(monkeypatch):
+    # The per-address and per-IP caps don't bound the total, and every email
+    # goes out under our sending domain.
+    monkeypatch.setenv("NOTIFY_ADDRESS_DAILY_CAP", "100")
+    monkeypatch.setenv("NOTIFY_IP_DAILY_CAP", "100")
+    monkeypatch.setenv("NOTIFY_DAILY_CAP", "2")
+    get_settings.cache_clear()
+    cache = _cache()
+    try:
+        for n in range(2):
+            await kmindex_notify.check_caps(
+                _from(f"10.0.0.{n}"), f"a{n}@example.org", cache
+            )
+        with pytest.raises(HTTPException) as caught:
+            await kmindex_notify.check_caps(_from("10.0.0.9"), "z@example.org", cache)
+    finally:
+        get_settings.cache_clear()
+
+    assert caught.value.status_code == 429
 
 
 @pytest.mark.asyncio

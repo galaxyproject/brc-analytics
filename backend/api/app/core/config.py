@@ -1,8 +1,10 @@
 import os
+import re
 import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Literal
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -33,6 +35,10 @@ load_dotenv()
 # (CORS wildcards allowed, Secure cookie flag off, etc.). Anything else is
 # treated as deployed and must opt into the safe behavior.
 DEV_ENVIRONMENTS = frozenset({"local", "dev", "development"})
+
+# NOTIFY_FROM: a bare address, or "Name <address>".
+_ADDR = r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+"
+_SENDER = re.compile(rf"^(?:{_ADDR}|[^<>@]*[^<>@\s][^<>@]*<{_ADDR}>)$")
 
 # Cookie identifying the browser that assistant sessions are bound to.
 # Module-level so importing it skips Settings instantiation.
@@ -283,6 +289,29 @@ class Settings:
             os.getenv("NOTIFY_ADDRESS_DAILY_CAP", "10")
         )
         self.NOTIFY_IP_DAILY_CAP: int = int(os.getenv("NOTIFY_IP_DAILY_CAP", "20"))
+        # Every email goes out under our sending domain, and the two caps above
+        # don't bound the total.
+        self.NOTIFY_DAILY_CAP: int = int(os.getenv("NOTIFY_DAILY_CAP", "200"))
+        # Resend refuses a malformed sender, and the mailer reads that as
+        # undeliverable, so every pending email would close and drop its
+        # address. A link without job= would send a broken one. Neither shows
+        # up until someone's search finishes, so refuse to start instead.
+        if self.NOTIFY_FROM and not _SENDER.match(self.NOTIFY_FROM):
+            raise ValueError(
+                f"NOTIFY_FROM={self.NOTIFY_FROM!r} is not an address or "
+                "'Name <address>'."
+            )
+        for url in self.NOTIFY_RESULT_URLS:
+            parts = urlsplit(url)
+            if (
+                parts.scheme not in ("http", "https")
+                or not parts.netloc
+                or not url.endswith(("?job=", "&job="))
+            ):
+                raise ValueError(
+                    f"NOTIFY_RESULT_URLS entry {url!r} must be an http(s) URL "
+                    "ending in ?job= or &job=."
+                )
 
         # How a session opened from a Logan search narrows the match set from
         # chat. "off" (the default) is the shipped behaviour. "tool" gives the

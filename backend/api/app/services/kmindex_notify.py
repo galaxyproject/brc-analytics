@@ -7,6 +7,7 @@ the logs.
 """
 
 import hashlib
+import hmac
 import logging
 import re
 from dataclasses import dataclass
@@ -75,20 +76,25 @@ async def _within_cap(cache: CacheService, key: str, cap: int) -> bool:
 
 async def check_caps(request: Request, address: str, cache: CacheService) -> None:
     """
-    Count this request against the per-address and per-IP daily caps.
+    Count this request against the per-address, per-IP and overall daily caps.
 
     Unlike the general rate limits, these fail closed: they are what stops the
     form being used to mail strangers, so when Redis can't count, the email is
     refused and the search can still go without one.
 
-    @raises HTTPException: 429 when either cap is spent, 503 when they can't
+    @raises HTTPException: 429 when any cap is spent, 503 when they can't
         be counted; both say to send the search without an email.
     """
     settings = get_settings()
-    digest = hashlib.sha256(address.encode()).hexdigest()
+    # Keyed, so the address can't be recovered from Redis by hashing a list of
+    # likely ones.
+    digest = hmac.new(
+        settings.SESSION_COOKIE_SECRET.encode(), address.encode(), hashlib.sha256
+    ).hexdigest()
     limits = (
         (f"notify-addr:{digest}", settings.NOTIFY_ADDRESS_DAILY_CAP),
         (f"notify-ip:{client_ip(request)}", settings.NOTIFY_IP_DAILY_CAP),
+        ("notify-all", settings.NOTIFY_DAILY_CAP),
     )
     for key, cap in limits:
         try:

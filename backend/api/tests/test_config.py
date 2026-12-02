@@ -95,3 +95,48 @@ class TestSessionCookieSecretValidation:
         monkeypatch.setenv("SESSION_COOKIE_SECRET", "some-secret")
         s = Settings()
         assert s.SESSION_COOKIE_SECRET == "some-secret"
+
+
+class TestNotifySettingsValidation:
+    """A bad sender or link would fail every email quietly, so refuse to start."""
+
+    @pytest.mark.parametrize(
+        "sender",
+        ["noreply@galaxyproject.org", "Logan Search <noreply@galaxyproject.org>"],
+    )
+    def test_good_sender_is_allowed(self, monkeypatch, sender):
+        monkeypatch.setenv("NOTIFY_FROM", sender)
+        assert Settings().NOTIFY_FROM == sender
+
+    @pytest.mark.parametrize(
+        "sender",
+        ["noreply", "Logan Search noreply@galaxyproject.org", "Logan <noreply>"],
+    )
+    def test_bad_sender_raises(self, monkeypatch, sender):
+        monkeypatch.setenv("NOTIFY_FROM", sender)
+        with pytest.raises(ValueError, match=r"NOTIFY_FROM"):
+            Settings()
+
+    def test_good_result_urls_are_allowed(self, monkeypatch):
+        urls = "https://a.org/logan-search?job=,https://b.org/search?q=1&job="
+        monkeypatch.setenv("NOTIFY_RESULT_URLS", urls)
+        assert Settings().NOTIFY_RESULT_URLS == urls.split(",")
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://a.org/logan-search",
+            "https://a.org/logan-search?job",
+            "a.org/logan-search?job=",
+            "javascript:alert(1)//?job=",
+        ],
+    )
+    def test_bad_result_url_raises(self, monkeypatch, url):
+        monkeypatch.setenv("NOTIFY_RESULT_URLS", f"https://ok.org/r?job=,{url}")
+        with pytest.raises(ValueError, match=r"NOTIFY_RESULT_URLS"):
+            Settings()
+
+    def test_unset_is_allowed(self, monkeypatch):
+        monkeypatch.delenv("NOTIFY_FROM", raising=False)
+        monkeypatch.delenv("NOTIFY_RESULT_URLS", raising=False)
+        Settings()
