@@ -112,13 +112,47 @@ async def test_the_same_search_sent_again_is_the_same_hold(held):
 
 
 @pytest.mark.asyncio
-async def test_a_held_search_can_be_sent_again_after_galaxy_is_back(held):
-    # The claim on the search is let go, so the next send isn't a 409.
-    service, client, _ = held
-    _submit(client)
-    service.submit_kmindex_query = AsyncMock(side_effect=_refused())
+async def test_a_held_search_sent_again_after_galaxy_is_back_is_the_same_hold(held):
+    # Galaxy is back but the watcher hasn't reached this hold yet: sending the
+    # search straight to Galaxy too would run it twice.
+    from app.models.galaxy import GalaxyJobResponse
 
-    assert _submit(client).status_code != 409
+    service, client, factory = held
+    hold_id = _submit(client).json()["hold_id"]
+    service.submit_kmindex_query = AsyncMock(
+        return_value=GalaxyJobResponse(job_id="job1")
+    )
+
+    response = _submit(client)
+
+    assert response.status_code == 202
+    assert response.json()["hold_id"] == hold_id
+    service.submit_kmindex_query.assert_not_awaited()
+    [hold] = await _holds(factory)
+    assert hold.status == "waiting"
+
+
+@pytest.mark.asyncio
+async def test_a_search_whose_hold_was_sent_goes_to_galaxy_again(held):
+    from app.models.galaxy import GalaxyJobResponse
+
+    service, client, factory = held
+    _submit(client)
+    async with factory() as session:
+        await mark_hold_sent(
+            session,
+            (await _holds(factory))[0].id,
+            tool_request_id=None,
+            galaxy_job_id="job0",
+        )
+        await session.commit()
+    service.submit_kmindex_query = AsyncMock(
+        return_value=GalaxyJobResponse(job_id="job1")
+    )
+
+    response = _submit(client)
+
+    assert response.json()["job_id"] == "job1"
 
 
 @pytest.mark.asyncio

@@ -515,6 +515,13 @@ async def _send_kmindex_search(
         if held:
             return _SentSearch(_queued_response(held, credential), tool_request_id=held)
 
+    if credential is None or credential.kind != "user":
+        # Held through an outage and not sent yet: sending it to Galaxy now as
+        # well would run it twice once the watcher gets to the hold.
+        hold_id = await kmindex_holds.waiting_hold_for(search)
+        if hold_id is not None:
+            return _SentSearch(_held_response(hold_id), hold_id=hold_id)
+
     if not await kmindex_pending.claim_search(galaxy_service.cache, search):
         # The same search is being sent right now, from another tab or a
         # reload mid-submit, and may have just been handed back.

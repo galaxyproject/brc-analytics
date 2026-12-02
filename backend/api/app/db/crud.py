@@ -610,6 +610,19 @@ async def purge_finished_notifications(
     return result.rowcount or 0
 
 
+async def waiting_hold(
+    session: AsyncSession, search_key: str
+) -> KmindexHeldSearch | None:
+    """The same search, still waiting to be sent, if there is one."""
+    result = await session.execute(
+        select(KmindexHeldSearch).where(
+            KmindexHeldSearch.search_key == search_key,
+            KmindexHeldSearch.status == "waiting",
+        )
+    )
+    return result.scalars().first()
+
+
 async def hold_search(
     session: AsyncSession, *, search_key: str, submission: str
 ) -> KmindexHeldSearch:
@@ -617,18 +630,7 @@ async def hold_search(
 
     The same search sent again while it waits is the same hold.
     """
-    existing = (
-        (
-            await session.execute(
-                select(KmindexHeldSearch).where(
-                    KmindexHeldSearch.search_key == search_key,
-                    KmindexHeldSearch.status == "waiting",
-                )
-            )
-        )
-        .scalars()
-        .first()
-    )
+    existing = await waiting_hold(session, search_key)
     if existing is not None:
         return existing
     row = KmindexHeldSearch(

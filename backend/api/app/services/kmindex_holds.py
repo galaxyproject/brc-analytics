@@ -12,7 +12,7 @@ import uuid
 from typing import Optional
 
 from app.core.config import get_settings
-from app.db.crud import get_hold, hold_search
+from app.db.crud import get_hold, hold_search, waiting_hold
 from app.db.session import db_session
 from app.models.galaxy import KmindexHoldStatus, KmindexQuerySubmission
 
@@ -51,6 +51,24 @@ async def hold_for_outage(
             "Could not hold a search through the outage (%s)", type(e).__name__
         )
         return None
+
+
+async def waiting_hold_for(search_key: str) -> Optional[uuid.UUID]:
+    """
+    The hold the same search is already waiting in, if any.
+
+    @returns: its id, or None when there's none or no way to look; the caller
+        then sends the search as usual.
+    """
+    if not get_settings().DATABASE_URL:
+        return None
+    try:
+        async with db_session() as db:
+            hold = await waiting_hold(db, search_key)
+    except Exception as e:
+        logger.warning("Could not look for a held search (%s)", type(e).__name__)
+        return None
+    return hold.id if hold is not None else None
 
 
 def _parse(hold_id: str) -> Optional[uuid.UUID]:
