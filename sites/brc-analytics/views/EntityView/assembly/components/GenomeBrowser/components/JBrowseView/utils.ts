@@ -1,3 +1,4 @@
+import { type createViewState } from "@jbrowse/react-linear-genome-view2";
 import {
   type AssemblyAssetsResponse,
   type AssetBundle,
@@ -83,6 +84,28 @@ export function buildAssembly(accession: string): JBrowseAssembly {
       type: "ReferenceSequenceTrack",
     },
   };
+}
+
+/**
+ * Show the assembly's first sequence in full, as the view's own "Open" button
+ * would, rather than leaving the reader at JBrowse's location form: the site
+ * doesn't know a sequence's name until JBrowse has read the 2bit.
+ * @param state - The view state.
+ * @param assemblyName - The assembly's name.
+ */
+export async function openFirstSequence(
+  state: ReturnType<typeof createViewState>,
+  assemblyName: string
+): Promise<void> {
+  try {
+    const assembly =
+      await state.session.assemblyManager.waitForAssembly(assemblyName);
+    const first = assembly?.regions?.[0];
+    if (first)
+      await state.session.view.navToLocString(first.refName, assemblyName);
+  } catch (error) {
+    console.warn(`Couldn't open ${assemblyName} in the genome browser`, error);
+  }
 }
 
 /**
