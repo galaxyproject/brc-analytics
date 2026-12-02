@@ -849,6 +849,45 @@ def test_cli_batch_rerun_publishes_beside(
     assert len(list((bundles_dir / ACCESSION).glob("*.json"))) == 2
 
 
+def test_cli_batch_passes_object_stores_through(
+    cli_galaxy, reads, bundles_dir, tmp_path
+):
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir)]
+    argv += ["--intermediate-object-store", "scratch"]
+    argv += ["--outputs-object-store", "permanent"]
+    assert publish_assets.main(argv) == 0
+    assert len(cli_galaxy.invoke_payloads) == 2
+    for payload in cli_galaxy.invoke_payloads:
+        assert payload["preferred_intermediate_object_store_id"] == "scratch"
+        assert payload["preferred_outputs_object_store_id"] == "permanent"
+
+
+def test_cli_batch_timeout_is_each_invocations(
+    cli_galaxy, reads, bundles_dir, tmp_path, capsys
+):
+    cli_galaxy.job_states = ["running"] * 3
+    polls = []
+
+    def give_up(request):
+        # Without the timeout the wait would never end; end it another way.
+        if request.method == "GET" and request.url.path.startswith("/api/invocations/"):
+            polls.append(request.url.path)
+            if len(polls) > 100:
+                raise RuntimeError("still polling")
+
+    cli_galaxy.before = give_up
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir), "--timeout", "0"]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    lines = capsys.readouterr().out.strip().splitlines()
+    for line, invocation_id in zip(lines, cli_galaxy.invocations, strict=False):
+        assert (
+            f"failed: gave up after 0s waiting for invocation {invocation_id}" in line
+        )
+    assert lines[-1] == "2 items: 0 published, 0 skipped, 2 failed"
+
+
 def test_cli_batch_dry_run_touches_nothing(
     cli_galaxy, producer, reads, bundles_dir, tmp_path, capsys
 ):
