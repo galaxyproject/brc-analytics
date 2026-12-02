@@ -994,8 +994,9 @@ async def serve_kmindex_export(
     @param job_id: the kmindex job; one that hasn't finished or been merged
         yet is merged on demand once it has.
     @param format: parquet or tsv.
-    @param galaxy_service: to find a job-cache copy's original, which the file
-        was written under, when there is no usable one under job_id itself.
+    @param galaxy_service: when there is no usable file under job_id itself,
+        to find a job-cache copy's original, which the file was written under,
+        and to merge the job if neither has one.
     @param filters: a non-empty filter to narrow a TSV download, or None.
     @param lane: whose merge slots a merge takes when there is no current file.
     @returns: the file response, named for job_id either way.
@@ -1009,10 +1010,11 @@ async def serve_kmindex_export(
             status_code=404,
             detail=f"No downloadable export for job {job_id}",
         )
-    # Only a job-cache copy lacks a usable file of its own, so downloading an
-    # original never waits on Galaxy, which can take 30s to fail when it's
-    # down. A stale file counts as missing: a copy can still hold one written
-    # before copies shared their original's, and nothing rewrites it now.
+    # A merged original has a usable file of its own, so downloading it never
+    # waits on Galaxy, which can take 30s to fail when it's down; a copy, or a
+    # job nobody has merged yet, looks for its original. A stale file counts as
+    # missing: a copy can still hold one written before copies shared their
+    # original's, and nothing rewrites it now.
     # source_job_id reads a remembered link from Redis before asking Galaxy,
     # so a known copy resolves even with Galaxy off.
     if not await asyncio.to_thread(usable_export_file, path):

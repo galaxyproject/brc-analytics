@@ -252,8 +252,8 @@ async def test_busy_lane_answers_aggregating_without_merging(merging):
 
 @pytest.mark.asyncio
 async def test_busy_web_lane_answers_aggregating_without_queueing(merging):
-    # The web export polls like a script does, so a full lane sends it away
-    # rather than parking the request behind other merges.
+    # A full lane sends the web export away rather than parking the request
+    # behind other merges.
     svc, merges, _, _ = merging
     slots = galaxy_service._AGGREGATION_LANES["native"]
     held = 0
