@@ -8,7 +8,8 @@ import {
   formatLength,
   rankPartners,
 } from "@brc/views/EntityView/assembly/components/Synteny/utils";
-import { MenuItem, TextField } from "@mui/material";
+import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
+import { MenuItem, TextField, Typography } from "@mui/material";
 import dynamic from "next/dynamic";
 import { type JSX, useMemo, useState } from "react";
 import { PairControls } from "./comparisonView.styles";
@@ -34,7 +35,7 @@ const SyntenyView = dynamic(
  */
 export const ComparisonView = ({ comparison }: Props): JSX.Element => {
   const { other, self } = comparison;
-  const { location, summary } = usePaf(comparison);
+  const { location, problem, summary } = usePaf(comparison);
   const [chosen, setChosen] = useState<SequencePair>();
   const pair = useMemo(
     () => chosen ?? (summary ? defaultPair(summary) : undefined),
@@ -87,6 +88,11 @@ export const ComparisonView = ({ comparison }: Props): JSX.Element => {
             ))}
           </TextField>
         </PairControls>
+      )}
+      {problem && (
+        <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
+          {`This alignment can't be shown: ${problem}.`}
+        </Typography>
       )}
       {location && (
         <SyntenyView

@@ -95,6 +95,7 @@ export function assemblyShortName(assembly: ComparedAssembly): string {
  * @param side - Which of the comparison's assemblies this page's is: the
  * bundle's `assembly`, the PAF's target, or its `compared_to`, the query.
  * @returns The summary.
+ * @throws {PafError} For a line it can't read.
  */
 export function summarizePaf(
   text: string,
@@ -112,6 +113,7 @@ export function summarizePaf(
  * @param body - The PAF's response body.
  * @param side - Which of the comparison's assemblies this page's is.
  * @returns The PAF's bytes and its summary.
+ * @throws {PafError} For a line it can't read.
  */
 export async function readPaf(
   body: ReadableStream<Uint8Array>,
@@ -132,6 +134,23 @@ export async function readPaf(
 }
 
 /**
+ * A PAF line the summary can't read. The PAF is file content, so a bad line
+ * is refused rather than skipped or read as NaN, which would draw part of
+ * the comparison as if it were all of it.
+ */
+export class PafError extends Error {
+  /**
+   * The error for one line.
+   * @param line - The line's number, from 1.
+   * @param problem - What's wrong with it.
+   */
+  constructor(line: number, problem: string) {
+    super(`line ${line} ${problem}`);
+    this.name = "PafError";
+  }
+}
+
+/**
  * A PAF summary built from its text in pieces, which may end mid-line.
  * @param side - Which of the comparison's assemblies this page's is.
  * @returns A summarizer to add text to, then finish.
@@ -145,20 +164,34 @@ function pafSummarizer(side: Comparison["side"]): {
   const matches = new Map<string, Map<string, number>>();
   // The start of a line whose end hasn't arrived yet.
   let partial = "";
+  // The number of the last line read, counting blank ones.
+  let lineNumber = 0;
   const addLine = (line: string): void => {
+    lineNumber += 1;
+    if (line === "") return;
     const columns = line.split("\t");
-    if (columns.length < 12) return;
-    const query = { length: Number(columns[1]), name: columns[0] };
-    const target = { length: Number(columns[6]), name: columns[5] };
+    if (columns.length < 12)
+      throw new PafError(
+        lineNumber,
+        `has ${columns.length} columns, not the 12 a PAF line has`
+      );
+    const count = (index: number, label: string): number => {
+      if (!/^\d+$/.test(columns[index]))
+        throw new PafError(
+          lineNumber,
+          `has a ${label} that isn't a whole number`
+        );
+      return Number(columns[index]);
+    };
+    const query = { length: count(1, "query length"), name: columns[0] };
+    const target = { length: count(6, "target length"), name: columns[5] };
+    const matching = count(9, "matching bases");
     const [mine, theirs] =
       side === "assembly" ? [target, query] : [query, target];
     self.set(mine.name, mine.length);
     other.set(theirs.name, theirs.length);
     const byOther = matches.get(mine.name) ?? new Map<string, number>();
-    byOther.set(
-      theirs.name,
-      (byOther.get(theirs.name) ?? 0) + Number(columns[9])
-    );
+    byOther.set(theirs.name, (byOther.get(theirs.name) ?? 0) + matching);
     matches.set(mine.name, byOther);
   };
   return {

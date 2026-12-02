@@ -15,6 +15,7 @@ import {
   defaultPair,
   formatLength,
   listComparisons,
+  PafError,
   rankPartners,
   readPaf,
   summarizePaf,
@@ -260,6 +261,40 @@ describe("summarizePaf", () => {
   });
 });
 
+describe("summarizePaf's checks", () => {
+  const LINES = PAF.split("\n").filter(Boolean);
+
+  it("takes blank lines and a trailing newline in its stride", () => {
+    const spaced = ["", LINES[0], "", ...LINES.slice(1), "", ""].join("\n");
+    expect(summarizePaf(spaced, "assembly")).toEqual(
+      summarizePaf(PAF, "assembly")
+    );
+  });
+
+  it("refuses a line with fewer than 12 columns, naming it", () => {
+    const short = LINES[1].split("\t").slice(0, 11).join("\t");
+    const text = [LINES[0], "", short, LINES[2]].join("\n");
+    expect(() => summarizePaf(text, "assembly")).toThrow(
+      new PafError(3, "has 11 columns, not the 12 a PAF line has")
+    );
+  });
+
+  it.each([
+    [1, "query length"],
+    [6, "target length"],
+    [9, "matching bases"],
+  ])("refuses a column %i (%s) that isn't a whole number", (column, label) => {
+    for (const bad of ["", "12x", "-5", "1.5", "NaN"]) {
+      const columns = LINES[2].split("\t");
+      columns[column] = bad;
+      const text = [LINES[0], LINES[1], columns.join("\t")].join("\n");
+      expect(() => summarizePaf(text, "assembly")).toThrow(
+        new PafError(3, `has a ${label} that isn't a whole number`)
+      );
+    }
+  });
+});
+
 describe("readPaf", () => {
   /**
    * A response body giving bytes in the pieces it was cut into.
@@ -289,6 +324,21 @@ describe("readPaf", () => {
       const { summary } = await readPaf(body(bytes, cuts), side);
       expect(summary).toEqual(summarizePaf(PAF, side));
     }
+  });
+
+  it("names a bad line by its place in the whole file, not in its piece", async () => {
+    const lines = PAF.split("\n").filter(Boolean);
+    const text = [lines[0], "", lines[1], "bad\tline", lines[2], ""].join("\n");
+    const bytes = new TextEncoder().encode(text);
+    const cuts = [
+      1,
+      lines[0].length + 1,
+      lines[0].length + 5,
+      bytes.length - 20,
+    ];
+    await expect(readPaf(body(bytes, cuts), "assembly")).rejects.toThrow(
+      new PafError(4, "has 2 columns, not the 12 a PAF line has")
+    );
   });
 
   it("keeps the bytes it read, for JBrowse to read the same copy", async () => {

@@ -284,6 +284,36 @@ describe("Synteny", () => {
     }
   });
 
+  it("says which line of a malformed PAF it can't read, and draws none of it", async () => {
+    mockGet.mockReturnValue(
+      respond({ accession: PVP01, producers: [comparison(SALI, "assembly")] })
+    );
+    mockFetch.mockImplementation(async () =>
+      streamed([PAF, "NC_009917.1\t1000"].join("\n"))
+    );
+    const consoleWarn = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      renderSection(PVP01);
+      expect(
+        await screen.findByText(
+          "This alignment can't be shown: line 3 has 2 columns, not the 12 a PAF line has."
+        )
+      ).toBeTruthy();
+      expect(consoleWarn).toHaveBeenCalled();
+      // Neither JBrowse nor the pickers get a file known to be bad, but it
+      // can still be downloaded.
+      expect(screen.queryByTestId("synteny-app")).toBeNull();
+      expect(
+        screen.queryByRole("combobox", { name: `PvP01 (${PVP01}) sequence` })
+      ).toBeNull();
+      expect(screen.getByRole("link", { name: "alignment.paf" })).toBeTruthy();
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+
   it("renders nothing for an assembly with no comparisons", async () => {
     // A producer that compares nothing, like read-coverage.
     const producers = [

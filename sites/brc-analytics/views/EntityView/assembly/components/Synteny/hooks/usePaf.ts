@@ -2,7 +2,10 @@ import {
   type Comparison,
   type PafSummary,
 } from "@brc/views/EntityView/assembly/components/Synteny/types";
-import { readPaf } from "@brc/views/EntityView/assembly/components/Synteny/utils";
+import {
+  PafError,
+  readPaf,
+} from "@brc/views/EntityView/assembly/components/Synteny/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 
@@ -12,8 +15,11 @@ import { useEffect } from "react";
  */
 export interface Paf {
   // Where JBrowse reads the PAF: the copy fetched here, or the Galaxy URL
-  // when that fetch failed. Undefined while the PAF loads.
+  // when that fetch failed. Undefined while the PAF loads, or when it's
+  // malformed.
   location?: string;
+  // Why the PAF can't be shown, when a line of it can't be read.
+  problem?: string;
   // The summary, or null while the PAF loads or when it can't be read.
   summary: PafSummary | null;
 }
@@ -47,9 +53,13 @@ export function usePaf(comparison: Comparison): Paf {
   });
   useEffect(() => {
     // A warning, as for the assets themselves: JBrowse still tries the
-    // Galaxy URL for the dotplot.
+    // Galaxy URL for the dotplot, unless the file itself is bad.
     if (error) console.warn(`Couldn't read the alignment ${paf.url}`, error);
   }, [error, paf.url]);
+  // JBrowse would draw what it could of a malformed file, as if it were the
+  // whole comparison.
+  if (error instanceof PafError)
+    return { problem: error.message, summary: null };
   if (error) return { location: paf.url, summary: null };
   return { location: data?.location, summary: data?.summary ?? null };
 }
