@@ -32,9 +32,9 @@ _SUBJECTS: dict[str, str] = {
 _OPENINGS: dict[str, str] = {
     "failed": "Your Logan search didn't finish: Galaxy couldn't run it.",
     "ready": "Your Logan search has finished, and its results are ready.",
+    # No duration: how long the watcher waits is NOTIFY_WATCH_DAYS.
     "stopped": (
-        "Your Logan search still hadn't finished after a week, so we've "
-        "stopped watching it."
+        "Your Logan search still hadn't finished, so we've stopped watching it."
     ),
 }
 
