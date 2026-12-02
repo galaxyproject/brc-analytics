@@ -34,7 +34,6 @@ from app.services.asset_galaxy import PublishError
 from app.services.asset_publisher import (
     AlreadyPublished,
     AssetPublisher,
-    RunResult,
     check_run_request,
     is_url,
 )
@@ -287,9 +286,9 @@ def _invoke_item(
     force: bool,
     intermediate_object_store_id: Optional[str],
     outputs_object_store_id: Optional[str],
-) -> Tuple[ItemOutcome, Optional[RunResult]]:
-    """Upload an item's inputs and invoke the workflow on them; the run, or
-    the item's outcome if it went no further."""
+) -> ItemOutcome:
+    """Upload an item's inputs and invoke the workflow on them: the outcome,
+    still to run but with its invocation id, or what stopped it."""
     item = outcome.item
     logger.info("item %d (%s): running", outcome.number, item.describe())
     try:
@@ -304,33 +303,31 @@ def _invoke_item(
         )
     except AlreadyPublished as exc:
         # The same recipe was published since the plan was made.
-        return replace(outcome, status=SKIPPED, bundle_id=exc.path.stem), None
+        return replace(outcome, status=SKIPPED, bundle_id=exc.path.stem)
     except Exception as exc:
-        return _failed(outcome, exc), None
-    return outcome, started
+        return _failed(outcome, exc)
+    return replace(outcome, invocation_id=started.invocation_id)
 
 
 def _publish_item(
     publisher: AssetPublisher,
     producer: Producer,
     outcome: ItemOutcome,
-    started: RunResult,
     force: bool,
 ) -> ItemOutcome:
-    """Wait on an item's invocation and publish it."""
+    """Wait on an invoked item's invocation and publish it."""
     item = outcome.item
-    outcome = replace(outcome, invocation_id=started.invocation_id)
     logger.info(
         "item %d (%s): publishing invocation %s",
         outcome.number,
         item.describe(),
-        started.invocation_id,
+        outcome.invocation_id,
     )
     try:
         result = publisher.publish(
             producer,
             item.assembly,
-            started.invocation_id,
+            outcome.invocation_id,
             force=force,
             compared_to=item.compare_to,
         )
@@ -391,13 +388,10 @@ def run_batch(
     invoked = []
     interrupted = False
     for outcome in planned:
-        started = None
         if outcome.status == WOULD_RUN:
-            if interrupted:
-                outcome = replace(outcome, status=FAILED, error=INTERRUPTED)
-            else:
+            if not interrupted:
                 try:
-                    outcome, started = _invoke_item(
+                    outcome = _invoke_item(
                         publisher,
                         batch.producer,
                         outcome,
@@ -407,28 +401,23 @@ def run_batch(
                     )
                 except KeyboardInterrupt:
                     interrupted = True
-                    outcome = replace(outcome, status=FAILED, error=INTERRUPTED)
-        invoked.append((outcome, started))
+            if interrupted:
+                outcome = replace(outcome, status=FAILED, error=INTERRUPTED)
+        invoked.append(outcome)
 
+    # An item still to run now has its invocation id.
     outcomes = []
-    for outcome, started in invoked:
-        if started is not None:
+    for outcome in invoked:
+        if outcome.status == WOULD_RUN:
             # Once interrupted, nothing more is waited on, but every item
             # invoked still reports its invocation, to finish it from.
             if not interrupted:
                 try:
-                    outcome = _publish_item(
-                        publisher, batch.producer, outcome, started, force
-                    )
+                    outcome = _publish_item(publisher, batch.producer, outcome, force)
                 except KeyboardInterrupt:
                     interrupted = True
             if interrupted:
-                outcome = replace(
-                    outcome,
-                    status=FAILED,
-                    invocation_id=started.invocation_id,
-                    error=INTERRUPTED,
-                )
+                outcome = replace(outcome, status=FAILED, error=INTERRUPTED)
         outcomes.append(outcome)
     return outcomes
 
