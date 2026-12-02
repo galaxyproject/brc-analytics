@@ -31,6 +31,7 @@ from app.db.crud import (
     touch_notification,
 )
 from app.db.session import db_session
+from app.models.galaxy import GalaxyJobState
 from app.services import kmindex_pending, notification_mailer
 from app.services.galaxy_service import (
     GalaxyJobAggregating,
@@ -109,7 +110,10 @@ async def _outcome(galaxy: GalaxyService, row: _Pending) -> Optional[NotifyKind]
         ):
             return "failed"
         return None
-    if not status.is_complete:
+    # is_complete counts a paused job, so that a page stops polling it. It can
+    # still be resumed -- every job pauses when the service account is over
+    # quota -- and the watcher can wait: the watch limit sends "stopped".
+    if not status.is_complete or status.state == GalaxyJobState.PAUSED:
         return None
     if not status.is_successful:
         return "failed"

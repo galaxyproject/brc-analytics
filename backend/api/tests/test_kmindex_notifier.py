@@ -171,6 +171,29 @@ async def test_failed_job_sends_failed(db, mail, galaxy):
     assert (await _row(db, row_id)).status == "failed_sent"
 
 
+@pytest.mark.asyncio
+async def test_paused_job_waits(db, mail, galaxy):
+    # Galaxy pauses every service-account job when the account is over quota,
+    # and they run once it is freed: not the moment to send the one email.
+    primary, reader = galaxy
+    reader.get_job_status.return_value = GalaxyJobStatus(
+        created_time="t0",
+        is_complete=True,
+        is_successful=False,
+        job_id="job1",
+        state="paused",
+        updated_time="t1",
+    )
+    row_id = await _add(db, galaxy_job_id="job1")
+
+    counts = await notify_pass(primary, now=NOW)
+
+    mail.assert_not_awaited()
+    row = await _row(db, row_id)
+    assert (row.status, row.email) == ("pending", "ana@example.org")
+    assert counts["waiting"] == 1
+
+
 def _not_found(status, body):
     """GalaxyJobNotFound as get_job_status raises it, over bioblend's error."""
     try:
