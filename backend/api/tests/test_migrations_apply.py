@@ -16,6 +16,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect
 
 from app.core.config import get_settings
+from app.db.models import KmindexNotification
 from app.db.session import _alembic_ini_path
 
 GALAXY_JOBS_COLUMNS = {
@@ -279,3 +280,21 @@ def test_turn_log_logan_job_id_matches_the_model(migrated_db):
         if "logan_job_id" in i.columns
     }
     assert migrated_indexes == model_indexes
+
+
+def test_kmindex_notifications_matches_the_model(migrated_db):
+    """The notification tests build the table from the ORM, so only this sees
+    a column or index the migration lacks."""
+    table = KmindexNotification.__table__
+    engine = create_engine(migrated_db)
+    try:
+        inspector = inspect(engine)
+        columns = {c["name"]: c["nullable"] for c in inspector.get_columns(table.name)}
+        indexes = {
+            i["name"]: i["column_names"] for i in inspector.get_indexes(table.name)
+        }
+    finally:
+        engine.dispose()
+
+    assert columns == {c.name: c.nullable for c in table.columns}
+    assert indexes == {i.name: [c.name for c in i.columns] for i in table.indexes}
