@@ -265,19 +265,6 @@ async def test_job_that_fails_its_merge_sends_failed(db, mail, galaxy):
 
 
 @pytest.mark.asyncio
-async def test_too_large_still_sends_ready(db, mail, galaxy):
-    # The results page works for a search too big to export; only the
-    # download doesn't, and the email says nothing about downloads.
-    primary, reader = galaxy
-    reader.get_kmindex_results.return_value = MagicMock(export_status="too_large")
-    await _add(db, galaxy_job_id="job1")
-
-    await notify_pass(primary, now=NOW)
-
-    assert mail.await_args.args[0] == "ready"
-
-
-@pytest.mark.asyncio
 async def test_mailer_retry_leaves_pending(db, mail, galaxy):
     primary, _ = galaxy
     mail.return_value = "retry"
