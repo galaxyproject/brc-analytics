@@ -92,8 +92,8 @@ def merging(monkeypatch, tmp_path):
     """A service whose real _load_aggregate runs over a dict cache.
 
     Only the shard merge itself is faked. merges lists every merge it ran;
-    set result to the aggregate the next merge produces, and write to have it
-    leave an export file behind as the real writer would.
+    set result to the aggregate the next merge produces, and write to what
+    leaves its export file behind (False for a merge that writes none).
     """
     monkeypatch.setenv("GALAXY_API_KEY", "test-key")
     from app.core.config import get_settings
@@ -111,13 +111,13 @@ def merging(monkeypatch, tmp_path):
     )
     svc._resolve_source = AsyncMock(side_effect=lambda job_id: (job_id, None))
     svc.source_job_id = AsyncMock(side_effect=lambda job_id: job_id)
-    state = {"result": {**AVAILABLE, "hits": [HIT]}, "write": True}
+    state = {"result": {**AVAILABLE, "hits": [HIT]}, "write": write_file}
     merges = []
 
     async def aggregate_shards(job_id, status=None):
         merges.append(job_id)
         if state["write"]:
-            write_file(tmp_path, job_id)
+            state["write"](tmp_path, job_id)
             stale.discard(export_file_path(str(tmp_path), job_id))
         result = dict(state["result"])
         await svc.cache.set(svc._agg_cache_key(job_id), result)
@@ -425,6 +425,27 @@ def test_export_merged_on_demand_streams_file(tmp_path, monkeypatch):
     assert response.content == path.read_bytes()
     assert lanes == ["native"]
     assert "logan-job1-1-runs.parquet" in response.headers["content-disposition"]
+
+
+def test_a_copys_merge_is_served_from_its_originals_file(
+    merging, tmp_path, monkeypatch
+):
+    # The route over the real service: the merge writes the file under the
+    # original, and the copy that was asked for is served that file.
+    svc, merges, state, _ = merging
+    svc._resolve_source = AsyncMock(side_effect=lambda job_id: ("orig1", None))
+    svc.source_job_id = AsyncMock(return_value="orig1")
+    state["write"] = lambda export_dir, job_id: write_parquet(
+        export_file_path(str(export_dir), job_id)
+    )
+    client = export_client(tmp_path, monkeypatch, svc)
+
+    response = client.get("/galaxy/kmindex/jobs/copy1/export?format=parquet")
+
+    assert response.status_code == 200
+    assert merges == ["orig1"]
+    assert response.content == export_file_path(str(tmp_path), "orig1").read_bytes()
+    assert "logan-copy1-1-runs.parquet" in response.headers["content-disposition"]
 
 
 def test_existing_file_never_merges(tmp_path, monkeypatch):
