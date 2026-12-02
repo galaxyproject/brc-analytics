@@ -24,7 +24,7 @@ from app.services.asset_batch import (
     run_batch,
 )
 from app.services.asset_galaxy import GalaxyClient
-from app.services.asset_publisher import AlreadyPublished, AssetPublisher
+from app.services.asset_publisher import AssetPublisher
 from app.services.asset_registry import ASSETS_DIR, ProducerRegistry, RegistryError
 from app.services.asset_store import load_manifest, manifests_for_subject
 from scripts import publish_assets
@@ -493,22 +493,34 @@ def test_a_recipe_published_meanwhile_is_skipped(
 
 
 def test_a_recipe_published_while_its_run_ran_keeps_the_run(
-    galaxy, reads, bundles_dir, tmp_path, monkeypatch
+    galaxy, producer, reads, bundles_dir, tmp_path
 ):
     """Invoked, but the same recipe was published before this run was:
     skipped, with the invocation kept in case it's wanted."""
-    publisher = make_publisher(galaxy, bundles_dir)
-    existing = bundles_dir / ACCESSION / "read-coverage-v1-x.json"
+    theirs = []
 
-    def beaten(*args, **kwargs):
-        raise AlreadyPublished(existing, same_run=False)
+    def publish_it_first(request):
+        # Someone else publishes the recipe once the batch waits on its run.
+        if request.method == "GET" and request.url.path.startswith("/api/invocations/"):
+            galaxy.before = None
+            theirs.append(
+                make_publisher(galaxy, bundles_dir).run_and_publish(
+                    producer, ACCESSION, {"reads": str(reads["good"])}
+                )
+            )
 
-    monkeypatch.setattr(publisher, "publish", beaten)
+    galaxy.before = publish_it_first
     batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
-    outcomes = run_batch(publisher, batch, plan_batch(batch, bundles_dir))
-    assert by_status(outcomes) == [SKIPPED, SKIPPED]
-    assert {o.bundle_id for o in outcomes} == {"read-coverage-v1-x"}
-    assert [o.invocation_id for o in outcomes] == list(galaxy.invocations)
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir), batch, plan_batch(batch, bundles_dir)
+    )
+    assert by_status(outcomes) == [SKIPPED, PUBLISHED]
+    [other] = theirs
+    assert outcomes[0].bundle_id == other.manifest.bundle_id
+    # The batch's own run of it, not the one that was published.
+    assert outcomes[0].invocation_id == next(iter(galaxy.invocations))
+    assert outcomes[0].invocation_id != other.manifest.galaxy.invocation_id
+    assert len(list((bundles_dir / ACCESSION).glob("*.json"))) == 1
 
 
 def test_a_failing_item_doesnt_stop_the_rest(galaxy, reads, bundles_dir, tmp_path):
