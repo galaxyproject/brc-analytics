@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from app.models.assets import Producer, Subject
+from app.services import asset_batch
 from app.services.asset_batch import (
     FAILED,
     PUBLISHED,
@@ -495,6 +496,31 @@ def test_an_unreadable_manifest_fails_its_item_rather_than_guess(
     planned = plan_batch(batch, bundles_dir)
     assert by_status(planned) == [FAILED, WOULD_RUN]
     assert broken.name in planned[0].error
+
+
+def test_a_bundles_dir_that_cant_be_read_fails_its_item(
+    reads, bundles_dir, tmp_path, monkeypatch
+):
+    def unreadable(*args):
+        raise PermissionError("bundles: permission denied")
+
+    monkeypatch.setattr(asset_batch, "manifests_for_subject", unreadable)
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"))
+    [planned] = plan_batch(batch, bundles_dir)
+    assert planned.status == FAILED
+    assert "permission denied" in planned.error
+
+
+def test_a_bug_in_the_skip_check_isnt_an_items_problem(
+    reads, bundles_dir, tmp_path, monkeypatch
+):
+    def bug(*args):
+        raise KeyError("subject")
+
+    monkeypatch.setattr(asset_batch, "manifests_for_subject", bug)
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"))
+    with pytest.raises(KeyError):
+        plan_batch(batch, bundles_dir)
 
 
 def test_galaxy_failing_before_any_item_fails_every_item(

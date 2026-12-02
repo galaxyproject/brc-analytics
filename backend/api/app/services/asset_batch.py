@@ -40,7 +40,11 @@ from app.services.asset_publisher import (
     check_run_request,
     is_url,
 )
-from app.services.asset_registry import ProducerRegistry, UnknownProducer
+from app.services.asset_registry import (
+    ProducerRegistry,
+    RegistryError,
+    UnknownProducer,
+)
 from app.services.asset_store import manifests_for_subject
 
 logger = logging.getLogger(__name__)
@@ -248,7 +252,7 @@ def plan_batch(
                 existing = manifests_for_subject(
                     bundles_dir, producer.id, producer.version, item.subject
                 )
-            except Exception as exc:
+            except (RegistryError, OSError) as exc:
                 outcome = replace(
                     outcome,
                     status=FAILED,
