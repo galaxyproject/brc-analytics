@@ -35,6 +35,17 @@ def _wrapped(inner, *outers):
     return error
 
 
+def _html_200():
+    """What reading a maintenance page that answers 200 as JSON raises."""
+    page = requests.models.Response()
+    page.status_code = 200
+    page._content = b"<html>Down for maintenance</html>"
+    try:
+        page.json()
+    except requests.exceptions.JSONDecodeError as e:
+        return e
+
+
 @pytest.mark.parametrize(
     "error, outage",
     [
@@ -50,6 +61,8 @@ def _wrapped(inner, *outers):
         (_bioblend(404, "<html>Not Found</html>"), True),
         (_bioblend(403, "<html>Forbidden by WAF</html>"), True),
         (_bioblend(None, "not json"), True),
+        # A history lookup that got a 200 page Galaxy didn't write.
+        (_wrapped(_html_200(), GalaxySubmitNotStarted("lookup failed")), True),
         # Galaxy's own answers: nothing to wait for.
         (_bioblend(400, GALAXY_400), False),
         (_bioblend(404, GALAXY_404), False),
@@ -169,8 +182,11 @@ def service(monkeypatch):
 @pytest.mark.parametrize(
     "answer, reachable",
     [
-        (200, True),
-        (502, False),
+        ((200, b'{"version_major": "25.1", "version_minor": "0"}'), True),
+        ((502, b"<html>Bad Gateway</html>"), False),
+        # A maintenance page that answers 200 isn't Galaxy back.
+        ((200, b"<html>Down for maintenance</html>"), False),
+        ((200, b'"ok"'), False),
         (requests.exceptions.ConnectTimeout("timed out"), False),
     ],
 )
@@ -178,7 +194,9 @@ async def test_is_reachable_probes_the_version(service, answer, reachable):
     if isinstance(answer, Exception):
         service.gi.make_get_request.side_effect = answer
     else:
-        service.gi.make_get_request.return_value = MagicMock(status_code=answer)
+        page = requests.models.Response()
+        page.status_code, page._content = answer
+        service.gi.make_get_request.return_value = page
 
     assert await service.is_reachable() is reachable
     service.gi.make_get_request.assert_called_once_with(

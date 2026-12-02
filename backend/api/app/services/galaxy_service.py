@@ -269,8 +269,14 @@ def is_galaxy_outage(e: BaseException) -> bool:
     unconfirmed = False
     while current is not None and id(current) not in seen:
         seen.add(id(current))
+        # InvalidJSONError: a 200 that isn't JSON, a maintenance page say.
         if isinstance(
-            current, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
+            current,
+            (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.InvalidJSONError,
+            ),
         ):
             return True
         if isinstance(current, BioblendConnectionError):
@@ -1205,9 +1211,13 @@ class GalaxyService:
             response = await asyncio.to_thread(
                 self.gi.make_get_request, f"{self.gi.url}/version"
             )
+            if getattr(response, "status_code", None) != 200:
+                return False
+            # A maintenance page can answer 200; only Galaxy's own JSON counts.
+            version = response.json()
         except Exception:
             return False
-        return getattr(response, "status_code", None) == 200
+        return isinstance(version, dict) and "version_major" in version
 
     def galaxy_login_url(self) -> str:
         """The Galaxy OIDC login URL that links the user's account (302 flow)."""

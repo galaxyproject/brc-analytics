@@ -846,6 +846,23 @@ async def test_a_hold_waiting_to_be_resent_does_not_block_the_rest(db, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_a_maintenance_page_does_not_fail_a_held_search(db):
+    # The day's history isn't cached after an outage, so its lookup is the
+    # first thing a 200 maintenance page breaks.
+    from tests.test_galaxy_outage import _html_200, _wrapped
+
+    hold_id = await _hold(db, "a")
+    galaxy = _holding_galaxy(
+        _wrapped(_html_200(), GalaxySubmitNotStarted("kmindex query submission failed"))
+    )
+
+    await kmindex_notifier.send_held_searches(galaxy)
+
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.attempts) == ("waiting", 0)
+
+
+@pytest.mark.asyncio
 async def test_a_search_galaxy_refuses_is_failed_and_dropped(db):
     hold_id = await _hold(db, "a")
     galaxy = _holding_galaxy(_refused_error())
