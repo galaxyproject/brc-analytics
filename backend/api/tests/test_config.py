@@ -129,6 +129,9 @@ class TestNotifySettingsValidation:
             "https://a.org/logan-search?job",
             "a.org/logan-search?job=",
             "javascript:alert(1)//?job=",
+            # One bad part each, so dropping either check fails a case.
+            "ftp://a.org/r?job=",
+            "https:///r?job=",
         ],
     )
     def test_bad_result_url_raises(self, monkeypatch, url):
