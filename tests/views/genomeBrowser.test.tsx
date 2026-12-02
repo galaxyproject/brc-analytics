@@ -137,6 +137,33 @@ describe("GenomeBrowser", () => {
     );
   });
 
+  it("shows the downloads without a viewer when no file can be a track", async () => {
+    const [producer] = PUBLISHED.producers;
+    const [bundle] = producer.bundles;
+    mockGet.mockReturnValue(
+      respond({
+        ...PUBLISHED,
+        producers: [
+          {
+            ...producer,
+            bundles: [
+              {
+                ...bundle,
+                files: [file("mapping-stats", "mapping-stats.tsv", "tabular")],
+              },
+            ],
+          },
+        ],
+      })
+    );
+    renderSection();
+    expect(
+      await screen.findByRole("link", { name: "mapping-stats.tsv" })
+    ).toBeTruthy();
+    expect(screen.getByText("Genome browser")).toBeTruthy();
+    expect(screen.queryByTestId("jbrowse")).toBeNull();
+  });
+
   it("renders nothing, and asks for nothing, with the flag off", () => {
     mockUseFeatureFlag.mockReturnValue(false);
     const { container } = renderSection();
