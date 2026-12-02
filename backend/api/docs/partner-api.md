@@ -247,7 +247,7 @@ returns `404` if the job, or the query dataset in Galaxy, is gone.
 | 202       | Not ready yet; retry after `Retry-After` seconds                                     |
 | 400 / 422 | The request or job id is malformed, or the job failed (`/results`, `/export`)        |
 | 401       | Missing or wrong API key                                                             |
-| 404       | No such job, a search with no hits to export, or no query for it in Galaxy           |
+| 404       | No such job, no export for it right now, no hits to export, or no query in Galaxy    |
 | 409       | `Idempotency-Key` conflict, or (`/export`) a search too large to ever have an export |
 | 410       | The API has passed its sunset date                                                   |
 | 429       | Over a rate limit                                                                    |
