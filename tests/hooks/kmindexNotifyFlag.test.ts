@@ -1,5 +1,5 @@
 import { useKmindexSearch } from "@repo/shared/hooks/useKmindexSearch";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import ky from "ky";
 
 jest.mock("ky", () => ({
@@ -38,4 +38,16 @@ describe("whether the search page offers an email", () => {
       expect(result.current.notifyAvailable).toBe(expected);
     }
   );
+
+  test("a reset keeps the email field", async () => {
+    mockKy.get.mockReturnValue(
+      jsonOf({ count: 1, indexes: ["GENOMIC_BCT"], notify_email: true })
+    );
+    const { result } = renderHook(() => useKmindexSearch());
+    await waitFor(() => expect(result.current.notifyAvailable).toBe(true));
+
+    act(() => result.current.reset());
+
+    expect(result.current.notifyAvailable).toBe(true);
+  });
 });
