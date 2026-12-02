@@ -299,6 +299,15 @@ async def _mark_sent(
         await db.commit()
 
 
+async def expire_held_searches(now: datetime) -> int:
+    """Expire holds past the watch limit, so a pass never sends one."""
+    watch = timedelta(days=get_settings().NOTIFY_WATCH_DAYS)
+    async with db_session() as db:
+        expired = await expire_stale_holds(db, now - watch)
+        await db.commit()
+    return expired
+
+
 async def send_held_searches(
     galaxy: GalaxyService, *, batch: int = HELD_SEND_BATCH
 ) -> int:
@@ -388,6 +397,7 @@ async def run_once(galaxy: GalaxyService) -> None:
             await sweep_notifications(now)
         return
     if settings.DATABASE_URL:
+        await expire_held_searches(now)
         held = await send_held_searches(galaxy)
         if held:
             logger.info("Sent %d searches held through a Galaxy outage", held)
