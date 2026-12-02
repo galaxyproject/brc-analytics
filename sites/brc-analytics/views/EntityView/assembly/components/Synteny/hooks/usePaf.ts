@@ -36,7 +36,8 @@ export function usePaf(comparison: Comparison): Paf {
     // Kept, with its object URL, for as long as the page is open: a
     // published file never changes, so a comparison seen again is shown
     // without fetching its PAF again, and JBrowse can read the URL whenever
-    // it needs to.
+    // it needs to. That holds the whole PAF in memory, which is sized for
+    // pairwise comparisons of these genomes: the pilot's is about 500 KB.
     gcTime: Infinity,
     queryFn: async ({ signal }) => {
       const response = await fetch(paf.url, { signal });
