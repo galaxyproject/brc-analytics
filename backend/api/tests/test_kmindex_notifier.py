@@ -894,6 +894,71 @@ async def test_a_hold_a_proxy_refuses_does_not_block_the_rest(db, monkeypatch):
     assert galaxy.submit_kmindex_query.await_count == 2
 
 
+@pytest.mark.parametrize(
+    "throttled",
+    [
+        _bioblend(429, '{"err_msg": "Too many requests", "err_code": 429001}'),
+        _wrapped(
+            _bioblend(429, "<html>Too Many Requests</html>"),
+            GalaxySubmitNotStarted("kmindex query submission failed"),
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_429_leaves_the_hold_waiting_and_stops_the_batch(db, throttled):
+    # Galaxy throttles the service account while the backlog drains after an
+    # outage: that's no answer about the search, and the rest would get the
+    # same, so wait for the next pass without counting it.
+    first = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    second = await _hold(db, "b")
+    galaxy = _holding_galaxy(throttled, GalaxyJobResponse(job_id="job1"))
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 0
+
+    assert galaxy.submit_kmindex_query.await_count == 1
+    one, two = [await _get_hold(db, i) for i in (first, second)]
+    assert (one.status, one.attempts, one.submission is not None) == (
+        "waiting",
+        0,
+        True,
+    )
+    assert (two.status, two.attempts) == ("waiting", 0)
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 1
+    assert (await _get_hold(db, first)).galaxy_job_id == "job1"
+
+
+@pytest.mark.parametrize("where", ["history", "tool_request"])
+@pytest.mark.asyncio
+async def test_a_429_from_the_real_submit_leaves_the_hold_waiting(db, where):
+    # The same, through submit_kmindex_query rather than a hand-built error:
+    # Galaxy throttling the history lookup or the tool request POST.
+    from unittest.mock import patch
+
+    from app.core.galaxy_credential import GalaxyCredential
+    from app.services.galaxy_service import GalaxyService
+    from app.services.kmindex_indexes import FALLBACK_INDEX_NAMES
+    from tests.test_kmindex_submit_pending import FakeCache
+
+    throttled = _bioblend(429, '{"err_msg": "Too many requests"}')
+    with patch("app.services.galaxy_service.GalaxyInstance"):
+        galaxy = GalaxyService(
+            FakeCache(), credential=GalaxyCredential(kind="service", secret="k")
+        )
+    galaxy.list_kmindex_indexes = AsyncMock(return_value=list(FALLBACK_INDEX_NAMES))
+    if where == "history":
+        galaxy._get_or_create_shared_history = AsyncMock(side_effect=throttled)
+    else:
+        galaxy._get_or_create_shared_history = AsyncMock(return_value="h1")
+        galaxy.gi.make_post_request.side_effect = throttled
+    hold_id = await _hold(db, "a")
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 0
+
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.attempts) == ("waiting", 0)
+
+
 @pytest.mark.asyncio
 async def test_a_hold_that_no_longer_validates_is_failed_not_raised(db, monkeypatch):
     # A deploy during the outage can change what a search may hold; the pass

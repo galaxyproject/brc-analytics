@@ -311,18 +311,23 @@ async def expire_held_searches(now: datetime) -> int:
     return expired
 
 
-def _answered_4xx(e: BaseException) -> bool:
-    """Whether the failed send got an HTTP 4xx back: a proxy turning the one
-    request away, not a Galaxy nobody can reach."""
+def _answer_status(e: BaseException) -> Optional[int]:
+    """The HTTP status the failed send got back, if it got one."""
     seen = set()
     current: Optional[BaseException] = e
     while current is not None and id(current) not in seen:
         seen.add(id(current))
         if isinstance(current, BioblendConnectionError):
-            status = current.status_code
-            return status is not None and 400 <= status < 500
+            return current.status_code
         current = current.__cause__ or current.__context__
-    return False
+    return None
+
+
+def _answered_4xx(e: BaseException) -> bool:
+    """Whether the failed send got an HTTP 4xx back: a proxy turning the one
+    request away, not a Galaxy nobody can reach."""
+    status = _answer_status(e)
+    return status is not None and 400 <= status < 500
 
 
 async def send_held_searches(
@@ -332,8 +337,9 @@ async def send_held_searches(
     Send the searches kept while Galaxy wasn't answering, oldest first.
 
     A search Galaxy refuses is dropped as failed. One that meets Galaxy still
-    down ends the batch, since the rest would only time out behind it; one a
-    proxy turns away with a 4xx stays waiting without holding up the rest.
+    down, or throttling with a 429, ends the batch, since the rest would only
+    meet the same; one a proxy turns away with another 4xx stays waiting
+    without holding up the rest.
 
     @returns: how many Galaxy took this pass.
     """
@@ -374,6 +380,11 @@ async def send_held_searches(
             sent += 1
             continue
         except Exception as e:
+            if _answer_status(e) == 429:
+                # Throttled, as the backlog drains after an outage: nothing was
+                # queued and the rest would get the same, so try next pass.
+                logger.warning("Held search %s: Galaxy is throttling sends", hold_id)
+                break
             if is_galaxy_outage(e):
                 logger.warning(
                     "Held search %s: Galaxy still isn't answering (%s)",
