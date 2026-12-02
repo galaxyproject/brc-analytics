@@ -853,7 +853,9 @@ def test_cli_batch_dry_run_touches_nothing(
     cli_galaxy, producer, reads, bundles_dir, tmp_path, capsys
 ):
     path = cli_batch(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    summary = tmp_path / "summary.json"
     argv = ["batch", str(path), "--bundles-dir", str(bundles_dir), "--dry-run"]
+    argv += ["--summary", str(summary)]
     assert publish_assets.main(argv) == 0
     out = capsys.readouterr().out
     assert f"item 1  {ACCESSION}  would run" in out
@@ -871,6 +873,11 @@ def test_cli_batch_dry_run_touches_nothing(
     assert f"item 2  {OTHER_ACCESSION}  would run" in out
     assert cli_galaxy.requests == []
     assert sorted(p for p in bundles_dir.rglob("*")) == before
+    assert out.strip().splitlines()[-1] == "2 items: 1 would run, 1 skipped, 0 failed"
+    report = json.loads(summary.read_text())
+    assert report["dry_run"] is True
+    assert [i["status"] for i in report["items"]] == ["skipped", "would-run"]
+    assert report["items"][1]["inputs"] == {"reads": str(reads["good"])}
 
 
 def test_cli_batch_reports_a_summary_it_cant_write(
