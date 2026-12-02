@@ -448,6 +448,25 @@ def test_a_copys_merge_is_served_from_its_originals_file(
     assert "logan-copy1-1-runs.parquet" in response.headers["content-disposition"]
 
 
+def test_filtered_download_merges_on_demand_too(tmp_path, monkeypatch):
+    # The filter bar's TSV link goes through the same route, so a job with no
+    # file is merged for it as well.
+    path = tmp_path / "job1.parquet"
+
+    async def merge(job_id, lane="native"):
+        return write_parquet(path)
+
+    galaxy = stub_galaxy(side_effect=merge)
+    client = export_client(tmp_path, monkeypatch, galaxy)
+
+    response = client.get("/galaxy/kmindex/jobs/job1/export?format=tsv&f.score=0.5")
+
+    galaxy.ensure_kmindex_export.assert_awaited_once_with("job1", lane="native")
+    assert response.status_code == 200
+    assert "SRR1" in response.text
+    assert "logan-job1-1-filtered-runs.tsv" in response.headers["content-disposition"]
+
+
 def test_existing_file_never_merges(tmp_path, monkeypatch):
     write_parquet(tmp_path / "job1.parquet")
     galaxy = stub_galaxy(side_effect=AssertionError("merged"))
