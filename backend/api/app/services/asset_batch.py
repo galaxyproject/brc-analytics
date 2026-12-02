@@ -114,6 +114,16 @@ def _yaml_problem(exc: yaml.YAMLError) -> str:
     return f"{problem} ({context})" if context else problem
 
 
+def _schema_problem(loc: Tuple[Any, ...], message: str) -> str:
+    # Items are numbered from 1 here, as in every other problem and in the
+    # report; pydantic counts them from 0.
+    if len(loc) >= 2 and loc[0] == "items" and isinstance(loc[1], int):
+        where = ".".join(str(p) for p in (f"item {loc[1] + 1}", *loc[2:]))
+    else:
+        where = ".".join(str(p) for p in loc)
+    return f"{where}: {message}"
+
+
 def _resolve(label: str, source: str, base: Path) -> str:
     if is_url(source):
         return source
@@ -146,10 +156,7 @@ def load_batch(
     except ValidationError as exc:
         raise BatchError(
             path,
-            [
-                f"{'.'.join(str(p) for p in error['loc'])}: {error['msg']}"
-                for error in exc.errors()
-            ],
+            [_schema_problem(error["loc"], error["msg"]) for error in exc.errors()],
         ) from exc
     try:
         producer = registry.get(parsed.producer, parsed.version)

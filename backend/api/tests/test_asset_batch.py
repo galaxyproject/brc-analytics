@@ -157,7 +157,7 @@ def test_load_batch_resolves_inputs_beside_the_file(tmp_path, reads):
         ({"producer": "read-coverage", "version": 1, "items": []}, "items"),
         (
             {"producer": "read-coverage", "version": 1, "items": [{"assembly": "x"}]},
-            "items.0.assembly",
+            "item 1.assembly: ",
         ),
         (
             {
@@ -178,6 +178,18 @@ def test_a_malformed_batch_is_refused(tmp_path, document, message):
     path.write_text(document if isinstance(document, str) else yaml.safe_dump(document))
     with pytest.raises(BatchError, match=message):
         load_batch(path, ProducerRegistry.load(), CATALOG)
+
+
+def test_a_schema_problem_numbers_items_as_the_other_problems_do(tmp_path):
+    path = write_batch(
+        tmp_path, [{"assembly": ACCESSION, "inputs": {"reads": "r.fq"}}, {"colour": 1}]
+    )
+    with pytest.raises(BatchError) as raised:
+        load_batch(path, ProducerRegistry.load(), CATALOG)
+    assert [p.split(":")[0] for p in raised.value.problems] == [
+        "item 2.assembly",
+        "item 2.colour",
+    ]
 
 
 def test_a_yaml_error_does_not_quote_the_file(tmp_path):
