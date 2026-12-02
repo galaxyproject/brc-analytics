@@ -280,6 +280,29 @@ async def test_an_email_asked_for_waits_on_the_hold(held, monkeypatch):
     assert kwargs["galaxy_job_id"] is None and kwargs["tool_request_id"] is None
 
 
+@pytest.mark.asyncio
+async def test_an_email_asked_for_on_a_resend_waits_on_the_same_hold(held, monkeypatch):
+    # The held page has no email field of its own; Reset and sending the same
+    # search with an address is how one is added.
+    _, client, factory = held
+    hold_id = _submit(client).json()["hold_id"]
+    monkeypatch.setenv("RESEND_API_KEY", "re_test")
+    monkeypatch.setenv("NOTIFY_FROM", "Logan Search <noreply@galaxyproject.org>")
+    monkeypatch.setenv("NOTIFY_RESULT_URLS", "https://x.org/r?job=")
+    get_settings.cache_clear()
+    saves = AsyncMock()
+    monkeypatch.setattr(kmindex_notify, "save_notification", saves)
+    monkeypatch.setattr(kmindex_notify, "check_caps", AsyncMock())
+
+    body = _submit(
+        client, {**SUBMISSION_PAYLOAD, "notify_email": "ana@example.org"}
+    ).json()
+
+    assert body["hold_id"] == hold_id
+    assert str(saves.await_args.kwargs["hold_id"]) == hold_id
+    assert len(await _holds(factory)) == 1
+
+
 def _status(client, hold_id):
     return client.get(f"/api/v1/galaxy/kmindex/holds/{hold_id}")
 
