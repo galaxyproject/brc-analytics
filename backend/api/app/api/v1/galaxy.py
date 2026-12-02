@@ -652,7 +652,7 @@ async def submit_kmindex_query(
 
 @router.get("/kmindex/holds/{hold_id}", response_model=KmindexHoldStatus)
 async def get_kmindex_hold(
-    hold_id: str = PathParam(..., max_length=64),
+    hold_id: str = PathParam(...),
     _rate_limit=Depends(check_rate_limit),
 ):
     """

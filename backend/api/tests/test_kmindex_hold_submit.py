@@ -322,7 +322,9 @@ async def test_hold_status_when_galaxy_refused_it(held):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "hold_id", ["0b9f6a52-1c3e-4c5e-9d1a-2f0e8b7c6d5a", "not-a-hold"]
+    # A mangled link must be a 404 too: the page stops polling only on that.
+    "hold_id",
+    ["0b9f6a52-1c3e-4c5e-9d1a-2f0e8b7c6d5a", "not-a-hold", "x" * 100],
 )
 async def test_unknown_holds_are_404(held, hold_id):
     _, client, _ = held
