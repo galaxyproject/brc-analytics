@@ -7,6 +7,7 @@ import type {
   SessionRestoreResponse,
   SessionSaveResponse,
 } from "@repo/shared/services/api-client/types";
+import { fetchInfoOnce } from "@repo/shared/services/assistant-browser-id";
 import ky, { type HTTPError } from "ky";
 
 const httpClient = ky.create({
@@ -37,6 +38,25 @@ const httpClient = ky.create({
   timeout: 90000,
 });
 
+/**
+ * Fetch /info once per page, or once per sign-out; see `fetchInfoOnce`.
+ * @returns Promise resolving to assistant info.
+ */
+function fetchInfo(): Promise<AssistantInfoResponse> {
+  return fetchInfoOnce(() =>
+    httpClient.get("assistant/info").json<AssistantInfoResponse>()
+  );
+}
+
+/**
+ * Wait until this browser holds its id cookie, so a request that binds a
+ * session can't mint a second id alongside /info's. A failed /info doesn't
+ * block: the bind then mints the id itself.
+ */
+export async function waitForBrowserId(): Promise<void> {
+  await fetchInfo().catch(() => undefined);
+}
+
 export const assistantAPIClient = {
   /**
    * Send a message to the analysis assistant
@@ -46,6 +66,7 @@ export const assistantAPIClient = {
   assistantChat: async (
     request: AssistantChatRequest
   ): Promise<AssistantChatResponse> => {
+    await waitForBrowserId();
     return httpClient
       .post("assistant/chat", {
         json: request,
@@ -63,6 +84,7 @@ export const assistantAPIClient = {
   assistantCreateSession: async (
     request: LoganSessionRequest
   ): Promise<SessionRestoreResponse> => {
+    await waitForBrowserId();
     // One attempt: a 404/409 is an answer, not a blip, and the caller links
     // the user back to the results page either way.
     return httpClient
@@ -83,7 +105,7 @@ export const assistantAPIClient = {
    * @returns Promise resolving to assistant info
    */
   assistantInfo: async (): Promise<AssistantInfoResponse> => {
-    return httpClient.get("assistant/info").json();
+    return fetchInfo();
   },
 
   /**
