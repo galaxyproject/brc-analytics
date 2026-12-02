@@ -541,6 +541,20 @@ async def set_notification_job(
         row.galaxy_job_id = galaxy_job_id
 
 
+async def set_notification_target(
+    session: AsyncSession,
+    notification_id: uuid.UUID,
+    tool_request_id: str | None,
+    galaxy_job_id: str | None,
+) -> None:
+    """Point a row that waited on a hold at what the hold became. Caller
+    commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.tool_request_id = tool_request_id
+        row.galaxy_job_id = galaxy_job_id
+
+
 async def touch_notification(session: AsyncSession, notification_id: uuid.UUID) -> None:
     """Note that the watcher looked and the search isn't done. Caller commits."""
     row = await _notification(session, notification_id)

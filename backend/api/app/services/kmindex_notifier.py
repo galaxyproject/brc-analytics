@@ -35,6 +35,7 @@ from app.db.crud import (
     purge_finished_holds,
     purge_finished_notifications,
     set_notification_job,
+    set_notification_target,
     touch_hold,
     touch_notification,
     waiting_holds,
@@ -114,14 +115,23 @@ async def _hold_outcome(row: _Pending) -> Optional[NotifyKind]:
         return "stopped"
     if hold.status == "failed":
         return "failed"
-    # Sending it hands its ids to this row, which the next pass reads.
+    if hold.status == "sent":
+        # A row saved just after the watcher sent the hold missed the ids
+        # mark_hold_sent handed out, so it takes them from the hold itself.
+        row.galaxy_job_id = hold.galaxy_job_id
+        row.tool_request_id = hold.tool_request_id
+        await _write(
+            set_notification_target, row.id, hold.tool_request_id, hold.galaxy_job_id
+        )
     return None
 
 
 async def _outcome(galaxy: GalaxyService, row: _Pending) -> Optional[NotifyKind]:
     """How the row's search ended, or None while it hasn't."""
     if not row.galaxy_job_id and not row.tool_request_id:
-        return await _hold_outcome(row)
+        kind = await _hold_outcome(row)
+        if kind is not None or not (row.galaxy_job_id or row.tool_request_id):
+            return kind
     if not row.galaxy_job_id:
         try:
             job_id = await resolve_queued_request(galaxy, row.tool_request_id)

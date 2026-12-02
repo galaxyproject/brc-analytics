@@ -893,6 +893,27 @@ async def test_an_email_on_a_refused_hold_says_failed(db, mail):
 
 
 @pytest.mark.asyncio
+async def test_an_email_saved_after_its_hold_was_sent_still_follows_the_job(db, mail):
+    # The submit saves the email just after the hold, and the watcher can send
+    # the hold in between; the row must pick the hold's ids up for itself.
+    from app.db.crud import mark_hold_sent
+
+    hold_id = await _hold(db, "a")
+    async with db() as session:
+        await mark_hold_sent(
+            session, hold_id, tool_request_id=None, galaxy_job_id="job5"
+        )
+        await session.commit()
+    row_id = await _add(db, hold_id=hold_id)
+    galaxy = _holding_galaxy()
+
+    await notify_pass(galaxy, now=NOW)
+
+    mail.assert_awaited_once_with("ready", "ana@example.org", URL + "job5", str(row_id))
+    assert (await _row(db, row_id)).galaxy_job_id == "job5"
+
+
+@pytest.mark.asyncio
 async def test_sweep_expires_old_holds(db):
     old = await _hold(db, "old", created=NOW - timedelta(days=8))
     new = await _hold(db, "new")
