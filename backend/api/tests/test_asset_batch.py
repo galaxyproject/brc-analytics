@@ -406,6 +406,35 @@ def test_the_skip_is_by_subject_not_by_inputs(
     assert by_status(plan_batch(batch, bundles_dir)) == [SKIPPED]
 
 
+def test_a_comparison_batch_runs_and_skips_by_both_assemblies(
+    galaxy, comparison_producer, bundles_dir, tmp_path
+):
+    assemblies = CATALOG | {THIRD_ACCESSION}
+    first = make_publisher(galaxy, bundles_dir, assemblies).run_and_publish(
+        comparison_producer, ACCESSION, {}, compared_to=OTHER_ACCESSION
+    )
+    path = write_batch(
+        tmp_path,
+        [
+            {"assembly": ACCESSION, "compare_to": OTHER_ACCESSION},
+            {"assembly": ACCESSION, "compare_to": THIRD_ACCESSION},
+        ],
+    )
+    batch = load_batch(path, ProducerRegistry([comparison_producer]), assemblies)
+    # The same assembly twice: only what it's compared with tells them apart.
+    planned = plan_batch(batch, bundles_dir)
+    assert by_status(planned) == [SKIPPED, WOULD_RUN]
+    assert planned[0].bundle_id == first.manifest.bundle_id
+
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir, assemblies), batch, planned
+    )
+    assert by_status(outcomes) == [SKIPPED, PUBLISHED]
+    manifest = load_manifest(bundles_dir / ACCESSION / f"{outcomes[1].bundle_id}.json")
+    assert manifest.subject == Subject(assembly=ACCESSION, compared_to=THIRD_ACCESSION)
+    assert by_status(plan_batch(batch, bundles_dir)) == [SKIPPED, SKIPPED]
+
+
 def test_rerun_publishes_a_new_bundle_beside(
     galaxy, producer, reads, bundles_dir, tmp_path
 ):
