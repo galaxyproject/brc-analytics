@@ -932,14 +932,18 @@ async def test_a_hold_past_the_watch_limit_is_expired_not_sent(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_search_galaxy_refuses_is_failed_and_dropped(db):
-    hold_id = await _hold(db, "a")
-    galaxy = _holding_galaxy(_refused_error())
+async def test_a_search_galaxy_refuses_is_failed_and_dropped(db, monkeypatch):
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", AsyncMock())
+    hold_id = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    other = await _hold(db, "b")
+    galaxy = _holding_galaxy(_refused_error(), GalaxyJobResponse(job_id="job2"))
 
-    await kmindex_notifier.send_held_searches(galaxy)
+    # The refusal is about that search alone: the one behind it still goes.
+    assert await kmindex_notifier.send_held_searches(galaxy) == 1
 
     hold = await _get_hold(db, hold_id)
     assert (hold.status, hold.submission) == ("failed", None)
+    assert (await _get_hold(db, other)).galaxy_job_id == "job2"
 
 
 @pytest.mark.asyncio
