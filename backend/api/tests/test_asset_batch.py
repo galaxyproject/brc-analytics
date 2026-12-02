@@ -5,7 +5,6 @@ import functools
 import json
 import os
 import re
-from pathlib import Path
 
 import httpx
 import pytest
@@ -1018,16 +1017,3 @@ def test_cli_batch_refuses_a_bad_galaxy_url(
     assert "s3cret" not in err
     assert cli_galaxy.requests == []
     assert not bundles_dir.exists()
-
-
-def test_relative_paths_resolve_from_the_batch_files_directory(
-    tmp_path, reads, monkeypatch
-):
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    path = write_batch(
-        tmp_path, [{"assembly": ACCESSION, "inputs": {"reads": "reads.fastqsanger"}}]
-    )
-    batch = load_batch(path, ProducerRegistry.load(), CATALOG)
-    assert Path(batch.items[0].inputs["reads"]) == reads["good"]

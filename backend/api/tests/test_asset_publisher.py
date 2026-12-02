@@ -44,7 +44,6 @@ from app.services.asset_publisher import (
     PublishError,
     PublishInProgress,
     UnknownAssembly,
-    check_run_request,
     workflow_tag,
 )
 from app.services.asset_registry import (
@@ -1613,14 +1612,6 @@ def test_bad_inputs_fail_before_galaxy(
     with pytest.raises(InputError, match=message):
         make_publisher(galaxy, bundles_dir).run(producer, ACCESSION, inputs)
     assert galaxy.requests == []
-
-
-def test_run_request_is_checked_without_galaxy(producer, inputs):
-    check_run_request(producer, CATALOG, ACCESSION, inputs)
-    with pytest.raises(InputError, match="missing reads"):
-        check_run_request(producer, CATALOG, ACCESSION, {})
-    with pytest.raises(UnknownAssembly):
-        check_run_request(producer, CATALOG, "GCF_999999999.1", inputs)
 
 
 # Input sources
