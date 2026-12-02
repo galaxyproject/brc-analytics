@@ -624,11 +624,17 @@ async def waiting_hold(
 
 
 async def hold_search(
-    session: AsyncSession, *, search_key: str, submission: str
+    session: AsyncSession,
+    *,
+    search_key: str,
+    submission: str,
+    maybe_sent: bool = False,
 ) -> KmindexHeldSearch:
     """Keep a search Galaxy wasn't there to take. Caller commits.
 
-    The same search sent again while it waits is the same hold.
+    The same search sent again while it waits is the same hold. With
+    maybe_sent, the send that failed may have reached Galaxy, so it counts as
+    the first of the hold's unconfirmed sends.
     """
     existing = await waiting_hold(session, search_key)
     if existing is not None:
@@ -637,7 +643,8 @@ async def hold_search(
         search_key=search_key,
         status="waiting",
         submission=submission,
-        attempts=0,
+        attempts=1 if maybe_sent else 0,
+        last_attempt_at=datetime.now(timezone.utc) if maybe_sent else None,
     )
     session.add(row)
     await session.flush()

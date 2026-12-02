@@ -1,6 +1,7 @@
 """A search sent while Galaxy is down is kept, not lost."""
 
 import json
+import uuid
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
@@ -153,6 +154,58 @@ async def test_a_search_whose_hold_was_sent_goes_to_galaxy_again(held):
     response = _submit(client)
 
     assert response.json()["job_id"] == "job1"
+
+
+@pytest.mark.asyncio
+async def test_a_submit_galaxy_may_have_received_counts_as_its_first_send(held):
+    # The watcher then resends it once, 15 min on, not at its next pass.
+    from tests.test_kmindex_notifier import _maybe_received_error
+
+    service, client, factory = held
+    service.submit_kmindex_query = AsyncMock(side_effect=_maybe_received_error())
+
+    assert _submit(client).json()["status"] == "held"
+
+    [hold] = await _holds(factory)
+    assert hold.attempts == 1 and hold.last_attempt_at is not None
+
+
+@pytest.mark.asyncio
+async def test_a_submit_galaxy_may_have_received_reaches_galaxy_twice_at_most(
+    held, monkeypatch
+):
+    from app.services import kmindex_notifier
+    from tests.test_kmindex_notifier import _age_last_attempt, _maybe_received_error
+
+    service, client, factory = held
+    service.submit_kmindex_query = AsyncMock(side_effect=_maybe_received_error())
+    hold_id = _submit(client).json()["hold_id"]
+    monkeypatch.setattr(kmindex_notifier, "db_session", kmindex_holds.db_session)
+    watcher = AsyncMock(side_effect=[_maybe_received_error() for _ in range(3)])
+    service.submit_kmindex_query = watcher
+
+    await kmindex_notifier.send_held_searches(service)
+    assert watcher.await_count == 0
+
+    for _ in range(2):
+        await _age_last_attempt(
+            factory, uuid.UUID(hold_id), kmindex_notifier.HELD_RESEND_DELAY
+        )
+        await kmindex_notifier.send_held_searches(service)
+
+    assert watcher.await_count == 1
+    [hold] = await _holds(factory)
+    assert hold.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_submit_that_never_connected_is_sent_at_the_next_pass(held):
+    _, client, factory = held
+
+    _submit(client)
+
+    [hold] = await _holds(factory)
+    assert hold.attempts == 0 and hold.last_attempt_at is None
 
 
 @pytest.mark.asyncio

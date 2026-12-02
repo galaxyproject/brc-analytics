@@ -28,10 +28,13 @@ RETRY_AFTER_SECONDS = 300
 
 
 async def hold_for_outage(
-    search_key: str, submission: KmindexQuerySubmission
+    search_key: str, submission: KmindexQuerySubmission, *, maybe_sent: bool = False
 ) -> Optional[uuid.UUID]:
     """
     Keep the search to send later.
+
+    @param maybe_sent: the failed send connected and lost its answer, so
+        Galaxy may have it; the watcher then resends it only once, later.
 
     @returns: the hold's id, the same one for the same search sent again while
         it waits; None when it can't be kept (no database), so the caller says
@@ -42,7 +45,10 @@ async def hold_for_outage(
     try:
         async with db_session() as db:
             hold = await hold_search(
-                db, search_key=search_key, submission=submission.model_dump_json()
+                db,
+                search_key=search_key,
+                submission=submission.model_dump_json(),
+                maybe_sent=maybe_sent,
             )
             await db.commit()
             return hold.id

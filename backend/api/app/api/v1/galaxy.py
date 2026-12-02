@@ -62,6 +62,7 @@ from app.services.galaxy_service import (
     ShardFetchError,
     ToolRequestNotFound,
     ToolRequestPending,
+    galaxy_never_got_it,
     is_galaxy_outage,
     is_unlinked_account_error,
     usable_export_file,
@@ -559,7 +560,9 @@ async def _send_kmindex_search(
         logger.warning(f"Galaxy isn't answering a submit: {type(e).__name__}")
         hold_id = None
         if credential is None or credential.kind != "user":
-            hold_id = await kmindex_holds.hold_for_outage(search, submission)
+            hold_id = await kmindex_holds.hold_for_outage(
+                search, submission, maybe_sent=not galaxy_never_got_it(e)
+            )
         if hold_id is None:
             raise _galaxy_down() from e
         return _SentSearch(_held_response(hold_id), hold_id=hold_id)
