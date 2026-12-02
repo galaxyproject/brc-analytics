@@ -202,3 +202,13 @@ async def test_is_reachable_probes_the_version(service, answer, reachable):
     service.gi.make_get_request.assert_called_once_with(
         "https://galaxy.example/api/version"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_bug_in_the_probe_raises_rather_than_reading_as_down(service):
+    # "Galaxy is down" stops every held send, booking and email, so only a
+    # transport or parsing failure may mean it.
+    service.gi.make_get_request.side_effect = AttributeError("make_get_request")
+
+    with pytest.raises(AttributeError):
+        await service.is_reachable()

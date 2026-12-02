@@ -1204,18 +1204,20 @@ class GalaxyService:
         return self._galaxy_available and self.gi is not None
 
     async def is_reachable(self) -> bool:
-        """Whether Galaxy answers at all: one cheap read, never raises."""
+        """Whether Galaxy answers at all: one cheap read.
+
+        Only a transport failure or a page that isn't Galaxy's JSON means no;
+        anything else is a bug and raises, rather than looking like an outage.
+        """
         if not self.is_available():
             return False
         try:
             response = await asyncio.to_thread(
                 self.gi.make_get_request, f"{self.gi.url}/version"
             )
-            if getattr(response, "status_code", None) != 200:
-                return False
             # A maintenance page can answer 200; only Galaxy's own JSON counts.
             version = response.json()
-        except Exception:
+        except (requests.exceptions.RequestException, ValueError):
             return False
         return isinstance(version, dict) and "version_major" in version
 
