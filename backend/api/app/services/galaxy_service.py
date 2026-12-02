@@ -1997,7 +1997,10 @@ class GalaxyService:
                 # failed write), so merging again would only repeat that --
                 # and the aggregate it would drop is what the results page
                 # serves from.
-                if not aggregate.get("hits"):
+                # No hits is only "matched nothing" when every shard was read:
+                # a partial that lost shards may be missing the hits, and is
+                # merged again once its hour is up.
+                if not aggregate.get("hits") and not aggregate.get("shards_failed"):
                     raise KmindexExportEmpty(
                         f"Job {job_id} matched no runs, so there is nothing to download"
                     ) from None

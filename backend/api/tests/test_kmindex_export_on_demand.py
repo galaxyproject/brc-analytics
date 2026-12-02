@@ -190,6 +190,23 @@ async def test_zero_hits_is_empty_not_unavailable(merging):
 
 
 @pytest.mark.asyncio
+async def test_zero_hits_with_shards_missing_is_not_a_final_empty(merging):
+    # Shards that failed to download may hold the hits, and the partial is
+    # only cached for an hour: "matched no runs" would be a final answer to a
+    # question that hasn't been answered yet.
+    svc, _, state, _ = merging
+    state.update(
+        result={"export": None, "hits": [], "shards_failed": 7, "shards_searched": 84},
+        write=False,
+    )
+
+    with pytest.raises(galaxy_service.KmindexFiltersUnavailable) as raised:
+        await svc.ensure_kmindex_export("job1")
+
+    assert not isinstance(raised.value, galaxy_service.KmindexExportEmpty)
+
+
+@pytest.mark.asyncio
 async def test_copy_with_both_claims_cached_remerges_its_original(merging, tmp_path):
     svc, merges, _, _ = merging
     svc._resolve_source = AsyncMock(side_effect=lambda job_id: ("orig1", None))
