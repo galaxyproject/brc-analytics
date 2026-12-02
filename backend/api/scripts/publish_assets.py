@@ -287,13 +287,27 @@ def check(args: argparse.Namespace) -> int:
     return 0 if report.ok else EXIT_FAILED
 
 
-def _galaxy_env() -> Optional[Tuple[str, str]]:
+def _galaxy_settings() -> Tuple[str, str]:
+    """GALAXY_URL, checked, and GALAXY_API_KEY; ValueError if either is
+    missing or the URL is refused."""
     galaxy_url = os.environ.get("GALAXY_URL")
     api_key = os.environ.get("GALAXY_API_KEY")
     if not galaxy_url or not api_key:
-        print("error: set GALAXY_URL and GALAXY_API_KEY", file=sys.stderr)
-        return None
+        raise ValueError("set GALAXY_URL and GALAXY_API_KEY")
+    check_galaxy_url(galaxy_url)
     return galaxy_url, api_key
+
+
+def _publisher(
+    client: GalaxyClient, args: argparse.Namespace, assemblies: FrozenSet[str]
+) -> AssetPublisher:
+    return AssetPublisher(
+        client,
+        assemblies,
+        bundles_dir=args.bundles_dir,
+        poll_interval=args.poll_interval,
+        invocation_timeout=args.timeout,
+    )
 
 
 def batch(args: argparse.Namespace) -> int:
@@ -313,24 +327,14 @@ def batch(args: argparse.Namespace) -> int:
 
     outcomes = plan_batch(loaded, args.bundles_dir, rerun=args.rerun)
     if not args.dry_run and any(o.status == WOULD_RUN for o in outcomes):
-        env = _galaxy_env()
-        if env is None:
-            return EXIT_FAILED
         try:
-            check_galaxy_url(env[0])
+            settings = _galaxy_settings()
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_FAILED
-        with GalaxyClient(*env) as client:
-            publisher = AssetPublisher(
-                client,
-                assemblies,
-                bundles_dir=args.bundles_dir,
-                poll_interval=args.poll_interval,
-                invocation_timeout=args.timeout,
-            )
+        with GalaxyClient(*settings) as client:
             outcomes = run_batch(
-                publisher,
+                _publisher(client, args, assemblies),
                 loaded,
                 outcomes,
                 force=args.rerun,
@@ -366,13 +370,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "batch":
         return batch(args)
 
-    env = _galaxy_env()
-    if env is None:
-        return EXIT_FAILED
-    galaxy_url, api_key = env
-
     try:
-        check_galaxy_url(galaxy_url)
+        settings = _galaxy_settings()
         inputs = parse_inputs(args.input) if args.command == "run" else {}
         producer = ProducerRegistry.load().get(args.producer, args.version)
         assemblies = catalog_assemblies()
@@ -380,14 +379,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
 
-    with GalaxyClient(galaxy_url, api_key) as client:
-        publisher = AssetPublisher(
-            client,
-            assemblies,
-            bundles_dir=args.bundles_dir,
-            poll_interval=args.poll_interval,
-            invocation_timeout=args.timeout,
-        )
+    with GalaxyClient(*settings) as client:
+        publisher = _publisher(client, args, assemblies)
         try:
             if args.command == "run":
                 result = publisher.run_and_publish(
