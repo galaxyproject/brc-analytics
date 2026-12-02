@@ -176,7 +176,8 @@ you don't need to read `/results` first. While the job is still running, or
 another request is merging it, or merges are queued, it answers `202` with
 `Retry-After` and a JSON body, so only keep a `200`. The request that starts
 the merge waits for it instead, and on a large job that wait can outlast the
-proxy, which answers `502` or `504`: that also means try again later. The
+proxy, which answers `502` or `504`. Either of those, from the proxy or from
+the API when it can't reach Galaxy, also means try again later. The
 other answers are final: `404` with `"code": "no_hits"` for a search that
 matched nothing, `409` with `"code": "export_too_large"` for one that matched
 too many runs to ever have an export, `422` for a failed job, and a plain
