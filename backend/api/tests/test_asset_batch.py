@@ -453,6 +453,28 @@ def test_rerun_publishes_a_new_bundle_beside(
     assert len(list((bundles_dir / ACCESSION).glob("*.json"))) == 2
 
 
+def test_a_skip_names_the_newest_bundle(galaxy, producer, reads, bundles_dir, tmp_path):
+    publisher = make_publisher(galaxy, bundles_dir)
+    for force in (False, True):
+        publisher.run_and_publish(
+            producer, ACCESSION, {"reads": str(reads["good"])}, force=force
+        )
+    # Newest by when it was published, which the file names don't follow:
+    # make the first by name the newer.
+    paths = sorted((bundles_dir / ACCESSION).glob("*.json"))
+    for path, published_at in zip(
+        paths, ["2026-02-01T00:00:00Z", "2026-01-01T00:00:00Z"], strict=True
+    ):
+        manifest = json.loads(path.read_text())
+        manifest["published_at"] = published_at
+        path.write_text(json.dumps(manifest))
+
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"))
+    [planned] = plan_batch(batch, bundles_dir)
+    assert planned.status == SKIPPED
+    assert planned.bundle_id == paths[0].stem
+
+
 def test_a_recipe_published_meanwhile_is_skipped(
     galaxy, producer, reads, bundles_dir, tmp_path
 ):
