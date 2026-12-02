@@ -193,6 +193,21 @@ class TestAnonymous:
         assert not env.cache.store
 
     @pytest.mark.asyncio
+    async def test_galaxy_not_answering_is_a_503_to_retry_later(self, env, monkeypatch):
+        from tests.test_kmindex_hold_submit import _down
+
+        _as(monkeypatch, _request())
+        env.galaxy.submit_kmindex_query.side_effect = [
+            _down(),
+            GalaxyJobResponse(job_id="a" * 16),
+        ]
+        out = await _submit()
+        assert out["status_code"] == 503
+        assert out["retry_after_seconds"] > 0
+        # Nothing reached Galaxy, so sending it again isn't held off.
+        assert (await _submit())["status"] == "submitted"
+
+    @pytest.mark.asyncio
     async def test_bad_arguments_are_a_422_without_touching_galaxy(
         self, env, monkeypatch
     ):

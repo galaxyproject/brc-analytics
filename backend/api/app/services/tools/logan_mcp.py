@@ -175,7 +175,10 @@ async def _job_failed(galaxy: GalaxyService, cache: CacheService, job_id: str) -
 def _maybe_started(e: HTTPException) -> bool:
     # logan_jobs raises from the Galaxy error when Galaxy was asked; only a
     # clean refusal there means nothing runs. Anything raised before the
-    # submit (budget, pause, validation) has no cause.
+    # submit (budget, pause, validation) has no cause. A 503 is Galaxy (or
+    # our claim store) not being there, and nothing reached Galaxy.
+    if e.status_code == 503:
+        return False
     cause = e.__cause__
     return cause is not None and not isinstance(
         cause, (GalaxySubmitNotStarted, KmindexUnknownIndex)

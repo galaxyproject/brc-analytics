@@ -31,7 +31,10 @@ from app.services.galaxy_service import (
     GalaxyService,
     GalaxySubmitNotStarted,
     KmindexUnknownIndex,
+    galaxy_never_got_it,
+    is_galaxy_outage,
 )
+from app.services.kmindex_holds import DOWN_MESSAGE, RETRY_AFTER_SECONDS
 from app.services.kmindex_submissions import record_submission
 from app.services.sra_mirror import SRAMirrorService
 
@@ -84,6 +87,21 @@ def partner_galaxy_service(
 def require_galaxy(galaxy: GalaxyService) -> None:
     if not galaxy.is_available():
         raise HTTPException(status_code=503, detail="Galaxy service is not available")
+
+
+def galaxy_down(e: Exception) -> Optional[HTTPException]:
+    """A 503 to retry later, when Galaxy wasn't there and got nothing.
+
+    Galaxy may have queued a search whose request connected and then lost its
+    answer, so that stays the caller's 502 and is never invited to retry.
+    """
+    if is_galaxy_outage(e) and galaxy_never_got_it(e):
+        return HTTPException(
+            status_code=503,
+            detail=DOWN_MESSAGE,
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+        )
+    return None
 
 
 def submission_fingerprint(submission: KmindexQuerySubmission) -> str:
@@ -196,15 +214,16 @@ async def submit_partner_job(
         if idem_key is not None:
             await cache.delete(idem_key)
         raise HTTPException(status_code=400, detail=str(e)) from e
-    except GalaxySubmitNotStarted as e:
-        # Galaxy queued nothing, so no job exists and a retry is safe.
-        if idem_key is not None:
-            await cache.delete(idem_key)
-        logger.error(f"Partner {partner.partner_id} submit failed: {e}")
-        raise HTTPException(
-            status_code=502, detail="Failed to submit kmindex query"
-        ) from e
     except Exception as e:
+        down = galaxy_down(e)
+        if down is not None or isinstance(e, GalaxySubmitNotStarted):
+            # Galaxy queued nothing, so no job exists and a retry is safe.
+            if idem_key is not None:
+                await cache.delete(idem_key)
+            logger.error(f"Partner {partner.partner_id} submit failed: {e}")
+            raise down or HTTPException(
+                status_code=502, detail="Failed to submit kmindex query"
+            ) from e
         # Galaxy may have queued the job and lost the reply. Keep the key, so a
         # blind retry can't start a second search across every index.
         if idem_key is not None:
@@ -275,12 +294,13 @@ async def submit_anonymous_job(
         response = await galaxy.submit_kmindex_query(submission)
     except KmindexUnknownIndex as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    except GalaxySubmitNotStarted as e:
-        logger.error(f"MCP submit failed: {e}")
-        raise HTTPException(
-            status_code=502, detail="Failed to submit kmindex query"
-        ) from e
     except Exception as e:
+        down = galaxy_down(e)
+        if down is not None or isinstance(e, GalaxySubmitNotStarted):
+            logger.error(f"MCP submit failed: {e}")
+            raise down or HTTPException(
+                status_code=502, detail="Failed to submit kmindex query"
+            ) from e
         logger.error(f"MCP submit ended ambiguously (Galaxy may have started it): {e}")
         raise HTTPException(
             status_code=502,
