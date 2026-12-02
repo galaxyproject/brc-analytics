@@ -602,10 +602,6 @@ class AssetPublisher:
         both accessions in the BRC catalog, never the same one twice, and a
         compared assembly exactly when the producer compares two."""
         self._check_assembly(accession)
-        not_in_catalog = UnknownAssembly(
-            f"{compared_to} isn't an assembly in the BRC catalog; "
-            "an assembly is only compared with one that is"
-        )
         try:
             subject = Subject(assembly=accession, compared_to=compared_to)
         except ValidationError:
@@ -614,14 +610,17 @@ class AssetPublisher:
                     f"{producer.id} v{producer.version} can't compare "
                     f"{accession} with itself"
                 ) from None
-            # Not even an accession.
-            raise not_in_catalog from None
+            # The CLI types --compare-to as an accession.
+            raise
         try:
             genome_inputs(producer, subject)
         except RegistryError as exc:
             raise InputError(str(exc)) from None
         if compared_to is not None and compared_to not in self.assemblies:
-            raise not_in_catalog
+            raise UnknownAssembly(
+                f"{compared_to} isn't an assembly in the BRC catalog; "
+                "an assembly is only compared with one that is"
+            )
         return subject
 
     # Workflows

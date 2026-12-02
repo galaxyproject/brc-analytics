@@ -20,6 +20,7 @@ from email.policy import HTTP
 import httpx
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from app.models.assets import Producer, Subject, recipe_hash
 from app.services import asset_publisher
@@ -2487,6 +2488,23 @@ def test_an_assembly_isnt_compared_with_itself(
         else:
             publisher.publish(
                 comparison_producer, ACCESSION, "0" * 16, compared_to=ACCESSION
+            )
+    assert galaxy.requests == []
+
+
+@pytest.mark.parametrize("command", ["run", "publish"])
+def test_a_compared_value_that_isnt_an_accession_fails_validation(
+    galaxy, comparison_producer, bundles_dir, command
+):
+    # The CLI types --compare-to as an accession, so anything
+    # else reaching the publisher is a caller's bug, not a catalog miss.
+    publisher = compare_publisher(galaxy, bundles_dir)
+    with pytest.raises(ValidationError):
+        if command == "run":
+            publisher.run(comparison_producer, ACCESSION, {}, compared_to="nope")
+        else:
+            publisher.publish(
+                comparison_producer, ACCESSION, "0" * 16, compared_to="nope"
             )
     assert galaxy.requests == []
 
