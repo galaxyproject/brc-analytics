@@ -233,6 +233,22 @@ async def test_a_signed_in_search_is_not_held(held):
 
 
 @pytest.mark.asyncio
+async def test_a_signed_in_search_galaxy_may_have_is_not_told_to_retry(held):
+    # As for partner and MCP callers: a POST that connected and lost its
+    # answer may be running, so no Retry-After invites a second copy.
+    from tests.test_kmindex_notifier import _maybe_received_error
+
+    service, client, _ = held
+    service.credential = USER
+    service.submit_kmindex_query = AsyncMock(side_effect=_maybe_received_error())
+
+    response = _submit(client)
+
+    assert response.status_code == 500
+    assert "Retry-After" not in response.headers
+
+
+@pytest.mark.asyncio
 async def test_no_database_means_a_quick_503(held, monkeypatch):
     _, client, _ = held
     monkeypatch.setenv("DATABASE_URL", "")

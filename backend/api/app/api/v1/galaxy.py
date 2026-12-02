@@ -564,6 +564,10 @@ async def _send_kmindex_search(
                 search, submission, maybe_sent=not galaxy_never_got_it(e)
             )
         if hold_id is None:
+            if not galaxy_never_got_it(e):
+                # Galaxy may have queued it; a Retry-After would invite a
+                # second copy, as on the partner and MCP paths.
+                raise
             raise _galaxy_down() from e
         return _SentSearch(_held_response(hold_id), hold_id=hold_id)
     # The job is there; the same search sent after this is a new one.
