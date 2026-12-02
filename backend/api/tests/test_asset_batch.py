@@ -520,6 +520,27 @@ def test_an_unexpected_error_is_one_items_failure(galaxy, reads, bundles_dir, tm
     assert "KeyError" in outcomes[0].error
 
 
+def test_an_unexpected_error_while_publishing_is_one_items_failure(
+    galaxy, reads, bundles_dir, tmp_path
+):
+    # Every item is invoked by the time one is waited on, so an error that
+    # got out here would lose them all.
+    def explode(request):
+        first = next(iter(galaxy.invocations), None)
+        if request.method == "GET" and request.url.path == f"/api/invocations/{first}":
+            raise KeyError("odd response")
+
+    galaxy.before = explode
+    batch = batch_of(tmp_path, reads, (OTHER_ACCESSION, "good"), (ACCESSION, "good"))
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir), batch, plan_batch(batch, bundles_dir)
+    )
+    assert by_status(outcomes) == [FAILED, PUBLISHED]
+    assert [o.invocation_id for o in outcomes] == list(galaxy.invocations)
+    assert "KeyError" in outcomes[0].error
+    assert f"publish --invocation {outcomes[0].invocation_id}" in outcomes[0].line()
+
+
 def test_an_interrupted_batch_still_reports_every_invocation(
     galaxy, reads, bundles_dir, tmp_path
 ):
