@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
-from app.db.crud import create_notification, finish_notification
+from app.db.crud import create_notification, finish_notification, mark_hold_failed
 from app.db.models import Base, KmindexHeldSearch, KmindexNotification
 from app.models.galaxy import GalaxyJobResponse, GalaxyJobStatus
 from app.services import kmindex_notifier
@@ -1022,12 +1022,18 @@ async def test_an_email_on_an_expired_hold_says_stopped(db, mail):
 async def test_sweep_expires_old_holds(db):
     old = await _hold(db, "old", created=NOW - timedelta(days=8))
     new = await _hold(db, "new")
+    done = await _hold(db, "done", created=NOW - timedelta(days=31))
+    async with db() as session:
+        await mark_hold_failed(session, done)
+        await session.commit()
 
     await kmindex_notifier.sweep_notifications(NOW)
 
     assert (await _get_hold(db, old)).status == "expired"
     assert (await _get_hold(db, old)).submission is None
     assert (await _get_hold(db, new)).status == "waiting"
+    # A finished hold past retention is deleted, not kept for good.
+    assert await _get_hold(db, done) is None
 
 
 @pytest.mark.asyncio
