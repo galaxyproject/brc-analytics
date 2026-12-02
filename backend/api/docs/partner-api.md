@@ -161,24 +161,26 @@ Each hit carries:
 ### Export
 
 ```sh
-# 202 means still running or merging: wait Retry-After seconds and ask again.
-until code=$(curl -s -H "X-API-Key: $KEY" -o hits.tsv -w '%{http_code}' \
-    "$BASE/jobs/$JOB_ID/export?format=tsv") && [ "$code" != 202 ]; do
-  sleep 30
+# 202, 502 and 504 mean not yet: wait and ask again. Anything else is final.
+while :; do
+  code=$(curl -s -H "X-API-Key: $KEY" -o hits.tsv -w '%{http_code}' \
+    "$BASE/jobs/$JOB_ID/export?format=tsv")
+  case "$code" in 202|502|504) sleep 30 ;; *) break ;; esac
 done
 [ "$code" = 200 ] || { cat hits.tsv; exit 1; }
 ```
 
 The export holds every hit, not just the top 50,000. It's written when the
 results are merged, and asking for it merges the job if nobody has yet, so
-you don't need to read `/results` first. Until the file is ready it answers
-`202` with `Retry-After` (the job is still running, its shards are being
-merged, or merges are queued) and a JSON body, so only keep a `200`. A
-`502` or `504` while a large job merges also means try again later. The other
-answers are final: `404` with `"code": "no_hits"` for a search that matched
-nothing, `409` with `"code": "export_too_large"` for one that matched too many
-runs to ever have an export, `422` for a failed job and a plain `404` for no
-such job.
+you don't need to read `/results` first. While the job is still running, or
+another request is merging it, or merges are queued, it answers `202` with
+`Retry-After` and a JSON body, so only keep a `200`. The request that starts
+the merge waits for it instead, and on a large job that wait can outlast the
+proxy, which answers `502` or `504`: that also means try again later. The
+other answers are final: `404` with `"code": "no_hits"` for a search that
+matched nothing, `409` with `"code": "export_too_large"` for one that matched
+too many runs to ever have an export, `422` for a failed job, and a plain
+`404` for no such job, or no export available for it right now.
 Columns:
 
 | Column                                                                                                                           | Meaning                                                                  |
