@@ -328,35 +328,40 @@ def test_comparison_bundle_carries_its_subject(comparison_client, comparisons):
     assert body["subject"] == {"assembly": ACCESSION, "compared_to": THIRD_ACCESSION}
 
 
-def comparison_cases(comparisons):
-    """(path, manifest it should resolve to, Cache-Control)."""
-    vs_other = f"files/{ACCESSION}/synteny/vs/{OTHER_ACCESSION}"
-    return [
-        (f"{vs_other}/v1", comparisons["vs-other-v1"], "public, max-age=3600"),
-        (f"{vs_other}/v2", comparisons["vs-other-v2"], "public, max-age=3600"),
-        (f"{vs_other}/latest", comparisons["vs-other-v2"], "public, max-age=300"),
-        (
-            f"files/{ACCESSION}/synteny/vs/{THIRD_ACCESSION}/latest",
-            comparisons["vs-third"],
-            "public, max-age=300",
-        ),
-        (
-            f"files/{OTHER_ACCESSION}/synteny/vs/{ACCESSION}/latest",
-            comparisons["reversed"],
-            "public, max-age=300",
-        ),
-        (
-            f"files/bundles/{comparisons['vs-third'].bundle_id}",
-            comparisons["vs-third"],
-            "public, max-age=86400",
-        ),
-    ]
+VS_OTHER = f"files/{ACCESSION}/synteny/vs/{OTHER_ACCESSION}"
+
+# (path, the comparison it should resolve to, Cache-Control). A path's
+# {name} is that comparison's bundle id.
+COMPARISON_CASES = [
+    (f"{VS_OTHER}/v1", "vs-other-v1", "public, max-age=3600"),
+    (f"{VS_OTHER}/v2", "vs-other-v2", "public, max-age=3600"),
+    (f"{VS_OTHER}/latest", "vs-other-v2", "public, max-age=300"),
+    (
+        f"files/{ACCESSION}/synteny/vs/{THIRD_ACCESSION}/latest",
+        "vs-third",
+        "public, max-age=300",
+    ),
+    (
+        f"files/{OTHER_ACCESSION}/synteny/vs/{ACCESSION}/latest",
+        "reversed",
+        "public, max-age=300",
+    ),
+    ("files/bundles/{vs-third}", "vs-third", "public, max-age=86400"),
+]
 
 
-@pytest.mark.parametrize("case", range(6))
+@pytest.mark.parametrize(
+    "path, expected, cache_control",
+    COMPARISON_CASES,
+    ids=[path for path, _, _ in COMPARISON_CASES],
+)
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
-def test_comparison_resolver_redirects(comparison_client, comparisons, case, method):
-    path, manifest, cache_control = comparison_cases(comparisons)[case]
+def test_comparison_resolver_redirects(
+    comparison_client, comparisons, path, expected, cache_control, method
+):
+    bundle_ids = {name: m.bundle_id for name, m in comparisons.items()}
+    path = path.format_map(bundle_ids)
+    manifest = comparisons[expected]
     response = comparison_client.request(
         method, f"{PREFIX}/{path}/coverage.bw", follow_redirects=False
     )
