@@ -61,6 +61,7 @@ from app.services.galaxy_service import (
     ToolRequestNotFound,
     ToolRequestPending,
     is_unlinked_account_error,
+    usable_export_file,
 )
 from app.services.kmindex_filters import (
     KmindexFilters,
@@ -74,7 +75,6 @@ from app.services.sra_mirror import (
     SRAMirrorService,
     export_download_name,
     export_file_path,
-    export_is_current,
     export_row_count,
     iter_export_tsv,
 )
@@ -842,7 +842,8 @@ async def export_kmindex_results(
     TSV. A filtered parquet needs a temporary file and a path that reliably
     removes it, so for now it is refused rather than served unfiltered.
 
-    @param job_id: the completed kmindex job.
+    @param job_id: the kmindex job; one that hasn't finished or been merged
+        yet is merged on demand once it has.
     @param format: parquet or tsv.
     @returns: the export as an attachment, named for the job and its row count.
     """
@@ -918,18 +919,6 @@ async def serve_kmindex_query(job_id: str, galaxy_service: GalaxyService) -> Res
     )
 
 
-def _usable_export(path: Path) -> bool:
-    """Whether the file at path is there and written by the current scorer.
-
-    @param path: a candidate export file.
-    @returns: True only for a current, readable file.
-    """
-    try:
-        return path.is_file() and export_is_current(path)
-    except Exception:
-        return False
-
-
 # How soon a downloader should ask again while a job runs or merges. A merge of
 # an all-index search takes tens of seconds; asking faster only spends the limit.
 EXPORT_RETRY_AFTER_SECONDS = 30
@@ -964,7 +953,14 @@ async def _merged_export(
         raise HTTPException(status_code=404, detail=str(e)) from e
     except KmindexExportTooLarge as e:
         raise HTTPException(
-            status_code=409, detail={"code": "export_too_large", "reason": str(e)}
+            status_code=409,
+            detail={
+                "code": "export_too_large",
+                "reason": (
+                    "This search matched too many runs for a download of every "
+                    "hit to be prepared."
+                ),
+            },
         ) from e
     except KmindexExportEmpty as e:
         raise HTTPException(
@@ -995,7 +991,8 @@ async def serve_kmindex_export(
     Shared with the partner API, which serves the same files and never passes
     a filter.
 
-    @param job_id: the completed kmindex job.
+    @param job_id: the kmindex job; one that hasn't finished or been merged
+        yet is merged on demand once it has.
     @param format: parquet or tsv.
     @param galaxy_service: to find a job-cache copy's original, which the file
         was written under, when there is no usable one under job_id itself.
@@ -1018,7 +1015,7 @@ async def serve_kmindex_export(
     # before copies shared their original's, and nothing rewrites it now.
     # source_job_id reads a remembered link from Redis before asking Galaxy,
     # so a known copy resolves even with Galaxy off.
-    if not await asyncio.to_thread(_usable_export, path):
+    if not await asyncio.to_thread(usable_export_file, path):
         source_job_id = await galaxy_service.source_job_id(job_id)
         source_path = export_file_path(export_dir, source_job_id)
         if source_job_id != job_id and source_path is not None:
@@ -1026,7 +1023,7 @@ async def serve_kmindex_export(
     # Nothing current on disk: never merged, swept, or written before the score
     # correction (which would serve cleanly and wrong). Merge it now rather than
     # sending the caller off to open the results page first.
-    if not await asyncio.to_thread(_usable_export, path):
+    if not await asyncio.to_thread(usable_export_file, path):
         path = await _merged_export(job_id, galaxy_service, lane)
 
     try:

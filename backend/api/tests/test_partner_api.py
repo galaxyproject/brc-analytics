@@ -567,7 +567,7 @@ def test_a_copys_export_is_its_originals_file(partner_env, tmp_path, monkeypatch
         "export_file_path",
         lambda _d, job_id: path if job_id == "orig" else tmp_path / f"{job_id}.parquet",
     )
-    monkeypatch.setattr(galaxy_module, "export_is_current", lambda _p: True)
+    monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
     galaxy.source_job_id = AsyncMock(return_value="orig")
 
     response = client.get(
@@ -593,7 +593,7 @@ def test_an_export_streams_with_its_sunset(partner_env, tmp_path, monkeypatch, f
         f"t(accession, score)) TO '{path}' (FORMAT parquet)"
     )
     monkeypatch.setattr(galaxy_module, "export_file_path", lambda _d, _j: path)
-    monkeypatch.setattr(galaxy_module, "export_is_current", lambda _p: True)
+    monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
 
     response = client.get(f"{BASE}/jobs/{JOB_ID}/export?format={fmt}", headers=HEADERS)
 

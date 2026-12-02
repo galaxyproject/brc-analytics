@@ -6,6 +6,7 @@ script and handed straight to a download had no file, so /export said 404 for a
 job that exists.
 """
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -232,6 +233,36 @@ async def test_busy_lane_answers_aggregating_without_merging(merging):
 
 
 @pytest.mark.asyncio
+async def test_busy_web_lane_answers_aggregating_without_queueing(merging):
+    # The web export polls like a script does, so a full lane sends it away
+    # rather than parking the request behind other merges.
+    svc, merges, _, _ = merging
+    slots = galaxy_service._AGGREGATION_LANES["native"]
+    held = 0
+    while not slots.locked():
+        await slots.acquire()
+        held += 1
+    try:
+        with pytest.raises(galaxy_service.GalaxyJobAggregating):
+            await asyncio.wait_for(svc.ensure_kmindex_export("job1"), timeout=2)
+    finally:
+        for _ in range(held):
+            slots.release()
+
+    assert merges == []
+
+
+def test_a_file_that_is_not_parquet_is_not_usable(tmp_path):
+    path = write_file(tmp_path, "job1")
+
+    assert galaxy_service.usable_export_file(path) is False
+
+
+def test_a_missing_file_is_not_usable(tmp_path):
+    assert galaxy_service.usable_export_file(tmp_path / "none.parquet") is False
+
+
+@pytest.mark.asyncio
 async def test_running_job_propagates_not_complete(service):
     service._load_aggregate = AsyncMock(side_effect=GalaxyJobNotComplete("running"))
 
@@ -352,7 +383,12 @@ def test_export_too_large_is_409(tmp_path, monkeypatch):
     response = client.get("/galaxy/kmindex/jobs/job1/export")
 
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "export_too_large"
+    detail = response.json()["detail"]
+    assert detail["code"] == "export_too_large"
+    # The service's reason is written for the filter panel; a download gets
+    # its own.
+    assert "download" in detail["reason"]
+    assert "Filtering" not in detail["reason"]
 
 
 def test_export_still_unavailable_after_merge_is_404(tmp_path, monkeypatch):

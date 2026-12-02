@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple
 
+import duckdb
 import requests
 from bioblend import ConnectionError as BioblendConnectionError
 from bioblend.galaxy import GalaxyInstance
@@ -584,11 +585,15 @@ SERVICE_HISTORY_ID_TTL = 2 * CacheTTL.ONE_DAY
 _SERVICE_HISTORY_DAYS: Dict[object, str] = {}
 
 
-def _is_current_file(path: Path) -> bool:
-    """Whether path is an export file written by the current scorer."""
+def usable_export_file(path: Path) -> bool:
+    """Whether path is an export file written by the current scorer.
+
+    A file that can't be read as parquet counts as no file: the caller merges
+    again, which rewrites it.
+    """
     try:
         return path.is_file() and export_is_current(path)
-    except Exception:
+    except (duckdb.Error, OSError):
         return False
 
 
@@ -1941,7 +1946,6 @@ class GalaxyService:
         self,
         job_id: str,
         lane: AggregationLane = "native",
-        wait: bool = False,
     ) -> Path:
         """The job's current export parquet, merging its shards first if needed.
 
@@ -1957,8 +1961,8 @@ class GalaxyService:
         the same missing file, so it is dropped and the job merged once more.
 
         @param job_id: the kmindex job, or a job-cache copy of one.
-        @param lane: whose merge slots a cold merge takes.
-        @param wait: whether a cold merge waits for a free slot.
+        @param lane: whose merge slots a cold merge takes; a full lane answers
+            GalaxyJobAggregating rather than queueing.
         @returns: the current export's path, under the job the file was
             written for (a copy's original).
         @raises GalaxyJobNotComplete, GalaxyJobAggregating, GalaxyJobFailed,
@@ -1976,11 +1980,11 @@ class GalaxyService:
         source_job_id = await self.source_job_id(job_id)
         for candidate in dict.fromkeys((job_id, source_job_id)):
             path = export_file_path(export_dir, candidate)
-            if path is not None and await asyncio.to_thread(_is_current_file, path):
+            if path is not None and await asyncio.to_thread(usable_export_file, path):
                 return path
 
         aggregate, export_job_id = await self._load_aggregate(
-            job_id, lane=lane, wait=wait
+            job_id, lane=lane, wait=False
         )
         try:
             return await self._filterable_export(aggregate, export_job_id)
@@ -2004,7 +2008,7 @@ class GalaxyService:
         for key in dict.fromkeys((job_id, export_job_id, source_job_id)):
             await self.cache.delete(self._agg_cache_key(key))
         aggregate, export_job_id = await self._load_aggregate(
-            job_id, lane=lane, wait=wait
+            job_id, lane=lane, wait=False
         )
         return await self._filterable_export(aggregate, export_job_id)
 

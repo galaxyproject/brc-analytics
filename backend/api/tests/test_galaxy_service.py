@@ -4806,7 +4806,7 @@ class TestExportOfACopy:
                 or (path if job_id == "orig" else tmp_path / "none.parquet")
             ),
         )
-        monkeypatch.setattr(galaxy_module, "export_is_current", lambda _p: True)
+        monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
         galaxy = MagicMock()
         galaxy.is_available.return_value = True
         galaxy.source_job_id = AsyncMock(return_value="orig")
@@ -4830,7 +4830,7 @@ class TestExportOfACopy:
             f"TO '{path}' (FORMAT parquet)"
         )
         monkeypatch.setattr(galaxy_module, "export_file_path", lambda _d, _j: path)
-        monkeypatch.setattr(galaxy_module, "export_is_current", lambda _p: True)
+        monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
         galaxy = MagicMock()
         galaxy.is_available.return_value = True
         galaxy.source_job_id = AsyncMock(side_effect=AssertionError("Galaxy"))
@@ -4857,7 +4857,7 @@ class TestExportOfACopy:
                 or (path if job_id == "orig" else tmp_path / "none.parquet")
             ),
         )
-        monkeypatch.setattr(galaxy_module, "export_is_current", lambda _p: True)
+        monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
         monkeypatch.setattr(galaxy_module, "subset_row_count", lambda _p, _f: 1)
         monkeypatch.setattr(
             galaxy_module, "iter_subset_tsv", lambda _p, _f: iter([b"SRR1\t0.9\n"])
