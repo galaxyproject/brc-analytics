@@ -5,12 +5,14 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 from bioblend import ConnectionError as BioblendConnectionError
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 from app.core.config import get_settings
 from app.services import galaxy_service
 from app.services.galaxy_service import (
     GalaxySubmitNotStarted,
     ToolRequestUnconfirmed,
+    galaxy_never_got_it,
     is_galaxy_outage,
 )
 
@@ -98,6 +100,51 @@ def test_bare_errors(error, outage):
 )
 def test_errors_as_the_submit_path_raises_them(error, outage):
     assert is_galaxy_outage(error) is outage
+
+
+def _requests_error(cls, reason):
+    """A requests error shaped the way requests raises it over urllib3."""
+    return cls(MaxRetryError(None, "/api/jobs", reason=reason))
+
+
+_REFUSED = _requests_error(
+    requests.exceptions.ConnectionError, NewConnectionError(None, "refused")
+)
+
+
+def _unconfirmed(inner):
+    """inner, as submit_kmindex_query raises it from the tool request POST."""
+    return _wrapped(
+        inner, ToolRequestUnconfirmed("lost"), Exception("submission failed")
+    )
+
+
+@pytest.mark.parametrize(
+    "error, never_got_it",
+    [
+        # No connection opened, so the POST never left.
+        (_unconfirmed(requests.exceptions.ConnectTimeout("timed out")), True),
+        (_unconfirmed(_REFUSED), True),
+        # Failed before the tool request was sent.
+        (
+            _wrapped(
+                _bioblend(502, "<html>Bad Gateway</html>"),
+                GalaxySubmitNotStarted("submission failed"),
+            ),
+            True,
+        ),
+        # The POST went out; Galaxy may have queued it.
+        (_unconfirmed(requests.exceptions.ReadTimeout("silent")), False),
+        (
+            _unconfirmed(requests.exceptions.ConnectionError(ProtocolError("aborted"))),
+            False,
+        ),
+        (_unconfirmed(_bioblend(504, "")), False),
+        (_unconfirmed(_bioblend(502, "<html>Bad Gateway</html>")), False),
+    ],
+)
+def test_galaxy_never_got_it(error, never_got_it):
+    assert galaxy_never_got_it(error) is never_got_it
 
 
 def test_a_down_galaxy_costs_the_connect_timeout_not_the_read_timeout():

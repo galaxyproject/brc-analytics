@@ -16,6 +16,7 @@ from typing import Dict, List, Literal, Optional, Tuple
 
 import duckdb
 import requests
+import urllib3
 from bioblend import ConnectionError as BioblendConnectionError
 from bioblend.galaxy import GalaxyInstance
 
@@ -277,6 +278,34 @@ def is_galaxy_outage(e: BaseException) -> bool:
         unconfirmed = unconfirmed or isinstance(current, ToolRequestUnconfirmed)
         current = current.__cause__ or current.__context__
     return unconfirmed
+
+
+def _never_connected(e: BaseException) -> bool:
+    if isinstance(e, requests.exceptions.ConnectTimeout):
+        return True
+    # Refused and unresolvable come as a ConnectionError over urllib3's
+    # NewConnectionError, which is a ConnectTimeoutError; a connection dropped
+    # mid-request is a ConnectionError over something else.
+    if isinstance(e, requests.exceptions.ConnectionError) and e.args:
+        reason = getattr(e.args[0], "reason", None)
+        return isinstance(reason, urllib3.exceptions.ConnectTimeoutError)
+    return False
+
+
+def galaxy_never_got_it(e: BaseException) -> bool:
+    """
+    Whether a failed submit certainly left nothing queued in Galaxy: it failed
+    before the tool request went out, or that request never connected. Anything
+    else -- a read timeout, a dropped connection, a 5xx -- may have landed.
+    """
+    seen = set()
+    current: Optional[BaseException] = e
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, GalaxySubmitNotStarted) or _never_connected(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def is_missing_job_error(e: BioblendConnectionError) -> bool:

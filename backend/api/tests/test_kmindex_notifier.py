@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.config import get_settings
 from app.db.crud import create_notification, finish_notification
-from app.db.models import Base, KmindexNotification
+from app.db.models import Base, KmindexHeldSearch, KmindexNotification
 from app.models.galaxy import GalaxyJobStatus
 from app.services import kmindex_notifier
 from app.services.galaxy_service import (
@@ -765,8 +765,84 @@ async def test_galaxy_still_down_stops_the_batch(db):
 
     assert galaxy.submit_kmindex_query.await_count == 1
     one, two = [await _get_hold(db, i) for i in (first, second)]
-    assert (one.status, one.attempts) == ("waiting", 1)
-    assert (two.status, two.attempts) == ("waiting", 0)
+    assert one.status == two.status == "waiting"
+
+
+@pytest.mark.asyncio
+async def test_a_send_that_never_connected_is_tried_every_pass(db):
+    # Nothing reached Galaxy, so trying again can't run the search twice.
+    hold_id = await _hold(db, "a")
+    galaxy = _holding_galaxy(*[_down_error() for _ in range(4)])
+
+    for _ in range(4):
+        await kmindex_notifier.send_held_searches(galaxy)
+
+    assert galaxy.submit_kmindex_query.await_count == 4
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.attempts) == ("waiting", 0)
+
+
+def _maybe_received_error():
+    """A tool request POST whose answer never came back: Galaxy may have it."""
+    import requests
+
+    from app.services.galaxy_service import ToolRequestUnconfirmed
+
+    try:
+        try:
+            try:
+                raise requests.exceptions.ReadTimeout("no answer")
+            except requests.exceptions.ReadTimeout as e:
+                raise ToolRequestUnconfirmed("no answer") from e
+        except ToolRequestUnconfirmed as e:
+            raise Exception("kmindex query submission failed") from e
+    except Exception as e:
+        return e
+
+
+async def _age_last_attempt(factory, hold_id, by):
+    async with factory() as session:
+        hold = await session.get(KmindexHeldSearch, hold_id)
+        hold.last_attempt_at = hold.last_attempt_at - by
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_send_galaxy_may_have_received_is_resent_once_later(db):
+    hold_id = await _hold(db, "a")
+    galaxy = _holding_galaxy(_maybe_received_error(), _maybe_received_error())
+
+    await kmindex_notifier.send_held_searches(galaxy)
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.attempts) == ("waiting", 1)
+
+    # Not straight away: Galaxy just answered the probe and still lost the reply.
+    await kmindex_notifier.send_held_searches(galaxy)
+    assert galaxy.submit_kmindex_query.await_count == 1
+
+    await _age_last_attempt(db, hold_id, kmindex_notifier.HELD_RESEND_DELAY)
+    await kmindex_notifier.send_held_searches(galaxy)
+
+    assert galaxy.submit_kmindex_query.await_count == 2
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.submission) == ("failed", None)
+
+
+@pytest.mark.asyncio
+async def test_a_hold_waiting_to_be_resent_does_not_block_the_rest(db, monkeypatch):
+    from app.models.galaxy import GalaxyJobResponse
+
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", AsyncMock())
+
+    waiting = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    other = await _hold(db, "b")
+    galaxy = _holding_galaxy(_maybe_received_error(), GalaxyJobResponse(job_id="job2"))
+    await kmindex_notifier.send_held_searches(galaxy)
+
+    await kmindex_notifier.send_held_searches(galaxy)
+
+    assert (await _get_hold(db, waiting)).status == "waiting"
+    assert (await _get_hold(db, other)).galaxy_job_id == "job2"
 
 
 @pytest.mark.asyncio

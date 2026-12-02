@@ -634,13 +634,21 @@ async def get_hold(
     return await session.get(KmindexHeldSearch, hold_id)
 
 
-async def waiting_holds(session: AsyncSession, limit: int) -> list[KmindexHeldSearch]:
-    """The held searches still to send, oldest first."""
+async def waiting_holds(
+    session: AsyncSession, limit: int, *, resend_before: datetime | None = None
+) -> list[KmindexHeldSearch]:
+    """The held searches still to send, oldest first. With resend_before, one
+    Galaxy may already have is left out until its last send is older than it."""
+    query = select(KmindexHeldSearch).where(KmindexHeldSearch.status == "waiting")
+    if resend_before is not None:
+        query = query.where(
+            or_(
+                KmindexHeldSearch.attempts == 0,
+                KmindexHeldSearch.last_attempt_at < resend_before,
+            )
+        )
     result = await session.execute(
-        select(KmindexHeldSearch)
-        .where(KmindexHeldSearch.status == "waiting")
-        .order_by(KmindexHeldSearch.created_at, KmindexHeldSearch.id)
-        .limit(limit)
+        query.order_by(KmindexHeldSearch.created_at, KmindexHeldSearch.id).limit(limit)
     )
     return list(result.scalars().all())
 
@@ -678,7 +686,8 @@ async def mark_hold_failed(session: AsyncSession, hold_id: uuid.UUID) -> None:
 
 
 async def touch_hold(session: AsyncSession, hold_id: uuid.UUID) -> None:
-    """Count one more try Galaxy wasn't there for. Caller commits."""
+    """Count one more send Galaxy may have received without answering.
+    Caller commits."""
     row = await get_hold(session, hold_id)
     if row is not None:
         row.attempts = (row.attempts or 0) + 1

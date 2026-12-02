@@ -51,6 +51,7 @@ from app.services.galaxy_service import (
     GalaxySubmitNotStarted,
     ToolRequestNotFound,
     ToolRequestPending,
+    galaxy_never_got_it,
     is_galaxy_outage,
 )
 from app.services.kmindex_booking import book_kmindex_job, resolve_queued_request
@@ -81,6 +82,10 @@ class _Pending:
 # Held searches sent per pass once Galaxy is back, so a day's backlog doesn't
 # land on it at once.
 HELD_SEND_BATCH = 5
+# A send whose answer never came back may have queued the search anyway, so it
+# is sent once more, later, and then given up on rather than run again and again.
+HELD_UNCONFIRMED_SENDS = 2
+HELD_RESEND_DELAY = timedelta(minutes=15)
 
 
 def _aware(moment: datetime) -> datetime:
@@ -295,13 +300,14 @@ async def send_held_searches(
 
     @returns: how many Galaxy took this pass.
     """
+    resend_before = datetime.now(timezone.utc) - HELD_RESEND_DELAY
     async with db_session() as db:
         holds = [
-            (hold.id, hold.search_key, hold.submission)
-            for hold in await waiting_holds(db, batch)
+            (hold.id, hold.search_key, hold.submission, hold.attempts or 0)
+            for hold in await waiting_holds(db, batch, resend_before=resend_before)
         ]
     sent = 0
-    for hold_id, search_key, raw in holds:
+    for hold_id, search_key, raw, unconfirmed in holds:
         if not raw:
             await _write(mark_hold_failed, hold_id)
             continue
@@ -330,7 +336,15 @@ async def send_held_searches(
                     hold_id,
                     type(e).__name__,
                 )
-                await _write(touch_hold, hold_id)
+                # Nothing reached Galaxy, so the next pass is free to try again.
+                if galaxy_never_got_it(e):
+                    break
+                if unconfirmed + 1 >= HELD_UNCONFIRMED_SENDS:
+                    # Sending it yet again could queue a third copy; the
+                    # email says it failed, and asking again is the user's call.
+                    await _write(mark_hold_failed, hold_id)
+                else:
+                    await _write(touch_hold, hold_id)
                 break
             logger.warning(
                 "Held search %s: Galaxy refused it (%s)", hold_id, type(e).__name__
