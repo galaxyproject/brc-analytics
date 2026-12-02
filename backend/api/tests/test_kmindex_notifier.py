@@ -458,22 +458,6 @@ def test_no_task_without_galaxy_key(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_loop_books_only_when_notifications_off(monkeypatch):
-    _settings_env(monkeypatch, notify=False)
-    book = AsyncMock(return_value=0)
-    notify = AsyncMock()
-    monkeypatch.setattr(kmindex_notifier, "book_held_requests", book)
-    monkeypatch.setattr(kmindex_notifier, "notify_pass", notify)
-    try:
-        await kmindex_notifier.run_once(MagicMock())
-    finally:
-        get_settings.cache_clear()
-
-    book.assert_awaited_once()
-    notify.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_loop_runs_both_when_notifications_on(monkeypatch):
     _settings_env(monkeypatch)
     book = AsyncMock(return_value=0)
@@ -660,20 +644,27 @@ async def test_an_address_never_outlives_the_hard_deadline(db, mail, galaxy):
 
 
 @pytest.mark.asyncio
-async def test_sweep_runs_even_when_sending_is_off(monkeypatch):
+async def test_sending_switched_off_still_books_and_drops_old_addresses(
+    db, mail, monkeypatch
+):
+    # Email switched off with rows still pending: nothing is sent, held
+    # searches are still looked for, and an address past the hard deadline is
+    # dropped all the same.
     _settings_env(monkeypatch, notify=False)
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
     get_settings.cache_clear()
-    sweep = AsyncMock()
-    monkeypatch.setattr(kmindex_notifier, "sweep_notifications", sweep)
-    monkeypatch.setattr(
-        kmindex_notifier, "book_held_requests", AsyncMock(return_value=0)
-    )
-    monkeypatch.setattr(kmindex_notifier, "notify_pass", AsyncMock())
-    try:
-        await kmindex_notifier.run_once(MagicMock())
-    finally:
-        get_settings.cache_clear()
+    primary = MagicMock()
+    primary.cache.keys_matching = AsyncMock(return_value=[])
+    old = datetime.now(timezone.utc) - timedelta(days=10)
+    recent = datetime.now(timezone.utc) - timedelta(days=1)
+    old_id = await _add(db, created=old, galaxy_job_id="job1")
+    recent_id = await _add(db, created=recent, galaxy_job_id="job2")
 
-    sweep.assert_awaited_once()
-    kmindex_notifier.notify_pass.assert_not_awaited()
+    await kmindex_notifier.run_once(primary)
+
+    mail.assert_not_awaited()
+    primary.cache.keys_matching.assert_awaited_once()
+    row = await _row(db, old_id)
+    assert (row.status, row.email) == ("expired", None)
+    row = await _row(db, recent_id)
+    assert (row.status, row.email) == ("pending", "ana@example.org")
