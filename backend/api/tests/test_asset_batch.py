@@ -482,7 +482,29 @@ def test_items_run_concurrently(galaxy, reads, bundles_dir, tmp_path):
         jobs=2,
     )
     assert by_status(outcomes) == [PUBLISHED, PUBLISHED]
-    # Found or imported once, before the items fanned out.
+    assert len(galaxy.imported) == 1
+
+
+def test_the_workflow_is_found_before_any_item_starts(
+    galaxy, reads, bundles_dir, tmp_path
+):
+    # Each item's run creates its history before it looks the workflow up,
+    # so only the batch's own lookup comes first.
+    seen = []
+
+    def record(request):
+        seen.append((request.method, request.url.path))
+
+    galaxy.before = record
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir), batch, plan_batch(batch, bundles_dir)
+    )
+    assert by_status(outcomes) == [PUBLISHED, PUBLISHED]
+    first_lookup = seen.index(("GET", "/api/workflows"))
+    first_import = seen.index(("POST", "/api/workflows"))
+    first_history = seen.index(("POST", "/api/histories"))
+    assert first_lookup < first_import < first_history
     assert len(galaxy.imported) == 1
 
 
