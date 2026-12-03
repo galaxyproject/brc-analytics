@@ -10,10 +10,10 @@ export const SectionOverview = ({ overview }: Props): JSX.Element | null => {
   if (!overview) return null;
   return (
     <StyledStack useFlexGap>
-      {overview.map(({ date, href, image, title }) => {
+      {overview.map(({ date, href, image, target, title }) => {
         return (
           <StyledCard key={String(title)} elevation={0}>
-            <CardActionArea href={href}>
+            <CardActionArea href={href} target={target}>
               {typeof image?.src === "string" && (
                 <CardMedia alt={title} component="img" src={image.src} />
               )}

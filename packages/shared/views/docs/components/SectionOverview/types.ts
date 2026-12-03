@@ -4,6 +4,7 @@ export interface Overview {
   date: string;
   href: string;
   image: ComponentProps<"img">;
+  target?: string;
   title: string;
 }
 

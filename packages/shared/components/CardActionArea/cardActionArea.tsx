@@ -9,6 +9,7 @@ export const CardActionArea = ({
   children,
   className,
   href,
+  target,
 }: Props): JSX.Element => {
   if (!href)
     return (
@@ -25,7 +26,7 @@ export const CardActionArea = ({
       LinkComponent={getLinkComponent(isInternalLink)}
       href={href}
       rel={getRelAttribute(isInternalLink)}
-      target={getTargetAttribute(isInternalLink)}
+      target={target ?? getTargetAttribute(isInternalLink)}
     >
       {children}
     </StyledCardActionArea>
