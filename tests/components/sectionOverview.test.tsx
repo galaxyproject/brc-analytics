@@ -66,6 +66,7 @@ describe("SectionOverview", () => {
     const image = screen.getByRole("img", { name: IMAGE_ENTRY.title });
     expect(image.getAttribute("src")).toBe(IMAGE_ENTRY.image?.src as string);
     expect(screen.getByText(IMAGE_ENTRY.title)).toBeTruthy();
+    expect(screen.getByRole("link").getAttribute("target")).toBe("_self");
     expect(screen.queryByText("(opens in a new tab)")).toBeNull();
   });
 });
