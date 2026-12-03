@@ -3,13 +3,15 @@
 import asyncio
 import json
 import logging
+import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from bioblend import ConnectionError as BioblendConnectionError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from app.core.cache import CacheService
 from app.core.config import get_settings
@@ -21,48 +23,63 @@ from app.core.dependencies import (
     get_sra_mirror_service,
 )
 from app.core.galaxy_credential import GalaxyCredential
-from app.db.crud import create_galaxy_job, get_user_by_keycloak_sub
-from app.db.session import db_session
+from app.core.rate_limit import client_ip
 from app.models.galaxy import (
     GalaxyAccountStatus,
     GalaxyJobResponse,
     GalaxyJobResult,
     GalaxyJobStatus,
     GalaxyJobSubmission,
+    KmindexHoldStatus,
     KmindexOrder,
     KmindexQuerySubmission,
     KmindexQueueHistory,
     KmindexQueueStatus,
     KmindexResults,
     KmindexSort,
+    KmindexSubmitHeld,
+    KmindexSubmitQueued,
     KmindexSummary,
+    KmindexToolRequestStatus,
+    KmindexWebSubmission,
 )
 from app.models.logan import JOB_ID_PATTERN
+from app.services import kmindex_holds, kmindex_notify, kmindex_pending
 from app.services.galaxy_service import (
+    AggregationLane,
     GalaxyAccountNotLinkedError,
     GalaxyJobAggregating,
     GalaxyJobFailed,
     GalaxyJobNotComplete,
     GalaxyJobNotFound,
     GalaxyService,
+    GalaxySubmitNotStarted,
+    KmindexExportEmpty,
+    KmindexExportTooLarge,
     KmindexFiltersUnavailable,
     KmindexQueryUnavailable,
     KmindexUnknownIndex,
     ShardFetchError,
+    ToolRequestNotFound,
+    ToolRequestPending,
+    galaxy_never_got_it,
+    is_galaxy_outage,
     is_unlinked_account_error,
+    usable_export_file,
 )
+from app.services.kmindex_booking import book_kmindex_job, resolve_queued_request
 from app.services.kmindex_filters import (
     KmindexFilters,
     iter_subset_tsv,
     parse_filter_params,
     subset_row_count,
 )
-from app.services.kmindex_submissions import record_submission
+from app.services.logan_jobs import submission_fingerprint
+from app.services.notification_mailer import notifications_enabled
 from app.services.sra_mirror import (
     SRAMirrorService,
     export_download_name,
     export_file_path,
-    export_is_current,
     export_row_count,
     iter_export_tsv,
 )
@@ -319,7 +336,13 @@ async def list_kmindex_indexes(
 
     try:
         indexes = await galaxy_service.list_kmindex_indexes()
-        return {"count": len(indexes), "indexes": indexes}
+        # The search page reads this on load to decide whether to offer the
+        # email field.
+        return {
+            "count": len(indexes),
+            "indexes": indexes,
+            "notify_available": notifications_enabled(get_settings()),
+        }
     except Exception as e:
         # The detail is rendered on the search page, so it says what happened
         # and nothing more: pasting the upstream failure in put a proxy's HTML
@@ -378,14 +401,213 @@ async def kmindex_queue_history(
         ) from e
 
 
-@router.post("/kmindex/submit", response_model=GalaxyJobResponse)
-async def submit_kmindex_query(
+class QueuedSearchNotYours(Exception):
+    """A queued search is being polled by someone other than its sender."""
+
+
+async def _job_for_queued_request(
+    galaxy_service: GalaxyService, tool_request_id: str
+) -> Optional[str]:
+    """
+    The job behind a queued search, if the caller may follow it.
+
+    @returns: the job id, or None while Galaxy still holds the request.
+    @raises QueuedSearchNotYours: a signed-in visitor's search polled on any
+        other credential, which couldn't follow the job it becomes.
+    @raises GalaxySubmitNotStarted: Galaxy failed the request.
+    @raises ToolRequestNotFound: Galaxy has no such request.
+    @raises Exception: Galaxy couldn't be asked.
+    """
+    record = await kmindex_pending.request_record(galaxy_service.cache, tool_request_id)
+    owner = record.get("user_sub") if record else None
+    caller = galaxy_service.credential
+    if owner and (caller is None or caller.kind != "user" or caller.user_sub != owner):
+        # Typically a session that lapsed and fell back to the service key.
+        # Galaxy would show the request, but the job it becomes is the
+        # sender's, and only their session can follow it; signing in again
+        # picks the wait back up. The gate lasts only as long as the record.
+        raise QueuedSearchNotYours(tool_request_id)
+    return await resolve_queued_request(galaxy_service, tool_request_id)
+
+
+def _queued_response(
+    tool_request_id: str, credential: Optional[GalaxyCredential]
+) -> JSONResponse:
+    body = KmindexSubmitQueued(
+        identity=credential.kind if credential else None,
+        message=(
+            "Galaxy has the search but hasn't started a job for it yet. "
+            f"Poll /kmindex/requests/{tool_request_id} for the job."
+        ),
+        tool_request_id=tool_request_id,
+    )
+    return JSONResponse(status_code=202, content=body.model_dump())
+
+
+@dataclass(frozen=True)
+class _SentSearch:
+    """
+    A submit's response, and every id the search is known by: its job, its
+    held tool request, or both when a held search has just become a job, or
+    the hold when Galaxy was down -- an email asked for on the request has to
+    find this one.
+    """
+
+    response: Any
+    job_id: Optional[str] = None
+    tool_request_id: Optional[str] = None
+    hold_id: Optional[uuid.UUID] = None
+
+
+def _held_response(hold_id: uuid.UUID) -> JSONResponse:
+    body = KmindexSubmitHeld(
+        hold_id=str(hold_id),
+        message=(f"{kmindex_holds.HELD_MESSAGE} Poll /kmindex/holds/{hold_id} for it."),
+    )
+    return JSONResponse(status_code=202, content=body.model_dump())
+
+
+def _galaxy_down() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail=kmindex_holds.DOWN_MESSAGE,
+        headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
+    )
+
+
+async def _send_kmindex_search(
+    request: Request,
     submission: KmindexQuerySubmission,
+    galaxy_service: GalaxyService,
+) -> _SentSearch:
+    """
+    Send a search to Galaxy, or attach it to the same search already waiting.
+
+    When Galaxy isn't there to answer, an anonymous search is held to send
+    later; anyone else is told to try again.
+    """
+    credential = galaxy_service.credential
+    search = kmindex_pending.search_key(
+        kmindex_pending.requester(credential, client_ip(request)),
+        submission_fingerprint(submission),
+    )
+    held = await kmindex_pending.queued_for(galaxy_service.cache, search)
+    if held:
+        try:
+            job_id = await _job_for_queued_request(galaxy_service, held)
+        except (GalaxySubmitNotStarted, ToolRequestNotFound):
+            # Galaxy dropped it, so nothing is running: start afresh. Let
+            # the hold go here too, since a record Redis evicted can't say
+            # which search it was, and the claim below would trip on it.
+            await kmindex_pending.release(galaxy_service.cache, search, held)
+            job_id = None
+            held = None
+        except Exception as e:
+            # Can't tell, and asking Galaxy again could run it twice.
+            logger.warning(f"Could not check queued tool request {held}: {e}")
+            job_id = None
+        if job_id:
+            response = GalaxyJobResponse(
+                job_id=job_id,
+                identity=credential.kind if credential else None,
+                message=f"kmindex job {job_id} from the search already queued",
+            )
+            return _SentSearch(response, job_id=job_id, tool_request_id=held)
+        if held:
+            return _SentSearch(_queued_response(held, credential), tool_request_id=held)
+
+    if kmindex_holds.can_hold(credential):
+        # Held through an outage and not sent yet: sending it to Galaxy now as
+        # well would run it twice once the watcher gets to the hold.
+        hold_id = await kmindex_holds.waiting_hold_for(search)
+        if hold_id is not None:
+            return _SentSearch(_held_response(hold_id), hold_id=hold_id)
+
+    if not await kmindex_pending.claim_search(galaxy_service.cache, search):
+        # The same search is being sent right now, from another tab or a
+        # reload mid-submit, and may have just been handed back.
+        held = await kmindex_pending.queued_for(galaxy_service.cache, search)
+        if held:
+            return _SentSearch(_queued_response(held, credential), tool_request_id=held)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "The same search is being sent right now. "
+                "Give it a moment, then send it again to follow it."
+            ),
+        )
+    try:
+        response = await galaxy_service.submit_kmindex_query(
+            submission, wait=kmindex_pending.WEB_SUBMIT_WAIT
+        )
+    except ToolRequestPending as e:
+        await kmindex_pending.remember(
+            galaxy_service.cache,
+            e.tool_request_id,
+            submission,
+            credential,
+            search,
+        )
+        return _SentSearch(
+            _queued_response(e.tool_request_id, credential),
+            tool_request_id=e.tool_request_id,
+        )
+    except Exception as e:
+        # Nothing queued to attach to, so the same search may go again.
+        await kmindex_pending.forget(galaxy_service.cache, search)
+        if not is_galaxy_outage(e):
+            raise
+        logger.warning(f"Galaxy isn't answering a submit: {type(e).__name__}")
+        hold_id = None
+        if kmindex_holds.can_hold(credential):
+            hold_id = await kmindex_holds.hold_for_outage(
+                search, submission, maybe_sent=not galaxy_never_got_it(e)
+            )
+        if hold_id is None:
+            if not galaxy_never_got_it(e):
+                # Galaxy may have queued it; a Retry-After would invite a
+                # second copy, as on the partner and MCP paths.
+                raise
+            raise _galaxy_down() from e
+        return _SentSearch(_held_response(hold_id), hold_id=hold_id)
+    # The job is there; the same search sent after this is a new one.
+    await kmindex_pending.forget(galaxy_service.cache, search)
+    logger.info(f"kmindex query submitted successfully: {response.job_id}")
+    await book_kmindex_job(galaxy_service, response.job_id, submission, credential)
+    return _SentSearch(response, job_id=response.job_id)
+
+
+@router.post(
+    "/kmindex/submit",
+    response_model=GalaxyJobResponse,
+    responses={
+        202: {"model": KmindexSubmitQueued | KmindexSubmitHeld},
+        503: {"description": "Galaxy isn't answering; see Retry-After"},
+    },
+)
+async def submit_kmindex_query(
+    request: Request,
+    body: KmindexWebSubmission,
     galaxy_service: GalaxyService = Depends(get_galaxy_service),
     _rate_limit=Depends(check_rate_limit),
     _submit_limit=Depends(check_submit_rate_limit),
 ):
-    """Submit a Logan/kmindex sequence search. Poll the returned job_id for status."""
+    """
+    Submit a Logan/kmindex sequence search. Poll the returned job_id for status.
+
+    A 202 means Galaxy accepted the search but hasn't made its job yet: poll
+    the returned tool_request_id instead. A 202 with status "held" means
+    Galaxy wasn't answering and the search was kept to send later: poll the
+    hold_id. Sending the same search again while
+    it waits attaches to it rather than queueing it twice.
+
+    notify_email asks for one email when the search finishes. Only for
+    searches made without signing in, for now.
+    """
+    # The address goes no further than this: everything below, including the
+    # pending records and the fingerprint, sees a plain search.
+    address = body.notify_email
+    submission = KmindexQuerySubmission(**body.model_dump(exclude={"notify_email"}))
     try:
         if not galaxy_service.is_available():
             raise HTTPException(
@@ -398,43 +620,18 @@ async def submit_kmindex_query(
                 status_code=400, detail="Query sequence cannot be empty"
             )
 
-        response = await galaxy_service.submit_kmindex_query(submission)
-        logger.info(f"kmindex query submitted successfully: {response.job_id}")
-
         credential = galaxy_service.credential
-        if (
-            credential is not None
-            and credential.kind == "user"
-            and get_settings().DATABASE_URL
-        ):
-            # Lazy DB access on purpose: a Depends(get_db_session) here would
-            # 500 this anonymous-capable route wherever DATABASE_URL is unset.
-            try:
-                async with db_session() as db:
-                    user = await get_user_by_keycloak_sub(db, credential.user_sub)
-                    if user is not None:
-                        await create_galaxy_job(
-                            db,
-                            user_id=user.id,
-                            galaxy_job_id=response.job_id,
-                            galaxy_instance_url=(galaxy_service.target.base_url),
-                            tool="kmindex",
-                            params={"indexes": submission.indexes},
-                        )
-                        await db.commit()
-            except Exception:
-                logger.exception(
-                    "Failed to record ownership for job %s", response.job_id
-                )
-
-        await record_submission(
-            credential=credential,
-            galaxy_job_id=response.job_id,
-            source="native",
-            submission=submission,
+        notify = await kmindex_notify.ask_from_request(
+            request, address, credential, galaxy_service.cache
         )
-
-        return response
+        sent = await _send_kmindex_search(request, submission, galaxy_service)
+        if notify is not None:
+            await notify.save(
+                galaxy_job_id=sent.job_id,
+                hold_id=sent.hold_id,
+                tool_request_id=sent.tool_request_id,
+            )
+        return sent.response
 
     except HTTPException:
         raise
@@ -455,6 +652,73 @@ async def submit_kmindex_query(
         raise HTTPException(
             status_code=500, detail="Failed to submit kmindex query"
         ) from e
+
+
+@router.get("/kmindex/holds/{hold_id}", response_model=KmindexHoldStatus)
+async def get_kmindex_hold(
+    hold_id: str = PathParam(...),
+    _rate_limit=Depends(check_rate_limit),
+):
+    """
+    Where a search kept through a Galaxy outage has got to. Once it is
+    "queued", follow its tool_request_id; once "submitted", its job_id.
+    """
+    status = await kmindex_holds.hold_status(hold_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="No such held search")
+    return status
+
+
+@router.get(
+    "/kmindex/requests/{tool_request_id}", response_model=KmindexToolRequestStatus
+)
+async def get_kmindex_tool_request(
+    tool_request_id: str = PathParam(..., pattern=JOB_ID_PATTERN),
+    galaxy_service: GalaxyService = Depends(get_galaxy_service),
+    _rate_limit=Depends(check_rate_limit),
+):
+    """
+    Whether Galaxy has made the job for a search the submit answered 202 to.
+
+    Read on the Galaxy searches are submitted to, never routed by id length:
+    a tool request id is as short as a legacy job id. Not an ownership check:
+    any caller with the id learns the job id, which Galaxy's own job and
+    dataset checks still guard.
+    """
+    if not galaxy_service.is_available():
+        raise HTTPException(
+            status_code=503,
+            detail="Galaxy service is not available. Please check configuration.",
+        )
+    try:
+        job_id = await _job_for_queued_request(galaxy_service, tool_request_id)
+    except GalaxySubmitNotStarted as e:
+        raise HTTPException(
+            status_code=422,
+            detail="Galaxy could not start this search. Submit it again.",
+        ) from e
+    except ToolRequestNotFound as e:
+        raise HTTPException(
+            status_code=404, detail="Galaxy has no such queued search"
+        ) from e
+    except QueuedSearchNotYours as e:
+        # Not final: signing back in as the sender lets the page carry on.
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Sign in as the account that sent this search to keep following it."
+            ),
+        ) from e
+    except Exception as e:
+        logger.warning(f"Could not read tool request {tool_request_id}: {e}")
+        raise HTTPException(
+            status_code=502, detail="Could not reach Galaxy to check the search"
+        ) from e
+    return KmindexToolRequestStatus(
+        job_id=job_id,
+        status="submitted" if job_id else "queued",
+        tool_request_id=tool_request_id,
+    )
 
 
 @router.get("/kmindex/jobs/{job_id}/results", response_model=KmindexResults)
@@ -588,10 +852,10 @@ async def export_kmindex_results(
 
     This is the whole match set, not the 50,000 the results endpoint pages and
     not the 25 rows it annotates -- on a real job, 1,133,516 rows against a
-    displayed 50,000. It was written once during aggregation, which is the only
-    moment the full list exists, so this only ever serves a finished file.
-    Galaxy is only asked when there is no file under the job asked for, to find
-    a job-cache copy's original, which the file was written under.
+    displayed 50,000. It is written during aggregation, the only moment the
+    full list exists, so a job nobody has opened yet is merged here first: 202
+    with Retry-After while it runs or merges, then the file. Galaxy is only
+    asked when there is no current file under the job or its job-cache original.
 
     parquet is the file as materialized, served byte for byte (16 MB on the
     measured job). tsv is converted on the way out for anything that wants a
@@ -602,7 +866,8 @@ async def export_kmindex_results(
     TSV. A filtered parquet needs a temporary file and a path that reliably
     removes it, so for now it is refused rather than served unfiltered.
 
-    @param job_id: the completed kmindex job.
+    @param job_id: the kmindex job; one that hasn't finished or been merged
+        yet is merged on demand once it has.
     @param format: parquet or tsv.
     @returns: the export as an attachment, named for the job and its row count.
     """
@@ -678,16 +943,62 @@ async def serve_kmindex_query(job_id: str, galaxy_service: GalaxyService) -> Res
     )
 
 
-def _usable_export(path: Path) -> bool:
-    """Whether the file at path is there and written by the current scorer.
+# How soon a downloader should ask again while a job runs or merges. A merge of
+# an all-index search takes tens of seconds; asking faster only spends the limit.
+EXPORT_RETRY_AFTER_SECONDS = 30
 
-    @param path: a candidate export file.
-    @returns: True only for a current, readable file.
+
+async def _merged_export(
+    job_id: str, galaxy_service: GalaxyService, lane: AggregationLane
+) -> Path:
+    """
+    The export after merging the job's shards, or the HTTP answer for why not.
+
+    @param job_id: the kmindex job.
+    @param galaxy_service: on the Galaxy that holds it.
+    @param lane: whose merge slots the merge takes.
+    @returns: the path of a current export.
+    @raises HTTPException: 202 while running or merging, 404 for no such job,
+        a search that matched nothing (code no_hits) or no file even after
+        merging, 409 when it can never have one, 422 for a
+        failed job, 502 when Galaxy couldn't be asked.
     """
     try:
-        return path.is_file() and export_is_current(path)
-    except Exception:
-        return False
+        return await galaxy_service.ensure_kmindex_export(job_id, lane=lane)
+    except (GalaxyJobNotComplete, GalaxyJobAggregating) as e:
+        raise HTTPException(
+            status_code=202,
+            detail=str(e),
+            headers={"Retry-After": str(EXPORT_RETRY_AFTER_SECONDS)},
+        ) from e
+    except GalaxyJobFailed as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except GalaxyJobNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except KmindexExportTooLarge as e:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "export_too_large",
+                "reason": (
+                    "This search matched too many runs for a download of every "
+                    "hit to be prepared."
+                ),
+            },
+        ) from e
+    except KmindexExportEmpty as e:
+        raise HTTPException(
+            status_code=404, detail={"code": "no_hits", "reason": str(e)}
+        ) from e
+    except KmindexFiltersUnavailable as e:
+        raise HTTPException(
+            status_code=404, detail=f"No downloadable export for job {job_id}"
+        ) from e
+    except Exception as e:
+        logger.warning(f"Could not prepare the kmindex export for {job_id}: {e}")
+        raise HTTPException(
+            status_code=502, detail="Could not reach Galaxy to prepare this export"
+        ) from e
 
 
 async def serve_kmindex_export(
@@ -695,18 +1006,23 @@ async def serve_kmindex_export(
     format: str,
     galaxy_service: GalaxyService,
     filters: Optional[KmindexFilters] = None,
+    lane: AggregationLane = "native",
 ) -> Response:
     """
-    The export as an attachment, or a 404 if there is no current one.
+    The export as an attachment, merging the job first when there is no
+    current file (see _merged_export for the answers while it can't be served).
 
     Shared with the partner API, which serves the same files and never passes
     a filter.
 
-    @param job_id: the completed kmindex job.
+    @param job_id: the kmindex job; one that hasn't finished or been merged
+        yet is merged on demand once it has.
     @param format: parquet or tsv.
-    @param galaxy_service: to find a job-cache copy's original, which the file
-        was written under, when there is no usable one under job_id itself.
+    @param galaxy_service: when there is no usable file under job_id itself,
+        to find a job-cache copy's original, which the file was written under,
+        and to merge the job if neither has one.
     @param filters: a non-empty filter to narrow a TSV download, or None.
+    @param lane: whose merge slots a merge takes when there is no current file.
     @returns: the file response, named for job_id either way.
     """
     export_dir = get_settings().KMINDEX_EXPORT_DIR
@@ -718,37 +1034,31 @@ async def serve_kmindex_export(
             status_code=404,
             detail=f"No downloadable export for job {job_id}",
         )
-    # Only a job-cache copy lacks a usable file of its own, so downloading an
-    # original never waits on Galaxy, which can take 30s to fail when it's
-    # down. A stale file counts as missing: a copy can still hold one written
-    # before copies shared their original's, and nothing rewrites it now.
+    # A merged original has a usable file of its own, so downloading it never
+    # waits on Galaxy, which can take 30s to fail when it's down; a copy, or a
+    # job nobody has merged yet, looks for its original. A stale file counts as
+    # missing: a copy can still hold one written before copies shared their
+    # original's, and nothing rewrites it now.
     # source_job_id reads a remembered link from Redis before asking Galaxy,
     # so a known copy resolves even with Galaxy off.
-    if not await asyncio.to_thread(_usable_export, path):
+    if not await asyncio.to_thread(usable_export_file, path):
         source_job_id = await galaxy_service.source_job_id(job_id)
         source_path = export_file_path(export_dir, source_job_id)
         if source_job_id != job_id and source_path is not None:
             path = source_path
-    if not path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail=f"No downloadable export for job {job_id}",
-        )
+    # Nothing current on disk: never merged, swept, or written before the score
+    # correction (which would serve cleanly and wrong). Merge it now rather than
+    # sending the caller off to open the results page first.
+    if not await asyncio.to_thread(usable_export_file, path):
+        # Without Galaxy there is nothing to merge from: the 503 the results
+        # routes answer, not a 502 a downloader's loop would retry forever.
+        if not galaxy_service.is_available():
+            raise HTTPException(
+                status_code=503, detail="Galaxy service is not available"
+            )
+        path = await _merged_export(job_id, galaxy_service, lane)
 
     try:
-        # A file left over from before the score correction shipped would serve
-        # cleanly and wrong, and nothing sweeps it while the job goes untouched.
-        # Reading it as absent sends the caller back to the results page, whose
-        # re-aggregation rewrites it.
-        if not await asyncio.to_thread(export_is_current, path):
-            logger.info(
-                f"kmindex export for {job_id} predates the score correction; "
-                "reporting no download so a re-aggregation rewrites it"
-            )
-            raise HTTPException(
-                status_code=404,
-                detail=f"No downloadable export for job {job_id}",
-            )
         # Read from the parquet footer, so the count in the filename describes
         # the bytes being sent rather than a cache entry that outlived them.
         if filters is not None:

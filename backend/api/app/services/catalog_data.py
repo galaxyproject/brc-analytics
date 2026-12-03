@@ -20,6 +20,22 @@ def trs_id_key(workflow_id: str) -> str:
     return key if key.startswith("#") else f"#{key}"
 
 
+def assembly_fasta_url(accession: str) -> str:
+    """The URL of an assembly's gzipped FASTA on UCSC's GenArk hub, as the
+    site fills in ASSEMBLY_FASTA_URL. The asset publisher fetches genomes
+    from it too, so both build it here."""
+    parts = accession.split("_", 1)
+    if len(parts) != 2 or len(parts[1]) < 9:
+        raise ValueError(f"Invalid accession format: '{accession}'")
+    prefix, suffix = parts
+    return (
+        "https://hgdownload.soe.ucsc.edu/hubs/"
+        f"{prefix}/"
+        f"{suffix[:3]}/{suffix[3:6]}/{suffix[6:9]}/"
+        f"{accession}/{accession}.fa.gz"
+    )
+
+
 def _is_assembly_scope(wf: Dict[str, Any]) -> bool:
     """The guided single-organism/single-assembly flow can't drive ORGANISM- or
     comparative-scoped workflows, so they're hidden from the workflow-enumeration
@@ -380,7 +396,7 @@ class CatalogData:
             elif variable == "ASSEMBLY_FASTA_URL":
                 # URL is constructed from UCSC's directory convention --
                 # not all assemblies may be hosted there
-                resolved[key] = self._build_fasta_url(accession)
+                resolved[key] = assembly_fasta_url(accession)
             elif variable == "GENE_MODEL_URL":
                 # Catalog JSON uses the string "None" (not null) for missing gene models
                 gene_url = asm.get("geneModelUrl")
@@ -429,18 +445,6 @@ class CatalogData:
                 else []
             ),
         }
-
-    def _build_fasta_url(self, accession: str) -> str:
-        parts = accession.split("_", 1)
-        if len(parts) != 2 or len(parts[1]) < 9:
-            raise ValueError(f"Invalid accession format: '{accession}'")
-        prefix, suffix = parts
-        return (
-            "https://hgdownload.soe.ucsc.edu/hubs/"
-            f"{prefix}/"
-            f"{suffix[:3]}/{suffix[3:6]}/{suffix[6:9]}/"
-            f"{accession}/{accession}.fa.gz"
-        )
 
     def _condense_workflow(
         self, wf: Dict[str, Any], category_name: Optional[str] = None

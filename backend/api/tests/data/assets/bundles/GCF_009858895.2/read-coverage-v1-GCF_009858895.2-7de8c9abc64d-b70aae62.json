@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "bundle_id": "read-coverage-v1-GCF_009858895.2-7de8c9abc64d-b70aae62",
+  "published_at": "2026-11-24T23:41:10.920271Z",
+  "producer": {
+    "id": "read-coverage",
+    "version": 1
+  },
+  "subject": {
+    "assembly": "GCF_009858895.2"
+  },
+  "recipe": {
+    "inputs": {
+      "genome": {
+        "sha256": "f035400f7773379fa19f2e9308e8f0d5c434f7c687d6d5efac8ee30e524e1fa9",
+        "size": 30515,
+        "source": "https://hgdownload.soe.ucsc.edu/hubs/GCF/009/858/895/GCF_009858895.2/GCF_009858895.2.fa.gz"
+      },
+      "reads": {
+        "sha256": "7ffd2a75c03d1515b2c98051ae663f93dd237de4126b2a05dbb6c59b739aac3b",
+        "size": 478202,
+        "source": "sars2_reads.fastqsanger"
+      }
+    },
+    "recipe_hash": "7de8c9abc64d804b371ce0743f8883fa4f9e7c3b1de801fa8ccd78d1f0a9d61f"
+  },
+  "galaxy": {
+    "base_url": "http://localhost:8080",
+    "invocation_id": "f09437b8822035f7",
+    "history_id": "47b494785f085395",
+    "workflow_id": "5564089c81cf7fe8"
+  },
+  "files": [
+    {
+      "role": "alignments",
+      "filename": "alignments.bam",
+      "datatype": "bam",
+      "dataset_id": "96d5ef0eadcad496",
+      "url": "http://localhost:8080/api/datasets/96d5ef0eadcad496/display?to_ext=bam",
+      "size": 183618,
+      "sha256": "24e2dc10708c714d2f298cc2b0b20fb6045cee1171757b06b7f76b9a003b9b51",
+      "index": {
+        "filename": "alignments.bam.bai",
+        "url": "http://localhost:8080/api/datasets/96d5ef0eadcad496/metadata_file?metadata_file=bam_index",
+        "size": 152,
+        "sha256": "545d6d789c3bd0fefca5e6972b09256d7c1ba7850bdb02042f624a2b81acb4f0"
+      }
+    },
+    {
+      "role": "coverage",
+      "filename": "coverage.bw",
+      "datatype": "bigwig",
+      "dataset_id": "d5836ddca35af8fe",
+      "url": "http://localhost:8080/api/datasets/d5836ddca35af8fe/display?to_ext=bigwig",
+      "size": 8482,
+      "sha256": "ada8b848b9e9361f1a976b3395c85fa299c9e45794525802dccf58e654c8c747",
+      "index": null
+    },
+    {
+      "role": "mapping-stats",
+      "filename": "mapping-stats.tsv",
+      "datatype": "tabular",
+      "dataset_id": "c1209dcf6a15c53b",
+      "url": "http://localhost:8080/api/datasets/c1209dcf6a15c53b/display?to_ext=tabular",
+      "size": 33,
+      "sha256": "c3865642a991032b01c80095aa2e3b38f758a5000ce94eced3c63428468abc6e",
+      "index": null
+    }
+  ],
+  "ro_crate": {
+    "role": "ro-crate",
+    "filename": "ro-crate.zip",
+    "datatype": "zip",
+    "dataset_id": "240f4cad546cb896",
+    "url": "http://localhost:8080/api/datasets/240f4cad546cb896/display?to_ext=zip",
+    "size": 17965,
+    "sha256": "4eca6c867dac5dba23ed48d3c774ad0e97ac1ca82f44c8afb7a36b2785ca4c9c",
+    "index": null
+  }
+}

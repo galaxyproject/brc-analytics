@@ -14,7 +14,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple
 
+import duckdb
 import requests
+import urllib3
 from bioblend import ConnectionError as BioblendConnectionError
 from bioblend.galaxy import GalaxyInstance
 
@@ -90,7 +92,17 @@ class GalaxyJobAggregating(Exception):
 
 
 class GalaxyJobNotFound(Exception):
-    """Galaxy has no job under this id (or could not decode it as one)."""
+    """
+    Galaxy has no job under this id (or could not decode it as one).
+
+    confirmed says whether Galaxy itself said so. A 404 from a proxy or a
+    maintenance page raises this too, which is right for a route answering
+    one caller and wrong for anything that acts on the job being gone.
+    """
+
+    def __init__(self, message: str, *, confirmed: bool = False):
+        super().__init__(message)
+        self.confirmed = confirmed
 
 
 class KmindexQueryUnavailable(Exception):
@@ -113,6 +125,14 @@ class KmindexExportTooLarge(KmindexFiltersUnavailable):
     """
 
 
+class KmindexExportEmpty(KmindexFiltersUnavailable):
+    """The search finished and matched nothing, so there is no file to serve.
+
+    A normal outcome, not a fault, and as permanent as too-large: a download
+    should say so rather than read like a missing job.
+    """
+
+
 class GalaxyReadOnlyError(Exception):
     """A write was asked of the legacy Galaxy, which only serves old reads."""
 
@@ -130,6 +150,29 @@ class GalaxySubmitNotStarted(Exception):
 
 class ToolRequestUnconfirmed(Exception):
     """A tool request went out and its answer never came back."""
+
+
+class ToolRequestPending(Exception):
+    """Galaxy accepted a tool request but made no job for it in time.
+
+    Ambiguous, like any failure after the request went out: the request is
+    still queued and may become a job hours later. The id is the only way back
+    to it, so it rides along rather than being folded into a message.
+    """
+
+    def __init__(self, tool_request_id: str, waited: float):
+        super().__init__(
+            f"Galaxy accepted tool request {tool_request_id} but created no job "
+            f"within {waited:.0f}s"
+        )
+        self.tool_request_id = tool_request_id
+
+
+class ToolRequestNotFound(Exception):
+    """Galaxy has no such tool request.
+
+    Galaxy's own 404, or the 400 it gives an id it cannot decode.
+    """
 
 
 def _normalized_fasta(sequence: str) -> str:
@@ -189,9 +232,101 @@ def _names_missing_job(status: Optional[int], body: object) -> bool:
     return any(marker in lowered for marker in MALFORMED_ID_MARKERS)
 
 
+def galaxy_says_missing(status: Optional[int], body: object) -> bool:
+    """
+    Whether Galaxy itself says the id names nothing. A 404 without Galaxy's JSON
+    err_code came from a proxy or a maintenance page, which is what an outage
+    looks like, and says nothing about the id.
+    """
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", errors="replace")
+    body = str(body or "")
+    return _names_missing_job(status, body) and (status != 404 or "err_code" in body)
+
+
+def _outage_answer(e: BioblendConnectionError) -> bool:
+    status = getattr(e, "status_code", None)
+    if status is None or status >= 500:
+        return True
+    if status == 429:
+        return False
+    body = getattr(e, "body", None)
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", errors="replace")
+    # A 4xx without Galaxy's JSON came from a proxy, a WAF or a holding page.
+    return "err_code" not in str(body or "")
+
+
+def is_galaxy_outage(e: BaseException) -> bool:
+    """
+    Whether a failure means Galaxy isn't there to answer, rather than Galaxy
+    answering no: nothing connected, a timeout, a 5xx, or a page Galaxy didn't
+    write. Galaxy's own JSON errors and 429 are answers, as is a request Galaxy
+    failed itself. Follows the cause chain, since the submit path wraps.
+    """
+    seen = set()
+    current: Optional[BaseException] = e
+    unconfirmed = False
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        # InvalidJSONError: a 200 that isn't JSON, a maintenance page say.
+        if isinstance(
+            current,
+            (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.InvalidJSONError,
+            ),
+        ):
+            return True
+        if isinstance(current, BioblendConnectionError):
+            return _outage_answer(current)
+        unconfirmed = unconfirmed or isinstance(current, ToolRequestUnconfirmed)
+        current = current.__cause__ or current.__context__
+    return unconfirmed
+
+
+def _never_connected(e: BaseException) -> bool:
+    if isinstance(e, requests.exceptions.ConnectTimeout):
+        return True
+    # Refused and unresolvable come as a ConnectionError over urllib3's
+    # NewConnectionError, which is a ConnectTimeoutError; a connection dropped
+    # mid-request is a ConnectionError over something else.
+    if isinstance(e, requests.exceptions.ConnectionError) and e.args:
+        reason = getattr(e.args[0], "reason", None)
+        return isinstance(reason, urllib3.exceptions.ConnectTimeoutError)
+    return False
+
+
+def galaxy_never_got_it(e: BaseException) -> bool:
+    """
+    Whether a failed submit certainly left nothing queued in Galaxy: it failed
+    before the tool request went out, or that request never connected. Anything
+    else -- a read timeout, a dropped connection, a 5xx -- may have landed.
+    """
+    seen = set()
+    current: Optional[BaseException] = e
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, GalaxySubmitNotStarted) or _never_connected(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def is_missing_job_error(e: BioblendConnectionError) -> bool:
     """Whether Galaxy is saying this job id names no job."""
     return _names_missing_job(getattr(e, "status_code", None), getattr(e, "body", None))
+
+
+def job_not_found(job_id: str, e: BioblendConnectionError) -> GalaxyJobNotFound:
+    """The GalaxyJobNotFound for a show_job that is_missing_job_error accepted."""
+    return GalaxyJobNotFound(
+        f"No Galaxy job {job_id}",
+        confirmed=galaxy_says_missing(
+            getattr(e, "status_code", None), getattr(e, "body", None)
+        ),
+    )
 
 
 # bioblend logs a GET's final failure at ERROR before raising it, and Sentry
@@ -314,6 +449,10 @@ class ShardFetchError(Exception):
         self.status = status
 
 
+class EmptyMergedResults(Exception):
+    """A merged results dataset that Galaxy served whole, at zero bytes."""
+
+
 # Bucket for hits whose shard key matches no known index name. Guessing an
 # attribution would corrupt the very number the caller is trusting to tell them
 # how much the cap dropped, so name the uncertainty instead.
@@ -431,7 +570,11 @@ KMINDEX_QUEUE_LAST_GOOD_TTL = CacheTTL.ONE_HOUR
 KMINDEX_HISTORY_PREFIX = "galaxy:kmindex_queue_history:v1"
 KMINDEX_HISTORY_TTL = 5 * 60
 KMINDEX_HISTORY_MAX_HOURS = 72
-KMINDEX_HISTORY_LISTING_LIMIT = 2000
+# The listing is read a page at a time. The ceiling (PAGE_SIZE x MAX_PAGES
+# searches) only stops a listing that never ends from holding the read until it
+# times out.
+KMINDEX_HISTORY_PAGE_SIZE = 1000
+KMINDEX_HISTORY_MAX_PAGES = 10
 KMINDEX_HISTORY_METRIC_READS = 400
 KMINDEX_HISTORY_READ_TIMEOUT = 90.0
 _KMINDEX_WAITING_STATES = frozenset({"new", "queued", "waiting", "resubmitted"})
@@ -445,8 +588,11 @@ KMINDEX_STUCK_AFTER = timedelta(hours=24)
 # here because requests' timeout is connect + inter-byte read, not total transfer
 # time. This means a download that is actually progressing will never trip it,
 # only a silent socket will. Therefore, a single timeout value is safe for every
-# call site, both short RPCs and long dataset downloads.
-GALAXY_REQUEST_TIMEOUT = 30.0
+# call site, both short RPCs and long dataset downloads. Connecting gets its own
+# shorter limit: a Galaxy whose VM is off never answers the SYN, and every call
+# would otherwise wait the full read timeout to find that out.
+GALAXY_CONNECT_TIMEOUT = 5.0
+GALAXY_REQUEST_TIMEOUT = (GALAXY_CONNECT_TIMEOUT, 30.0)
 
 # /api/jobs queues a tool request and creates the job in a background task, so a
 # submit polls for the job id. It showed up in about 2 s on
@@ -543,6 +689,18 @@ SERVICE_HISTORY_ID_TTL = 2 * CacheTTL.ONE_DAY
 # be dropped instead of accumulating for as long as the process runs. A user's
 # entries are one per user and stay.
 _SERVICE_HISTORY_DAYS: Dict[object, str] = {}
+
+
+def usable_export_file(path: Path) -> bool:
+    """Whether path is an export file written by the current scorer.
+
+    A file that can't be read as parquet counts as no file: the caller merges
+    again, which rewrites it.
+    """
+    try:
+        return path.is_file() and export_is_current(path)
+    except (duckdb.Error, OSError):
+        return False
 
 
 def _today() -> str:
@@ -1045,6 +1203,24 @@ class GalaxyService:
         """Check if Galaxy service is available."""
         return self._galaxy_available and self.gi is not None
 
+    async def is_reachable(self) -> bool:
+        """Whether Galaxy answers at all: one cheap read.
+
+        Only a transport failure or a page that isn't Galaxy's JSON means no;
+        anything else is a bug and raises, rather than looking like an outage.
+        """
+        if not self.is_available():
+            return False
+        try:
+            response = await asyncio.to_thread(
+                self.gi.make_get_request, f"{self.gi.url}/version"
+            )
+            # A maintenance page can answer 200; only Galaxy's own JSON counts.
+            version = response.json()
+        except (requests.exceptions.RequestException, ValueError):
+            return False
+        return isinstance(version, dict) and "version_major" in version
+
     def galaxy_login_url(self) -> str:
         """The Galaxy OIDC login URL that links the user's account (302 flow)."""
         base = self.target.base_url
@@ -1242,9 +1418,19 @@ class GalaxyService:
         return list(FALLBACK_INDEX_NAMES)
 
     async def submit_kmindex_query(
-        self, submission: KmindexQuerySubmission
+        self,
+        submission: KmindexQuerySubmission,
+        wait: Optional[float] = None,
     ) -> GalaxyJobResponse:
-        """Run kmindex against Logan indexes for a FASTA query."""
+        """
+        Run kmindex against Logan indexes for a FASTA query.
+
+        @param submission: the search.
+        @param wait: seconds to wait for Galaxy to make the job once it has
+            accepted the request; KMINDEX_TOOL_REQUEST_TIMEOUT if None.
+        @raises ToolRequestPending: no job within `wait`; the request is still
+            queued in Galaxy.
+        """
         self._require_writable()
         if not self.is_available():
             raise Exception(
@@ -1287,7 +1473,7 @@ class GalaxyService:
                     submission, history_id
                 )
             tool_requested = True
-            job_id = await self._job_for_tool_request(tool_request_id)
+            job_id = await self._job_for_tool_request(tool_request_id, timeout=wait)
 
             return GalaxyJobResponse(
                 job_id=job_id,
@@ -1299,6 +1485,10 @@ class GalaxyService:
                 ),
             )
 
+        except ToolRequestPending as e:
+            # Not a failure yet; the caller decides whether it becomes one.
+            logger.warning(f"kmindex query still queued: {e}")
+            raise
         except Exception as e:
             if (
                 isinstance(e, BioblendConnectionError)
@@ -1405,44 +1595,80 @@ class GalaxyService:
             raise ToolRequestUnconfirmed(f"No tool request id in {response!r:.200}")
         return tool_request_id
 
-    async def _job_for_tool_request(self, tool_request_id: str) -> str:
+    async def check_tool_request(self, tool_request_id: str) -> Optional[str]:
+        """
+        Look once at a tool request for the job Galaxy made from it.
+
+        Always on this service's Galaxy: tool request ids are short like a
+        legacy job id, so for_job would send them to the wrong server.
+
+        @param tool_request_id: from _request_kmindex_job.
+        @returns: the job id, or None while the request is still queued.
+        @raises GalaxySubmitNotStarted: Galaxy failed the request, so no job
+            exists.
+        @raises ToolRequestNotFound: Galaxy has no such request.
+        @raises Exception: Galaxy couldn't be asked, or didn't say.
+        """
+        response = await asyncio.to_thread(
+            self.gi.make_get_request,
+            f"{self.gi.url}/tool_requests/{tool_request_id}",
+        )
+        # Only Galaxy's own answer counts. Its lookup has no owner check and
+        # never answers 403, so a 403, or a 404 without its JSON err_code, came
+        # from a proxy or a WAF -- what a brownout looks like, and no reason to
+        # stop waiting. 400 too, when it's Galaxy saying it can't decode the
+        # id: a link carried over from another Galaxy, say.
+        if galaxy_says_missing(response.status_code, getattr(response, "text", "")):
+            raise ToolRequestNotFound(f"Galaxy has no tool request {tool_request_id}")
+        if response.status_code != 200:
+            raise Exception(
+                f"Reading tool request {tool_request_id}: HTTP {response.status_code}"
+            )
+        detail = response.json() or {}
+        jobs = detail.get("jobs") or []
+        if jobs:
+            return jobs[0]["id"]
+        if detail.get("state") == "failed":
+            message = detail.get("state_message") or {}
+            if isinstance(message, dict):
+                message = message.get("err_msg")
+            raise GalaxySubmitNotStarted(
+                f"Galaxy could not queue the kmindex query: {message}"
+            )
+        return None
+
+    async def _job_for_tool_request(
+        self, tool_request_id: str, timeout: Optional[float] = None
+    ) -> str:
         """
         Wait for Galaxy to create the job a tool request asked for.
 
         @param tool_request_id: from _request_kmindex_job.
+        @param timeout: seconds to wait; KMINDEX_TOOL_REQUEST_TIMEOUT if None.
         @returns: the job id.
         @raises GalaxySubmitNotStarted: Galaxy failed the request, so no job
             exists.
-        @raises Exception: no job within KMINDEX_TOOL_REQUEST_TIMEOUT. The
-            request may still become one, so this is ambiguous.
+        @raises ToolRequestPending: no job within the timeout. The request may
+            still become one, so this is ambiguous.
         """
+        if timeout is None:
+            timeout = KMINDEX_TOOL_REQUEST_TIMEOUT
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + KMINDEX_TOOL_REQUEST_TIMEOUT
+        deadline = loop.time() + timeout
         while True:
             try:
-                response = await asyncio.to_thread(
-                    self.gi.make_get_request,
-                    f"{self.gi.url}/tool_requests/{tool_request_id}",
-                )
-                detail = response.json() if response.status_code == 200 else {}
+                job_id = await self.check_tool_request(tool_request_id)
+            except GalaxySubmitNotStarted:
+                raise
             except Exception as e:
+                # Moments after Galaxy took the request, any refusal to show
+                # it is more likely a blip than an answer.
                 logger.warning(f"Reading tool request {tool_request_id} failed: {e}")
-                detail = {}
-            jobs = detail.get("jobs") or []
-            if jobs:
-                return jobs[0]["id"]
-            if detail.get("state") == "failed":
-                message = detail.get("state_message") or {}
-                if isinstance(message, dict):
-                    message = message.get("err_msg")
-                raise GalaxySubmitNotStarted(
-                    f"Galaxy could not queue the kmindex query: {message}"
-                )
+                job_id = None
+            if job_id:
+                return job_id
             if loop.time() >= deadline:
-                raise Exception(
-                    f"Galaxy accepted tool request {tool_request_id} but created no "
-                    f"job within {KMINDEX_TOOL_REQUEST_TIMEOUT:.0f}s"
-                )
+                raise ToolRequestPending(tool_request_id, timeout)
             await asyncio.sleep(KMINDEX_TOOL_REQUEST_POLL)
 
     def _fetch_shard(self, dataset_id: str) -> bytes:
@@ -1837,6 +2063,79 @@ class GalaxyService:
         aggregate, export_job_id = cached
         return await self._filterable_export(aggregate, export_job_id)
 
+    async def ensure_kmindex_export(
+        self,
+        job_id: str,
+        lane: AggregationLane = "native",
+    ) -> Path:
+        """The job's current export parquet, merging its shards first if needed.
+
+        The download's way onto the export. The file is only written by a merge,
+        and a merge used to start only when someone opened the results, so a
+        search handed straight from a script to a download had nothing to
+        serve. This merges on demand instead, on the caller's lane, and by
+        default without queueing for a slot: a downloader polls, so being told
+        to come back is better than a connection parked behind other merges.
+
+        A cached aggregate can outlive its file (swept, a redeployed volume, a
+        file from before the score correction). Re-reading it would only report
+        the same missing file, so it is dropped and the job merged once more.
+
+        @param job_id: the kmindex job, or a job-cache copy of one.
+        @param lane: whose merge slots a cold merge takes; a full lane answers
+            GalaxyJobAggregating rather than queueing.
+        @returns: the current export's path, under the job the file was
+            written for (a copy's original).
+        @raises GalaxyJobNotComplete, GalaxyJobAggregating, GalaxyJobFailed,
+            GalaxyJobNotFound: as _load_aggregate does.
+        @raises KmindexExportTooLarge: the search matched too many runs for an
+            export ever to be written.
+        @raises KmindexFiltersUnavailable: no export directory is configured, or
+            a fresh merge still left no current file.
+        """
+        export_dir = self.settings.KMINDEX_EXPORT_DIR
+        if export_file_path(export_dir, job_id) is None:
+            raise KmindexFiltersUnavailable("No export directory is configured")
+
+        # A file already on disk needs no merge, whoever asked for it last.
+        source_job_id = await self.source_job_id(job_id)
+        for candidate in dict.fromkeys((job_id, source_job_id)):
+            path = export_file_path(export_dir, candidate)
+            if path is not None and await asyncio.to_thread(usable_export_file, path):
+                return path
+
+        aggregate, export_job_id = await self._load_aggregate(
+            job_id, lane=lane, wait=False
+        )
+        try:
+            return await self._filterable_export(aggregate, export_job_id)
+        except KmindexExportTooLarge:
+            raise
+        except KmindexFiltersUnavailable:
+            claimed = (aggregate.get("export") or {}).get("status")
+            if claimed != EXPORT_AVAILABLE:
+                # The merge wrote nothing (no hits, no export capability, a
+                # failed write), so merging again would only repeat that --
+                # and the aggregate it would drop is what the results page
+                # serves from.
+                # No hits is only "matched nothing" when every shard was read:
+                # a partial that lost shards may be missing the hits, and is
+                # merged again once its hour is up.
+                if not aggregate.get("hits") and not aggregate.get("shards_failed"):
+                    raise KmindexExportEmpty(
+                        f"Job {job_id} matched no runs, so there is nothing to download"
+                    ) from None
+                raise
+        # The aggregate says a file was written, but it's gone or predates the
+        # score correction. Drop every claim this job reads through, so the one
+        # merge that follows is real, and let whatever it says stand.
+        for key in dict.fromkeys((job_id, export_job_id, source_job_id)):
+            await self.cache.delete(self._agg_cache_key(key))
+        aggregate, export_job_id = await self._load_aggregate(
+            job_id, lane=lane, wait=False
+        )
+        return await self._filterable_export(aggregate, export_job_id)
+
     async def source_job_id(self, job_id: str) -> str:
         """
         The job whose outputs this one shares: its job-cache original, if any.
@@ -1904,7 +2203,7 @@ class GalaxyService:
                 job = await asyncio.to_thread(self.gi.jobs.show_job, job_id)
             except BioblendConnectionError as e:
                 if is_missing_job_error(e):
-                    raise GalaxyJobNotFound(f"No Galaxy job {job_id}") from e
+                    raise job_not_found(job_id, e) from e
                 raise
         tool_id = job.get("tool_id") if isinstance(job, dict) else None
         if not isinstance(tool_id, str) or "kmindex_query" not in tool_id:
@@ -2422,6 +2721,8 @@ class GalaxyService:
         @param job_id: the job, for logging.
         @param dataset_id: its merged output.
         @returns: one parsed shard per shard kmindex searched.
+        @raises GalaxyJobFailed: Galaxy served the file whole at zero bytes,
+            which won't change on a later read.
         @raises Exception: the file could not be read. Nothing else holds the
             hits, so an empty or partial answer here would be cached as a
             complete one; failing leaves the next read to try again.
@@ -2430,6 +2731,36 @@ class GalaxyService:
         for attempt in range(KMINDEX_MERGED_ATTEMPTS):
             try:
                 document = await asyncio.to_thread(self._fetch_merged, dataset_id)
+            except EmptyMergedResults as e:
+                # A job that matched nothing still writes a key per shard, so
+                # zero bytes is a run that died after kmindex reported success.
+                # The file won't change: fail the job so the caller resubmits,
+                # rather than erroring on every read. A warning, not an error:
+                # it's Galaxy's fault and would otherwise repeat in Sentry on
+                # every read, but it still wants a trace somewhere.
+                logger.warning(
+                    f"kmindex job {job_id} finished ok with an empty merged "
+                    f"results file {dataset_id}"
+                )
+                # Galaxy's job cache only hands out original jobs, and skips
+                # one with a deleted output. Without this, the same search
+                # sent again comes back as a copy of this job and its file.
+                # Not on the legacy Galaxy: it's read-only, and a resubmit
+                # goes to the primary, whose job cache never sees this job.
+                if not self.target.legacy:
+                    try:
+                        await asyncio.to_thread(self._delete_dataset, dataset_id)
+                    except Exception as delete_error:
+                        logger.warning(
+                            f"kmindex job {job_id}: could not delete empty merged "
+                            f"results {dataset_id}: {delete_error}"
+                        )
+                # The dataset id is in the warning above; this message reaches
+                # the results page, partners and MCP clients, who can't use it.
+                raise GalaxyJobFailed(
+                    f"Job {job_id} finished, but its merged results are empty; "
+                    "submit the search again"
+                ) from e
             except Exception as e:
                 # A stream cut short can arrive as truncated JSON rather than
                 # as a transport error, the way a short archive fails to open --
@@ -2484,10 +2815,33 @@ class GalaxyService:
             with tempfile.TemporaryFile() as body:
                 for chunk in r.iter_content(chunk_size=1 << 20):
                     body.write(chunk)
+                # A stream cut short raises rather than ending cleanly when the
+                # response says how long it is, so then a 200 with nothing in
+                # it is the file itself. Without Content-Length or chunking, a
+                # dropped connection reads as a clean end and json.load's
+                # error retries it.
+                framed = "content-length" in r.headers or "chunked" in (
+                    r.headers.get("transfer-encoding", "").lower()
+                )
+                if body.tell() == 0 and framed:
+                    raise EmptyMergedResults(dataset_id)
                 body.seek(0)
                 return json.load(body)
         finally:
             r.close()
+
+    def _delete_dataset(self, dataset_id: str) -> None:
+        """Mark a history dataset deleted, without purging it."""
+        r = self.gi.make_delete_request(
+            f"{self.gi.url}/datasets",
+            payload={"datasets": [{"id": dataset_id, "src": "hda"}]},
+        )
+        if r.status_code != 200:
+            raise Exception(f"HTTP {r.status_code}: {r.text[:200]}")
+        # A dataset Galaxy refused still answers 200, listed under errors.
+        errors = r.json().get("errors")
+        if errors:
+            raise Exception(f"{dataset_id}: {errors}")
 
     def _fetch_collection(self, collection_id: str) -> List[Optional[dict]]:
         """
@@ -3178,23 +3532,62 @@ class GalaxyService:
             await self.cache.set(key, history.model_dump(), KMINDEX_HISTORY_TTL)
             return history
 
+    async def _list_kmindex_jobs_since(
+        self, since: datetime
+    ) -> Tuple[List[dict], bool]:
+        """The service account's kmindex jobs, back to the first one before `since`.
+
+        Read newest first, a page at a time and one page after another. A
+        search submitted mid-read pushes every row down one, which repeats a
+        row on the next page but never skips one; pages read side by side
+        could not promise that. It does lean on create_time being unique per
+        job: Galaxy sorts on it alone, so two jobs sharing one across a page
+        break could come back in either order.
+
+        @returns: the jobs, each once, and whether the page ceiling cut the
+            listing short of `since`.
+        """
+        user_id = await self._service_user_id()
+        tool_id = self._listed_kmindex_tool_ids()
+
+        async def read(offset: int, limit: int) -> List[dict]:
+            return await asyncio.to_thread(
+                self.gi.jobs.get_jobs,
+                tool_id=tool_id,
+                user_id=user_id,
+                # A date, matched against update_time. A job submitted in the
+                # window was updated in it too, so this covers the window; it
+                # also reaches back to midnight, which is why the loop stops
+                # itself at the first job from before `since`.
+                date_range_min=since.date().isoformat(),
+                limit=limit,
+                offset=offset,
+                order_by="create_time",
+            )
+
+        jobs: Dict[str, dict] = {}
+        for page in range(KMINDEX_HISTORY_MAX_PAGES):
+            listed = await read(
+                page * KMINDEX_HISTORY_PAGE_SIZE, KMINDEX_HISTORY_PAGE_SIZE
+            )
+            for job in listed:
+                jobs[job["id"]] = job
+            if len(listed) < KMINDEX_HISTORY_PAGE_SIZE or any(
+                _galaxy_time(job["create_time"]) < since for job in listed
+            ):
+                return list(jobs.values()), False
+        # Full pages to the ceiling only cut the window short if a job in it
+        # lies past them; a listing that ends right there is complete.
+        past = await read(KMINDEX_HISTORY_MAX_PAGES * KMINDEX_HISTORY_PAGE_SIZE, 1)
+        cut = any(_galaxy_time(job["create_time"]) >= since for job in past)
+        return list(jobs.values()), cut
+
     async def _read_kmindex_history(self, hours: int) -> KmindexQueueHistory:
         now = datetime.now(timezone.utc)
         since = now - timedelta(hours=hours)
-        user_id = await self._service_user_id()
-        # date_range_min is a date matched against update_time, and a job
-        # submitted in the window was updated in it too, so this covers it.
-        jobs = await asyncio.to_thread(
-            self.gi.jobs.get_jobs,
-            tool_id=self._listed_kmindex_tool_ids(),
-            user_id=user_id,
-            date_range_min=since.date().isoformat(),
-            limit=KMINDEX_HISTORY_LISTING_LIMIT,
-            order_by="create_time",
-        )
-        truncated = len(jobs) >= KMINDEX_HISTORY_LISTING_LIMIT
+        listed, truncated = await self._list_kmindex_jobs_since(since)
         jobs = sorted(
-            (j for j in jobs if _galaxy_time(j["create_time"]) >= since),
+            (j for j in listed if _galaxy_time(j["create_time"]) >= since),
             key=lambda j: j["create_time"],
         )
         finished = [j for j in jobs if j.get("state") in _KMINDEX_FINISHED_STATES]
@@ -3332,7 +3725,7 @@ class GalaxyService:
 
         except BioblendConnectionError as e:
             if is_missing_job_error(e):
-                raise GalaxyJobNotFound(f"No Galaxy job {job_id}") from e
+                raise job_not_found(job_id, e) from e
             logger.error("BioBLEND error getting job status for %s: %s", job_id, e)
             raise Exception(f"Failed to get job status using BioBLEND: {str(e)}") from e
         except Exception as e:

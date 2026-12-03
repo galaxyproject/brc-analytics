@@ -230,10 +230,11 @@ async def job_export(
     """
     Every hit the search matched, not just the pages results serves.
 
-    Written when the results are first merged, so read results once before
-    this. Kept for about a day at most, and sooner under disk pressure.
+    Merged on demand: while the job runs or its shards merge this answers 202
+    with Retry-After, so poll it. Kept for about a day at most, and sooner under
+    disk pressure, after which asking again merges it again.
     """
-    return await serve_kmindex_export(job_id, format, galaxy)
+    return await serve_kmindex_export(job_id, format, galaxy, lane="partner")
 
 
 @router.get("/jobs/{job_id}/query.fasta")

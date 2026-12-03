@@ -190,6 +190,21 @@ class KmindexQuerySubmission(BaseModel):
         return value
 
 
+class KmindexWebSubmission(KmindexQuerySubmission):
+    """A search from the web form, which may also ask for an email.
+
+    Only the native submit route takes this. It splits the address off before
+    anything else sees the search, so the pending records, the fingerprint and
+    the analytics all keep handling a plain KmindexQuerySubmission.
+    """
+
+    notify_email: Optional[str] = Field(
+        default=None,
+        max_length=254,
+        description="Email the searcher when the search finishes (anonymous only)",
+    )
+
+
 class SraRunMetadata(BaseModel):
     """Run metadata from the local SRA mirror, joined onto a search hit."""
 
@@ -596,7 +611,7 @@ class KmindexQueueHistory(BaseModel):
     wait_max_minutes: Optional[float] = None
     run_p50_minutes: Optional[float] = None
     truncated: bool = Field(
-        ..., description="Galaxy's listing hit its limit, so older rows are missing"
+        ..., description="The listing hit its page ceiling, so older rows are missing"
     )
     rows: List[KmindexQueueHistoryRow]
 
@@ -614,6 +629,50 @@ class GalaxyJobResponse(BaseModel):
     identity: Optional[str] = Field(
         default=None, description="Which credential ran the job: service or user"
     )
+
+
+class KmindexSubmitQueued(BaseModel):
+    """A search Galaxy accepted but hasn't made a job for yet (HTTP 202)."""
+
+    identity: Optional[str] = Field(
+        default=None, description="Which credential the search runs as"
+    )
+    message: str
+    status: Literal["queued"] = "queued"
+    tool_request_id: str = Field(
+        ..., description="Poll /kmindex/requests/{id} for the job"
+    )
+
+
+class KmindexSubmitHeld(BaseModel):
+    """A search kept because Galaxy wasn't answering (HTTP 202)."""
+
+    hold_id: str = Field(..., description="Poll /kmindex/holds/{id} for it")
+    message: str
+    status: Literal["held"] = "held"
+
+
+class KmindexHoldStatus(BaseModel):
+    """Where a search kept through a Galaxy outage has got to."""
+
+    hold_id: str
+    job_id: Optional[str] = Field(
+        default=None, description="Set once Galaxy has made the job"
+    )
+    status: Literal["held", "queued", "submitted", "failed", "expired"]
+    tool_request_id: Optional[str] = Field(
+        default=None, description="Set once Galaxy has the search"
+    )
+
+
+class KmindexToolRequestStatus(BaseModel):
+    """Whether Galaxy has made the job for a queued search yet."""
+
+    job_id: Optional[str] = Field(
+        default=None, description="Set once Galaxy has made the job"
+    )
+    status: Literal["queued", "submitted"]
+    tool_request_id: str
 
 
 class GalaxyAccountStatus(BaseModel):

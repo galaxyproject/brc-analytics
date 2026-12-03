@@ -32,6 +32,12 @@ jest.mock("@repo/shared/hooks/useKmindexQueue", () => ({
   useKmindexQueue: jest.fn(() => null),
 }));
 
+// Signed out unless a test says otherwise, as the default context would be.
+const mockAuth = { isAuthenticated: false };
+jest.mock("@repo/shared/providers/authentication/provider", () => ({
+  useAuth: (): { isAuthenticated: boolean } => mockAuth,
+}));
+
 type Search = ReturnType<typeof useKmindexSearch>;
 
 // The registered list as dev returns it: every strategy across every division
@@ -729,5 +735,69 @@ describe("LoganSearchForm query file", () => {
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
       before
     );
+  });
+});
+
+describe("asking for an email when the search finishes", () => {
+  const EMAIL_LABEL = "Email me when it's done (optional)";
+
+  afterEach(() => {
+    mockAuth.isAuthenticated = false;
+  });
+
+  test("shows the email field to an anonymous visitor when notifications are on", () => {
+    renderForm({ notifyAvailable: true });
+
+    screen.getByLabelText(EMAIL_LABEL);
+    screen.getByText(
+      "We use this address only to send this one email, then delete it."
+    );
+  });
+
+  test("hides the email field when signed in", () => {
+    mockAuth.isAuthenticated = true;
+    renderForm({ notifyAvailable: true });
+
+    expect(screen.queryByLabelText(EMAIL_LABEL)).toBeNull();
+  });
+
+  test("hides the email field when notifications are off", () => {
+    renderForm({ notifyAvailable: false });
+
+    expect(screen.queryByLabelText(EMAIL_LABEL)).toBeNull();
+  });
+
+  test("sends notify_email only when filled", async () => {
+    const { submit } = renderForm({ notifyAvailable: true });
+    const button = screen.getByRole("button", { name: "Search Logan" });
+
+    fireEvent.click(button);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0][0]).not.toHaveProperty("notify_email");
+
+    fireEvent.change(screen.getByLabelText(EMAIL_LABEL), {
+      target: { value: " ana@example.org " },
+    });
+    fireEvent.click(button);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.calls[1][0].notify_email).toBe("ana@example.org");
+  });
+
+  test("blocks submit on a malformed address", () => {
+    const { submit } = renderForm({ notifyAvailable: true });
+
+    fireEvent.change(screen.getByLabelText(EMAIL_LABEL), {
+      target: { value: "not an address" },
+    });
+
+    screen.getByText("Enter an email address, or leave this empty.");
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Search Logan",
+        }) as HTMLButtonElement
+      ).disabled
+    ).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
   });
 });

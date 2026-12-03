@@ -11,7 +11,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
@@ -26,6 +26,7 @@ from app.db.crud import (
 from app.db.models import AssistantTurnLog, Base
 from app.models.assistant import TokenUsage, TurnOutcome, TurnTelemetry
 from app.services import turn_log
+from tests.catalog_stub import stub_catalog
 
 # app_with_stubbed_agent / client come from tests/conftest.py.
 
@@ -278,8 +279,7 @@ def _stub_agent():
     from app.services.assistant_agent import AssistantAgent
 
     instance = object.__new__(AssistantAgent)
-    instance.catalog = MagicMock()
-    instance.catalog.workflows_by_category = []
+    instance.catalog = stub_catalog()
     instance.sra_mirror = None
     instance.galaxy = None
     instance.query_con = None
@@ -434,6 +434,53 @@ class TestRetentionSweep:
             assert deleted == 1
             remaining = await session.execute(select(AssistantTurnLog.session_id))
             assert list(remaining.scalars().all()) == ["new"]
+
+
+class TestAgentBindsTheSessionBeforeTheModel:
+    """on_session runs once the session exists and before any model work, so a
+    bind that fails costs no model call and a retry is safe."""
+
+    def _agent(self):
+        from app.models.assistant import AnalysisSchema, SessionState
+
+        agent = _stub_agent()
+        state = SessionState(
+            session_id="sess-created", schema_state=AnalysisSchema(), messages=[]
+        )
+        agent.session_service = SimpleNamespace(
+            create_session=AsyncMock(return_value=state),
+            require_session=AsyncMock(return_value=state),
+            save_session=AsyncMock(),
+        )
+        agent._extract_state = AsyncMock(return_value=({}, None))
+        agent._run_agent_with_retry = AsyncMock(return_value=_fake_run_result([]))
+        return agent
+
+    @pytest.mark.asyncio
+    async def test_binds_the_session_the_turn_runs_in(self):
+        agent = self._agent()
+        bound = []
+
+        async def on_session(session_id):
+            bound.append(session_id)
+
+        await agent.chat_with_telemetry("hello", on_session=on_session)
+
+        assert bound == ["sess-created"]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_bind_fails_the_turn_before_any_model_call(self):
+        agent = self._agent()
+
+        async def on_session(session_id):
+            raise RuntimeError("redis is unreachable")
+
+        with pytest.raises(RuntimeError):
+            await agent.chat_with_telemetry("hello", on_session=on_session)
+
+        agent._extract_state.assert_not_awaited()
+        agent._run_agent_with_retry.assert_not_awaited()
+        agent.session_service.save_session.assert_not_awaited()
 
 
 class TestAgentRecordsFailures:

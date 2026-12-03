@@ -197,3 +197,92 @@ describe("a search whose status requests keep failing", () => {
     expect(screen.getByRole("button", { name: "Searching..." })).toBeTruthy();
   });
 });
+
+describe("a search Galaxy hasn't made a job for yet", () => {
+  const REQUEST_ID = "aaaaaaaaaaaaaaaa";
+
+  /**
+   * A search whose submit answered that Galaxy is still holding it.
+   * @returns The stubbed hook return.
+   */
+  function held(): Search {
+    return {
+      ...unreachable(),
+      jobId: null,
+      jobStatus: null,
+      pendingRequestId: REQUEST_ID,
+      pollWarning: null,
+    } as unknown as Search;
+  }
+
+  test("says Galaxy has it and that the page is still waiting", () => {
+    render(<LoganSearchStatus search={held()} />);
+
+    expect(screen.getByText("Waiting for Galaxy")).toBeTruthy();
+    expect(screen.getByText(/hasn.t started a job for it yet/)).toBeTruthy();
+    expect(screen.getByText(/this page keeps checking/)).toBeTruthy();
+  });
+
+  test("reads as running, so the same search isn't sent again", () => {
+    render(<LoganSearchForm search={held()} />);
+
+    expect(screen.getByRole("button", { name: "Searching..." })).toBeTruthy();
+  });
+
+  test("shows why the page can't check on it", () => {
+    const warning =
+      "Sign in as the account that sent this search to keep following it.";
+    render(
+      <LoganSearchStatus
+        search={{ ...held(), pollWarning: warning } as unknown as Search}
+      />
+    );
+
+    expect(screen.getByText(warning)).toBeTruthy();
+    expect(screen.getByText("Waiting for Galaxy")).toBeTruthy();
+  });
+});
+
+describe("a search kept while Galaxy isn't answering", () => {
+  /**
+   * A search whose submit answered that the backend is holding it.
+   * @returns The stubbed hook return.
+   */
+  function kept(): Search {
+    return {
+      ...unreachable(),
+      jobId: null,
+      jobStatus: null,
+      pendingHoldId: "0b9f6a52-1c3e-4c5e-9d1a-2f0e8b7c6d5a",
+      pendingRequestId: null,
+      pollWarning: null,
+    } as unknown as Search;
+  }
+
+  test("says Galaxy is down and the search is saved", () => {
+    render(<LoganSearchStatus search={kept()} />);
+
+    expect(screen.getByText("Galaxy isn't answering")).toBeTruthy();
+    expect(
+      screen.getByText(/Your search is saved and will start when it.s back/)
+    ).toBeTruthy();
+  });
+
+  test("reads as running, so the same search isn't sent again", () => {
+    render(<LoganSearchForm search={kept()} />);
+
+    expect(screen.getByRole("button", { name: "Searching..." })).toBeTruthy();
+  });
+
+  test("says when checking on it keeps failing", () => {
+    const warning = "Bad Gateway -- still trying.";
+    render(
+      <LoganSearchStatus
+        search={{ ...kept(), pollWarning: warning } as unknown as Search}
+      />
+    );
+
+    expect(screen.getByText(warning)).toBeTruthy();
+    expect(screen.getByText("Search saved")).toBeTruthy();
+  });
+});

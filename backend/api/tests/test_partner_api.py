@@ -26,9 +26,11 @@ from app.models.galaxy import GalaxyJobResponse, GalaxyJobStatus, KmindexQueueSt
 from app.services import galaxy_service, logan_jobs
 from app.services.galaxy_service import (
     GalaxyJobAggregating,
+    GalaxyJobFailed,
     GalaxyJobNotFound,
     GalaxySubmitNotStarted,
     KmindexUnknownIndex,
+    ToolRequestPending,
 )
 from tests.test_catalog_data import SAMPLE_ORGANISMS, SAMPLE_WORKFLOWS
 
@@ -38,6 +40,23 @@ BASE = "/api/v1/partner/logan"
 JOB_ID = "0123456789abcdef"
 PAYLOAD = {"indexes": ["GENOMIC_BCT"], "sequence": ">q\nACGTACGTAC\n"}
 SUNSET = (datetime.now(timezone.utc) + timedelta(days=90)).replace(microsecond=0)
+
+
+def _maybe_received_error():
+    from tests.test_kmindex_notifier import _maybe_received_error as build
+
+    return build()
+
+
+def _unconfirmed_504():
+    from app.services.galaxy_service import ToolRequestUnconfirmed
+    from tests.test_galaxy_outage import _bioblend, _wrapped
+
+    return _wrapped(
+        _bioblend(504, ""),
+        ToolRequestUnconfirmed("no answer"),
+        Exception("kmindex query submission failed"),
+    )
 
 
 class FakeCache:
@@ -328,6 +347,33 @@ class TestIdempotency:
         assert failed.status_code == 502
         assert retried.json()["job_id"] == JOB_ID
 
+    @pytest.mark.parametrize("where", ["history lookup", "tool request"])
+    def test_galaxy_not_answering_is_a_503_and_frees_the_key(self, partner_env, where):
+        from tests.test_galaxy_outage import _bioblend, _wrapped
+        from tests.test_kmindex_hold_submit import _down
+
+        client, galaxy, _ = partner_env
+        headers = {**HEADERS, "Idempotency-Key": "abc"}
+        down = (
+            _wrapped(
+                _bioblend(502, "<html>Bad Gateway</html>"),
+                GalaxySubmitNotStarted("history lookup failed"),
+            )
+            if where == "history lookup"
+            else _down()
+        )
+        galaxy.submit_kmindex_query.side_effect = [
+            down,
+            GalaxyJobResponse(job_id=JOB_ID, upload_dataset_id="ds1"),
+        ]
+
+        failed = client.post(f"{BASE}/jobs", json=PAYLOAD, headers=headers)
+        retried = client.post(f"{BASE}/jobs", json=PAYLOAD, headers=headers)
+
+        assert failed.status_code == 503
+        assert failed.headers["Retry-After"]
+        assert retried.json()["job_id"] == JOB_ID
+
     def test_an_unknown_index_is_a_400_and_frees_the_key(self, partner_env):
         client, galaxy, _ = partner_env
         headers = {**HEADERS, "Idempotency-Key": "abc"}
@@ -343,14 +389,26 @@ class TestIdempotency:
         assert "NOPE" in refused.json()["detail"]
         assert retried.json()["job_id"] == JOB_ID
 
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            RuntimeError("read timed out"),
+            # Galaxy took the request and made no job in time: it may still.
+            ToolRequestPending("aaaaaaaaaaaaaaaa", 120),
+            # Galaxy looks down, but the POST connected: it may have it.
+            _maybe_received_error(),
+            _unconfirmed_504(),
+        ],
+        ids=["timeout", "still-queued", "read-timeout", "gateway-timeout"],
+    )
     def test_an_ambiguous_failure_keeps_the_key_so_a_retry_cannot_duplicate(
-        self, partner_env
+        self, partner_env, failure
     ):
         # run_tool can queue the job and then time out on the reply; a blind
         # retry under the same key must not start a second search.
         client, galaxy, _ = partner_env
         headers = {**HEADERS, "Idempotency-Key": "abc"}
-        galaxy.submit_kmindex_query.side_effect = RuntimeError("read timed out")
+        galaxy.submit_kmindex_query.side_effect = failure
 
         failed = client.post(f"{BASE}/jobs", json=PAYLOAD, headers=headers)
         retried = client.post(f"{BASE}/jobs", json=PAYLOAD, headers=headers)
@@ -490,6 +548,23 @@ class TestResults:
         assert response.headers["Retry-After"] == partner_module.RESULTS_RETRY_AFTER
         assert galaxy.get_kmindex_results.await_args.kwargs["lane"] == "partner"
 
+    def test_a_job_whose_results_are_empty_is_a_422_not_an_error(
+        self, partner_env, caplog
+    ):
+        # An ok job with an empty merged file is the job's failure, not ours:
+        # the partner hears it failed, and nothing lands in the error log.
+        client, galaxy, _ = partner_env
+        galaxy.get_kmindex_results = AsyncMock(
+            side_effect=GalaxyJobFailed("merged results are empty")
+        )
+
+        with caplog.at_level("ERROR", logger=partner_module.logger.name):
+            response = client.get(f"{BASE}/jobs/{JOB_ID}/results", headers=HEADERS)
+
+        assert response.status_code == 422
+        assert "empty" in response.json()["detail"]
+        assert not caplog.records
+
 
 def test_the_galaxy_service_ignores_any_session_and_uses_its_own_history(
     monkeypatch,
@@ -539,7 +614,7 @@ def test_a_copys_export_is_its_originals_file(partner_env, tmp_path, monkeypatch
         "export_file_path",
         lambda _d, job_id: path if job_id == "orig" else tmp_path / f"{job_id}.parquet",
     )
-    monkeypatch.setattr(galaxy_module, "export_is_current", lambda _p: True)
+    monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
     galaxy.source_job_id = AsyncMock(return_value="orig")
 
     response = client.get(
@@ -565,7 +640,7 @@ def test_an_export_streams_with_its_sunset(partner_env, tmp_path, monkeypatch, f
         f"t(accession, score)) TO '{path}' (FORMAT parquet)"
     )
     monkeypatch.setattr(galaxy_module, "export_file_path", lambda _d, _j: path)
-    monkeypatch.setattr(galaxy_module, "export_is_current", lambda _p: True)
+    monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
 
     response = client.get(f"{BASE}/jobs/{JOB_ID}/export?format={fmt}", headers=HEADERS)
 

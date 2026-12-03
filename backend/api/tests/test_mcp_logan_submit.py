@@ -193,6 +193,21 @@ class TestAnonymous:
         assert not env.cache.store
 
     @pytest.mark.asyncio
+    async def test_galaxy_not_answering_is_a_503_to_retry_later(self, env, monkeypatch):
+        from tests.test_kmindex_hold_submit import _down
+
+        _as(monkeypatch, _request())
+        env.galaxy.submit_kmindex_query.side_effect = [
+            _down(),
+            GalaxyJobResponse(job_id="a" * 16),
+        ]
+        out = await _submit()
+        assert out["status_code"] == 503
+        assert out["retry_after_seconds"] > 0
+        # Nothing reached Galaxy, so sending it again isn't held off.
+        assert (await _submit())["status"] == "submitted"
+
+    @pytest.mark.asyncio
     async def test_bad_arguments_are_a_422_without_touching_galaxy(
         self, env, monkeypatch
     ):
@@ -231,6 +246,33 @@ class TestDedupe:
         env.galaxy.get_job_status.return_value = MagicMock(
             is_complete=True, is_successful=False
         )
+        again = await _submit()
+        assert again["status"] == "submitted"
+        assert env.galaxy.submit_kmindex_query.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_job_the_merge_found_failed_is_not_handed_back(
+        self, env, monkeypatch
+    ):
+        # Galaxy still calls it ok, but a poll was told it failed and to send
+        # the search again; doing so has to start a new run, for the whole
+        # dedupe window.
+        _as(monkeypatch, _request())
+        await _submit()
+        env.galaxy.cache = env.cache
+        env.galaxy.get_job_status.return_value = MagicMock(
+            is_complete=True, is_successful=True
+        )
+        env.galaxy.get_kmindex_results = AsyncMock(
+            side_effect=galaxy_service.GalaxyJobFailed("merged results are empty")
+        )
+        await logan_mcp.with_rebuild(env.galaxy, JOB_ID, {"status": "expired"})
+        await asyncio.gather(*list(logan_mcp._builds))
+        failed = await logan_mcp.with_rebuild(env.galaxy, JOB_ID, {"status": "expired"})
+        assert failed["status"] == "failed"
+        failure_key = logan_mcp._build_failure_key(JOB_ID)
+        assert env.cache.ttls[failure_key] >= logan_mcp.DEDUPE_TTL
+
         again = await _submit()
         assert again["status"] == "submitted"
         assert env.galaxy.submit_kmindex_query.await_count == 2
@@ -287,9 +329,22 @@ class TestDedupe:
         assert (await _submit())["status"] == "reused"
 
     @pytest.mark.asyncio
-    async def test_ambiguous_failure_is_not_blindly_retried(self, env, monkeypatch):
+    @pytest.mark.parametrize(
+        "failure", ["reply-lost", "read-timeout", "gateway-timeout"]
+    )
+    async def test_ambiguous_failure_is_not_blindly_retried(
+        self, env, monkeypatch, failure
+    ):
+        from tests.test_partner_api import _maybe_received_error, _unconfirmed_504
+
+        errors = {
+            "reply-lost": lambda: RuntimeError("reply lost"),
+            # Galaxy looks down, but the POST connected: it may have it.
+            "read-timeout": _maybe_received_error,
+            "gateway-timeout": _unconfirmed_504,
+        }
         _as(monkeypatch, _request())
-        env.galaxy.submit_kmindex_query.side_effect = RuntimeError("reply lost")
+        env.galaxy.submit_kmindex_query.side_effect = errors[failure]()
         first = await _submit()
         again = await _submit()
         assert first["status_code"] == 502
@@ -303,9 +358,8 @@ class TestDedupe:
         # that lapses first lets a retry start a second search. This pins the
         # usual path; a stale-history retry or a last poll past the deadline
         # can run longer, and the proxy's 300 s limit is what bounds those.
-        slowest = (
-            galaxy_service.KMINDEX_TOOL_REQUEST_TIMEOUT
-            + 3 * galaxy_service.GALAXY_REQUEST_TIMEOUT
+        slowest = galaxy_service.KMINDEX_TOOL_REQUEST_TIMEOUT + 3 * sum(
+            galaxy_service.GALAXY_REQUEST_TIMEOUT
         )
         assert logan_mcp.CLAIM_TTL > slowest
 
@@ -616,6 +670,29 @@ class TestRebuild:
         assert again["status_code"] == 502
         assert again["retry_after_seconds"] == logan_mcp.BUILD_FAILURE_TTL
         # The next poll answers from the marker instead of merging again.
+        assert galaxy.get_kmindex_results.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_job_the_merge_finds_failed_says_so(self, env, monkeypatch, caplog):
+        # Galaxy called the job a success but left nothing to merge. "Try again
+        # later" would send the agent back to the same empty file; the search
+        # itself has to be run again.
+        _as(monkeypatch, _request())
+        galaxy = self._galaxy()
+        galaxy.get_kmindex_results.side_effect = galaxy_service.GalaxyJobFailed(
+            "results are empty; submit the search again"
+        )
+        with caplog.at_level("ERROR", logger=logan_mcp.logger.name):
+            first = await logan_mcp.with_rebuild(
+                galaxy, self.JOB, {"status": "expired"}
+            )
+            await self._drain()
+        again = await logan_mcp.with_rebuild(galaxy, self.JOB, {"status": "expired"})
+        assert first["status"] == "building"
+        assert again["status"] == "failed"
+        assert "submit the search again" in again["error"]
+        assert "retry_after_seconds" not in again
+        assert not caplog.records
         assert galaxy.get_kmindex_results.await_count == 1
 
     @pytest.mark.asyncio

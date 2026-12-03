@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@repo/shared/config/api";
+import { waitForBrowserId } from "@repo/shared/services/assistant-api-client";
 import {
   type BionymClaims,
   type BionymGraph,
@@ -134,6 +135,8 @@ export const apiClient = {
   openSavedAnalysis: async (
     id: string
   ): Promise<SavedAnalysisRestoreResponse> => {
+    // Opening binds the restored session to this browser.
+    await waitForBrowserId();
     return httpClient.post(`saved_analyses/${id}/open`).json();
   },
 

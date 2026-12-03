@@ -1,8 +1,10 @@
 import os
+import re
 import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Literal
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -34,9 +36,13 @@ load_dotenv()
 # treated as deployed and must opt into the safe behavior.
 DEV_ENVIRONMENTS = frozenset({"local", "dev", "development"})
 
-# Assistant session cookie name. Module-level constant (not env-driven)
-# so importing it doesn't drag the full Settings instantiation along.
-SESSION_COOKIE_NAME = "brc_assistant_session"
+# NOTIFY_FROM: a bare address, or "Name <address>".
+_ADDR = r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+"
+_SENDER = re.compile(rf"^(?:{_ADDR}|[^<>@]*[^<>@\s][^<>@]*<{_ADDR}>)$")
+
+# Cookie identifying the browser that assistant sessions are bound to.
+# Module-level so importing it skips Settings instantiation.
+BROWSER_COOKIE_NAME = "brc_assistant_browser"
 
 # Which gene snapshot this release serves (see app/services/gene_snapshot.py).
 GENE_SNAPSHOT_PIN_PATH = (
@@ -166,8 +172,13 @@ class Settings:
         self.RATE_LIMIT_WINDOW: int = int(os.getenv("RATE_LIMIT_WINDOW", "60"))
 
         # Job submission is rate limited far more tightly than ordinary reads.
-        # One kmindex query takes a 96-core node for up to 48h, so the general
-        # budget (100/min) is no protection at all on those endpoints.
+        # Searches themselves are short; the cost lands on the Galaxy service
+        # account every anonymous search runs in, its quota and its queue. The
+        # budget counts per caller (IP, or account when signed in), so it caps
+        # what one caller can queue there, which the general budget (100/min)
+        # would not. It doesn't cap the account's total -- many IPs still add
+        # up -- and it fails open if Redis errors. Deployments set their own
+        # numbers; these defaults are the conservative end.
         self.SUBMIT_RATE_LIMIT_REQUESTS: int = int(
             os.getenv("SUBMIT_RATE_LIMIT_REQUESTS", "5")
         )
@@ -216,11 +227,10 @@ class Settings:
             "TRUST_PROXY_HEADERS", "false"
         ).lower() in ("1", "true", "yes")
 
-        # Assistant session cookie. /chat issues an httpOnly Same-Site=Strict
-        # cookie binding the session_id to the browser; continuing, reading
-        # or deleting a session requires it.
+        # Keys the browser bindings that let a browser use an assistant session
+        # (app/core/session_signing.py); continuing, reading or deleting a
+        # session requires one.
         self.SESSION_COOKIE_SECRET: str = os.getenv("SESSION_COOKIE_SECRET", "")
-        self.SESSION_COOKIE_TTL: int = 7200  # match SESSION_TTL in session_service
 
         # Deployed environments must configure the secret: a generated one
         # changes on every restart, dropping every session's binding.
@@ -256,6 +266,57 @@ class Settings:
         # entirely: nothing is materialized, the results advertise no download
         # and the endpoint 404s. Must be writable, unlike SRA_MIRROR_PATH.
         self.KMINDEX_EXPORT_DIR: str = os.getenv("KMINDEX_EXPORT_DIR", "")
+
+        # Emailing a Logan searcher when their search finishes, through Resend.
+        # Off unless DATABASE_URL, RESEND_API_KEY, NOTIFY_FROM and
+        # NOTIFY_RESULT_URLS are all set.
+        self.RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
+        self.NOTIFY_FROM: str = os.getenv("NOTIFY_FROM", "")
+        # Where an email's link points, one results-URL prefix ending in job=
+        # per site, the first being the default for a request from anywhere
+        # else. There are two only because Logan Search is served both as
+        # brc-analytics.org/logan-search and as logan.brc-analytics.org, with
+        # different routes; once those are unified into one site this
+        # collapses to a single entry.
+        self.NOTIFY_RESULT_URLS: list[str] = [
+            url.strip()
+            for url in os.getenv("NOTIFY_RESULT_URLS", "").split(",")
+            if url.strip()
+        ]
+        self.NOTIFY_INTERVAL_SECONDS: float = float(
+            os.getenv("NOTIFY_INTERVAL_SECONDS", "60")
+        )
+        # A search still queued after this long gets one last email and is
+        # no longer watched.
+        self.NOTIFY_WATCH_DAYS: int = int(os.getenv("NOTIFY_WATCH_DAYS", "7"))
+        self.NOTIFY_RETENTION_DAYS: int = int(os.getenv("NOTIFY_RETENTION_DAYS", "30"))
+        self.NOTIFY_ADDRESS_DAILY_CAP: int = int(
+            os.getenv("NOTIFY_ADDRESS_DAILY_CAP", "10")
+        )
+        self.NOTIFY_IP_DAILY_CAP: int = int(os.getenv("NOTIFY_IP_DAILY_CAP", "20"))
+        # Every email goes out under our sending domain, and the two caps above
+        # don't bound the total.
+        self.NOTIFY_DAILY_CAP: int = int(os.getenv("NOTIFY_DAILY_CAP", "200"))
+        # Resend refuses a malformed sender, and the mailer reads that as
+        # undeliverable, so every pending email would close and drop its
+        # address. A link without job= would send a broken one. Neither shows
+        # up until someone's search finishes, so refuse to start instead.
+        if self.NOTIFY_FROM and not _SENDER.match(self.NOTIFY_FROM):
+            raise ValueError(
+                f"NOTIFY_FROM={self.NOTIFY_FROM!r} is not an address or "
+                "'Name <address>'."
+            )
+        for url in self.NOTIFY_RESULT_URLS:
+            parts = urlsplit(url)
+            if (
+                parts.scheme not in ("http", "https")
+                or not parts.netloc
+                or not url.endswith(("?job=", "&job="))
+            ):
+                raise ValueError(
+                    f"NOTIFY_RESULT_URLS entry {url!r} must be an http(s) URL "
+                    "ending in ?job= or &job=."
+                )
 
         # How a session opened from a Logan search narrows the match set from
         # chat. "off" (the default) is the shipped behaviour. "tool" gives the

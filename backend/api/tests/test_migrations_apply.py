@@ -16,6 +16,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect
 
 from app.core.config import get_settings
+from app.db.models import KmindexNotification
 from app.db.session import _alembic_ini_path
 
 GALAXY_JOBS_COLUMNS = {
@@ -279,3 +280,66 @@ def test_turn_log_logan_job_id_matches_the_model(migrated_db):
         if "logan_job_id" in i.columns
     }
     assert migrated_indexes == model_indexes
+
+
+def test_kmindex_notifications_matches_the_model(migrated_db):
+    """The notification tests build the table from the ORM, so only this sees
+    a column or index the migration lacks."""
+    table = KmindexNotification.__table__
+    engine = create_engine(migrated_db)
+    try:
+        inspector = inspect(engine)
+        columns = {c["name"]: c["nullable"] for c in inspector.get_columns(table.name)}
+        indexes = {
+            i["name"]: i["column_names"] for i in inspector.get_indexes(table.name)
+        }
+    finally:
+        engine.dispose()
+
+    assert columns == {c.name: c.nullable for c in table.columns}
+    assert indexes == {i.name: [c.name for c in i.columns] for i in table.indexes}
+
+
+def test_upgrade_head_creates_kmindex_held_searches(migrated_db):
+    engine = create_engine(migrated_db)
+    try:
+        inspector = inspect(engine)
+        columns = {c["name"] for c in inspector.get_columns("kmindex_held_searches")}
+        assert columns == {
+            "attempts",
+            "created_at",
+            "galaxy_job_id",
+            "id",
+            "last_attempt_at",
+            "search_key",
+            "sent_at",
+            "status",
+            "submission",
+            "tool_request_id",
+        }
+        notes = {c["name"] for c in inspector.get_columns("kmindex_notifications")}
+        assert "hold_id" in notes
+    finally:
+        engine.dispose()
+
+
+def test_a_notification_may_wait_on_a_hold_alone(migrated_db):
+    engine = create_engine(migrated_db)
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO kmindex_notifications "
+                "(id, hold_id, result_url, status, created_at) "
+                "VALUES ('n1', 'h1', 'https://x/r?job=', 'pending', "
+                "'2026-12-01 00:00:00')"
+            )
+            with pytest.raises(Exception):
+                with connection.begin_nested():
+                    connection.exec_driver_sql(
+                        "INSERT INTO kmindex_notifications "
+                        "(id, result_url, status, created_at) "
+                        "VALUES ('n2', 'https://x/r?job=', 'pending', "
+                        "'2026-12-01 00:00:00')"
+                    )
+    finally:
+        engine.dispose()

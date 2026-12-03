@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -382,4 +383,98 @@ class KmindexSubmission(Base):
         UniqueConstraint("galaxy_job_id", name="uq_kmindex_submissions_galaxy_job_id"),
         Index("ix_kmindex_submissions_created_at", "created_at"),
         Index("ix_kmindex_submissions_user_id_created_at", "user_id", "created_at"),
+    )
+
+
+class KmindexNotification(Base):
+    """An email someone asked for when a Logan search finishes.
+
+    Kept apart from kmindex_submissions so the address never sits beside the
+    analytics. The address is cleared as soon as the row stops being pending,
+    and finished rows are deleted after a retention window.
+    """
+
+    __tablename__ = "kmindex_notifications"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    # A search Galaxy is slow to start comes back with only a tool request id;
+    # the job id is filled in once the job exists.
+    galaxy_job_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tool_request_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # A search kept while Galaxy was down has neither id yet; the hold fills
+    # them in when it sends the search.
+    hold_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, index=True
+    )
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    # The results-URL prefix chosen at submit time, ending in job=.
+    result_url: Mapped[str] = mapped_column(Text, nullable=False)
+    # pending, then one of sent / failed_sent / stopped_sent / undeliverable,
+    # or expired when it outlived the hard deadline without any of those.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        nullable=False,
+    )
+    last_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "galaxy_job_id IS NOT NULL OR tool_request_id IS NOT NULL "
+            "OR hold_id IS NOT NULL",
+            name="ck_kmindex_notifications_target",
+        ),
+        Index("ix_kmindex_notifications_status_created_at", "status", "created_at"),
+    )
+
+
+class KmindexHeldSearch(Base):
+    """A Logan search kept because Galaxy wasn't answering when it was sent.
+
+    The watcher sends it once Galaxy answers again. The search itself is
+    cleared as soon as it is sent, refused or given up on.
+    """
+
+    __tablename__ = "kmindex_held_searches"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    # Who sent it and what it is, as kmindex_pending keys it: the same search
+    # sent again while held is the same hold. Cleared with the search, since
+    # it carries a hash of the sender's address.
+    search_key: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
+    # The KmindexQuerySubmission as JSON, until it is sent.
+    submission: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # waiting, then sent, failed (Galaxy refused it) or expired.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="waiting")
+    tool_request_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    galaxy_job_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        nullable=False,
+    )
+    last_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        Index("ix_kmindex_held_searches_status_created_at", "status", "created_at"),
     )

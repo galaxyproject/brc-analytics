@@ -21,6 +21,7 @@ from app.core.dependencies import check_rate_limit, check_submit_rate_limit
 from app.core.galaxy_credential import GalaxyCredential
 from app.services.galaxy_service import GalaxyAccountNotLinkedError, GalaxyService
 from tests.test_catalog_data import SAMPLE_ORGANISMS, SAMPLE_WORKFLOWS
+from tests.test_galaxy_submit_ownership import empty_cache
 
 SUBMISSION_PAYLOAD = {"sequence": "ACGT", "indexes": ["GENOMIC_BCT"]}
 
@@ -43,6 +44,7 @@ async def _no_rate_limit():
 
 def _stub_service(credential):
     service = MagicMock()
+    service.cache = empty_cache()
     service.credential = credential
     service.settings = get_settings()
     service.is_available.return_value = True

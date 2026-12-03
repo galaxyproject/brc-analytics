@@ -16,6 +16,7 @@ from app.db.crud import get_user_by_keycloak_sub
 from app.db.models import User
 from app.db.session import get_db_session
 from app.models.user_data import UserMeResponse
+from app.services.asset_catalog import AssetCatalog
 from app.services.assistant_agent import AssistantAgent
 from app.services.auth_service import COOKIE_NAME, AuthService
 from app.services.bionym_graphs import BIONYM_GRAPHS_DIR, BionymGraphStore
@@ -23,6 +24,7 @@ from app.services.catalog_data import CatalogData
 from app.services.ena_service import ENAService
 from app.services.galaxy_service import GalaxyService
 from app.services.gene_catalog import GeneCatalogService
+from app.services.session_service import SessionService
 from app.services.sra_mirror import SRAMirrorService
 
 logger = logging.getLogger(__name__)
@@ -40,6 +42,15 @@ def get_auth_service() -> AuthService:
 def get_cache_service() -> CacheService:
     settings = get_settings()
     return CacheService(settings.REDIS_URL)
+
+
+def get_session_service() -> SessionService:
+    """Assistant sessions and their browser bindings, without the assistant agent.
+
+    For callers outside the assistant -- logout -- that must keep working
+    when the agent can't be built.
+    """
+    return SessionService(get_cache_service())
 
 
 @lru_cache(maxsize=1)
@@ -84,6 +95,11 @@ def get_gene_catalog_service() -> GeneCatalogService:
 @lru_cache(maxsize=1)
 def get_bionym_graphs() -> BionymGraphStore:
     return BionymGraphStore(BIONYM_GRAPHS_DIR)
+
+
+@lru_cache(maxsize=1)
+def get_asset_catalog() -> AssetCatalog:
+    return AssetCatalog.load()
 
 
 @lru_cache(maxsize=1)
@@ -338,6 +354,7 @@ def reset_all_services() -> None:
     get_sra_mirror_service.cache_clear()
     get_gene_catalog_service.cache_clear()
     get_bionym_graphs.cache_clear()
+    get_asset_catalog.cache_clear()
     get_service_galaxy.cache_clear()
     get_assistant_agent.cache_clear()
     get_rate_limiter.cache_clear()

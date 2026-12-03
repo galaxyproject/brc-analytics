@@ -41,6 +41,7 @@ import {
 } from "@repo/shared/components/LoganSearch/utils";
 import { useKmindexQueue } from "@repo/shared/hooks/useKmindexQueue";
 import { type useKmindexSearch } from "@repo/shared/hooks/useKmindexSearch";
+import { useAuth } from "@repo/shared/providers/authentication/provider";
 import { type ChangeEvent, type JSX, useMemo, useState } from "react";
 
 // A search to start from instead of the sample query: the one being edited.
@@ -88,6 +89,84 @@ const SAMPLE_QUERY = LOGAN_EXAMPLES[0].sequence;
 // choice the page made, not one somebody forgot about.
 const DEFAULT_NOTE = "invertebrate genomic, where the sample query's hits are.";
 
+/**
+ * Whether a typed value is shaped like an email address: one @, something on
+ * each side, a dot inside the domain and no whitespace. Only to catch a typo
+ * before the search goes; the backend decides what it will send to.
+ * @param value - The trimmed field value.
+ * @returns True when it looks like an address.
+ */
+function isEmailShaped(value: string): boolean {
+  const parts = value.split("@");
+  if (parts.length !== 2 || /\s/.test(value)) return false;
+  const [local, domain] = parts;
+  const dot = domain.indexOf(".");
+  return local !== "" && dot > 0 && dot < domain.length - 1;
+}
+
+/**
+ * The optional "email me when it's done" ask. Signed-in searches run under the
+ * visitor's own Galaxy account, which the backend can't watch for them yet, so
+ * only anonymous visitors are offered it.
+ * @param available - Whether the server can send notifications at all.
+ * @returns The field's state, and what to add to the submission.
+ */
+function useNotifyEmail(available: boolean): {
+  email: string;
+  error: boolean;
+  offered: boolean;
+  setEmail: (value: string) => void;
+  submission: { notify_email?: string };
+} {
+  const { isAuthenticated } = useAuth();
+  const [email, setEmail] = useState("");
+  const offered = available && !isAuthenticated;
+  const address = offered ? email.trim() : "";
+  const error = address !== "" && !isEmailShaped(address);
+  return {
+    email,
+    error,
+    offered,
+    setEmail,
+    submission: address && !error ? { notify_email: address } : {},
+  };
+}
+
+/**
+ * The email field itself.
+ * @param props - Component props.
+ * @param props.email - What's typed so far.
+ * @param props.error - Whether it isn't shaped like an address.
+ * @param props.onChange - Called with each new value.
+ * @returns The field.
+ */
+function NotifyEmailField({
+  email,
+  error,
+  onChange,
+}: {
+  email: string;
+  error: boolean;
+  onChange: (value: string) => void;
+}): JSX.Element {
+  return (
+    <TextField
+      autoComplete="email"
+      error={error}
+      helperText={
+        error
+          ? "Enter an email address, or leave this empty."
+          : "We use this address only to send this one email, then delete it."
+      }
+      label="Email me when it's done (optional)"
+      onChange={(event): void => onChange(event.target.value)}
+      size="small"
+      type="email"
+      value={email}
+    />
+  );
+}
+
 export const LoganSearchForm = ({
   initial,
   onSubmitted,
@@ -107,6 +186,7 @@ export const LoganSearchForm = ({
     initial?.indexes ?? null
   );
   const [threshold, setThreshold] = useState(initial?.threshold ?? 0.5);
+  const notify = useNotifyEmail(search.notifyAvailable);
   const [fileError, setFileError] = useState<string | null>(null);
 
   /**
@@ -187,6 +267,8 @@ export const LoganSearchForm = ({
   // error out of this leaves the form stuck "running" with no way back.
   const isRunning =
     search.isSubmitting ||
+    Boolean(search.pendingHoldId) ||
+    Boolean(search.pendingRequestId) ||
     Boolean(search.jobId && !search.results && !search.error);
 
   const canSubmit =
@@ -195,6 +277,7 @@ export const LoganSearchForm = ({
     !tooLong &&
     !tooManyRecords &&
     !query.error &&
+    !notify.error &&
     !isRunning &&
     !search.isLoadingIndexes;
 
@@ -337,6 +420,13 @@ export const LoganSearchForm = ({
                   total={options.length}
                 />
               )}
+              {notify.offered && (
+                <NotifyEmailField
+                  email={notify.email}
+                  error={notify.error}
+                  onChange={notify.setEmail}
+                />
+              )}
               <ControlRow>
                 <Button
                   disabled={!canSubmit}
@@ -344,6 +434,7 @@ export const LoganSearchForm = ({
                     // FASTQ goes as its FASTA form; the backend only reads FASTA.
                     const jobId = await search.submit({
                       indexes,
+                      ...notify.submission,
                       sequence: query.fasta,
                       threshold,
                       zvalue: 6,

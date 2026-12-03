@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.v1 import (
+    assets,
     assistant,
     auth,
     cache,
@@ -25,6 +26,7 @@ from app.api.v1 import (
 )
 from app.core.config import get_settings
 from app.core.dependencies import (
+    get_asset_catalog,
     get_auth_service,
     get_cache_service,
     get_catalog_data,
@@ -37,7 +39,7 @@ from app.core.dependencies import (
 from app.core.mcp_rate_limit import MCPRateLimitMiddleware
 from app.core.sentry import before_send, before_send_transaction
 from app.db.session import close_db, init_db
-from app.services import turn_log
+from app.services import kmindex_notifier, turn_log
 from app.services.galaxy_service import cancel_kmindex_index_refreshes
 from app.services.mcp_server import create_mcp_server
 
@@ -150,8 +152,13 @@ def create_app() -> FastAPI:
             gene_catalog = get_gene_catalog_service()
             gene_catalog.start()
 
-            # Owns the retention sweep for the app's lifetime.
-            async with turn_log.lifecycle():
+            # Loaded now so a skipped manifest is logged at boot rather than
+            # on the first asset request.
+            get_asset_catalog()
+
+            # Own the turn-log retention sweep and the Logan watcher (held-search
+            # booking and email notifications) for the app's lifetime.
+            async with turn_log.lifecycle(), kmindex_notifier.lifecycle():
                 yield
 
             # Awaited, not just cancelled: a warm still mid-read when Redis and
@@ -193,6 +200,7 @@ def create_app() -> FastAPI:
     app.include_router(version.router, prefix="/api/v1/version", tags=["version"])
     app.include_router(links.router, prefix="/api/v1", tags=["links"])
     app.include_router(genes.router, prefix="/api/v1/genes", tags=["genes"])
+    app.include_router(assets.router, prefix=assets.ASSETS_PREFIX, tags=["assets"])
     app.include_router(ena.router, prefix="/api/v1/ena", tags=["ena"])
     app.include_router(galaxy.router, prefix="/api/v1/galaxy", tags=["galaxy"])
     app.include_router(assistant.router, prefix="/api/v1/assistant", tags=["assistant"])

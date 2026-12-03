@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@repo/shared/config/api";
+import { forgetBrowserId } from "@repo/shared/services/assistant-browser-id";
 import {
   createContext,
   type JSX,
@@ -90,6 +91,11 @@ export function AuthProvider({
     } catch {
       // Best-effort logout.
     }
+    // A logout that succeeds clears the assistant's browser id cookie, and the
+    // cached /info would then let the next session-binding request mint a second
+    // id alongside a fresh /info's. Dropped whatever the outcome: a fresh /info
+    // only costs a round-trip.
+    forgetBrowserId();
   }, []);
 
   return (

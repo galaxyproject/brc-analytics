@@ -192,9 +192,10 @@ class TestTools:
 def reads(monkeypatch, tmp_path):
     """Which Galaxy the first read of each job route went to.
 
-    Every job route starts with one of these four reads. The export routes
-    reach get_job_status through source_job_id, and only once there is an
-    export directory to look in.
+    Every job route starts with one of these reads. The export routes reach
+    get_job_status through source_job_id, and only once there is an export
+    directory to look in; with no file they then merge on demand, which is a
+    second read on the same Galaxy.
     """
     monkeypatch.setenv("KMINDEX_EXPORT_DIR", str(tmp_path))
     get_settings.cache_clear()
@@ -205,6 +206,7 @@ def reads(monkeypatch, tmp_path):
         raise GalaxyJobNotFound(job_id)
 
     for name in (
+        "ensure_kmindex_export",
         "get_filtered_kmindex_summary",
         "get_job_results",
         "get_job_status",
@@ -251,7 +253,8 @@ class TestOverHttp:
 
         assert response.status_code == 404, response.text
         # The 32-character read keeps the signed-in user's bearer.
-        assert reads == [(job_id, api, key if api == LEGACY_API else "bearer")]
+        expected = (job_id, api, key if api == LEGACY_API else "bearer")
+        assert reads and all(read == expected for read in reads)
 
 
 class TestPartnerOverHttp:
@@ -282,4 +285,4 @@ class TestPartnerOverHttp:
         response = client.get(f"{BASE}/jobs/{job_id}{path}", headers=HEADERS)
 
         assert response.status_code == 404, response.text
-        assert reads == [(job_id, api, key)]
+        assert reads and all(read == (job_id, api, key) for read in reads)

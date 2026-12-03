@@ -131,6 +131,12 @@ class _InMemoryCache:
         self._store[key] = value
         return True
 
+    async def add_to_set(self, key: str, member: str, ttl: int) -> None:  # noqa: ARG002
+        self._store.setdefault(key, set()).add(member)
+
+    async def is_in_set(self, key: str, member: str, ttl: int) -> bool:  # noqa: ARG002
+        return member in self._store.get(key, set())
+
     async def delete(self, key: str) -> bool:
         return self._store.pop(key, None) is not None
 
@@ -395,9 +401,7 @@ def make_structured_channel_task(deps: EvalDeps, entry: ModelEntry) -> Callable:
                         n: (getattr(schema, n).value, getattr(schema, n).status)
                         for n in _STATE_FIELDS
                     }
-                    schema = aa._apply_schema_updates(
-                        schema, updates, workflows=workflows
-                    )
+                    schema = aa._apply_schema_updates(schema, updates)
                     state_nonempty = any(
                         before[n]
                         != (getattr(schema, n).value, getattr(schema, n).status)

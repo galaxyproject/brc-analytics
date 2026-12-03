@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +12,8 @@ from app.db.models import (
     AssistantTurnLog,
     Favorite,
     GalaxyJob,
+    KmindexHeldSearch,
+    KmindexNotification,
     KmindexSubmission,
     SavedAnalysis,
     User,
@@ -442,4 +444,298 @@ async def purge_assistant_turn_logs_before(
         delete(AssistantTurnLog).where(AssistantTurnLog.created_at < cutoff)
     )
     await session.commit()
+    return result.rowcount or 0
+
+
+async def create_notification(
+    session: AsyncSession,
+    *,
+    email: str,
+    result_url: str,
+    galaxy_job_id: str | None = None,
+    tool_request_id: str | None = None,
+    hold_id: uuid.UUID | None = None,
+) -> KmindexNotification | None:
+    """Ask for an email when a search finishes. Caller commits.
+
+    A search can be asked about first as a held tool request and again, once
+    Galaxy has made its job, by its job id -- sending it again while it waits
+    does exactly that. A pending row for the same address that shares either
+    id is the same ask: it learns the job id if it didn't know it, and no
+    second row (and no second email) is made.
+
+    @returns: the new row, or None when an existing pending row covers it.
+    """
+    if galaxy_job_id is None and tool_request_id is None and hold_id is None:
+        raise ValueError("A notification needs a job, a tool request or a hold")
+    same_search = []
+    if hold_id is not None:
+        same_search.append(KmindexNotification.hold_id == hold_id)
+    if galaxy_job_id is not None:
+        same_search.append(KmindexNotification.galaxy_job_id == galaxy_job_id)
+    if tool_request_id is not None:
+        same_search.append(KmindexNotification.tool_request_id == tool_request_id)
+    existing = (
+        (
+            await session.execute(
+                select(KmindexNotification).where(
+                    or_(*same_search),
+                    KmindexNotification.email == email,
+                    KmindexNotification.status == "pending",
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if existing is not None:
+        if galaxy_job_id is not None and existing.galaxy_job_id is None:
+            existing.galaxy_job_id = galaxy_job_id
+        if tool_request_id is not None and existing.tool_request_id is None:
+            existing.tool_request_id = tool_request_id
+        return None
+    row = KmindexNotification(
+        email=email,
+        galaxy_job_id=galaxy_job_id,
+        hold_id=hold_id,
+        result_url=result_url,
+        status="pending",
+        tool_request_id=tool_request_id,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def pending_notifications(
+    session: AsyncSession, limit: int
+) -> list[KmindexNotification]:
+    """The pending notifications that have waited longest for a look."""
+    result = await session.execute(
+        select(KmindexNotification)
+        .where(KmindexNotification.status == "pending")
+        # Least recently looked at first, so rows stuck behind a long queue
+        # take turns with newer ones instead of filling every batch.
+        .order_by(
+            KmindexNotification.last_checked_at.asc().nulls_first(),
+            KmindexNotification.created_at,
+            KmindexNotification.id,
+        )
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def _notification(
+    session: AsyncSession, notification_id: uuid.UUID
+) -> KmindexNotification | None:
+    return await session.get(KmindexNotification, notification_id)
+
+
+async def set_notification_job(
+    session: AsyncSession, notification_id: uuid.UUID, galaxy_job_id: str
+) -> None:
+    """Record the job a held tool request turned into. Caller commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.galaxy_job_id = galaxy_job_id
+
+
+async def set_notification_target(
+    session: AsyncSession,
+    notification_id: uuid.UUID,
+    tool_request_id: str | None,
+    galaxy_job_id: str | None,
+) -> None:
+    """Point a row that waited on a hold at what the hold became. Caller
+    commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.tool_request_id = tool_request_id
+        row.galaxy_job_id = galaxy_job_id
+
+
+async def touch_notification(session: AsyncSession, notification_id: uuid.UUID) -> None:
+    """Note that the watcher looked and the search isn't done. Caller commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.last_checked_at = datetime.now(timezone.utc)
+
+
+async def finish_notification(
+    session: AsyncSession, notification_id: uuid.UUID, status: str
+) -> None:
+    """Close a notification and forget its address. Caller commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.status = status
+        row.email = None
+        row.sent_at = datetime.now(timezone.utc)
+
+
+async def expire_stale_notifications(
+    session: AsyncSession, older_than: datetime
+) -> int:
+    """Close pending notifications created before older_than and drop their
+    addresses, whatever became of the email. Caller commits.
+
+    The backstop for a row the mailer keeps deferring, or one left behind while
+    sending was switched off: an address is never kept past this.
+    """
+    result = await session.execute(
+        update(KmindexNotification)
+        .where(
+            KmindexNotification.status == "pending",
+            KmindexNotification.created_at < older_than,
+        )
+        .values(email=None, status="expired")
+    )
+    return result.rowcount or 0
+
+
+async def purge_finished_notifications(
+    session: AsyncSession, older_than: datetime
+) -> int:
+    """Delete closed notifications created before older_than. Caller commits.
+
+    Pending rows are left for the watcher, which closes them itself once they
+    pass the watch limit.
+    """
+    result = await session.execute(
+        delete(KmindexNotification).where(
+            KmindexNotification.status != "pending",
+            KmindexNotification.created_at < older_than,
+        )
+    )
+    return result.rowcount or 0
+
+
+async def waiting_hold(
+    session: AsyncSession, search_key: str
+) -> KmindexHeldSearch | None:
+    """The same search, still waiting to be sent, if there is one."""
+    result = await session.execute(
+        select(KmindexHeldSearch).where(
+            KmindexHeldSearch.search_key == search_key,
+            KmindexHeldSearch.status == "waiting",
+        )
+    )
+    return result.scalars().first()
+
+
+async def hold_search(
+    session: AsyncSession,
+    *,
+    search_key: str,
+    submission: str,
+    maybe_sent: bool = False,
+) -> KmindexHeldSearch:
+    """Keep a search Galaxy wasn't there to take. Caller commits.
+
+    The same search sent again while it waits is the same hold. With
+    maybe_sent, the send that failed may have reached Galaxy, so it counts as
+    the first of the hold's unconfirmed sends.
+    """
+    existing = await waiting_hold(session, search_key)
+    if existing is not None:
+        return existing
+    row = KmindexHeldSearch(
+        search_key=search_key,
+        status="waiting",
+        submission=submission,
+        attempts=1 if maybe_sent else 0,
+        last_attempt_at=datetime.now(timezone.utc) if maybe_sent else None,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def get_hold(
+    session: AsyncSession, hold_id: uuid.UUID
+) -> KmindexHeldSearch | None:
+    return await session.get(KmindexHeldSearch, hold_id)
+
+
+async def waiting_holds(
+    session: AsyncSession, limit: int, *, resend_before: datetime | None = None
+) -> list[KmindexHeldSearch]:
+    """The held searches still to send, oldest first. With resend_before, one
+    Galaxy may already have is left out until its last send is older than it."""
+    query = select(KmindexHeldSearch).where(KmindexHeldSearch.status == "waiting")
+    if resend_before is not None:
+        query = query.where(
+            or_(
+                KmindexHeldSearch.attempts == 0,
+                KmindexHeldSearch.last_attempt_at < resend_before,
+            )
+        )
+    result = await session.execute(
+        query.order_by(KmindexHeldSearch.created_at, KmindexHeldSearch.id).limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def mark_hold_sent(
+    session: AsyncSession,
+    hold_id: uuid.UUID,
+    *,
+    tool_request_id: str | None,
+    galaxy_job_id: str | None,
+) -> None:
+    """Record that Galaxy has the search, drop the search itself, and hand its
+    ids to every email waiting on it. Caller commits."""
+    row = await session.get_one(KmindexHeldSearch, hold_id)
+    row.status = "sent"
+    row.submission = None
+    row.search_key = None
+    row.tool_request_id = tool_request_id
+    row.galaxy_job_id = galaxy_job_id
+    row.sent_at = datetime.now(timezone.utc)
+    await session.execute(
+        update(KmindexNotification)
+        .where(KmindexNotification.hold_id == hold_id)
+        .values(galaxy_job_id=galaxy_job_id, tool_request_id=tool_request_id)
+    )
+
+
+async def mark_hold_failed(session: AsyncSession, hold_id: uuid.UUID) -> None:
+    """Galaxy refused the search: drop it. Caller commits."""
+    row = await session.get_one(KmindexHeldSearch, hold_id)
+    row.status = "failed"
+    row.submission = None
+    row.search_key = None
+
+
+async def touch_hold(session: AsyncSession, hold_id: uuid.UUID) -> None:
+    """Count one more send that didn't go through: one Galaxy may have
+    received without answering, or one a proxy turned away. Caller commits."""
+    row = await session.get_one(KmindexHeldSearch, hold_id)
+    row.attempts += 1
+    row.last_attempt_at = datetime.now(timezone.utc)
+
+
+async def expire_stale_holds(session: AsyncSession, older_than: datetime) -> int:
+    """Give up on searches still waiting from before older_than, and drop
+    them. Caller commits."""
+    result = await session.execute(
+        update(KmindexHeldSearch)
+        .where(
+            KmindexHeldSearch.status == "waiting",
+            KmindexHeldSearch.created_at < older_than,
+        )
+        .values(status="expired", submission=None, search_key=None)
+    )
+    return result.rowcount or 0
+
+
+async def purge_finished_holds(session: AsyncSession, older_than: datetime) -> int:
+    """Delete holds that are done with and created before older_than. Caller
+    commits."""
+    result = await session.execute(
+        delete(KmindexHeldSearch).where(
+            KmindexHeldSearch.status != "waiting",
+            KmindexHeldSearch.created_at < older_than,
+        )
+    )
     return result.rowcount or 0

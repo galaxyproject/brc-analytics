@@ -161,11 +161,27 @@ Each hit carries:
 ### Export
 
 ```sh
-curl -H "X-API-Key: $KEY" -o hits.tsv "$BASE/jobs/$JOB_ID/export?format=tsv"
+# 202, 502 and 504 mean not yet: wait and ask again. Anything else is final.
+while :; do
+  code=$(curl -s -H "X-API-Key: $KEY" -o hits.tsv -w '%{http_code}' \
+    "$BASE/jobs/$JOB_ID/export?format=tsv")
+  case "$code" in 202|502|504) sleep 30 ;; *) break ;; esac
+done
+[ "$code" = 200 ] || { cat hits.tsv; exit 1; }
 ```
 
-The export holds every hit, not just the top 50,000. It is written the first
-time the results are merged, so **read `/results` once before asking for it**.
+The export holds every hit, not just the top 50,000. It's written when the
+results are merged, and asking for it merges the job if nobody has yet, so
+you don't need to read `/results` first. While the job is still running, or
+another request is merging it, or merges are queued, it answers `202` with
+`Retry-After` and a JSON body, so only keep a `200`. The request that starts
+the merge waits for it instead, and on a large job that wait can outlast the
+proxy, which answers `502` or `504`. Either of those, from the proxy or from
+the API when it can't reach Galaxy, also means try again later. The
+other answers are final: `404` with `"code": "no_hits"` for a search that
+matched nothing, `409` with `"code": "export_too_large"` for one that matched
+too many runs to ever have an export, `422` for a failed job, and a plain
+`404` for no such job, or no export available for it right now.
 Columns:
 
 | Column                                                                                                                           | Meaning                                                                  |
@@ -189,8 +205,8 @@ across every index. So page through what you need, and take the export,
 within that window.
 
 **Download exports promptly.** They are kept for about a day at most, and
-sooner when disk is tight. After that `/export` returns `404` until a
-`/results` call merges the job again.
+sooner when disk is tight. After that `/export` merges the job again, which
+for a search across every index can take minutes of `202`s.
 
 #### What the search was
 
@@ -230,10 +246,10 @@ returns `404` if the job, or the query dataset in Galaxy, is gone.
 | Code      | Meaning                                                                              |
 | --------- | ------------------------------------------------------------------------------------ |
 | 202       | Not ready yet; retry after `Retry-After` seconds                                     |
-| 400 / 422 | The request or job id is malformed, or the job failed (`/results`)                   |
+| 400 / 422 | The request or job id is malformed, or the job failed (`/results`, `/export`)        |
 | 401       | Missing or wrong API key                                                             |
-| 404       | No such job, no export for it right now, or no query for it in Galaxy                |
-| 409       | `Idempotency-Key` conflict: different body, still in flight, or outcome unknown      |
+| 404       | No such job, no export for it right now, no hits to export, or no query in Galaxy    |
+| 409       | `Idempotency-Key` conflict, or (`/export`) a search too large to ever have an export |
 | 410       | The API has passed its sunset date                                                   |
 | 429       | Over a rate limit                                                                    |
 | 502       | Galaxy failed underneath us; retry later                                             |
