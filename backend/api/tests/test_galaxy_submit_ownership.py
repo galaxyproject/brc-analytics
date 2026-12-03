@@ -14,12 +14,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.v1 import galaxy as galaxy_module
 from app.api.v1.galaxy import get_galaxy_service
 from app.core.config import get_settings
 from app.core.dependencies import check_rate_limit, check_submit_rate_limit
 from app.core.galaxy_credential import GalaxyCredential
 from app.models.galaxy import GalaxyJobResponse
+from app.services import kmindex_booking
 from tests.test_catalog_data import SAMPLE_ORGANISMS, SAMPLE_WORKFLOWS
 
 SUBMISSION_PAYLOAD = {"sequence": "ACGT", "indexes": ["GENOMIC_BCT"]}
@@ -94,7 +94,7 @@ def test_service_credential_submit_does_not_touch_db(app_client, monkeypatch):
     app.dependency_overrides[get_galaxy_service] = lambda: _stub_service(credential)
 
     mock_db_session = MagicMock()
-    monkeypatch.setattr(galaxy_module, "db_session", mock_db_session)
+    monkeypatch.setattr(kmindex_booking, "db_session", mock_db_session)
 
     response = client.post("/api/v1/galaxy/kmindex/submit", json=SUBMISSION_PAYLOAD)
 
@@ -118,15 +118,15 @@ def test_user_credential_records_ownership(app_client, monkeypatch):
     async def fake_db_session():
         yield mock_session
 
-    monkeypatch.setattr(galaxy_module, "db_session", fake_db_session)
+    monkeypatch.setattr(kmindex_booking, "db_session", fake_db_session)
 
     fake_user = MagicMock()
     fake_user.id = uuid.uuid4()
     monkeypatch.setattr(
-        galaxy_module, "get_user_by_keycloak_sub", AsyncMock(return_value=fake_user)
+        kmindex_booking, "get_user_by_keycloak_sub", AsyncMock(return_value=fake_user)
     )
     create_job_mock = AsyncMock()
-    monkeypatch.setattr(galaxy_module, "create_galaxy_job", create_job_mock)
+    monkeypatch.setattr(kmindex_booking, "create_galaxy_job", create_job_mock)
 
     response = client.post("/api/v1/galaxy/kmindex/submit", json=SUBMISSION_PAYLOAD)
 
@@ -156,15 +156,15 @@ def test_ownership_failure_does_not_fail_submit(app_client, monkeypatch):
     async def fake_db_session():
         yield mock_session
 
-    monkeypatch.setattr(galaxy_module, "db_session", fake_db_session)
+    monkeypatch.setattr(kmindex_booking, "db_session", fake_db_session)
 
     fake_user = MagicMock()
     fake_user.id = uuid.uuid4()
     monkeypatch.setattr(
-        galaxy_module, "get_user_by_keycloak_sub", AsyncMock(return_value=fake_user)
+        kmindex_booking, "get_user_by_keycloak_sub", AsyncMock(return_value=fake_user)
     )
     monkeypatch.setattr(
-        galaxy_module,
+        kmindex_booking,
         "create_galaxy_job",
         AsyncMock(side_effect=RuntimeError("db down")),
     )
@@ -188,7 +188,7 @@ def test_user_credential_without_database_url_skips_db(app_client, monkeypatch):
     app.dependency_overrides[get_galaxy_service] = lambda: _stub_service(credential)
 
     mock_db_session = MagicMock()
-    monkeypatch.setattr(galaxy_module, "db_session", mock_db_session)
+    monkeypatch.setattr(kmindex_booking, "db_session", mock_db_session)
 
     response = client.post("/api/v1/galaxy/kmindex/submit", json=SUBMISSION_PAYLOAD)
 

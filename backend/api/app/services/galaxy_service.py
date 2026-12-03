@@ -91,7 +91,17 @@ class GalaxyJobAggregating(Exception):
 
 
 class GalaxyJobNotFound(Exception):
-    """Galaxy has no job under this id (or could not decode it as one)."""
+    """
+    Galaxy has no job under this id (or could not decode it as one).
+
+    confirmed says whether Galaxy itself said so. A 404 from a proxy or a
+    maintenance page raises this too, which is right for a route answering
+    one caller and wrong for anything that acts on the job being gone.
+    """
+
+    def __init__(self, message: str, *, confirmed: bool = False):
+        super().__init__(message)
+        self.confirmed = confirmed
 
 
 class KmindexQueryUnavailable(Exception):
@@ -221,9 +231,31 @@ def _names_missing_job(status: Optional[int], body: object) -> bool:
     return any(marker in lowered for marker in MALFORMED_ID_MARKERS)
 
 
+def galaxy_says_missing(status: Optional[int], body: object) -> bool:
+    """
+    Whether Galaxy itself says the id names nothing. A 404 without Galaxy's JSON
+    err_code came from a proxy or a maintenance page, which is what an outage
+    looks like, and says nothing about the id.
+    """
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", errors="replace")
+    body = str(body or "")
+    return _names_missing_job(status, body) and (status != 404 or "err_code" in body)
+
+
 def is_missing_job_error(e: BioblendConnectionError) -> bool:
     """Whether Galaxy is saying this job id names no job."""
     return _names_missing_job(getattr(e, "status_code", None), getattr(e, "body", None))
+
+
+def job_not_found(job_id: str, e: BioblendConnectionError) -> GalaxyJobNotFound:
+    """The GalaxyJobNotFound for a show_job that is_missing_job_error accepted."""
+    return GalaxyJobNotFound(
+        f"No Galaxy job {job_id}",
+        confirmed=galaxy_says_missing(
+            getattr(e, "status_code", None), getattr(e, "body", None)
+        ),
+    )
 
 
 # bioblend logs a GET's final failure at ERROR before raising it, and Sentry
@@ -1494,10 +1526,7 @@ class GalaxyService:
         # from a proxy or a WAF -- what a brownout looks like, and no reason to
         # stop waiting. 400 too, when it's Galaxy saying it can't decode the
         # id: a link carried over from another Galaxy, say.
-        body = getattr(response, "text", "") or ""
-        if _names_missing_job(response.status_code, body) and (
-            response.status_code != 404 or "err_code" in body
-        ):
+        if galaxy_says_missing(response.status_code, getattr(response, "text", "")):
             raise ToolRequestNotFound(f"Galaxy has no tool request {tool_request_id}")
         if response.status_code != 200:
             raise Exception(
@@ -2082,7 +2111,7 @@ class GalaxyService:
                 job = await asyncio.to_thread(self.gi.jobs.show_job, job_id)
             except BioblendConnectionError as e:
                 if is_missing_job_error(e):
-                    raise GalaxyJobNotFound(f"No Galaxy job {job_id}") from e
+                    raise job_not_found(job_id, e) from e
                 raise
         tool_id = job.get("tool_id") if isinstance(job, dict) else None
         if not isinstance(tool_id, str) or "kmindex_query" not in tool_id:
@@ -3604,7 +3633,7 @@ class GalaxyService:
 
         except BioblendConnectionError as e:
             if is_missing_job_error(e):
-                raise GalaxyJobNotFound(f"No Galaxy job {job_id}") from e
+                raise job_not_found(job_id, e) from e
             logger.error("BioBLEND error getting job status for %s: %s", job_id, e)
             raise Exception(f"Failed to get job status using BioBLEND: {str(e)}") from e
         except Exception as e:

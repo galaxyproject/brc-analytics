@@ -140,6 +140,24 @@ class CacheService:
             is_member, _ = await pipe.sismember(key, member).expire(key, ttl).execute()
         return bool(is_member)
 
+    async def keys_matching(self, pattern: str, limit: int) -> list[str]:
+        """Up to limit keys matching pattern, or none if Redis can't be asked.
+
+        Scans rather than using KEYS, for the same reason clear_pattern does.
+        """
+        keys: list[str] = []
+        try:
+            async for key in self.redis.scan_iter(
+                match=pattern, count=CLEAR_BATCH_SIZE
+            ):
+                keys.append(key)
+                if len(keys) >= limit:
+                    break
+        except redis.RedisError as e:
+            logger.error(f"Cache scan error for {pattern}: {e}")
+            return []
+        return keys
+
     async def clear_pattern(self, pattern: str) -> int:
         """Clear all keys matching a pattern.
 

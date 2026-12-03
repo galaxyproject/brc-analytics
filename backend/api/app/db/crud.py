@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +12,7 @@ from app.db.models import (
     AssistantTurnLog,
     Favorite,
     GalaxyJob,
+    KmindexNotification,
     KmindexSubmission,
     SavedAnalysis,
     User,
@@ -442,4 +443,149 @@ async def purge_assistant_turn_logs_before(
         delete(AssistantTurnLog).where(AssistantTurnLog.created_at < cutoff)
     )
     await session.commit()
+    return result.rowcount or 0
+
+
+async def create_notification(
+    session: AsyncSession,
+    *,
+    email: str,
+    result_url: str,
+    galaxy_job_id: str | None = None,
+    tool_request_id: str | None = None,
+) -> KmindexNotification | None:
+    """Ask for an email when a search finishes. Caller commits.
+
+    A search can be asked about first as a held tool request and again, once
+    Galaxy has made its job, by its job id -- sending it again while it waits
+    does exactly that. A pending row for the same address that shares either
+    id is the same ask: it learns the job id if it didn't know it, and no
+    second row (and no second email) is made.
+
+    @returns: the new row, or None when an existing pending row covers it.
+    """
+    if galaxy_job_id is None and tool_request_id is None:
+        raise ValueError("A notification needs a job or a tool request")
+    same_search = []
+    if galaxy_job_id is not None:
+        same_search.append(KmindexNotification.galaxy_job_id == galaxy_job_id)
+    if tool_request_id is not None:
+        same_search.append(KmindexNotification.tool_request_id == tool_request_id)
+    existing = (
+        (
+            await session.execute(
+                select(KmindexNotification).where(
+                    or_(*same_search),
+                    KmindexNotification.email == email,
+                    KmindexNotification.status == "pending",
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if existing is not None:
+        if galaxy_job_id is not None and existing.galaxy_job_id is None:
+            existing.galaxy_job_id = galaxy_job_id
+        if tool_request_id is not None and existing.tool_request_id is None:
+            existing.tool_request_id = tool_request_id
+        return None
+    row = KmindexNotification(
+        email=email,
+        galaxy_job_id=galaxy_job_id,
+        result_url=result_url,
+        status="pending",
+        tool_request_id=tool_request_id,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def pending_notifications(
+    session: AsyncSession, limit: int
+) -> list[KmindexNotification]:
+    """The pending notifications that have waited longest for a look."""
+    result = await session.execute(
+        select(KmindexNotification)
+        .where(KmindexNotification.status == "pending")
+        # Least recently looked at first, so rows stuck behind a long queue
+        # take turns with newer ones instead of filling every batch.
+        .order_by(
+            KmindexNotification.last_checked_at.asc().nulls_first(),
+            KmindexNotification.created_at,
+            KmindexNotification.id,
+        )
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def _notification(
+    session: AsyncSession, notification_id: uuid.UUID
+) -> KmindexNotification | None:
+    return await session.get(KmindexNotification, notification_id)
+
+
+async def set_notification_job(
+    session: AsyncSession, notification_id: uuid.UUID, galaxy_job_id: str
+) -> None:
+    """Record the job a held tool request turned into. Caller commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.galaxy_job_id = galaxy_job_id
+
+
+async def touch_notification(session: AsyncSession, notification_id: uuid.UUID) -> None:
+    """Note that the watcher looked and the search isn't done. Caller commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.last_checked_at = datetime.now(timezone.utc)
+
+
+async def finish_notification(
+    session: AsyncSession, notification_id: uuid.UUID, status: str
+) -> None:
+    """Close a notification and forget its address. Caller commits."""
+    row = await _notification(session, notification_id)
+    if row is not None:
+        row.status = status
+        row.email = None
+        row.sent_at = datetime.now(timezone.utc)
+
+
+async def expire_stale_notifications(
+    session: AsyncSession, older_than: datetime
+) -> int:
+    """Close pending notifications created before older_than and drop their
+    addresses, whatever became of the email. Caller commits.
+
+    The backstop for a row the mailer keeps deferring, or one left behind while
+    sending was switched off: an address is never kept past this.
+    """
+    result = await session.execute(
+        update(KmindexNotification)
+        .where(
+            KmindexNotification.status == "pending",
+            KmindexNotification.created_at < older_than,
+        )
+        .values(email=None, status="expired")
+    )
+    return result.rowcount or 0
+
+
+async def purge_finished_notifications(
+    session: AsyncSession, older_than: datetime
+) -> int:
+    """Delete closed notifications created before older_than. Caller commits.
+
+    Pending rows are left for the watcher, which closes them itself once they
+    pass the watch limit.
+    """
+    result = await session.execute(
+        delete(KmindexNotification).where(
+            KmindexNotification.status != "pending",
+            KmindexNotification.created_at < older_than,
+        )
+    )
     return result.rowcount or 0

@@ -190,6 +190,21 @@ class KmindexQuerySubmission(BaseModel):
         return value
 
 
+class KmindexWebSubmission(KmindexQuerySubmission):
+    """A search from the web form, which may also ask for an email.
+
+    Only the native submit route takes this. It splits the address off before
+    anything else sees the search, so the pending records, the fingerprint and
+    the analytics all keep handling a plain KmindexQuerySubmission.
+    """
+
+    notify_email: Optional[str] = Field(
+        default=None,
+        max_length=254,
+        description="Email the searcher when the search finishes (anonymous only)",
+    )
+
+
 class SraRunMetadata(BaseModel):
     """Run metadata from the local SRA mirror, joined onto a search hit."""
 

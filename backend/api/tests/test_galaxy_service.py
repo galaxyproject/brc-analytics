@@ -259,21 +259,28 @@ class TestJobStatusStates:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "code, body",
+        "code, body, confirmed",
         [
-            (404, '{"err_msg": "Object not found", "err_code": 404001}'),
-            (400, '{"err_msg": "Malformed id", "err_code": 400009}'),
+            (404, '{"err_msg": "Object not found", "err_code": 404001}', True),
+            (400, b'{"err_msg": "Malformed id", "err_code": 400009}', True),
+            # A proxy or a maintenance page: a 404, but not Galaxy's word.
+            (404, "<html><body>Down for maintenance</body></html>", False),
+            (404, b"", False),
         ],
     )
-    async def test_an_id_galaxy_does_not_know_is_not_found(self, service, code, body):
+    async def test_an_id_galaxy_does_not_know_is_not_found(
+        self, service, code, body, confirmed
+    ):
         from bioblend import ConnectionError as BioblendConnectionError
 
         service.gi.jobs.show_job = MagicMock(
             side_effect=BioblendConnectionError("nope", status_code=code, body=body)
         )
 
-        with pytest.raises(GalaxyJobNotFound):
+        with pytest.raises(GalaxyJobNotFound) as caught:
             await service.get_job_status("0123456789abcdef")
+
+        assert caught.value.confirmed is confirmed
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

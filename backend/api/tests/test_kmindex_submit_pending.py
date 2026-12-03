@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock
 import pytest
 from redis.exceptions import RedisError
 
-from app.api.v1 import galaxy as galaxy_module
 from app.api.v1.galaxy import get_galaxy_service
 from app.core.galaxy_credential import GalaxyCredential
 from app.models.galaxy import GalaxyJobResponse
+from app.services import kmindex_booking
 from app.services.galaxy_service import (
     GalaxySubmitNotStarted,
     ToolRequestNotFound,
@@ -55,6 +55,9 @@ class FakeCache:
     async def delete(self, key):
         return self.store.pop(key, None) is not None
 
+    async def exists(self, key):
+        return key in self.store
+
 
 @pytest.fixture()
 def galaxy(app_client, monkeypatch):  # noqa: F811 -- fixture
@@ -69,7 +72,7 @@ def galaxy(app_client, monkeypatch):  # noqa: F811 -- fixture
     service.check_tool_request = AsyncMock(return_value=None)
     app.dependency_overrides[get_galaxy_service] = lambda: service
     recorded = AsyncMock()
-    monkeypatch.setattr(galaxy_module, "record_submission", recorded)
+    monkeypatch.setattr(kmindex_booking, "record_submission", recorded)
     service.recorded = recorded
     return service, client
 
@@ -275,7 +278,7 @@ def test_a_late_job_lands_in_the_signed_in_visitors_account(galaxy, monkeypatch)
     _submit(client)
     service.check_tool_request.return_value = "job1"
     own = AsyncMock()
-    monkeypatch.setattr(galaxy_module, "_record_ownership", own)
+    monkeypatch.setattr(kmindex_booking, "record_ownership", own)
 
     _poll(client)
 
@@ -511,7 +514,7 @@ def test_a_held_search_is_booked_as_its_sender_not_its_poller(galaxy, monkeypatc
     service.credential = USER
     service.check_tool_request.return_value = "job1"
     own = AsyncMock()
-    monkeypatch.setattr(galaxy_module, "_record_ownership", own)
+    monkeypatch.setattr(kmindex_booking, "record_ownership", own)
 
     assert _poll(client).json()["job_id"] == "job1"
 

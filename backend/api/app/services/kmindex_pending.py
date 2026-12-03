@@ -64,6 +64,30 @@ def recorded_key(tool_request_id: str) -> str:
     return f"{_PREFIX}:recorded:{tool_request_id}"
 
 
+# How many held-request records one look will walk. Booked ones are skipped,
+# so this is well past any batch the watcher takes.
+HELD_SCAN_LIMIT = 5000
+
+
+async def held_request_ids(cache: CacheService, limit: int) -> list[str]:
+    """
+    Tool requests still held and not yet booked, up to limit of them.
+
+    A record stays after its job is booked (the poll route's owner check reads
+    it), so the booked ones are skipped here rather than asked about again.
+    """
+    prefix = request_key("")
+    ids: list[str] = []
+    for key in await cache.keys_matching(f"{prefix}*", HELD_SCAN_LIMIT):
+        tool_request_id = key.removeprefix(prefix)
+        if await cache.exists(recorded_key(tool_request_id)):
+            continue
+        ids.append(tool_request_id)
+        if len(ids) >= limit:
+            break
+    return ids
+
+
 async def remember(
     cache: CacheService,
     tool_request_id: str,
