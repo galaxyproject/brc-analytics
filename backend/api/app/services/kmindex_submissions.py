@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Literal, Optional
+from typing import Iterable, Literal, Optional
 
 from app.core.config import get_settings
 from app.core.galaxy_credential import GalaxyCredential
-from app.db.crud import create_kmindex_submission, get_user_id_by_keycloak_sub
+from app.db.crud import (
+    create_kmindex_submission,
+    get_kmindex_query_bases,
+    get_user_id_by_keycloak_sub,
+)
 from app.db.session import db_session
 from app.models.galaxy import KmindexQuerySubmission, query_bases
 
@@ -25,6 +29,10 @@ SubmissionSource = Literal["native", "partner", "mcp"]
 # An insert is milliseconds; this only bounds a database that has stopped
 # answering, which would otherwise hold the submit response hostage.
 WRITE_TIMEOUT_SECONDS = 5.0
+# Bounds the queue history's wait on a slow database the same way.
+READ_TIMEOUT_SECONDS = 5.0
+# Keeps each IN list well under SQLite's bound-parameter limit.
+SIZE_LOOKUP_CHUNK = 500
 
 
 async def record_submission(
@@ -93,3 +101,32 @@ async def _write(
             zvalue=submission.zvalue,
         )
         await db.commit()
+
+
+async def query_bases_for(galaxy_job_ids: Iterable[str]) -> Optional[dict[str, int]]:
+    """
+    The recorded query size of each job that has a row. Never raises.
+
+    @param galaxy_job_ids: the jobs to look up.
+    @returns: job id -> bases, or None where there's no database or the read
+        failed, so a caller can tell "unknown" from "no rows".
+    """
+    if not get_settings().DATABASE_URL:
+        return None
+    job_ids = list(galaxy_job_ids)
+    try:
+        return await asyncio.wait_for(
+            _read_sizes(job_ids), timeout=READ_TIMEOUT_SECONDS
+        )
+    except Exception:
+        logger.exception("Failed to read kmindex query sizes")
+        return None
+
+
+async def _read_sizes(job_ids: list[str]) -> dict[str, int]:
+    sizes: dict[str, int] = {}
+    async with db_session() as db:
+        for start in range(0, len(job_ids), SIZE_LOOKUP_CHUNK):
+            chunk = job_ids[start : start + SIZE_LOOKUP_CHUNK]
+            sizes.update(await get_kmindex_query_bases(db, chunk))
+    return sizes

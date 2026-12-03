@@ -50,7 +50,7 @@ from app.models.galaxy import (
     KmindexSummary,
     SraRunMetadata,
 )
-from app.services import kmindex_filters
+from app.services import kmindex_filters, kmindex_submissions
 from app.services.kmindex_filters import KmindexFilters
 from app.services.kmindex_indexes import FALLBACK_INDEX_NAMES
 from app.services.logan_stats import KMER_SIZE, correct_score
@@ -3648,6 +3648,7 @@ class GalaxyService:
         def minutes(seconds: Optional[float]) -> Optional[float]:
             return None if seconds is None else round(seconds / 60, 1)
 
+        sizes = await kmindex_submissions.query_bases_for(j["id"] for j in jobs)
         rows: List[KmindexQueueHistoryRow] = []
         for job in jobs:
             state = job.get("state", "")
@@ -3674,6 +3675,7 @@ class GalaxyService:
                     still_waiting=waiting,
                     submitted=created.isoformat(timespec="seconds"),
                     wait_minutes=minutes(wait),
+                    query_bases=sizes.get(job["id"]) if sizes else None,
                 )
             )
 
@@ -3687,6 +3689,11 @@ class GalaxyService:
             as_of=now.isoformat(timespec="seconds"),
             cache_hits=sum(1 for r in rows if r.cached),
             hours=hours,
+            query_bases_total=(
+                None
+                if sizes is None
+                else sum(r.query_bases for r in rows if r.query_bases is not None)
+            ),
             rows=rows,
             run_p50_minutes=_percentile(runs, 0.5) if runs else None,
             searches=len(rows),
