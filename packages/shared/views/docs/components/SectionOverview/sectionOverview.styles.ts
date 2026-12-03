@@ -66,6 +66,18 @@ export const StyledStack = styled(Stack)`
 `;
 
 export const StyledCard = styled(Card)`
+  .sr-only {
+    clip: rect(0 0 0 0);
+    border: 0;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+
   .MuiCardActionArea-root {
     display: flex;
     flex-direction: column;

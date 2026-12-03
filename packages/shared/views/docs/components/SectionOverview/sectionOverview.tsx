@@ -24,7 +24,7 @@ export const SectionOverview = ({ overview }: Props): JSX.Element | null => {
               ) : (
                 <StyledTitlePanel>
                   <div className="panel-inner">
-                    <p className="panel-title">{title}</p>
+                    <h4 className="panel-title">{title}</h4>
                     {speaker && <p className="panel-speaker">{speaker}</p>}
                     <p className="panel-date">{date}</p>
                   </div>
@@ -40,6 +40,9 @@ export const SectionOverview = ({ overview }: Props): JSX.Element | null => {
                     {date}
                   </Typography>
                 </Stack>
+              )}
+              {target === "_blank" && (
+                <span className="sr-only">(opens in a new tab)</span>
               )}
             </CardActionArea>
           </StyledCard>
