@@ -148,6 +148,62 @@ async def test_a_job_is_counted_once(session_factory):
 
 
 @pytest.mark.asyncio
+async def test_sizes_are_read_back_by_job_id(session_factory):
+    for job_id, sequence in [("job1", SEQUENCE), ("job2", ">r\nACGT\n")]:
+        await kmindex_submissions.record_submission(
+            credential=None,
+            galaxy_job_id=job_id,
+            source="native",
+            submission=_submission().model_copy(update={"sequence": sequence}),
+        )
+
+    sizes = await kmindex_submissions.query_bases_for(["job1", "job2", "unknown"])
+
+    assert sizes == {"job1": 14, "job2": 4}
+
+
+@pytest.mark.asyncio
+async def test_sizes_for_more_jobs_than_one_query_takes(session_factory, monkeypatch):
+    monkeypatch.setattr(kmindex_submissions, "SIZE_LOOKUP_CHUNK", 2)
+    for n in range(5):
+        await kmindex_submissions.record_submission(
+            credential=None,
+            galaxy_job_id=f"job{n}",
+            source="native",
+            submission=_submission(),
+        )
+
+    sizes = await kmindex_submissions.query_bases_for([f"job{n}" for n in range(5)])
+
+    assert sizes == {f"job{n}": 14 for n in range(5)}
+
+
+@pytest.mark.asyncio
+async def test_no_database_means_no_sizes(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    get_settings.cache_clear()
+
+    assert await kmindex_submissions.query_bases_for(["job1"]) is None
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_a_failing_size_read_never_raises(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    get_settings.cache_clear()
+
+    @asynccontextmanager
+    async def broken_session():
+        raise RuntimeError("db down")
+        yield
+
+    monkeypatch.setattr(kmindex_submissions, "db_session", broken_session)
+
+    assert await kmindex_submissions.query_bases_for(["job1"]) is None
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
 async def test_no_database_means_no_write(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     get_settings.cache_clear()

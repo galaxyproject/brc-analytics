@@ -581,7 +581,7 @@ class KmindexQueueStatus(BaseModel):
 
 
 class KmindexQueueHistoryRow(BaseModel):
-    """One search, as far as timing goes. Deliberately no job id or query."""
+    """One search's timing and size. Deliberately no job id or query content."""
 
     submitted: str = Field(..., description="UTC ISO 8601")
     state: str
@@ -595,6 +595,11 @@ class KmindexQueueHistoryRow(BaseModel):
     )
     wait_minutes: Optional[float] = None
     run_minutes: Optional[float] = None
+    query_bases: Optional[int] = Field(
+        None,
+        description="Bases in the query, across all its sequences; None when "
+        "this server has no record of the search",
+    )
 
 
 class KmindexQueueHistory(BaseModel):
@@ -612,6 +617,11 @@ class KmindexQueueHistory(BaseModel):
     run_p50_minutes: Optional[float] = None
     truncated: bool = Field(
         ..., description="The listing hit its page ceiling, so older rows are missing"
+    )
+    query_bases_total: Optional[int] = Field(
+        None,
+        description="Sum of query_bases over the rows that have one; None when "
+        "this server keeps no record of searches",
     )
     rows: List[KmindexQueueHistoryRow]
 
