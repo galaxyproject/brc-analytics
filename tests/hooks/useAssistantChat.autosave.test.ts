@@ -292,7 +292,7 @@ describe("useAssistantChat auto-save", () => {
     expect(result.current.state.savedAnalysisId).toBeNull();
   });
 
-  test("a turn the backend did not write is saved", async () => {
+  test("a turn the backend did not write is saved by the sign-in save", async () => {
     auth(true);
     localStorage.clear();
     mockClient.assistantChat.mockResolvedValue(chatReply());
@@ -515,6 +515,41 @@ describe("useAssistantChat auto-save", () => {
     });
 
     expect(result.current.state.savedAnalysisId).toBe("analysis-1");
+  });
+
+  test("a conversation that fails to open does not inherit the saved state of the one it replaced", async () => {
+    // A 5xx keeps the opened session for a retry, so the next turn continues
+    // it and comes back on the same session -- which leaves the latch alone.
+    auth(true);
+    mockClient.assistantRestore.mockResolvedValueOnce({
+      ...restored(),
+      saved: true,
+    } as unknown as Awaited<ReturnType<typeof mockClient.assistantRestore>>);
+    mockClient.assistantRestore.mockRejectedValueOnce(httpError(500));
+    mockApiClient.openSavedAnalysis.mockResolvedValueOnce({
+      session_id: OPENED_ID,
+    } as Awaited<ReturnType<typeof mockApiClient.openSavedAnalysis>>);
+    mockClient.assistantChat.mockResolvedValue({
+      ...chatReply(),
+      session_id: OPENED_ID,
+    });
+
+    const { result } = renderHook(() =>
+      useAssistantChat({ sessionKey: SESSION_KEY })
+    );
+    await waitFor(() => expect(result.current.state.messages).toHaveLength(2));
+    await act(async () => {
+      await result.current.actions.onOpenConversation("analysis-opened");
+    });
+    await waitFor(() => expect(result.current.state.isRestoring).toBe(false));
+
+    await act(async () => {
+      await result.current.actions.onSendMessage("still there?");
+    });
+
+    await waitFor(() =>
+      expect(mockClient.assistantSaveSession).toHaveBeenCalledWith(OPENED_ID)
+    );
   });
 
   test("a save retry due after signing out is not sent", async () => {
