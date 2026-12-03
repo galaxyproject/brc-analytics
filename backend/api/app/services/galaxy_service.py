@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple
 
+import duckdb
 import requests
 from bioblend import ConnectionError as BioblendConnectionError
 from bioblend.galaxy import GalaxyInstance
@@ -110,6 +111,14 @@ class KmindexExportTooLarge(KmindexFiltersUnavailable):
 
     Kept apart from the rest because it is the permanent one: re-aggregating
     writes no export for this search either.
+    """
+
+
+class KmindexExportEmpty(KmindexFiltersUnavailable):
+    """The search finished and matched nothing, so there is no file to serve.
+
+    A normal outcome, not a fault, and as permanent as too-large: a download
+    should say so rather than read like a missing job.
     """
 
 
@@ -574,6 +583,18 @@ SERVICE_HISTORY_ID_TTL = 2 * CacheTTL.ONE_DAY
 # be dropped instead of accumulating for as long as the process runs. A user's
 # entries are one per user and stay.
 _SERVICE_HISTORY_DAYS: Dict[object, str] = {}
+
+
+def usable_export_file(path: Path) -> bool:
+    """Whether path is an export file written by the current scorer.
+
+    A file that can't be read as parquet counts as no file: the caller merges
+    again, which rewrites it.
+    """
+    try:
+        return path.is_file() and export_is_current(path)
+    except (duckdb.Error, OSError):
+        return False
 
 
 def _today() -> str:
@@ -1919,6 +1940,79 @@ class GalaxyService:
         if cached is None:
             return None
         aggregate, export_job_id = cached
+        return await self._filterable_export(aggregate, export_job_id)
+
+    async def ensure_kmindex_export(
+        self,
+        job_id: str,
+        lane: AggregationLane = "native",
+    ) -> Path:
+        """The job's current export parquet, merging its shards first if needed.
+
+        The download's way onto the export. The file is only written by a merge,
+        and a merge used to start only when someone opened the results, so a
+        search handed straight from a script to a download had nothing to
+        serve. This merges on demand instead, on the caller's lane, and by
+        default without queueing for a slot: a downloader polls, so being told
+        to come back is better than a connection parked behind other merges.
+
+        A cached aggregate can outlive its file (swept, a redeployed volume, a
+        file from before the score correction). Re-reading it would only report
+        the same missing file, so it is dropped and the job merged once more.
+
+        @param job_id: the kmindex job, or a job-cache copy of one.
+        @param lane: whose merge slots a cold merge takes; a full lane answers
+            GalaxyJobAggregating rather than queueing.
+        @returns: the current export's path, under the job the file was
+            written for (a copy's original).
+        @raises GalaxyJobNotComplete, GalaxyJobAggregating, GalaxyJobFailed,
+            GalaxyJobNotFound: as _load_aggregate does.
+        @raises KmindexExportTooLarge: the search matched too many runs for an
+            export ever to be written.
+        @raises KmindexFiltersUnavailable: no export directory is configured, or
+            a fresh merge still left no current file.
+        """
+        export_dir = self.settings.KMINDEX_EXPORT_DIR
+        if export_file_path(export_dir, job_id) is None:
+            raise KmindexFiltersUnavailable("No export directory is configured")
+
+        # A file already on disk needs no merge, whoever asked for it last.
+        source_job_id = await self.source_job_id(job_id)
+        for candidate in dict.fromkeys((job_id, source_job_id)):
+            path = export_file_path(export_dir, candidate)
+            if path is not None and await asyncio.to_thread(usable_export_file, path):
+                return path
+
+        aggregate, export_job_id = await self._load_aggregate(
+            job_id, lane=lane, wait=False
+        )
+        try:
+            return await self._filterable_export(aggregate, export_job_id)
+        except KmindexExportTooLarge:
+            raise
+        except KmindexFiltersUnavailable:
+            claimed = (aggregate.get("export") or {}).get("status")
+            if claimed != EXPORT_AVAILABLE:
+                # The merge wrote nothing (no hits, no export capability, a
+                # failed write), so merging again would only repeat that --
+                # and the aggregate it would drop is what the results page
+                # serves from.
+                # No hits is only "matched nothing" when every shard was read:
+                # a partial that lost shards may be missing the hits, and is
+                # merged again once its hour is up.
+                if not aggregate.get("hits") and not aggregate.get("shards_failed"):
+                    raise KmindexExportEmpty(
+                        f"Job {job_id} matched no runs, so there is nothing to download"
+                    ) from None
+                raise
+        # The aggregate says a file was written, but it's gone or predates the
+        # score correction. Drop every claim this job reads through, so the one
+        # merge that follows is real, and let whatever it says stand.
+        for key in dict.fromkeys((job_id, export_job_id, source_job_id)):
+            await self.cache.delete(self._agg_cache_key(key))
+        aggregate, export_job_id = await self._load_aggregate(
+            job_id, lane=lane, wait=False
+        )
         return await self._filterable_export(aggregate, export_job_id)
 
     async def source_job_id(self, job_id: str) -> str:
