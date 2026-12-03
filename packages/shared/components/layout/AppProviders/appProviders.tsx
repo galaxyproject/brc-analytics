@@ -2,12 +2,10 @@ import { Error } from "@databiosphere/findable-ui/lib/components/Error/error";
 import { ErrorBoundary } from "@databiosphere/findable-ui/lib/components/ErrorBoundary/errorBoundary";
 import { Head } from "@databiosphere/findable-ui/lib/components/Head/head";
 import { AppLayout as DXAppLayout } from "@databiosphere/findable-ui/lib/components/Layout/components/AppLayout/appLayout.styles";
-import { Floating } from "@databiosphere/findable-ui/lib/components/Layout/components/Floating/floating";
 import { Header as DXHeader } from "@databiosphere/findable-ui/lib/components/Layout/components/Header/header";
 import { Main as DXMain } from "@databiosphere/findable-ui/lib/components/Layout/components/Main/main";
 import { ConfigProvider as DXConfigProvider } from "@databiosphere/findable-ui/lib/providers/config";
 import { ExploreStateProvider } from "@databiosphere/findable-ui/lib/providers/exploreState";
-import { LayoutDimensionsProvider } from "@databiosphere/findable-ui/lib/providers/layoutDimensions/provider";
 import { ServicesProvider } from "@databiosphere/findable-ui/lib/providers/services/provider";
 import { SystemStatusProvider } from "@databiosphere/findable-ui/lib/providers/systemStatus";
 import { type DataExplorerError } from "@databiosphere/findable-ui/lib/types/error";
@@ -24,14 +22,12 @@ import { OgMeta } from "@repo/shared/components/OgMeta/ogMeta";
 import { type AppSiteConfig } from "@repo/shared/config/types";
 import type { PageMeta } from "@repo/shared/meta/types";
 import { AuthProvider } from "@repo/shared/providers/authentication/provider";
-import { EntitiesProvider } from "@repo/shared/providers/entities/provider";
+import { FavoritesProvider } from "@repo/shared/providers/favorites/provider";
 import { WorkflowHandoffProvider } from "@repo/shared/providers/workflowHandoff/provider";
-import { useEntities } from "@repo/shared/services/workflows/hooks/UseEntities/hook";
-import { type EntitiesLoader } from "@repo/shared/services/workflows/hooks/UseEntities/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type NextPage } from "next";
 import type { AppProps } from "next/app";
-import { type JSX } from "react";
+import { Fragment, type JSX, type ReactNode } from "react";
 
 const DEFAULT_ENTITY_LIST_TYPE = "organisms";
 
@@ -52,26 +48,52 @@ export type AppPropsWithComponent = AppProps & {
   pageProps: SitePageProps;
 };
 
+/**
+ * Explore state for the page's entity list, or nothing on a site with no
+ * entity lists: findable-ui's initializer looks the list up by name and throws
+ * when there isn't one. Nothing outside an entity list reads explore state
+ * except the error fallback, whose context default covers it.
+ * @param props - Component props.
+ * @param props.children - The page.
+ * @param props.entityListType - The page's entity list type, or "".
+ * @returns the children, inside explore state when there is an entity list.
+ */
+function ExploreState({
+  children,
+  entityListType,
+}: {
+  children: ReactNode;
+  entityListType: string;
+}): JSX.Element {
+  if (!entityListType) return <Fragment>{children}</Fragment>;
+  return (
+    <ExploreStateProvider entityListType={entityListType}>
+      {children}
+    </ExploreStateProvider>
+  );
+}
+
 export interface AppProvidersProps {
   appConfig: AppSiteConfig;
   appProps: AppPropsWithComponent;
   appTheme: Theme;
   defaultDescription: string;
-  ensureEntitiesLoaded: EntitiesLoader;
+  // The entity list a page belongs to when it doesn't say. A site with no
+  // entity lists at all passes "".
+  defaultEntityListType?: string;
 }
 
 /**
  * Site-agnostic application shell: wires up the theme, config, data and layout
- * providers around the active page, and owns the entity cache load lifecycle.
- * Each site resolves its own config, theme, default description and entity
- * loader and passes them in.
+ * providers around the active page. Each site resolves its own config, theme
+ * and default description and passes them in.
  * @param props - Component props.
  * @param props.appConfig - Active site config.
  * @param props.appProps - Next.js app props (Component + pageProps).
  * @param props.appTheme - Resolved MUI/Emotion theme.
- * @param props.defaultDescription - Fallback OG description for the site.
- * @param props.ensureEntitiesLoaded - Loader that resolves once the site's
- * entities and workflows are loaded.
+ * @param props.defaultDescription - Fallback page description for the site.
+ * @param props.defaultEntityListType - Entity list type for pages that don't
+ * name one; "" for a site with no entity lists.
  * @returns the application shell.
  */
 export function AppProviders({
@@ -79,14 +101,13 @@ export function AppProviders({
   appProps,
   appTheme,
   defaultDescription,
-  ensureEntitiesLoaded,
+  defaultEntityListType = DEFAULT_ENTITY_LIST_TYPE,
 }: AppProvidersProps): JSX.Element {
-  const entities = useEntities(ensureEntitiesLoaded);
   const { Component, pageProps } = appProps;
   const { layout, redirectRootToPath } = appConfig;
-  const { floating, footer, header } = layout || {};
+  const { footer, header } = layout || {};
   const {
-    entityListType = DEFAULT_ENTITY_LIST_TYPE,
+    entityListType = defaultEntityListType,
     pageDescription,
     pageTitle,
   } = pageProps;
@@ -111,10 +132,10 @@ export function AppProviders({
               <ServicesProvider>
                 <SystemStatusProvider>
                   <AuthProvider loginEnabled={appConfig.loginEnabled}>
-                    <LayoutDimensionsProvider>
+                    <FavoritesProvider>
                       <AppLayout>
                         <DXHeader {...header} />
-                        <ExploreStateProvider entityListType={entityListType}>
+                        <ExploreState entityListType={entityListType}>
                           <WorkflowHandoffProvider>
                             <Main>
                               <ErrorBoundary
@@ -133,17 +154,14 @@ export function AppProviders({
                                   />
                                 )}
                               >
-                                <EntitiesProvider value={entities}>
-                                  <Component {...pageProps} />
-                                  <Floating {...floating} />
-                                </EntitiesProvider>
+                                <Component {...pageProps} />
                               </ErrorBoundary>
                             </Main>
                           </WorkflowHandoffProvider>
-                        </ExploreStateProvider>
+                        </ExploreState>
                         <StyledFooter {...footer} />
                       </AppLayout>
-                    </LayoutDimensionsProvider>
+                    </FavoritesProvider>
                   </AuthProvider>
                 </SystemStatusProvider>
               </ServicesProvider>

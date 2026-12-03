@@ -10,4 +10,5 @@
  */
 export const FEATURE_FLAGS = {
   DEMO: "demo",
+  LOGAN_FILTERS: "logan-filters",
 } as const;

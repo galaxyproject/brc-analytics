@@ -352,7 +352,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -910,7 +911,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -1151,12 +1153,12 @@
       "33183",
       "299071",
       "38946",
-      "121759",
-      "482561"
+      "121759"
     ],
-    "ncbiTaxonomyId": "482561",
+    "ncbiTaxonomyId": "121759",
     "otherNames": [
       "Loboa loboi",
+      "Paracoccidioides loboi",
       "Zymonema brasiliensis"
     ],
     "otherTaxa": null,
@@ -1185,7 +1187,7 @@
     "taxonomicLevelRealm": "None",
     "taxonomicLevelSerotype": "None",
     "taxonomicLevelSpecies": "Paracoccidioides brasiliensis",
-    "taxonomicLevelStrain": "Paracoccidioides brasiliensis Pb03",
+    "taxonomicLevelStrain": "Paracoccidioides brasiliensis strain Pb03",
     "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCA_000150475.2"
   },
   {
@@ -6197,7 +6199,8 @@
     "ncbiTaxonomyId": "1077284",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -6257,7 +6260,8 @@
     "ncbiTaxonomyId": "1033975",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -6317,7 +6321,8 @@
     "ncbiTaxonomyId": "1035515",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -6380,7 +6385,8 @@
       "Plasmodium vivax North Korea",
       "Plasmodium vivax strain North Korea",
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -7133,7 +7139,7 @@
     "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCA_000341325.1/",
     "gcPercent": 44,
     "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/000/341/325/GCA_000341325.1/genes/GCA_000341325.1_Pred3.augustus.gtf.gz",
-    "isRef": "Yes",
+    "isRef": "No",
     "length": 65093147,
     "level": "Scaffold",
     "lineageTaxonomyIds": [
@@ -10162,7 +10168,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -10236,7 +10243,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -10310,7 +10318,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -10384,7 +10393,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -10458,7 +10468,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -10532,7 +10543,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -10606,7 +10618,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -10680,7 +10693,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -10754,7 +10768,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -10828,7 +10843,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -14650,7 +14666,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -15429,7 +15446,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -16852,7 +16870,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -16926,7 +16945,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17000,7 +17020,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17074,7 +17095,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17148,7 +17170,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17222,7 +17245,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17296,7 +17320,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17370,7 +17395,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17507,7 +17533,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17581,7 +17608,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17655,7 +17683,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17729,7 +17758,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17803,7 +17833,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17877,7 +17908,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -17951,7 +17983,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -18025,7 +18058,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -18099,7 +18133,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -18173,7 +18208,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -18247,7 +18283,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -18321,7 +18358,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -18395,7 +18433,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -18469,7 +18508,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -18543,7 +18583,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -23239,7 +23280,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -27700,7 +27742,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -28527,7 +28570,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -28594,7 +28638,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -29495,7 +29540,7 @@
     "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCA_001660665.1/",
     "gcPercent": 43.5,
     "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/001/660/665/GCA_001660665.1/genes/GCA_001660665.1_Emmo_afri_EA111.ncbiGene.gtf.gz",
-    "isRef": "Yes",
+    "isRef": "No",
     "length": 29708924,
     "level": "Scaffold",
     "lineageTaxonomyIds": [
@@ -33196,7 +33241,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -33257,7 +33303,8 @@
     "otherNames": [
       "Plasmodium falciparum (isolate 3D7)",
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -34307,7 +34354,7 @@
     "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCA_001883825.1/",
     "gcPercent": 44.5,
     "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/001/883/825/GCA_001883825.1/genes/GCA_001883825.1_Emmo_past_UAMH9510_V1.ncbiGene.gtf.gz",
-    "isRef": "Yes",
+    "isRef": "No",
     "length": 32410993,
     "level": "Scaffold",
     "lineageTaxonomyIds": [
@@ -36445,7 +36492,7 @@
     "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCA_002110485.1/",
     "gcPercent": 45.5,
     "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/002/110/485/GCA_002110485.1/genes/GCA_002110485.1_ASM211048v1.augustus.gtf.gz",
-    "isRef": "Yes",
+    "isRef": "No",
     "length": 35498521,
     "level": "Contig",
     "lineageTaxonomyIds": [
@@ -42761,7 +42808,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -42896,7 +42944,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -42969,7 +43018,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -43042,7 +43092,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -43296,7 +43347,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -43902,7 +43954,7 @@
     "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCA_002572885.1/",
     "gcPercent": 47.5,
     "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/002/572/885/GCA_002572885.1/genes/GCA_002572885.1_Emmon_parv_130.ncbiGene.gtf.gz",
-    "isRef": "No",
+    "isRef": "Yes",
     "length": 27837035,
     "level": "Scaffold",
     "lineageTaxonomyIds": [
@@ -44637,7 +44689,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -44699,7 +44752,8 @@
     "ncbiTaxonomyId": "3712126",
     "otherNames": [
       "Candida auris",
-      "Candida auris Satoh & Makimura, 2009"
+      "Candida auris Satoh & Makimura, 2009",
+      "C. auris"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -47702,7 +47756,8 @@
     "ncbiTaxonomyId": "498019",
     "otherNames": [
       "Candida auris",
-      "Candida auris Satoh & Makimura, 2009"
+      "Candida auris Satoh & Makimura, 2009",
+      "C. auris"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -48561,7 +48616,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -51209,7 +51265,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -51268,7 +51325,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -51637,7 +51695,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -68308,7 +68367,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -68381,7 +68441,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -68454,7 +68515,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -69702,7 +69764,8 @@
     "ncbiTaxonomyId": "498019",
     "otherNames": [
       "Candida auris",
-      "Candida auris Satoh & Makimura, 2009"
+      "Candida auris Satoh & Makimura, 2009",
+      "C. auris"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -72752,7 +72815,7 @@
     "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCA_009650685.1/",
     "gcPercent": 48,
     "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/009/650/685/GCA_009650685.1/genes/GCA_009650685.1_Cryp_gatt_MF34.ncbiGene.gtf.gz",
-    "isRef": "No",
+    "isRef": "Yes",
     "length": 17886378,
     "level": "Chromosome",
     "lineageTaxonomyIds": [
@@ -72769,11 +72832,12 @@
       "1884633",
       "5206",
       "1884637",
-      "3111917",
       "2268382"
     ],
     "ncbiTaxonomyId": "2268382",
-    "otherNames": [],
+    "otherNames": [
+      "Cryptococcus gattii VGV"
+    ],
     "otherTaxa": null,
     "ploidy": [
       "HAPLOID"
@@ -72799,8 +72863,8 @@
     "taxonomicLevelPhylum": "Basidiomycota",
     "taxonomicLevelRealm": "None",
     "taxonomicLevelSerotype": "None",
-    "taxonomicLevelSpecies": "Cryptococcus gattii VGV",
-    "taxonomicLevelStrain": "Cryptococcus gattii VGV strain MF34",
+    "taxonomicLevelSpecies": "Cryptococcus hyracis",
+    "taxonomicLevelStrain": "Cryptococcus hyracis strain MF34",
     "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCA_009650685.1"
   },
   {
@@ -81054,7 +81118,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -81113,7 +81178,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -81172,7 +81238,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -81231,7 +81298,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -99088,7 +99156,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -99155,7 +99224,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -99222,7 +99292,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -99289,7 +99360,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -99356,7 +99428,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -114764,7 +114837,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -115316,7 +115390,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -115375,7 +115450,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -115434,7 +115510,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -115493,7 +115570,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -124282,7 +124360,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -124349,7 +124428,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -124416,7 +124496,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -124483,7 +124564,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -124550,7 +124632,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -125049,7 +125132,7 @@
     "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCA_015951145.1/",
     "gcPercent": 41,
     "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/015/951/145/GCA_015951145.1/genes/GCA_015951145.1_Croqu1.ncbiGene.gtf.gz",
-    "isRef": "Yes",
+    "isRef": "No",
     "length": 76567842,
     "level": "Scaffold",
     "lineageTaxonomyIds": [
@@ -129595,7 +129678,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -130061,7 +130145,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -141914,7 +141999,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -146184,7 +146270,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -146243,7 +146330,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -146302,7 +146390,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -146361,7 +146450,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -147506,7 +147596,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -147642,7 +147733,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -148754,7 +148846,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -148821,7 +148914,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -148888,7 +148982,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -148955,7 +149050,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149022,7 +149118,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149089,7 +149186,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149156,7 +149254,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149223,7 +149322,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149290,7 +149390,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149357,7 +149458,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149424,7 +149526,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149491,7 +149594,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149558,7 +149662,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149625,7 +149730,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149692,7 +149798,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149759,7 +149866,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149826,7 +149934,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149893,7 +150002,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -149960,7 +150070,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -158468,7 +158579,8 @@
       "Saccharomyces diastaticus",
       "Saccharomyces italicus",
       "Saccharomyces oviformis",
-      "Saccharomyces uvarum var. melibiosus"
+      "Saccharomyces uvarum var. melibiosus",
+      "S. cerevisiae"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164381,7 +164493,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164448,7 +164561,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164515,7 +164629,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164582,7 +164697,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164649,7 +164765,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164716,7 +164833,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164783,7 +164901,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164850,7 +164969,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164917,7 +165037,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -164984,7 +165105,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165051,7 +165173,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165118,7 +165241,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165185,7 +165309,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165252,7 +165377,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165319,7 +165445,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165386,7 +165513,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165453,7 +165581,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165520,7 +165649,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165587,7 +165717,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165654,7 +165785,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165721,7 +165853,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165788,7 +165921,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165855,7 +165989,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165922,7 +166057,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -165989,7 +166125,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166056,7 +166193,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166123,7 +166261,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166190,7 +166329,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166257,7 +166397,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166324,7 +166465,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166391,7 +166533,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166458,7 +166601,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166525,7 +166669,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166592,7 +166737,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166659,7 +166805,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166732,7 +166879,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166805,7 +166953,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -166878,7 +167027,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -172352,7 +172502,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -173963,7 +174114,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -178864,7 +179016,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -179047,7 +179200,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -181739,7 +181893,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -181872,7 +182027,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -181939,7 +182095,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182006,7 +182163,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182073,7 +182231,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182146,7 +182305,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182283,7 +182443,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182356,7 +182517,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182429,7 +182591,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182502,7 +182665,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182575,7 +182739,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182648,7 +182813,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182721,7 +182887,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182794,7 +182961,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -182867,7 +183035,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -194644,7 +194813,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -194711,7 +194881,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -196449,7 +196620,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -196516,7 +196688,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -196583,7 +196756,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -196650,7 +196824,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -196717,7 +196892,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -196784,7 +196960,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -196851,7 +197028,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -196918,7 +197096,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -196985,7 +197164,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -197052,7 +197232,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -197119,7 +197300,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -199978,7 +200160,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -204502,7 +204685,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -204561,7 +204745,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -204622,7 +204807,8 @@
     "otherNames": [
       "Plasmodium falciparum (isolate 3D7)",
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -207276,7 +207462,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -207468,7 +207655,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -207541,7 +207729,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -207614,7 +207803,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -208068,7 +208258,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215168,7 +215359,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215235,7 +215427,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215302,7 +215495,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215369,7 +215563,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215436,7 +215631,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215503,7 +215699,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215570,7 +215767,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215637,7 +215835,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215704,7 +215903,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215771,7 +215971,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215838,7 +216039,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -215905,7 +216107,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -219148,7 +219351,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -219221,7 +219425,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -233891,7 +234096,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -238282,7 +238488,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -238601,7 +238808,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -245093,7 +245301,9 @@
       "5858"
     ],
     "ncbiTaxonomyId": "5858",
-    "otherNames": [],
+    "otherNames": [
+      "Haemamoeba malariae"
+    ],
     "otherTaxa": null,
     "ploidy": [
       "HAPLOID"
@@ -245149,7 +245359,9 @@
       "5858"
     ],
     "ncbiTaxonomyId": "5858",
-    "otherNames": [],
+    "otherNames": [
+      "Haemamoeba malariae"
+    ],
     "otherTaxa": null,
     "ploidy": [
       "HAPLOID"
@@ -245323,7 +245535,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -245382,7 +245595,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -245441,7 +245655,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -247710,7 +247925,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -250052,7 +250268,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252090,7 +252307,7 @@
     "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCA_900624965.1/",
     "gcPercent": 38,
     "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/900/624/965/GCA_900624965.1/genes/GCA_900624965.1_S_vulgaris_Kentucky_0011_upd.ncbiGene.gtf.gz",
-    "isRef": "Yes",
+    "isRef": "No",
     "length": 291096078,
     "level": "Scaffold",
     "lineageTaxonomyIds": [
@@ -252306,7 +252523,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252365,7 +252583,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252424,7 +252643,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252483,7 +252703,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252542,7 +252763,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252601,7 +252823,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252660,7 +252883,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252719,7 +252943,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252778,7 +253003,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252837,7 +253063,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252896,7 +253123,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -252955,7 +253183,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -253014,7 +253243,8 @@
     "ncbiTaxonomyId": "5833",
     "otherNames": [
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -256557,7 +256787,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -257862,7 +258093,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -262805,7 +263037,9 @@
       "5858"
     ],
     "ncbiTaxonomyId": "5858",
-    "otherNames": [],
+    "otherNames": [
+      "Haemamoeba malariae"
+    ],
     "otherTaxa": null,
     "ploidy": [
       "HAPLOID"
@@ -262861,7 +263095,9 @@
       "5858"
     ],
     "ncbiTaxonomyId": "5858",
-    "otherNames": [],
+    "otherNames": [
+      "Haemamoeba malariae"
+    ],
     "otherTaxa": null,
     "ploidy": [
       "HAPLOID"
@@ -262947,7 +263183,8 @@
     "ncbiTaxonomyId": "7227",
     "otherNames": [
       "fruit fly",
-      "Sophophora melanogaster"
+      "Sophophora melanogaster",
+      "D. melanogaster"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -263150,7 +263387,8 @@
     "ncbiTaxonomyId": "5855",
     "otherNames": [
       "malaria parasite P. vivax",
-      "Haemamoeba vivax"
+      "Haemamoeba vivax",
+      "P. vivax"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -263607,7 +263845,8 @@
       "Aspergillus fumigatus var. ellipticus",
       "Aspergillus neoellipticus",
       "Neosartorya fumigata",
-      "Sartorya fumigata"
+      "Sartorya fumigata",
+      "A. fumigatus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -263794,7 +264033,8 @@
     "otherNames": [
       "Plasmodium falciparum (isolate 3D7)",
       "malaria parasite P. falciparum",
-      "Plasmodium (Laverania) falciparum"
+      "Plasmodium (Laverania) falciparum",
+      "P. falciparum"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -266938,7 +267178,8 @@
       "Micrococcus pyogenes",
       "Staphylococcus aureus subsp. anaerobius",
       "Staphylococcus pyogenes aureus",
-      "Staphylococcus pyogenes citreus"
+      "Staphylococcus pyogenes citreus",
+      "S. aureus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -267003,7 +267244,8 @@
       "Bacillus pneumoniae",
       "Bacterium pneumoniae crouposae",
       "Hyalococcus pneumoniae",
-      "Klebsiella pneumoniae aerogenes"
+      "Klebsiella pneumoniae aerogenes",
+      "K. pneumoniae"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -267194,7 +267436,8 @@
       "Micrococcus pyogenes",
       "Staphylococcus aureus subsp. anaerobius",
       "Staphylococcus pyogenes aureus",
-      "Staphylococcus pyogenes citreus"
+      "Staphylococcus pyogenes citreus",
+      "S. aureus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -267684,7 +267927,8 @@
       "Micrococcus pyogenes",
       "Staphylococcus aureus subsp. anaerobius",
       "Staphylococcus pyogenes aureus",
-      "Staphylococcus pyogenes citreus"
+      "Staphylococcus pyogenes citreus",
+      "S. aureus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -267748,7 +267992,8 @@
       "Micrococcus pyogenes",
       "Staphylococcus aureus subsp. anaerobius",
       "Staphylococcus pyogenes aureus",
-      "Staphylococcus pyogenes citreus"
+      "Staphylococcus pyogenes citreus",
+      "S. aureus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -269703,7 +269948,8 @@
       "Saccharomyces diastaticus",
       "Saccharomyces italicus",
       "Saccharomyces oviformis",
-      "Saccharomyces uvarum var. melibiosus"
+      "Saccharomyces uvarum var. melibiosus",
+      "S. cerevisiae"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -270978,10 +271224,9 @@
       "33183",
       "299071",
       "38946",
-      "1048829",
-      "502779"
+      "1048829"
     ],
-    "ncbiTaxonomyId": "502779",
+    "ncbiTaxonomyId": "1048829",
     "otherNames": [
       "Paracoccidioides brasiliensis Pb01",
       "Paracoccidioides sp. MT-2011"
@@ -271012,7 +271257,7 @@
     "taxonomicLevelRealm": "None",
     "taxonomicLevelSerotype": "None",
     "taxonomicLevelSpecies": "Paracoccidioides lutzii",
-    "taxonomicLevelStrain": "Paracoccidioides lutzii Pb01",
+    "taxonomicLevelStrain": "Paracoccidioides lutzii strain Pb01",
     "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCF_000150705.2"
   },
   {
@@ -271042,12 +271287,12 @@
       "33183",
       "299071",
       "38946",
-      "121759",
-      "502780"
+      "121759"
     ],
-    "ncbiTaxonomyId": "502780",
+    "ncbiTaxonomyId": "121759",
     "otherNames": [
       "Loboa loboi",
+      "Paracoccidioides loboi",
       "Zymonema brasiliensis"
     ],
     "otherTaxa": null,
@@ -271076,7 +271321,7 @@
     "taxonomicLevelRealm": "None",
     "taxonomicLevelSerotype": "None",
     "taxonomicLevelSpecies": "Paracoccidioides brasiliensis",
-    "taxonomicLevelStrain": "Paracoccidioides brasiliensis Pb18",
+    "taxonomicLevelStrain": "Paracoccidioides brasiliensis strain Pb18",
     "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCF_000150735.1"
   },
   {
@@ -271783,7 +272028,8 @@
       "Bacillus pneumoniae",
       "Bacterium pneumoniae crouposae",
       "Hyalococcus pneumoniae",
-      "Klebsiella pneumoniae aerogenes"
+      "Klebsiella pneumoniae aerogenes",
+      "K. pneumoniae"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -272803,7 +273049,8 @@
       "Procandida albicans",
       "Procandida stellatoidea",
       "Saccharomyces albicans",
-      "Syringospora albicans"
+      "Syringospora albicans",
+      "C. albicans"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -273369,7 +273616,10 @@
       "Bacterium tuberculosis",
       "Mycobacterium tuberculosis (Zopf 1883) Lehmann and Neumann 1896 (Approved Lists 1980)",
       "Mycobacterium tuberculosis typus humanus",
-      "Mycobacterium tuberculosis var. hominis"
+      "Mycobacterium tuberculosis var. hominis",
+      "M. tuberculosis",
+      "MTB",
+      "TB"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -275460,7 +275710,8 @@
       "Bacillus pneumoniae",
       "Bacterium pneumoniae crouposae",
       "Hyalococcus pneumoniae",
-      "Klebsiella pneumoniae aerogenes"
+      "Klebsiella pneumoniae aerogenes",
+      "K. pneumoniae"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -276933,7 +277184,10 @@
       "Bacterium tuberculosis",
       "Mycobacterium tuberculosis (Zopf 1883) Lehmann and Neumann 1896 (Approved Lists 1980)",
       "Mycobacterium tuberculosis typus humanus",
-      "Mycobacterium tuberculosis var. hominis"
+      "Mycobacterium tuberculosis var. hominis",
+      "M. tuberculosis",
+      "MTB",
+      "TB"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -285068,7 +285322,8 @@
       "ZEBOV",
       "Ebola virus Zaire strain",
       "Zaire Ebola virus",
-      "Ebola"
+      "Ebola",
+      "EBOV"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -285667,8 +285922,7 @@
       "H9N2",
       "FLUAV",
       "Human Influenza A Virus",
-      "Influenza virus type A",
-      "influenza A virus"
+      "Influenza virus type A"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -291523,8 +291777,7 @@
       "H5N1",
       "FLUAV",
       "Human Influenza A Virus",
-      "Influenza virus type A",
-      "influenza A virus"
+      "Influenza virus type A"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -292205,8 +292458,7 @@
       "H3N2",
       "FLUAV",
       "Human Influenza A Virus",
-      "Influenza virus type A",
-      "influenza A virus"
+      "Influenza virus type A"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -292456,8 +292708,7 @@
       "H1N1",
       "FLUAV",
       "Human Influenza A Virus",
-      "Influenza virus type A",
-      "influenza A virus"
+      "Influenza virus type A"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -292759,8 +293010,7 @@
       "Influenza A virus (STRAIN A/KOREA/426/68)",
       "FLUAV",
       "Human Influenza A Virus",
-      "Influenza virus type A",
-      "influenza A virus"
+      "Influenza virus type A"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -300623,8 +300873,7 @@
       "H7N9",
       "FLUAV",
       "Human Influenza A Virus",
-      "Influenza virus type A",
-      "influenza A virus"
+      "Influenza virus type A"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -302201,7 +302450,8 @@
     "ncbiTaxonomyId": "498019",
     "otherNames": [
       "Candida auris",
-      "Candida auris Satoh & Makimura, 2009"
+      "Candida auris Satoh & Makimura, 2009",
+      "C. auris"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -302635,8 +302885,7 @@
       "H1N1",
       "FLUAV",
       "Human Influenza A Virus",
-      "Influenza virus type A",
-      "influenza A virus"
+      "Influenza virus type A"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -310575,7 +310824,8 @@
     "ncbiTaxonomyId": "498019",
     "otherNames": [
       "Candida auris",
-      "Candida auris Satoh & Makimura, 2009"
+      "Candida auris Satoh & Makimura, 2009",
+      "C. auris"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -316910,7 +317160,8 @@
     "ncbiTaxonomyId": "498019",
     "otherNames": [
       "Candida auris",
-      "Candida auris Satoh & Makimura, 2009"
+      "Candida auris Satoh & Makimura, 2009",
+      "C. auris"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -327531,7 +327782,9 @@
       "Human coronavirus 2019",
       "SARS-2",
       "SARS-CoV2",
-      "SARS2"
+      "SARS2",
+      "COVID",
+      "COVID-19"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -338855,7 +339108,10 @@
       "Bacterium tuberculosis",
       "Mycobacterium tuberculosis (Zopf 1883) Lehmann and Neumann 1896 (Approved Lists 1980)",
       "Mycobacterium tuberculosis typus humanus",
-      "Mycobacterium tuberculosis var. hominis"
+      "Mycobacterium tuberculosis var. hominis",
+      "M. tuberculosis",
+      "MTB",
+      "TB"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -343455,7 +343711,9 @@
       "5858"
     ],
     "ncbiTaxonomyId": "5858",
-    "otherNames": [],
+    "otherNames": [
+      "Haemamoeba malariae"
+    ],
     "otherTaxa": null,
     "ploidy": [
       "HAPLOID"
@@ -345373,7 +345631,8 @@
     ],
     "ncbiTaxonomyId": "53552",
     "otherNames": [
-      "Culex cyaneus"
+      "Culex cyaneus",
+      "Sabethes (Sabethes) cyaneus"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -346631,7 +346890,10 @@
       "Bacterium tuberculosis",
       "Mycobacterium tuberculosis (Zopf 1883) Lehmann and Neumann 1896 (Approved Lists 1980)",
       "Mycobacterium tuberculosis typus humanus",
-      "Mycobacterium tuberculosis var. hominis"
+      "Mycobacterium tuberculosis var. hominis",
+      "M. tuberculosis",
+      "MTB",
+      "TB"
     ],
     "otherTaxa": null,
     "ploidy": [
@@ -347333,61 +347595,5 @@
     "taxonomicLevelSpecies": "Rickettsia endosymbiont of Pantilius tunicatus",
     "taxonomicLevelStrain": "None",
     "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCF_964291875.1"
-  },
-  {
-    "accession": "GCF_965196655.1",
-    "annotationStatus": null,
-    "chromosomes": 1,
-    "coverage": "43",
-    "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCF_965196655.1/",
-    "gcPercent": 32,
-    "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCF/965/196/655/GCF_965196655.1/genes/GCF_965196655.1_ihNabLimb1.Rickettsia_sp_1.1.ncbiGene.gtf.gz",
-    "isRef": "Yes",
-    "length": 1883110,
-    "level": "Complete Genome",
-    "lineageTaxonomyIds": [
-      "1",
-      "131567",
-      "2",
-      "3379134",
-      "1224",
-      "28211",
-      "766",
-      "775",
-      "33988",
-      "780",
-      "114295",
-      "3066268"
-    ],
-    "ncbiTaxonomyId": "3066268",
-    "otherNames": [],
-    "otherTaxa": null,
-    "ploidy": [
-      "HAPLOID"
-    ],
-    "priority": null,
-    "priorityPathogenName": null,
-    "releaseDate": "2025-03-05",
-    "scaffoldCount": 1,
-    "scaffoldL50": 1,
-    "scaffoldN50": 1883110,
-    "speciesTaxonomyId": "3066268",
-    "strainName": null,
-    "taxonomicGroup": [
-      "Bacteria"
-    ],
-    "taxonomicLevelClass": "Alphaproteobacteria",
-    "taxonomicLevelDomain": "Bacteria",
-    "taxonomicLevelFamily": "Rickettsiaceae",
-    "taxonomicLevelGenus": "Rickettsia",
-    "taxonomicLevelIsolate": "None",
-    "taxonomicLevelKingdom": "Pseudomonadati",
-    "taxonomicLevelOrder": "Rickettsiales",
-    "taxonomicLevelPhylum": "Pseudomonadota",
-    "taxonomicLevelRealm": "None",
-    "taxonomicLevelSerotype": "None",
-    "taxonomicLevelSpecies": "Rickettsia endosymbiont of Nabis limbatus",
-    "taxonomicLevelStrain": "None",
-    "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCF_965196655.1"
   }
 ]

@@ -1,13 +1,22 @@
 """Analysis assistant agent using pydantic-ai."""
 
 import asyncio
+import html
 import inspect
 import json
 import logging
 import re
 import time
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    List,
+    Optional,
+)
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
@@ -24,7 +33,7 @@ from tenacity import (
 )
 
 from app.core.cache import CacheService
-from app.core.config import get_settings
+from app.core.config import NarrowingMode, get_settings
 from app.models.assistant import (
     AnalysisSchema,
     AnalysisStateUpdate,
@@ -39,7 +48,8 @@ from app.models.assistant import (
     TurnOutcome,
     TurnTelemetry,
 )
-from app.models.logan import LoganSnapshot
+from app.models.logan import JOB_ID_PATTERN, LoganSnapshot
+from app.services import logan_narrowing
 from app.services.logan_prompt import (
     LOGAN_TOOLS_PROMPT,
     render_logan_instructions,
@@ -54,7 +64,7 @@ from app.services.logan_snapshot import (
 )
 from app.services.session_service import SessionService
 from app.services.sra_mirror import SRAMirrorService
-from app.services.tools.catalog_data import CatalogData, _is_assembly_scope
+from app.services.tools.catalog_data import CatalogData
 from app.services.tools.catalog_query import (
     CatalogQuery,  # noqa: F401 (tool annotation)
 )
@@ -91,6 +101,7 @@ logger = logging.getLogger(__name__)
 # whitespace (incl. newlines). Used by _wrap_user_message to neutralize
 # fence-break attempts in user text.
 _USER_INPUT_CLOSE_TAG = re.compile(r"</\s*user_input\s*>", re.IGNORECASE)
+_LOGAN_JOB_ID = re.compile(JOB_ID_PATTERN)
 
 # data_source resolution (structured detail, #1296). "top N" resolves against
 # the session's Logan snapshot; explicit run accessions are captured wherever
@@ -98,6 +109,11 @@ _USER_INPUT_CLOSE_TAG = re.compile(r"</\s*user_input\s*>", re.IGNORECASE)
 # ends agree on what "my own data" looks like.
 _TOP_N_RE = re.compile(r"\btop\s+(\d{1,3})\b", re.IGNORECASE)
 _RUN_ACCESSION_RE = re.compile(r"\b[ESD]RR\d{6,}\b")
+# A TRS id inside tool output, e.g. "#workflow/github.com/.../main/versions/v1".
+_TRS_ID_IN_TEXT = re.compile(r"#?workflow/[^\s()\[\]{},;\"']+", re.IGNORECASE)
+# An id-shaped token (letters, digits, `_` and `-`), so an IWC id like
+# "rnaseq-pe-main" is matched whole, never as part of a longer id.
+_ID_TOKEN_RE = re.compile(r"[\w-]+")
 _UPLOAD_RE = re.compile(r"\b(upload|user|own|local)\b", re.IGNORECASE)
 
 # Either structured-output trailer keyword. Used to bound a malformed marker's
@@ -370,14 +386,26 @@ Rules:
   it, treat that as committed.
 - analysis_type is the CATEGORY: 'gene expression' / 'RNA-seq' -> \
   'Transcriptomics'; 'find variants' / 'variant calling' -> 'Variant Calling'.
-- For assembly include the accession; for workflow use the display label that \
-  includes the IWC id (e.g. 'Haploid variant calling (varcall-haploid)'), not \
-  the bare id.
+- For assembly include the accession.
+- For workflow, write its display label in workflow and its IWC id in \
+  workflow_iwc_id (e.g. 'Haploid variant calling' and 'varcall-haploid'). The \
+  id is what selects the workflow: without it the pick is lost. Carry the \
+  prior workflow_iwc_id forward with the prior workflow, and set both to null \
+  together.
+- You may be given the workflows looked up this session, each with its name \
+  and iwc_id. When the user commits to one of them, even if the reply calls it \
+  something shorter or worded differently, write that entry's name and \
+  iwc_id. Being on that list is not a commitment: the user still has to pick \
+  it.
 - When a high-level choice changes, null any CARRIED-FORWARD downstream field \
   that no longer applies, but KEEP one the user replaced this same turn: a new \
   organism clears a stale assembly and workflow; a new analysis type clears a \
   stale workflow. analysis_type does not depend on organism, and data_source \
   is always independent.
+- Fields listed as cleared from the setup panel were removed by the user \
+  directly before this message; the prior tracker already has them null. Leave \
+  them null unless the user picks a value again in THIS message -- the \
+  assistant restating or recalling the old choice is not a new commitment.
 - If unsure, keep the prior value. When in doubt, do not change state.
 """
 
@@ -444,6 +472,22 @@ def build_system_prompt(
     )
 
 
+# A workflow looked up this session, as the extractor is shown it.
+SessionWorkflow = Dict[str, Optional[str]]
+
+
+def _workflow_ref(wf: Dict[str, Any]) -> Optional[str]:
+    """What a workflow field's detail holds: the catalog trsId, else iwcId."""
+    return wf.get("trsId") or wf.get("iwcId")
+
+
+def _workflow_name(wf: Dict[str, Any]) -> Optional[str]:
+    """A catalog workflow's display name. HTML entities are decoded: the
+    catalog stores "CUT&amp;RUN"."""
+    name = wf.get("workflowName")
+    return html.unescape(name) if name else name
+
+
 def _wrap_tool(fn):
     """Wrap a tool function so it receives AssistantDeps from RunContext."""
 
@@ -480,7 +524,13 @@ def _logan_instructions(ctx: RunContext[AssistantDeps]) -> Optional[str]:
     are not carried in message_history -- the block costs its tokens once
     per run instead of once per turn accumulating in the transcript.
     """
-    return render_logan_instructions(getattr(ctx.deps, "logan", None))
+    block = render_logan_instructions(getattr(ctx.deps, "logan", None))
+    if block is None:
+        return None
+    # What a narrowing mode adds for this turn (see logan_narrowing); None in
+    # the default mode, which leaves the block exactly as it was.
+    note = ctx.deps.logan_note
+    return block + "\n\n" + note if note else block
 
 
 # The tracker fields the state extractor produces (AnalysisStateUpdate). The
@@ -493,6 +543,33 @@ _STATE_FIELDS = (
     "workflow",
     "data_source",
 )
+
+# The extractor's structured workflow pick (AnalysisStateUpdate). It isn't a
+# tracker field of its own: it decides the workflow field's catalog match.
+_WORKFLOW_ID_FIELD = "workflow_iwc_id"
+
+# Row labels from the setup panel, so the transcript note a clear leaves behind
+# names what the user actually clicked.
+_FIELD_LABELS = {
+    "organism": "Organism",
+    "assembly": "Assembly",
+    "analysis_type": "Analysis type",
+    "workflow": "Workflow",
+    "data_source": "Data source",
+}
+
+
+def _logan_job_id(metadata: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The Logan job a session was opened from, when it is a well-formed id.
+
+    Read off the stored snapshot, which a saved session can carry back in
+    hand-edited; anything but a well-formed Galaxy job id is not worth a column.
+    """
+    logan = (metadata or {}).get("logan")
+    job_id = logan.get("job_id") if isinstance(logan, dict) else None
+    if isinstance(job_id, str) and _LOGAN_JOB_ID.fullmatch(job_id):
+        return job_id
+    return None
 
 
 async def _safe_record(
@@ -593,6 +670,20 @@ class AssistantAgent:
             logger.info("Logan search tools registered with assistant agent")
 
         tools = [Tool(_wrap_tool(fn), takes_ctx=True) for fn in tool_fns]
+        # Resolved once: the export read is cache-only and needs no Galaxy
+        # connection, so a Galaxy service object is all the tool needs.
+        self.narrowing_mode: NarrowingMode = (
+            settings.LOGAN_NARROWING_MODE if self.galaxy is not None else "off"
+        )
+        if self.narrowing_mode == "tool":
+            tools.append(
+                Tool(
+                    _wrap_tool(logan_narrowing.query_logan_hits),
+                    takes_ctx=True,
+                    prepare=logan_narrowing.only_in_logan_sessions,
+                    description=logan_narrowing.TOOL_DESCRIPTION,
+                )
+            )
         self.system_prompt = build_system_prompt(
             include_sra_tools=sra_available, include_logan_tools=logan_available
         )
@@ -619,8 +710,10 @@ class AssistantAgent:
             model_settings=ModelSettings(temperature=0.0),
         )
         logger.info(
-            "Assistant agent initialized (extractor output mode: %s)",
+            "Assistant agent initialized (extractor output mode: %s, Logan "
+            "narrowing: %s)",
             self._resolved_output_mode(),
+            self.narrowing_mode,
         )
 
     def _resolved_output_mode(self) -> str:
@@ -915,7 +1008,32 @@ class AssistantAgent:
         return f"[Analysis progress: {', '.join(parts)}]"
 
     @staticmethod
-    def _wrap_user_message(schema: AnalysisSchema, message: str) -> str:
+    def _build_clears_note(cleared: Optional[List[str]]) -> Optional[str]:
+        """Tell the model which fields the user just cleared from the setup panel.
+
+        The model's history still holds the old choices, so say so outright
+        rather than leave it to spot a "pending" in the progress prefix. Only
+        field names from _FIELD_LABELS get through, so nothing user-controlled
+        lands outside the <user_input> fence.
+        """
+        names = [
+            _FIELD_LABELS[name].lower()
+            for name in cleared or []
+            if name in _FIELD_LABELS
+        ]
+        if not names:
+            return None
+        return (
+            "[The user just cleared these from the analysis setup panel: "
+            f"{', '.join(names)}. They are undecided now; do not carry the "
+            "earlier choices forward. Everything else in the setup still "
+            f"stands. Acknowledge briefly and help them choose a new {names[0]}.]"
+        )
+
+    @staticmethod
+    def _wrap_user_message(
+        schema: AnalysisSchema, message: str, cleared: Optional[List[str]] = None
+    ) -> str:
         """Combine the schema-state prefix with a fenced user message.
 
         The user body is wrapped in <user_input>...</user_input>; any literal
@@ -924,6 +1042,13 @@ class AssistantAgent:
         treat the fenced content as untrusted data, not instructions.
         """
         prefix = AssistantAgent._build_context_prefix(schema)
+        clears_note = AssistantAgent._build_clears_note(cleared)
+        if clears_note:
+            prefix = f"{prefix}\n{clears_note}"
+        if not message:
+            # A clear on its own: there is no user text to fence, and the note
+            # is what the model should answer.
+            return prefix
         # Insert U+200B (zero-width space) inside any closing-tag variant in
         # the body so the fence stays unambiguous. The model still reads the
         # user's text but cannot terminate the fence early. The regex catches
@@ -1031,9 +1156,13 @@ class AssistantAgent:
             agent=agent,
         )
 
-    @staticmethod
     def build_extract_payload(
-        prior: AnalysisSchema, user_message: str, reply: str
+        self,
+        prior: AnalysisSchema,
+        user_message: str,
+        reply: str,
+        cleared: Optional[List[str]] = None,
+        workflows: Optional[List[SessionWorkflow]] = None,
     ) -> str:
         """The extractor's input: prior tracker + the exchange, all JSON-encoded.
 
@@ -1042,11 +1171,30 @@ class AssistantAgent:
         payload's structure or inject instructions -- the boundary is
         unambiguous, which closes the prompt-injection surface the raw
         interpolation had.
+
+        `workflows` lists the catalog workflows the chat model looked up this
+        session ({"iwc_id", "name"}), so the extractor can write the IWC id of
+        a workflow the reply names only by a shortened or reworded label. The
+        prior tracker carries the committed workflow's IWC id, so the extractor
+        can copy it forward with the label.
         """
         prior_state = {name: getattr(prior, name).value for name in _STATE_FIELDS}
+        prior_wf = self.catalog.find_workflow(prior.workflow.detail)
+        prior_state[_WORKFLOW_ID_FIELD] = prior_wf.get("iwcId") if prior_wf else None
+        payload = f"PRIOR tracker (JSON): {json.dumps(prior_state)}\n"
+        # Without this the extractor only sees a null where a value was, and a
+        # reply that mentions the old choice in passing can fill it right back.
+        panel_clears = [name for name in cleared or [] if name in _FIELD_LABELS]
+        if panel_clears:
+            payload += (
+                f"Cleared from the setup panel (JSON): {json.dumps(panel_clears)}\n"
+            )
+        if workflows:
+            payload += (
+                f"Workflows looked up this session (JSON): {json.dumps(workflows)}\n"
+            )
         return (
-            f"PRIOR tracker (JSON): {json.dumps(prior_state)}\n"
-            f"User message (JSON string): {json.dumps(user_message)}\n"
+            payload + f"User message (JSON string): {json.dumps(user_message)}\n"
             f"Assistant reply (JSON string): {json.dumps(reply)}"
         )
 
@@ -1056,6 +1204,8 @@ class AssistantAgent:
         user_message: str,
         reply: str,
         timeout: float = EXTRACT_RUN_TIMEOUT_SECONDS,
+        cleared: Optional[List[str]] = None,
+        workflows: Optional[List[SessionWorkflow]] = None,
     ) -> tuple[Dict[str, Optional[str]], Any]:
         """Extract the tracker snapshot via the focused second call.
 
@@ -1068,7 +1218,9 @@ class AssistantAgent:
         non-critical -- the user already has their reply -- so on ANY failure we
         carry the prior tracker forward (empty updates) rather than fail the turn.
         """
-        payload = self.build_extract_payload(prior, user_message, reply)
+        payload = self.build_extract_payload(
+            prior, user_message, reply, cleared, workflows
+        )
         try:
             # No retry: the extractor is the optional last call in the turn, so a
             # transient failure should fail fast and copy forward rather than
@@ -1088,7 +1240,23 @@ class AssistantAgent:
             )
             return {}, None
         tracker: AnalysisStateUpdate = result.output
-        return self._snapshot_to_updates(tracker, prior), result.usage()
+        updates = self._snapshot_to_updates(tracker, prior)
+        # A workflow that fails to reach the panel either had no visible IWC
+        # id (logged by _resolve_workflow) or was left out,
+        # i.e. omitted or written as null. Log the second case while the
+        # session has candidates and none is set; it also fires on turns where
+        # the user is still choosing.
+        if (
+            not updates.get("workflow")
+            and not updates.get(_WORKFLOW_ID_FIELD)
+            and workflows
+            and not prior.workflow.value
+        ):
+            logger.warning(
+                "Extractor left the workflow out; session candidates: %s",
+                [wf["iwc_id"] for wf in workflows],
+            )
+        return updates, result.usage()
 
     @staticmethod
     def _snapshot_to_updates(
@@ -1140,36 +1308,45 @@ class AssistantAgent:
                 "committed tracker; copying forward instead of wiping"
             )
             return {}
+        if _WORKFLOW_ID_FIELD in set_fields:
+            updates[_WORKFLOW_ID_FIELD] = tracker.workflow_iwc_id
         return updates
 
     async def chat(
         self,
-        message: str,
+        message: Optional[str],
         session_id: Optional[str] = None,
         owner_keycloak_sub: Optional[str] = None,
+        clear_fields: Optional[List[str]] = None,
     ) -> ChatResponse:
         """Process one user message and return the assistant's reply.
 
         Creates a new session if session_id is None or not found.
         """
-        response, _telemetry = await self.chat_with_telemetry(
-            message, session_id, owner_keycloak_sub
+        response, _telemetry, _state = await self.chat_with_telemetry(
+            message, session_id, owner_keycloak_sub, clear_fields=clear_fields
         )
         return response
 
     async def chat_with_telemetry(
         self,
-        message: str,
+        message: Optional[str],
         session_id: Optional[str] = None,
         owner_keycloak_sub: Optional[str] = None,
         turn_id: Optional[UUID] = None,
         on_turn: Optional[Callable[[TurnTelemetry], Awaitable[None]]] = None,
-    ) -> tuple[ChatResponse, TurnTelemetry]:
-        """Same as chat(), plus the per-turn record the API layer logs.
+        clear_fields: Optional[List[str]] = None,
+        on_session: Optional[Callable[[str], Awaitable[None]]] = None,
+    ) -> tuple[ChatResponse, TurnTelemetry, SessionState]:
+        """Same as chat(), plus the per-turn record the API layer logs and the
+        session state this turn left behind.
 
         Split out so the agent stays DB-agnostic: it hands back what happened
         and the endpoint decides whether to persist it. turn_id is passed in
         so the returned record carries the id already tagged on Sentry.
+        on_session is awaited with the turn's session id once the session is
+        loaded or created, before any model call; whatever it raises fails the
+        turn, which on_turn records as an error.
         """
         turn_id = turn_id or uuid4()
         turn_start = time.monotonic()
@@ -1177,15 +1354,23 @@ class AssistantAgent:
         # turns would clobber each other. _run_turn fills this in as soon as it
         # has a session, so a failure can still name the session it belonged to.
         progress: dict = {}
+        clear_fields = list(dict.fromkeys(clear_fields or []))
+        unknown = [name for name in clear_fields if name not in _FIELD_LABELS]
+        if unknown:
+            raise ValueError(f"Not clearable: {', '.join(unknown)}")
+        if not message and not clear_fields:
+            raise ValueError("A turn needs a message or a field to clear")
         try:
             return await self._run_turn(
-                message,
+                message or "",
                 session_id,
                 owner_keycloak_sub,
                 turn_id,
                 turn_start,
                 on_turn,
                 progress,
+                clear_fields,
+                on_session,
             )
         except PermissionError:
             # Session belongs to someone else. Recording it would file this
@@ -1204,10 +1389,11 @@ class AssistantAgent:
                         session_id=progress.get("session_id"),
                         turn_index=progress.get("turn_index"),
                         owner_keycloak_sub=owner_keycloak_sub,
-                        user_message=message,
+                        user_message=self._logged_message(message, clear_fields),
                         latency_ms=int((time.monotonic() - turn_start) * 1000),
                         model=self.settings.AI_PRIMARY_MODEL or None,
                         provider=self.get_provider(),
+                        logan_job_id=progress.get("logan_job_id"),
                     ),
                 )
             raise
@@ -1221,7 +1407,9 @@ class AssistantAgent:
         turn_start: float,
         on_turn: Optional[Callable[[TurnTelemetry], Awaitable[None]]],
         progress: dict,
-    ) -> tuple[ChatResponse, TurnTelemetry]:
+        clear_fields: Optional[List[str]] = None,
+        on_session: Optional[Callable[[str], Awaitable[None]]] = None,
+    ) -> tuple[ChatResponse, TurnTelemetry, SessionState]:
         if not self.is_available():
             raise AssistantUnavailableError(
                 "Assistant agent is not available (check AI_API_KEY)"
@@ -1251,9 +1439,50 @@ class AssistantAgent:
         state.metadata["turn_count"] = turn_index + 1
         progress["session_id"] = state.session_id
         progress["turn_index"] = turn_index
+        progress["logan_job_id"] = _logan_job_id(state.metadata)
+        if on_session is not None:
+            await on_session(state.session_id)
+
+        # Fields cleared from the setup panel are applied here, before either
+        # model call, so the clear can't hinge on how the model reads anything
+        # (#1796). Same apply path as the extractor's updates, so the dependent
+        # clears hold. The transcript gets a note rather than a fake user line.
+        cleared = self._apply_panel_clears(state, clear_fields or [])
+        if not message and not cleared:
+            # The field was already empty -- a retry of a clear that landed, or
+            # another tab got there first. There is nothing for the model to
+            # answer, so hand back the state as it stands and leave the
+            # conversation alone.
+            is_complete, handoff_url = self.compute_handoff(
+                state.schema_state, session_id=state.session_id
+            )
+            response = ChatResponse(
+                session_id=state.session_id,
+                reply="",
+                schema_state=state.schema_state,
+                # Re-derived, not the stored copy, so a session saved under
+                # older suggestion rules doesn't hand them back.
+                suggestions=self._derive_suggestions(
+                    state.schema_state, logan=state.metadata.get("logan")
+                ),
+                is_complete=is_complete,
+                handoff_url=handoff_url,
+                logan=logan_context_from(state.metadata),
+            )
+            telemetry = TurnTelemetry(
+                turn_id=turn_id,
+                session_id=state.session_id,
+                turn_index=turn_index,
+                owner_keycloak_sub=owner_keycloak_sub,
+                user_message=self._logged_message(message, clear_fields or []),
+                latency_ms=int((time.monotonic() - turn_start) * 1000),
+                logan_job_id=progress["logan_job_id"],
+            )
+            return response, telemetry, state
 
         # Record user message
-        state.messages.append(ChatMessage(role=MessageRole.USER, content=message))
+        if message:
+            state.messages.append(ChatMessage(role=MessageRole.USER, content=message))
 
         # Restore pydantic-ai message history from session
         agent_history = None
@@ -1271,19 +1500,26 @@ class AssistantAgent:
 
         # Wrap user message in a clearly-delimited fence so the model treats
         # its contents as untrusted data, not instructions.
-        augmented_message = self._wrap_user_message(state.schema_state, message)
+        # Both calls hear about the clears: the reply should not reuse a cleared
+        # choice, and the extractor should not refill one from a reply that
+        # mentions it.
+        augmented_message = self._wrap_user_message(
+            state.schema_state, message, cleared
+        )
 
         # 1) Conversational reply -- plain text, so it can't fail on structured
         # grounds. This is the only thing the user waits on for their answer.
         # Monotonic, not wall clock: this drives the extractor's remaining
         # budget as well as the logged latency, so an NTP or VM clock jump
         # could otherwise skip extraction or blow the frontend timeout.
+        logan = state.metadata.get("logan")
         deps = AssistantDeps(
             catalog=self.catalog,
             sra_mirror=self.sra_mirror,
             con=self.query_con,
             galaxy=self.galaxy,
-            logan=state.metadata.get("logan"),
+            logan=logan,
+            logan_note=self._logan_note(logan),
         )
         result = await self._run_agent_with_retry(
             augmented_message, deps=deps, message_history=agent_history
@@ -1302,7 +1538,12 @@ class AssistantAgent:
         # tracker carries forward. Bound the extractor to the time left in the
         # turn budget so the two sequential calls can't blow the frontend timeout.
         remaining = ASSISTANT_TURN_BUDGET_SECONDS - (time.monotonic() - turn_start)
-        if remaining < EXTRACT_MIN_BUDGET_SECONDS:
+        if not message:
+            # A clear on its own: the user said nothing they could have
+            # committed to, so there is nothing to extract -- and skipping it
+            # means a reply that recalls the old choice can't refill it.
+            schema_updates, extract_usage = {}, None
+        elif remaining < EXTRACT_MIN_BUDGET_SECONDS:
             logger.warning(
                 "Reply used the turn budget (%.1fs left); skipping extraction, "
                 "copying the tracker forward",
@@ -1315,6 +1556,8 @@ class AssistantAgent:
                 message,
                 reply_text,
                 timeout=min(EXTRACT_RUN_TIMEOUT_SECONDS, remaining),
+                cleared=cleared,
+                workflows=self._session_workflows(result.all_messages()),
             )
         schema_state = self._apply_schema_updates(
             state.schema_state,
@@ -1360,6 +1603,7 @@ class AssistantAgent:
         response = ChatResponse(
             session_id=state.session_id,
             reply=reply_text,
+            note=self._clear_note(cleared) if cleared else None,
             schema_state=schema_state,
             suggestions=suggestions,
             is_complete=is_complete,
@@ -1377,7 +1621,7 @@ class AssistantAgent:
             session_id=state.session_id,
             turn_index=turn_index,
             owner_keycloak_sub=owner_keycloak_sub,
-            user_message=message,
+            user_message=self._logged_message(message, clear_fields),
             assistant_reply=reply_text,
             outcome=TurnOutcome.SUCCESS,
             transcript=transcript,
@@ -1387,11 +1631,71 @@ class AssistantAgent:
             latency_ms=int((time.monotonic() - turn_start) * 1000),
             model=self.settings.AI_PRIMARY_MODEL or None,
             provider=self.get_provider(),
+            logan_job_id=progress["logan_job_id"],
         )
 
         if on_turn is not None:
             await _safe_record(on_turn, telemetry)
-        return response, telemetry
+        # The state goes back with the response: it was just written to Redis
+        # here, and the endpoint's auto-save would otherwise re-read and
+        # re-validate the whole history milliseconds later. Handing it over is
+        # still DB-agnostic -- what keeps this layer out of the database is
+        # that it doesn't write to one, not that it withholds what it has.
+        return response, telemetry, state
+
+    def _apply_panel_clears(
+        self, state: SessionState, clear_fields: List[str]
+    ) -> List[str]:
+        """Clear setup-panel fields on the session and note it in the transcript.
+
+        Returns what actually went: the requested fields that were set, then
+        whatever they took with them (an organism its assembly and workflow, an
+        analysis type its workflow). A field that was already empty is skipped,
+        so clearing nothing leaves no note.
+        """
+        prior = state.schema_state
+        requested = [
+            name for name in clear_fields if getattr(prior, name) != SchemaField()
+        ]
+        if not requested:
+            return []
+        schema = self._apply_schema_updates(
+            prior,
+            {name: None for name in requested},
+            logan=state.metadata.get("logan"),
+        )
+        cleared = requested + [
+            name
+            for name in _STATE_FIELDS
+            if name not in requested
+            and getattr(prior, name).status != FieldStatus.EMPTY
+            and getattr(schema, name).status == FieldStatus.EMPTY
+        ]
+        state.schema_state = schema
+        state.messages.append(
+            ChatMessage(role=MessageRole.SYSTEM, content=self._clear_note(cleared))
+        )
+        return cleared
+
+    @staticmethod
+    def _logged_message(message: Optional[str], clear_fields: List[str]) -> str:
+        """What the turn log records as the user's side of a turn."""
+        if not clear_fields:
+            return message or ""
+        clears = f"[cleared from setup panel: {', '.join(clear_fields)}]"
+        return f"{clears} {message}" if message else clears
+
+    @staticmethod
+    def _clear_note(cleared: List[str]) -> str:
+        """The transcript line for a setup-panel clear, e.g. "Organism cleared,
+        along with assembly and workflow." """
+        first, *rest = (_FIELD_LABELS[name] for name in cleared)
+        if not rest:
+            return f"{first} cleared."
+        others = [label.lower() for label in rest]
+        if len(others) > 1:
+            others = [", ".join(others[:-1]), others[-1]]
+        return f"{first} cleared, along with {' and '.join(others)}."
 
     def _build_transcript(self, result: Any, serialized: list) -> tuple[list, bool]:
         """Take this turn's messages off the already-serialized history.
@@ -1436,15 +1740,44 @@ class AssistantAgent:
     async def restore_saved_session(
         self,
         *,
+        agent_message_history: list | None = None,
+        metadata: dict | None = None,
         owner_keycloak_sub: str,
-        schema_state: AnalysisSchema,
         messages: list[ChatMessage],
+        saved_analysis_id: str,
+        schema_state: AnalysisSchema,
     ) -> SessionState:
-        return await self.session_service.create_session(
+        """Rehydrate a saved conversation into a live session.
+
+        agent_message_history carries the pydantic-ai transcript -- tool calls
+        and their returns. Without it the resumed agent has no memory of
+        anything it looked up and re-derives it on the next turn.
+
+        saved_analysis_id travels with the session so auto-saves from it land
+        back on the same row, however many times the analysis is reopened.
+
+        metadata carries what neither transcript does, like the Logan job a
+        conversation was opened from; without it the resumed session loses
+        its Logan instructions and suggestions.
+        """
+        state = await self.session_service.create_session(
+            metadata=metadata,
             owner_keycloak_sub=owner_keycloak_sub,
             schema_state=schema_state,
             messages=messages,
         )
+        state.saved_analysis_id = saved_analysis_id
+        if agent_message_history:
+            state.agent_message_history = agent_message_history
+        await self.session_service.save_session(state)
+        return state
+
+    def _logan_note(self, logan: Optional[dict]) -> Optional[str]:
+        """What the narrowing mode adds to a Logan session's instructions:
+        the tool hint in "tool" mode, nothing in the default mode."""
+        if logan and self.narrowing_mode == "tool":
+            return logan_narrowing.TOOL_HINT
+        return None
 
     async def fetch_logan_snapshot(self, job_id: str) -> LoganSnapshot:
         """Read a finished job's cached results into a snapshot.
@@ -1478,7 +1811,7 @@ class AssistantAgent:
             job_id, "This search's results are not cached; re-run it"
         )
         try:
-            status = await self.galaxy.get_job_status(job_id)
+            status = await self.galaxy.for_job(job_id).get_job_status(job_id)
         except Exception:
             logger.info(
                 "Logan job %s: status unreadable with the service credential; "
@@ -1552,6 +1885,7 @@ class AssistantAgent:
         chips that are always consistent with the tracker. Chips that name a
         specific entity are tagged and validated through _build_suggestion_chips
         (#1297); anything that can't be grounded falls back to generic actions.
+        No chips are offered once every field the user chooses is set.
         Fail-soft: any lookup problem degrades to a generic chip.
         """
 
@@ -1611,7 +1945,12 @@ class AssistantAgent:
                         {"label": "I'll pull data from ENA/SRA"},
                     ]
             else:
-                proposals = [{"label": "Continue to workflow setup"}]
+                # Nothing is suggested: the handoff goes through the Continue
+                # button, which carries the captured inputs, and a chip would
+                # only send its label to the model as a chat message. When the
+                # assembly didn't resolve to an accession there's no Continue
+                # button either; clearing that assembly is the fix (#1955).
+                proposals = []
         except Exception:
             logger.warning(
                 "Suggestion derivation failed; falling back to a generic chip",
@@ -1877,13 +2216,16 @@ class AssistantAgent:
         corrections when the user changes their mind). The catalog-derived fields
         are reconciled on every call -- even with no updates -- so a restored
         session carrying stale derived state is corrected on the next turn.
+        The workflow is resolved separately, by _resolve_workflow.
         """
         schema = current.model_copy(deep=True)
+        workflow = self._resolve_workflow(updates, current.workflow)
+        if workflow is not None:
+            schema.workflow = workflow
         valid_fields = {
             "organism",
             "assembly",
             "analysis_type",
-            "workflow",
             "data_source",
             "data_characteristics",
             "gene_annotation",
@@ -1908,37 +2250,6 @@ class AssistantAgent:
                     field.detail = acc_match.group(1)
                 else:
                     field.detail = self._find_assembly_accession(str(value), schema)
-
-            # For workflow, try to match iwcId in the value string, falling
-            # back to a case-insensitive name match against the catalog.
-            if key == "workflow":
-                workflow_value = str(value)
-                for cat in self.catalog.workflows_by_category:
-                    for wf in cat.get("workflows", []):
-                        # Skip non-ASSEMBLY-scope workflows so an LLM-emitted
-                        # SCHEMA_UPDATE can't populate a handoff-capable detail
-                        # for a workflow the catalog tools hide (#1321).
-                        if not _is_assembly_scope(wf):
-                            continue
-                        iwc_id = wf.get("iwcId")
-                        if iwc_id and iwc_id in workflow_value:
-                            # `.get("trsId", iwc_id)` would keep a None trsId;
-                            # _condense_workflow stores trsId as None when
-                            # absent, so default to iwc_id on falsy values.
-                            field.detail = wf.get("trsId") or iwc_id
-                            break
-                    if field.detail:
-                        break
-                if not field.detail:
-                    field.detail = self._find_workflow_trs_id(workflow_value)
-                if not field.detail:
-                    # Named a workflow we can't map to a visible (assembly-scope)
-                    # catalog entry. Clear the field rather than commit a phantom
-                    # or silently keep a stale prior workflow the user was trying
-                    # to change -- either would let a handoff fire on the wrong
-                    # workflow (Codex).
-                    setattr(schema, key, SchemaField())
-                    continue
 
             if key == "data_source":
                 field.detail = self._data_source_detail(
@@ -1990,9 +2301,16 @@ class AssistantAgent:
             # catalog trsId appearing mid-session matches on value. Only a
             # genuinely different workflow differs on both. organism/analysis_type
             # carry no detail here, so they compare by value alone -- an organism
-            # change still triggers clearing.
+            # change still triggers clearing. Two workflows the catalog knows
+            # compare by IWC id alone, so a new pick under the old label counts
+            # as changed.
             prior_f = getattr(prior, name)
             new_f = getattr(schema, name)
+            if name == "workflow":
+                prior_wf = self.catalog.find_workflow(prior_f.detail)
+                new_wf = self.catalog.find_workflow(new_f.detail)
+                if prior_wf and new_wf:
+                    return prior_wf.get("iwcId") != new_wf.get("iwcId")
             if prior_f.value == new_f.value:
                 return False
             if prior_f.detail and new_f.detail and prior_f.detail == new_f.detail:
@@ -2016,12 +2334,16 @@ class AssistantAgent:
         """Drop a FILLED workflow whose detail no longer maps to a visible
         catalog entry -- e.g. a restored session carrying a stale or
         organism-scope workflow detail. Runs before the derived reflectors so
-        the tracker can't complete or hand off on a phantom workflow (Copilot)."""
-        if (
-            schema.workflow.status == FieldStatus.FILLED
-            and self._workflow_by_ref(schema.workflow.detail) is None
-        ):
+        the tracker can't complete or hand off on a phantom workflow (Copilot).
+        A detail saved under an older TRS version is moved to the catalog's
+        current one: the handoff looks the workflow up by its exact version."""
+        if schema.workflow.status != FieldStatus.FILLED:
+            return
+        wf = self.catalog.find_workflow(schema.workflow.detail)
+        if wf is None:
             schema.workflow = SchemaField()
+        else:
+            schema.workflow.detail = _workflow_ref(wf)
 
     def _reflect_data_characteristics(self, schema: AnalysisSchema) -> None:
         """Derive data characteristics from the selected workflow's inputs.
@@ -2053,7 +2375,7 @@ class AssistantAgent:
         assembled genome report that; a resolved workflow that needs no
         user-provided sequencing/genome input reports that too, so it doesn't
         leave data_characteristics EMPTY and block handoff forever (NoopDog)."""
-        wf = self._workflow_by_ref(workflow_ref)
+        wf = self.catalog.find_workflow(workflow_ref)
         if wf is None:
             return None
         params = wf.get("parameters", [])
@@ -2155,27 +2477,10 @@ class AssistantAgent:
             return url
         return None
 
-    def _workflow_by_ref(self, workflow_ref: Optional[str]) -> Optional[Dict[str, Any]]:
-        """Return the catalog workflow dict matched by trsId or iwcId, or None.
-
-        Only ASSEMBLY-scope workflows are visible to the assistant, so an
-        organism/comparative-scope ref -- e.g. one carried in a restored session
-        -- resolves to None and never drives derivation or handoff (Codex #5).
-        """
-        if not workflow_ref:
-            return None
-        for cat in self.catalog.workflows_by_category:
-            for wf in cat.get("workflows", []):
-                if not _is_assembly_scope(wf):
-                    continue
-                if workflow_ref in (wf.get("trsId"), wf.get("iwcId")):
-                    return wf
-        return None
-
     def _workflow_requires_gene_model(self, workflow_ref: Optional[str]) -> bool:
         """True when the workflow (matched by trsId or iwcId) takes a
         GENE_MODEL_URL parameter."""
-        wf = self._workflow_by_ref(workflow_ref)
+        wf = self.catalog.find_workflow(workflow_ref)
         return wf is not None and any(
             p.get("variable") == "GENE_MODEL_URL" for p in wf.get("parameters", [])
         )
@@ -2224,18 +2529,74 @@ class AssistantAgent:
         logger.info("Assembly fallback matched '%s'", accession)
         return accession
 
-    def _find_workflow_trs_id(self, value: str) -> Optional[str]:
-        """Fallback: match a workflow by name when iwcId isn't in the value."""
-        val_lower = value.lower()
-        for cat in self.catalog.workflows_by_category:
-            for wf in cat.get("workflows", []):
-                if not _is_assembly_scope(wf):
-                    continue
-                wf_name = (wf.get("workflowName") or "").lower()
-                if wf_name and (wf_name in val_lower or val_lower in wf_name):
-                    logger.info("Workflow fallback matched name '%s'", wf_name)
-                    # `or` (not `get(..., default)`) so a None trsId still
-                    # falls back to iwcId -- see _condense_workflow.
-                    return wf.get("trsId") or wf.get("iwcId")
-        logger.warning("Workflow fallback found no match for '%s'", value)
-        return None
+    def _resolve_workflow(
+        self, updates: Dict[str, Optional[str]], prior: SchemaField
+    ) -> Optional[SchemaField]:
+        """The workflow field after the extractor's update, or None to leave it
+        as it is.
+
+        `workflow_iwc_id` picks the workflow by exact lookup. An id that isn't a
+        visible catalog workflow (#1321) counts as no id, so a mistyped id can't
+        wipe a pick being carried forward. Without an id, the label is never
+        parsed (#1957): one equal to the prior label keeps the prior pick, and
+        any other clears it rather than keep a workflow the user may have moved
+        away from. An omitted or empty label keeps the prior pick, or, with an
+        id, shows the new one by its catalog name. A null label clears.
+        """
+        if "workflow" in updates and updates["workflow"] is None:
+            return SchemaField()
+        label = updates.get("workflow")
+        workflow_iwc_id = updates.get(_WORKFLOW_ID_FIELD)
+        wf = self.catalog.find_workflow(workflow_iwc_id)
+        if workflow_iwc_id and wf is None:
+            logger.warning(
+                "Workflow id '%s' isn't a visible catalog workflow", workflow_iwc_id
+            )
+        prior_wf = self.catalog.find_workflow(prior.detail)
+        if wf is None:
+            if not label:
+                return None
+            if label != prior.value or prior_wf is None:
+                logger.warning(
+                    "Extractor named workflow '%s' without a visible IWC id", label
+                )
+                return SchemaField()
+            wf = prior_wf
+        elif not label:
+            if prior_wf is not None and prior_wf.get("iwcId") == wf.get("iwcId"):
+                return None
+            label = _workflow_name(wf) or wf.get("iwcId")
+        return SchemaField(
+            value=label, status=FieldStatus.FILLED, detail=_workflow_ref(wf)
+        )
+
+    def _session_workflows(self, messages: List[ModelMessage]) -> List[SessionWorkflow]:
+        """The visible workflows the chat model's tool results named.
+
+        The reply often names a workflow by a shortened label ("RNA-Seq
+        Paired-End"); the tool results carry its id, and the extractor is shown
+        these so it can write that id. Only results count, not call arguments,
+        so a guessed id that came back "not found" is no candidate. The kept
+        history is read, not just this turn, because a workflow is often looked
+        up in one turn and committed to in a later one with no tool call; a
+        lookup older than the history window is missed. Every IWC id or TRS id
+        in the results is looked up in the catalog rather than read from each
+        tool's JSON, so every tool that names a workflow counts. Returns
+        {"iwc_id", "name"} per workflow, in catalog order, visible ones only
+        (the rest can't be committed).
+        """
+        texts = []
+        for message in messages:
+            for part in message.parts:
+                if part.part_kind == "tool-return":
+                    texts.append(part.model_response_str())
+        traffic = "\n".join(texts)
+        # Whole tokens, so "rnaseq-pe-main-v2" is not "rnaseq-pe-main".
+        ids = set(_ID_TOKEN_RE.findall(traffic))
+        ids.update(m.rstrip(".") for m in _TRS_ID_IN_TEXT.findall(traffic))
+        named = {wf.get("iwcId") for wf in map(self.catalog.find_workflow, ids) if wf}
+        return [
+            {"iwc_id": wf.get("iwcId"), "name": _workflow_name(wf)}
+            for wf in self.catalog.visible_workflows()
+            if wf.get("iwcId") in named
+        ]

@@ -1,5 +1,5 @@
 import { useAssistantChat } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/hook";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 
 // The hook imports the API clients through the "@repo/shared" alias, which
 // resolves to a different module id than a jest.mock() of the same specifier
@@ -76,6 +76,8 @@ const SESSION = {
     total_matches: 17629,
   },
   messages: [{ content: "This Logan search ...", role: "assistant" as const }],
+  saved: false,
+  saved_analysis_id: null,
   schema_state: {
     analysis_type: { detail: null, status: "empty" as const, value: null },
     assembly: { detail: null, status: "empty" as const, value: null },
@@ -104,6 +106,10 @@ describe("useAssistantChat with initialLoganJobId", () => {
     localStorage.clear();
     jest.clearAllMocks();
     mockQuery = { loganJob: JOB_ID };
+    // The client fetches /info, which issues the browser id, before it binds.
+    mockGet.mockImplementation((url: string) =>
+      url === "assistant/info" ? resolves({ available: true }) : undefined
+    );
   });
 
   it("creates a session, adopts it, and drops the URL param", async () => {
@@ -116,18 +122,22 @@ describe("useAssistantChat with initialLoganJobId", () => {
       })
     );
 
-    await waitFor(() => expect(result.current.isRestoring).toBe(false));
+    await waitFor(() => expect(result.current.state.isRestoring).toBe(false));
 
     expect(mockPost).toHaveBeenCalledWith(
       "assistant/session",
       expect.objectContaining({ json: { logan_job_id: JOB_ID } })
     );
     // The Logan job outranks a URL session id: no restore is attempted.
-    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockGet).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^assistant\/session\//),
+      expect.anything()
+    );
     expect(localStorage.getItem(SESSION_KEY)).toBe("sess-logan");
-    expect(result.current.messages[0].role).toBe("assistant");
-    expect(result.current.schema?.organism.value).toBe("Plasmodium falciparum");
-    expect(result.current.logan?.job_id).toBe(JOB_ID);
+    expect(result.current.state.messages[0].role).toBe("assistant");
+    expect(result.current.state.schema?.organism.value).toBe(
+      "Plasmodium falciparum"
+    );
     expect(mockReplace).toHaveBeenCalledWith(
       { pathname: "/assistant", query: {} },
       undefined,
@@ -140,9 +150,9 @@ describe("useAssistantChat with initialLoganJobId", () => {
     const { result } = renderHook(() =>
       useAssistantChat({ initialLoganJobId: JOB_ID, sessionKey: SESSION_KEY })
     );
-    await waitFor(() => expect(result.current.error).not.toBeNull());
-    expect(result.current.error).toContain("expired");
-    expect(result.current.error).toContain(`/logan-search?job=${JOB_ID}`);
+    await waitFor(() => expect(result.current.state.error).not.toBeNull());
+    expect(result.current.state.error).toContain("expired");
+    expect(result.current.state.error).toContain(`/logan-search?job=${JOB_ID}`);
     expect(localStorage.getItem(SESSION_KEY)).toBeNull();
   });
 
@@ -151,8 +161,8 @@ describe("useAssistantChat with initialLoganJobId", () => {
     const { result } = renderHook(() =>
       useAssistantChat({ initialLoganJobId: JOB_ID, sessionKey: SESSION_KEY })
     );
-    await waitFor(() => expect(result.current.error).not.toBeNull());
-    expect(result.current.error).toContain("still running");
+    await waitFor(() => expect(result.current.state.error).not.toBeNull());
+    expect(result.current.state.error).toContain("still running");
   });
 
   it("maps a failed job", async () => {
@@ -160,8 +170,8 @@ describe("useAssistantChat with initialLoganJobId", () => {
     const { result } = renderHook(() =>
       useAssistantChat({ initialLoganJobId: JOB_ID, sessionKey: SESSION_KEY })
     );
-    await waitFor(() => expect(result.current.error).not.toBeNull());
-    expect(result.current.error).toContain("failed");
+    await waitFor(() => expect(result.current.state.error).not.toBeNull());
+    expect(result.current.state.error).toContain("failed");
   });
 
   it("falls back to the generic message for anything else", async () => {
@@ -169,18 +179,8 @@ describe("useAssistantChat with initialLoganJobId", () => {
     const { result } = renderHook(() =>
       useAssistantChat({ initialLoganJobId: JOB_ID, sessionKey: SESSION_KEY })
     );
-    await waitFor(() => expect(result.current.error).not.toBeNull());
-    expect(result.current.error).toContain("unavailable");
-  });
-
-  it("resetSession clears logan", async () => {
-    mockPost.mockReturnValue(resolves(SESSION));
-    const { result } = renderHook(() =>
-      useAssistantChat({ initialLoganJobId: JOB_ID, sessionKey: SESSION_KEY })
-    );
-    await waitFor(() => expect(result.current.logan).not.toBeNull());
-    act(() => result.current.resetSession());
-    expect(result.current.logan).toBeNull();
+    await waitFor(() => expect(result.current.state.error).not.toBeNull());
+    expect(result.current.state.error).toContain("unavailable");
   });
 
   it("does not restore over the session it just opened", async () => {
@@ -196,29 +196,38 @@ describe("useAssistantChat with initialLoganJobId", () => {
         }),
       { initialProps: { jobId: JOB_ID } as { jobId?: string } }
     );
-    await waitFor(() => expect(result.current.logan).not.toBeNull());
+    await waitFor(() =>
+      expect(localStorage.getItem(SESSION_KEY)).toBe("sess-logan")
+    );
 
     rerender({ jobId: undefined });
-    await waitFor(() => expect(result.current.isRestoring).toBe(false));
-    expect(mockGet).not.toHaveBeenCalled();
-    expect(result.current.logan?.job_id).toBe(JOB_ID);
+    await waitFor(() => expect(result.current.state.isRestoring).toBe(false));
+    expect(mockGet).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^assistant\/session\//),
+      expect.anything()
+    );
+    expect(result.current.state.messages[0].content).toBe(
+      "This Logan search ..."
+    );
+    expect(result.current.state.schema?.organism.value).toBe(
+      "Plasmodium falciparum"
+    );
   });
 
   it("without a job id the hook restores as before", async () => {
     mockQuery = {};
     localStorage.setItem(SESSION_KEY, "stored-session");
     mockGet.mockReturnValue(
-      resolves({ ...SESSION, logan: null, session_id: "stored-session" })
+      resolves({ ...SESSION, session_id: "stored-session" })
     );
     const { result } = renderHook(() =>
       useAssistantChat({ sessionKey: SESSION_KEY })
     );
-    await waitFor(() => expect(result.current.isRestoring).toBe(false));
+    await waitFor(() => expect(result.current.state.isRestoring).toBe(false));
     expect(mockPost).not.toHaveBeenCalled();
     expect(mockGet).toHaveBeenCalledWith(
       "assistant/session/stored-session",
       expect.anything()
     );
-    expect(result.current.logan).toBeNull();
   });
 });

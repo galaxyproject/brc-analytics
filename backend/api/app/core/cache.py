@@ -85,6 +85,30 @@ class CacheService:
             logger.error(f"Cache exists error for key {key}: {e}")
             return False
 
+    async def set_if_absent(self, key: str, value: Any, ttl: int) -> bool:
+        """Store value only if key is absent (SET NX); True if this call stored it.
+
+        Redis errors propagate rather than being logged and swallowed: callers
+        use this where going ahead without the reservation would be unsafe.
+        """
+        return bool(
+            await self.redis.set(key, json.dumps(value, default=str), ex=ttl, nx=True)
+        )
+
+    async def claim(self, key: str, ttl: int) -> bool:
+        """Set a marker only if it is absent (SET NX).
+
+        True if this call set it -- and also True, though nothing was set, when
+        Redis can't be reached: the callers are coordinating
+        work that would otherwise just be duplicated, so an outage should fall
+        back to that rather than refuse the work outright.
+        """
+        try:
+            return await self.set_if_absent(key, 1, ttl)
+        except redis.RedisError as e:
+            logger.error(f"Cache claim error for key {key}: {e}")
+            return True
+
     async def get_ttl(self, key: str) -> int:
         """Get remaining TTL for a key (-1 if no TTL, -2 if key doesn't exist)"""
         try:
@@ -92,6 +116,47 @@ class CacheService:
         except redis.RedisError as e:
             logger.error(f"Cache TTL error for key {key}: {e}")
             return -2
+
+    async def expire(self, key: str, ttl: int) -> bool:
+        """Reset a key's TTL without rewriting its value"""
+        try:
+            return await self.expire_strict(key, ttl)
+        except redis.RedisError as e:
+            logger.error(f"Cache expire error for key {key}: {e}")
+            return False
+
+    async def add_to_set(self, key: str, member: str, ttl: int) -> None:
+        """Add a member to a set and reset the set's TTL. Raises RedisError."""
+        async with self.redis.pipeline(transaction=True) as pipe:
+            await pipe.sadd(key, member).expire(key, ttl).execute()
+
+    async def expire_strict(self, key: str, ttl: int) -> bool:
+        """Reset a key's TTL; False if it is absent. Raises, unlike expire()."""
+        return bool(await self.redis.expire(key, ttl))
+
+    async def is_in_set(self, key: str, member: str, ttl: int) -> bool:
+        """Whether a set holds the member, resetting its TTL. Raises RedisError."""
+        async with self.redis.pipeline(transaction=True) as pipe:
+            is_member, _ = await pipe.sismember(key, member).expire(key, ttl).execute()
+        return bool(is_member)
+
+    async def keys_matching(self, pattern: str, limit: int) -> list[str]:
+        """Up to limit keys matching pattern, or none if Redis can't be asked.
+
+        Scans rather than using KEYS, for the same reason clear_pattern does.
+        """
+        keys: list[str] = []
+        try:
+            async for key in self.redis.scan_iter(
+                match=pattern, count=CLEAR_BATCH_SIZE
+            ):
+                keys.append(key)
+                if len(keys) >= limit:
+                    break
+        except redis.RedisError as e:
+            logger.error(f"Cache scan error for {pattern}: {e}")
+            return []
+        return keys
 
     async def clear_pattern(self, pattern: str) -> int:
         """Clear all keys matching a pattern.

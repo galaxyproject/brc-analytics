@@ -1,4 +1,7 @@
-import { findWorkflow } from "@repo/shared/services/workflows/entities";
+import {
+  findWorkflow,
+  findWorkflowCategories,
+} from "@repo/shared/services/workflows/entities";
 import { getEntities, getEntity } from "@repo/shared/services/workflows/query";
 import {
   getEntitiesById,
@@ -63,5 +66,16 @@ describe("workflows query", () => {
     setEntitiesById("workflows", workflowsMap);
 
     expect(findWorkflow("stale-workflow-id")).toBeUndefined();
+  });
+
+  test("findWorkflowCategories returns the workflow categories", () => {
+    const categories = [{ category: "OTHER", workflows: [] }];
+    setEntitiesByType("workflows", categories);
+
+    expect(findWorkflowCategories()).toEqual(categories);
+  });
+
+  test("findWorkflowCategories returns undefined when no workflows are loaded", () => {
+    expect(findWorkflowCategories()).toBeUndefined();
   });
 });

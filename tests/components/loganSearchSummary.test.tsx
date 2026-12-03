@@ -1,4 +1,4 @@
-import { LoganSearchSummary } from "@brc/components/LoganSearch/LoganSearchSummary/loganSearchSummary";
+import { LoganSearchSummary } from "@repo/shared/components/LoganSearch/LoganSearchSummary/loganSearchSummary";
 import { API_BASE_URL } from "@repo/shared/config/api";
 import {
   type KmindexCohort,
@@ -173,8 +173,20 @@ function renderSummary(
   indexes: string[] = []
 ): ReturnType<typeof render> {
   return render(
-    <LoganSearchSummary search={search({ indexes, jobId: JOB_ID, results })} />
+    <LoganSearchSummary
+      assistantHref={assistantHref}
+      search={search({ indexes, jobId: JOB_ID, results })}
+    />
   );
+}
+
+/**
+ * The assistant link as BRC builds it.
+ * @param jobId - The finished search's job id.
+ * @returns The assistant path carrying the job.
+ */
+function assistantHref(jobId: string): string {
+  return `/assistant?loganJob=${encodeURIComponent(jobId)}`;
 }
 
 describe("LoganSearchSummary", () => {
@@ -272,7 +284,8 @@ describe("LoganSearchSummary", () => {
     });
 
     expect(container.textContent).toContain(`Job ${JOB_ID}`);
-    expect(container.textContent).not.toContain("Query");
+    // The query download's own label aside, which is there either way.
+    expect(container.textContent).not.toMatch(/Query (?!\(FASTA\))/);
   });
 
   test("links to the assistant with the job id", () => {
@@ -286,6 +299,19 @@ describe("LoganSearchSummary", () => {
     const link = screen.getByRole("link", { name: "Ask the assistant" });
     expect(link.getAttribute("href")).toBe(`/assistant?loganJob=${JOB_ID}`);
     expect(link.getAttribute("aria-label")).toBeNull();
+  });
+
+  test("has no assistant button on a site without an assistant", () => {
+    render(
+      <LoganSearchSummary
+        search={search({ jobId: JOB_ID, results: BASE_RESULTS })}
+      />
+    );
+
+    expect(screen.getByText(`Job ${JOB_ID}`)).toBeTruthy();
+    expect(
+      screen.queryByRole("link", { name: "Ask the assistant" })
+    ).toBeNull();
   });
 
   test("keeps the assistant sentence as a description of that link", async () => {
@@ -516,6 +542,45 @@ describe("the summary's export", () => {
     expect(tsv.tagName).toBe("A");
     expect(parquet.tagName).toBe("A");
   });
+
+  test("offers the query beside the match set, as FASTA", () => {
+    renderSummary(WITH_EXPORT);
+
+    const query = screen.getByRole("link", {
+      name: "Download the query this search ran, as FASTA",
+    });
+
+    expect(query.getAttribute("href")).toBe(
+      `${API_BASE_URL}/galaxy/kmindex/jobs/${JOB_ID}/query.fasta`
+    );
+    expect(query.hasAttribute("download")).toBe(true);
+    expect(query.textContent).toBe("Query (FASTA)");
+  });
+
+  test.each(["too_large", "unavailable", undefined])(
+    "offers the query when the export is %s",
+    (status) => {
+      // The query is the job's input, not part of the export: a set too big
+      // to export, a swept file and a deployment with exports off are all
+      // still one finished search with a query to hand back.
+      renderSummary({
+        ...BASE_RESULTS,
+        export_bytes: null,
+        export_rows: null,
+        export_status: status,
+      });
+
+      const query = screen.getByRole("link", {
+        name: "Download the query this search ran, as FASTA",
+      });
+      expect(query.getAttribute("href")).toBe(
+        `${API_BASE_URL}/galaxy/kmindex/jobs/${JOB_ID}/query.fasta`
+      );
+      expect(screen.queryAllByRole("link", { name: /^Download all/ })).toEqual(
+        []
+      );
+    }
+  );
 
   test("states the parquet size and marks the TSV size as derived", () => {
     const { container } = renderSummary(WITH_EXPORT);

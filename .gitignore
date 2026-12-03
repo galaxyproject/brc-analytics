@@ -22,6 +22,7 @@ npm-debug.log*
 /.env.production
 /sites/*/.env*
 backend/**/.env
+catalog/**/.env
 
 # typescript
 *.tsbuildinfo
@@ -36,6 +37,7 @@ backend/**/.env
 # favicons
 /sites/ga2/public/favicons/*
 /sites/brc-analytics/public/favicons/*
+/sites/logan-search/public/favicons/*
 
 # catalog build
 /catalog/build/temp
@@ -78,3 +80,4 @@ taxdump/
 *.dmp
 *.duckdb
 *.duckdb.new
+*.duckdb.partial

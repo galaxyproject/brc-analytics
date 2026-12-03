@@ -1,12 +1,12 @@
-import { BUTTON_PROPS } from "@databiosphere/findable-ui/lib/components/common/Button/constants";
 import { DialogTitle } from "@databiosphere/findable-ui/lib/components/common/Dialog/components/DialogTitle/dialogTitle";
+import { BUTTON_PRESETS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/presets";
 import { Button, DialogActions, DialogContent } from "@mui/material";
 import { ColumnFilters } from "@repo/shared/views/EntityView/components/ConfigureWorkflowInputs/components/Main/components/Stepper/components/Step/components/ColumnFilters/columnFilters";
+import { SelectorDialog } from "@repo/shared/views/EntityView/components/ConfigureWorkflowInputs/components/Main/components/Stepper/components/Step/components/SelectorDialog/selectorDialog";
 import { Table } from "@repo/shared/views/EntityView/components/ConfigureWorkflowInputs/components/Main/components/Stepper/components/Step/components/Table/table";
 import { type ReadRun } from "@repo/shared/views/EntityView/components/ConfigureWorkflowInputs/components/Main/components/Stepper/components/Step/SequencingStep/components/ENASequencingData/types";
 import { type Table as TanStackTable } from "@tanstack/react-table";
 import { type JSX } from "react";
-import { StyledDialog } from "./collectionSelector.styles";
 import { type Props } from "./types";
 
 /**
@@ -30,7 +30,7 @@ export const CollectionSelector = ({
 }: Props): JSX.Element => {
   const count = getRowSelectionCount(table);
   return (
-    <StyledDialog
+    <SelectorDialog
       onClose={onCancel}
       onTransitionEnter={onTransitionEnter}
       onTransitionExited={onTransitionExited}
@@ -42,18 +42,18 @@ export const CollectionSelector = ({
         <Table table={table} />
       </DialogContent>
       <DialogActions>
-        <Button {...BUTTON_PROPS.SECONDARY_CONTAINED} onClick={onCancel}>
+        <Button {...BUTTON_PRESETS.SECONDARY_OUTLINED} onClick={onCancel}>
           Cancel
         </Button>
         <Button
-          {...BUTTON_PROPS.PRIMARY_CONTAINED}
+          {...BUTTON_PRESETS.PRIMARY_CONTAINED}
           disabled={count === 0}
           onClick={onClose}
         >
           {renderButtonText(count)}
         </Button>
       </DialogActions>
-    </StyledDialog>
+    </SelectorDialog>
   );
 };
 

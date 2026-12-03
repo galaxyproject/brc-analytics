@@ -1,3 +1,5 @@
+import { ROUTES } from "@brc/routes/constants";
+import { InventoryIcon } from "@databiosphere/findable-ui/lib/components/common/CustomIcon/components/InventoryIcon/inventoryIcon";
 import { SearchIcon } from "@databiosphere/findable-ui/lib/components/common/CustomIcon/components/SearchIcon/searchIcon";
 import { ArticleIcon } from "@repo/shared/components/CustomIcon/components/ArticleIcon/articleIcon";
 import { BookmarkStarIcon } from "@repo/shared/components/CustomIcon/components/BookmarkStarIcon/bookmarkStarIcon";
@@ -5,6 +7,7 @@ import { GalaxyIcon } from "@repo/shared/components/CustomIcon/components/Galaxy
 import { LiveHelpIcon } from "@repo/shared/components/CustomIcon/components/LiveHelpIcon/liveHelpIcon";
 import { RocketLaunchIcon } from "@repo/shared/components/CustomIcon/components/RocketLaunchIcon/rocketLaunchIcon";
 import { SmartToyIcon } from "@repo/shared/components/CustomIcon/components/SmartToyIcon/smartToyIcon";
+import { SparkleIcon } from "@repo/shared/components/CustomIcon/components/SparkleIcon/sparkleIcon";
 import { YouTubeIcon } from "@repo/shared/components/CustomIcon/components/YouTubeIcon/youTubeIcon";
 import type { LearnCard } from "./types";
 
@@ -67,10 +70,32 @@ export const CARDS: LearnCard[] = [
     title: "Sequence Search Workflows",
   },
   {
+    StartIcon: SearchIcon,
+    href: ROUTES.LOGAN_SEARCH_LEARN,
+    isLoganSearchGated: true,
+    secondaryText:
+      "Find the SRA runs a DNA sequence occurs in, with Logan's assembled contigs: inputs, limits, scores and results.",
+    title: "Logan Search",
+  },
+  {
     StartIcon: SmartToyIcon,
     href: "/learn/mcp",
     secondaryText:
       "Connect AI assistants like Claude to the BRC catalog and ENA search via the Model Context Protocol.",
     title: "MCP Server",
+  },
+  {
+    StartIcon: SparkleIcon,
+    href: "/learn/primaeon",
+    secondaryText:
+      "Run selection analysis in your browser with PrimAeon, and learn when to use HyphAeon, ChronAeon, or HyPhy.",
+    title: "PrimAeon",
+  },
+  {
+    StartIcon: InventoryIcon,
+    href: ROUTES.ASSOCIATED_TOOLS_LEARN,
+    secondaryText:
+      "Sequence search, selection analysis, recombination scanning, transmission surveillance, dating and phylodynamics, and phylogenetic inference tools supported by BRC Analytics.",
+    title: "Associated Tools",
   },
 ];

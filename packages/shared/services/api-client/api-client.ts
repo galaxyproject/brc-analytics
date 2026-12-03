@@ -1,12 +1,19 @@
 import { API_BASE_URL } from "@repo/shared/config/api";
+import { waitForBrowserId } from "@repo/shared/services/assistant-api-client";
+import {
+  type BionymClaims,
+  type BionymGraph,
+  type GeneResponse,
+  type GeneSearchResponse,
+} from "@repo/shared/services/genes/types";
 import ky, { type HTTPError } from "ky";
 import type {
   FavoriteResponse,
+  LoganSearchPage,
   SavedAnalysisDetail,
   SavedAnalysisRestoreResponse,
   SavedAnalysisSummary,
   UserMeResponse,
-  UserPreferences,
   WorkflowRunCreateRequest,
   WorkflowRunResponse,
 } from "./types";
@@ -32,7 +39,7 @@ const httpClient = ky.create({
 export const apiClient = {
   createFavorite: async (
     entity_id: string,
-    entity_type = "assembly"
+    entity_type: string
   ): Promise<FavoriteResponse> => {
     return httpClient
       .post("favorites", { json: { entity_id, entity_type } })
@@ -47,7 +54,7 @@ export const apiClient = {
 
   deleteFavorite: async (
     entity_id: string,
-    entity_type = "assembly"
+    entity_type: string
   ): Promise<void> => {
     await httpClient.delete(`favorites/${entity_type}/${entity_id}`);
   },
@@ -56,16 +63,57 @@ export const apiClient = {
     await httpClient.delete(`saved_analyses/${id}`);
   },
 
-  getFavorites: async (
-    entity_type = "assembly"
-  ): Promise<FavoriteResponse[]> => {
+  getFavorites: async (entity_type?: string): Promise<FavoriteResponse[]> => {
     return httpClient
-      .get("favorites", { searchParams: { entity_type } })
+      .get("favorites", {
+        searchParams: entity_type ? { entity_type } : undefined,
+      })
       .json();
   },
 
-  getPreferences: async (): Promise<UserPreferences> => {
-    return httpClient.get("user/preferences").json();
+  getGene: async (
+    geneUid: string,
+    signal?: AbortSignal
+  ): Promise<GeneResponse> => {
+    // ky doesn't retry; useGene's query does, before showing "unavailable".
+    return httpClient
+      .get(`genes/${encodeURIComponent(geneUid)}`, { retry: 0, signal })
+      .json();
+  },
+
+  getGeneBionym: async (
+    geneUid: string,
+    signal?: AbortSignal
+  ): Promise<BionymClaims> => {
+    // ky doesn't retry; useGeneBionym's query does.
+    return httpClient
+      .get(`genes/${encodeURIComponent(geneUid)}/bionym`, {
+        retry: 0,
+        signal,
+      })
+      .json();
+  },
+
+  getGeneBionymGraph: async (
+    geneUid: string,
+    signal?: AbortSignal
+  ): Promise<BionymGraph> => {
+    // ky doesn't retry; useGeneBionymGraph's query does.
+    return httpClient
+      .get(`genes/${encodeURIComponent(geneUid)}/bionym/graph`, {
+        retry: 0,
+        signal,
+      })
+      .json();
+  },
+
+  getLoganSearches: async (
+    offset = 0,
+    limit = 20
+  ): Promise<LoganSearchPage> => {
+    return httpClient
+      .get("user/logan_searches", { searchParams: { limit, offset } })
+      .json();
   },
 
   getSavedAnalyses: async (): Promise<SavedAnalysisSummary[]> => {
@@ -84,24 +132,22 @@ export const apiClient = {
     return httpClient.get("workflow_runs").json();
   },
 
-  restoreSavedAnalysis: async (
+  openSavedAnalysis: async (
     id: string
   ): Promise<SavedAnalysisRestoreResponse> => {
-    return httpClient.post(`saved_analyses/${id}/restore`).json();
+    // Opening binds the restored session to this browser.
+    await waitForBrowserId();
+    return httpClient.post(`saved_analyses/${id}/open`).json();
   },
 
-  saveAnalysis: async (
-    session_id: string,
-    title?: string
-  ): Promise<SavedAnalysisSummary> => {
+  searchGenes: async (
+    q: string,
+    limit: number,
+    signal?: AbortSignal
+  ): Promise<GeneSearchResponse> => {
+    // ky doesn't retry; useGeneSearch's query does.
     return httpClient
-      .post("saved_analyses", { json: { session_id, title } })
+      .get("genes/search", { retry: 0, searchParams: { limit, q }, signal })
       .json();
-  },
-
-  updatePreferences: async (
-    preferences: UserPreferences
-  ): Promise<UserPreferences> => {
-    return httpClient.put("user/preferences", { json: preferences }).json();
   },
 };

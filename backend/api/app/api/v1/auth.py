@@ -1,14 +1,17 @@
 import logging
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Cookie, Depends, Response
+from fastapi import APIRouter, Cookie, Depends, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import SESSION_COOKIE_NAME, get_settings
-from app.core.dependencies import get_auth_service
+from app.core.config import get_settings
+from app.core.dependencies import get_auth_service, get_session_service
+from app.core.session_signing import forget_browser
 from app.db.crud import upsert_user_from_claims
 from app.db.session import get_db_session
 from app.services.auth_service import COOKIE_NAME, AuthService
+from app.services.session_service import SessionService
 
 logger = logging.getLogger(__name__)
 
@@ -17,15 +20,16 @@ router = APIRouter()
 
 @router.get("/login")
 async def login(
-    auth: AuthService = Depends(get_auth_service),
+    auth: Annotated[AuthService, Depends(get_auth_service)],
+    provider: Literal["google"] | None = None,
 ) -> RedirectResponse:
     """Initiate the OIDC login flow.
 
     Redirects the browser to Keycloak's authorization endpoint with
     PKCE parameters. The code verifier is stored in Redis, keyed by the
-    state parameter.
+    state parameter. Galaxy signup can opt into the Google broker directly.
     """
-    authorization_url, _state = await auth.build_authorization_url()
+    authorization_url, _state = await auth.build_authorization_url(provider=provider)
     return RedirectResponse(url=authorization_url, status_code=302)
 
 
@@ -134,19 +138,21 @@ async def me(
 
 @router.post("/logout")
 async def logout(
+    request: Request,
     brc_session: str | None = Cookie(default=None, alias=COOKIE_NAME),
     auth: AuthService = Depends(get_auth_service),
+    session_service: SessionService = Depends(get_session_service),
 ) -> JSONResponse:
     """Clear the user's session from Redis and remove the auth cookie.
 
-    Also clears the assistant session cookie so a shared browser doesn't
-    leave the prior user's assistant session reachable after logout (the
-    restore/delete endpoints gate purely on possession of that cookie).
+    Also unbinds the browser from its assistant sessions and clears its
+    cookie, so a shared browser doesn't leave the prior user's conversations
+    reachable after logout.
     """
     if brc_session:
         await auth.revoke_session_tokens(brc_session)
 
     resp = JSONResponse(content={"message": "Logged out"})
     resp.delete_cookie(COOKIE_NAME, path="/")
-    resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    await forget_browser(session_service, request.cookies, resp)
     return resp

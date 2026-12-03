@@ -1,8 +1,17 @@
 import {
+  WORKFLOW_CATEGORY_ID,
   WORKFLOW_PLOIDY,
   WORKFLOW_SCOPE,
 } from "@repo/shared/apis/schema-types";
 import type { Workflow } from "@repo/shared/apis/workflow";
+
+/**
+ * The catalog category Differential Expression Analysis is listed under. The
+ * workflow is not in the catalog, so the assembly's workflow listing adds it
+ * to this category.
+ */
+export const DIFFERENTIAL_EXPRESSION_ANALYSIS_CATEGORY =
+  WORKFLOW_CATEGORY_ID.TRANSCRIPTOMICS;
 
 export const DIFFERENTIAL_EXPRESSION_ANALYSIS: Workflow = {
   assemblyCountMax: 1,

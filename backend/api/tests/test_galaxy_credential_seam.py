@@ -22,6 +22,7 @@ from app.models.galaxy import GalaxyJobResponse
 from app.services.auth_service import COOKIE_NAME
 from app.services.galaxy_service import GalaxyService
 from tests.test_catalog_data import SAMPLE_ORGANISMS, SAMPLE_WORKFLOWS
+from tests.test_galaxy_submit_ownership import empty_cache
 
 SUBMISSION_PAYLOAD = {"sequence": "ACGT", "indexes": ["GENOMIC_BCT"]}
 USER_TOKEN = jwt.encode(
@@ -52,7 +53,7 @@ def seam(tmp_path, monkeypatch):
     get_settings.cache_clear()
     dependencies.reset_all_services()
 
-    fake_cache = MagicMock()
+    fake_cache = empty_cache()
     fake_cache.clear_caches = AsyncMock(return_value=0)
     fake_cache.close = AsyncMock()
 

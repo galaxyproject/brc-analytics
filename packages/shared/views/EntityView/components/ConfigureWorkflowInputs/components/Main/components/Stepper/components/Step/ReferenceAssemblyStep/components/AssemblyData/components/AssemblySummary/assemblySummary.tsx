@@ -1,5 +1,5 @@
-import { BUTTON_PROPS } from "@databiosphere/findable-ui/lib/components/common/Button/constants";
 import { GridTable } from "@databiosphere/findable-ui/lib/components/Table/table.styles";
+import { BUTTON_PRESETS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/presets";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import {
   Button,
@@ -12,8 +12,11 @@ import {
   Typography,
 } from "@mui/material";
 import { ScientificName } from "@repo/shared/components/ScientificName/scientificName";
+import {
+  StyledRoundedPaper,
+  StyledStack,
+} from "@repo/shared/views/EntityView/components/ConfigureWorkflowInputs/components/Main/components/Stepper/components/Step/components/SelectorSummary/selectorSummary.styles";
 import { Fragment, type JSX } from "react";
-import { StyledRoundedPaper, StyledStack } from "./assemblySummary.styles";
 import { type Props } from "./types";
 
 /**
@@ -38,7 +41,7 @@ export const AssemblySummary = ({
           <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
             1 Assembly Selected
           </Typography>
-          <Button {...BUTTON_PROPS.SECONDARY_CONTAINED} onClick={onEdit}>
+          <Button {...BUTTON_PRESETS.SECONDARY_OUTLINED} onClick={onEdit}>
             Edit
           </Button>
         </StyledStack>

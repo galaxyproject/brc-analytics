@@ -1,71 +1,61 @@
 import { WORKFLOW_CATEGORY_ID } from "@repo/shared/apis/schema-types";
+import { DIFFERENTIAL_EXPRESSION_ANALYSIS } from "@repo/shared/workflow/differentialExpressionAnalysis";
 import { LMLS_WORKFLOWS } from "@repo/shared/workflow/lmls";
-import { buildWorkflowCategory, buildWorkflowGates } from "./gates";
+import {
+  buildWorkflow,
+  buildWorkflowCategory,
+  buildWorkflowGates,
+  HYPHY_TRS_ID,
+  UNGATED_TRS_ID,
+} from "./gates";
 
-const HYPHY_TRS_ID =
-  "#workflow/github.com/iwc-workflows/hyphy/capheine-core-and-compare/versions/v0.2";
-const UNGATED_TRS_ID = "#workflow/github.com/iwc-workflows/something/main";
+const HYPHY = buildWorkflow(HYPHY_TRS_ID);
+const UNGATED = buildWorkflow(UNGATED_TRS_ID);
 
-describe("isWorkflowAllowed", () => {
-  it("allows a workflow that no gate matches, whatever the flag state", () => {
-    expect(
-      buildWorkflowGates().isWorkflowAllowed({ trsId: UNGATED_TRS_ID })
-    ).toBe(true);
+describe("filterWorkflows", () => {
+  it("keeps a workflow that no gate matches, whatever the flag state", () => {
+    for (const gates of [buildWorkflowGates(), buildWorkflowGates(true)]) {
+      expect(gates.filterWorkflows([UNGATED])).toEqual([UNGATED]);
+    }
   });
 
-  it("gates the Hyphy workflow on the demo flag", () => {
-    expect(
-      buildWorkflowGates().isWorkflowAllowed({ trsId: HYPHY_TRS_ID })
-    ).toBe(false);
-    expect(
-      buildWorkflowGates(true).isWorkflowAllowed({ trsId: HYPHY_TRS_ID })
-    ).toBe(true);
-  });
-
-  it("matches Hyphy by prefix, so a new version stays gated", () => {
-    // The trailing segment is a version, so the rule cannot be an exact match.
-    expect(
-      buildWorkflowGates().isWorkflowAllowed({
-        trsId: `${HYPHY_TRS_ID}-a-later-version`,
-      })
-    ).toBe(false);
+  it("keeps the Hyphy workflow with the demo flag off", () => {
+    expect(buildWorkflowGates().filterWorkflows([HYPHY])).toEqual([HYPHY]);
   });
 
   it("gates every LMLS workflow on the demo flag", () => {
-    const disabled = buildWorkflowGates();
-    const enabled = buildWorkflowGates(true);
-    for (const { trsId } of LMLS_WORKFLOWS) {
-      expect(disabled.isWorkflowAllowed({ trsId })).toBe(false);
-      expect(enabled.isWorkflowAllowed({ trsId })).toBe(true);
-    }
+    expect(buildWorkflowGates().filterWorkflows(LMLS_WORKFLOWS)).toEqual([]);
+    expect(buildWorkflowGates(true).filterWorkflows(LMLS_WORKFLOWS)).toEqual(
+      LMLS_WORKFLOWS
+    );
+  });
+
+  it("keeps Differential Expression Analysis", () => {
+    expect(
+      buildWorkflowGates().filterWorkflows([DIFFERENTIAL_EXPRESSION_ANALYSIS])
+    ).toEqual([DIFFERENTIAL_EXPRESSION_ANALYSIS]);
   });
 });
 
 describe("bindWorkflowGates", () => {
   it("closes every gate when the demo flag is off and opens them all when it is on", () => {
     // The single-flag guarantee, asserted in both directions: the off half
-    // pins that each named gate is actually shut, the on half that the one
-    // flag opens all of them — at both gating levels together.
-    const gatedTrsIds = [
-      HYPHY_TRS_ID,
-      ...LMLS_WORKFLOWS.map(({ trsId }) => trsId),
-    ];
-    const gatedCategory = buildWorkflowCategory(WORKFLOW_CATEGORY_ID.ASSEMBLY, [
-      UNGATED_TRS_ID,
-      ...gatedTrsIds,
+    // pins that each gated workflow is actually held back, the on half that
+    // the one flag releases all of them — through both methods.
+    const category = buildWorkflowCategory(WORKFLOW_CATEGORY_ID.OTHER, [
+      UNGATED,
+      ...LMLS_WORKFLOWS,
     ]);
 
     const disabled = buildWorkflowGates();
-    for (const trsId of gatedTrsIds) {
-      expect(disabled.isWorkflowAllowed({ trsId })).toBe(false);
-    }
-    expect(disabled.filterCategories([gatedCategory])).toEqual([]);
+    expect(disabled.filterWorkflows(LMLS_WORKFLOWS)).toEqual([]);
+    expect(disabled.filterCategories([category])).toEqual([
+      { ...category, workflows: [UNGATED] },
+    ]);
 
     const enabled = buildWorkflowGates(true);
-    for (const trsId of gatedTrsIds) {
-      expect(enabled.isWorkflowAllowed({ trsId })).toBe(true);
-    }
-    expect(enabled.filterCategories([gatedCategory])).toEqual([gatedCategory]);
+    expect(enabled.filterWorkflows(LMLS_WORKFLOWS)).toEqual(LMLS_WORKFLOWS);
+    expect(enabled.filterCategories([category])).toEqual([category]);
   });
 
   it("returns the same rules for a given flag state", () => {
@@ -79,8 +69,10 @@ describe("bindWorkflowGates", () => {
     // Both flag states: the views filter prerendered page props, so neither
     // path may return the caller's own array.
     const categories = [buildWorkflowCategory(WORKFLOW_CATEGORY_ID.OTHER)];
+    const workflows = [UNGATED];
     for (const gates of [buildWorkflowGates(), buildWorkflowGates(true)]) {
       expect(gates.filterCategories(categories)).not.toBe(categories);
+      expect(gates.filterWorkflows(workflows)).not.toBe(workflows);
     }
   });
 });

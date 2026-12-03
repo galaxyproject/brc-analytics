@@ -26,6 +26,9 @@ class AssistantDeps:
     # The session's Logan snapshot (LoganSnapshot as a dict), when the
     # conversation was opened from a search. Rendered into instructions.
     logan: Optional[dict] = None
+    # What LOGAN_NARROWING_MODE adds after the Logan block on this turn only;
+    # never stored on the session. None in the default mode.
+    logan_note: Optional[str] = None
 
 
 def search_organisms(deps: AssistantDeps, query: str) -> str:
@@ -97,11 +100,11 @@ def get_workflow_details(deps: AssistantDeps, iwc_id: str) -> str:
     """Get detailed information about a specific workflow including its parameters.
 
     Args:
-        iwc_id: the IWC workflow identifier
+        iwc_id: the workflow's IWC id or TRS id (with or without /versions/...)
     """
     details = deps.catalog.get_workflow_details(iwc_id)
     if not details:
-        return f"Workflow '{iwc_id}' not found."
+        return "Workflow not found in catalog."
     return json.dumps(details, indent=2)
 
 
@@ -109,7 +112,7 @@ def check_compatibility(deps: AssistantDeps, iwc_id: str, accession: str) -> str
     """Check whether a workflow and genome assembly are compatible (ploidy, taxonomy, annotation).
 
     Args:
-        iwc_id: the IWC workflow identifier
+        iwc_id: the workflow's IWC id or TRS id (with or without /versions/...)
         accession: the genome assembly accession
     """
     result = deps.catalog.check_workflow_assembly_compatibility(iwc_id, accession)

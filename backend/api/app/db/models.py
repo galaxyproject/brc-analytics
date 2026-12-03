@@ -6,7 +6,9 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -110,6 +112,19 @@ class SavedAnalysis(Base):
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     schema: Mapped[dict] = mapped_column(JSON_COLUMN, nullable=False)
     messages: Mapped[list] = mapped_column(JSON_COLUMN, nullable=False)
+    # pydantic-ai's own message history, including tool calls and returns.
+    # Without it a resumed conversation has no memory of anything the agent
+    # looked up -- restore_saved_session used to rebuild from display
+    # messages alone.
+    agent_message_history: Mapped[list] = mapped_column(
+        JSON_COLUMN, default=list, nullable=False, server_default="[]"
+    )
+    # The live session's metadata -- notably the Logan job a conversation was
+    # opened from. It is not in either transcript, so a session rehydrated
+    # after its TTL would otherwise come back unbound from that job.
+    session_metadata: Mapped[dict] = mapped_column(
+        JSON_COLUMN, default=dict, nullable=False, server_default="{}"
+    )
     source_session: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -124,6 +139,20 @@ class SavedAnalysis(Base):
     )
 
     user: Mapped[User] = relationship(back_populates="saved_analyses")
+
+    __table_args__ = (
+        # One row per conversation. source_session points at the currently
+        # live Redis session, so the per-turn write is an upsert rather than
+        # the INSERT that used to duplicate a row on every save click.
+        # NULLs compare distinct in both Postgres and SQLite, so analyses
+        # whose session has expired do not collide.
+        Index(
+            "uq_saved_analyses_user_session",
+            "user_id",
+            "source_session",
+            unique=True,
+        ),
+    )
 
 
 class WorkflowRun(Base):
@@ -281,6 +310,9 @@ class AssistantTurnLog(Base):
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     model: Mapped[str | None] = mapped_column(String(255), nullable=True)
     provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The Logan search the session was opened from, so those turns can be
+    # found without reading transcripts. Null for every other conversation.
+    logan_job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utcnow,
@@ -294,6 +326,7 @@ class AssistantTurnLog(Base):
         # time, so this serves it without a sort node.
         Index("ix_assistant_turn_log_session_created", "session_id", "created_at"),
         Index("ix_assistant_turn_log_created_at", "created_at"),
+        Index("ix_assistant_turn_log_logan_job_id", "logan_job_id"),
         # Partial: 'success' dominates and would never use an index, but it
         # would still cost an index insert on every turn.
         Index(
@@ -301,4 +334,147 @@ class AssistantTurnLog(Base):
             "created_at",
             postgresql_where=text("outcome <> 'success'"),
         ),
+    )
+
+
+class KmindexSubmission(Base):
+    """One row per Logan/kmindex search submitted, whoever submitted it.
+
+    Analytics, not ownership -- that is `galaxy_jobs`, which only knows about
+    signed-in users. This counts everything, so native traffic (anonymous or
+    signed in) can be told apart from searches that came through the partner
+    API, and neither side has to be reconstructed from Galaxy afterwards.
+    """
+
+    __tablename__ = "kmindex_submissions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    galaxy_job_id: Mapped[str] = mapped_column(Text, nullable=False)
+    # "native" (brc-analytics.org itself), "partner" (the partner API, over
+    # HTTP or MCP), or "mcp" (a keyless search from the MCP server).
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    partner_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The Galaxy identity the job ran as: "service" or "user".
+    identity: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Same rationale as AssistantTurnLog.user_id: deleting a user anonymizes
+    # the row rather than punching a hole in the counts.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    indexes: Mapped[list[str]] = mapped_column(
+        JSON_COLUMN, default=list, nullable=False
+    )
+    query_bases: Mapped[int] = mapped_column(Integer, nullable=False)
+    threshold: Mapped[float] = mapped_column(Float, nullable=False)
+    zvalue: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint("galaxy_job_id", name="uq_kmindex_submissions_galaxy_job_id"),
+        Index("ix_kmindex_submissions_created_at", "created_at"),
+        Index("ix_kmindex_submissions_user_id_created_at", "user_id", "created_at"),
+    )
+
+
+class KmindexNotification(Base):
+    """An email someone asked for when a Logan search finishes.
+
+    Kept apart from kmindex_submissions so the address never sits beside the
+    analytics. The address is cleared as soon as the row stops being pending,
+    and finished rows are deleted after a retention window.
+    """
+
+    __tablename__ = "kmindex_notifications"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    # A search Galaxy is slow to start comes back with only a tool request id;
+    # the job id is filled in once the job exists.
+    galaxy_job_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tool_request_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # A search kept while Galaxy was down has neither id yet; the hold fills
+    # them in when it sends the search.
+    hold_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, index=True
+    )
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    # The results-URL prefix chosen at submit time, ending in job=.
+    result_url: Mapped[str] = mapped_column(Text, nullable=False)
+    # pending, then one of sent / failed_sent / stopped_sent / undeliverable,
+    # or expired when it outlived the hard deadline without any of those.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        nullable=False,
+    )
+    last_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "galaxy_job_id IS NOT NULL OR tool_request_id IS NOT NULL "
+            "OR hold_id IS NOT NULL",
+            name="ck_kmindex_notifications_target",
+        ),
+        Index("ix_kmindex_notifications_status_created_at", "status", "created_at"),
+    )
+
+
+class KmindexHeldSearch(Base):
+    """A Logan search kept because Galaxy wasn't answering when it was sent.
+
+    The watcher sends it once Galaxy answers again. The search itself is
+    cleared as soon as it is sent, refused or given up on.
+    """
+
+    __tablename__ = "kmindex_held_searches"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    # Who sent it and what it is, as kmindex_pending keys it: the same search
+    # sent again while held is the same hold. Cleared with the search, since
+    # it carries a hash of the sender's address.
+    search_key: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
+    # The KmindexQuerySubmission as JSON, until it is sent.
+    submission: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # waiting, then sent, failed (Galaxy refused it) or expired.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="waiting")
+    tool_request_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    galaxy_job_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        nullable=False,
+    )
+    last_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        Index("ix_kmindex_held_searches_status_created_at", "status", "created_at"),
     )

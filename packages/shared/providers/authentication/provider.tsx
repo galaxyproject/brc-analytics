@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@repo/shared/config/api";
+import { forgetBrowserId } from "@repo/shared/services/assistant-browser-id";
 import {
   createContext,
   type JSX,
@@ -74,10 +75,14 @@ export function AuthProvider({
   }, [loginEnabled]);
 
   const login = useCallback(() => {
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- backend oauth route, not a next page
     window.location.href = `${API_BASE_URL}/auth/login`;
   }, []);
 
   const logout = useCallback(async () => {
+    // Signed out on the page first: anything reading the account stops now,
+    // rather than sending one more request against a session being ended.
+    setUser(null);
     try {
       await fetch(`${API_BASE_URL}/auth/logout`, {
         credentials: "include",
@@ -86,7 +91,11 @@ export function AuthProvider({
     } catch {
       // Best-effort logout.
     }
-    setUser(null);
+    // A logout that succeeds clears the assistant's browser id cookie, and the
+    // cached /info would then let the next session-binding request mint a second
+    // id alongside a fresh /info's. Dropped whatever the outcome: a fresh /info
+    // only costs a round-trip.
+    forgetBrowserId();
   }, []);
 
   return (

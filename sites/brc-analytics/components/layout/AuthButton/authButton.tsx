@@ -1,3 +1,4 @@
+import { BUTTON_PRESETS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/presets";
 import KeyboardArrowDownRoundedIcon from "@mui/icons-material/KeyboardArrowDownRounded";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
 import {
@@ -44,7 +45,7 @@ export function AuthButton(): JSX.Element | null {
 
   if (!isAuthenticated) {
     return (
-      <Button color="primary" onClick={login} size="small" variant="outlined">
+      <Button {...BUTTON_PRESETS.SECONDARY_MEDIUM_OUTLINED} onClick={login}>
         Sign In
       </Button>
     );
@@ -107,17 +108,8 @@ export function AuthButton(): JSX.Element | null {
           )}
         </UserMenuHeader>
         <Divider component="li" />
-        <MenuItem onClick={() => navigateTo("/data/favorites")}>
-          Favorites
-        </MenuItem>
-        <MenuItem onClick={() => navigateTo("/assistant/saved")}>
-          Saved Analyses
-        </MenuItem>
-        <MenuItem onClick={() => navigateTo("/account/workflow-runs")}>
-          Workflow Runs
-        </MenuItem>
-        <MenuItem onClick={() => navigateTo("/account/preferences")}>
-          Preferences
+        <MenuItem onClick={() => navigateTo("/account")}>
+          Your workspace
         </MenuItem>
         <Divider component="li" />
         <MenuItem onClick={handleLogout}>

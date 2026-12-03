@@ -16,6 +16,8 @@ The app is written with TypeScript and Next.js. Run `npm run typecheck` (`tsc --
 
 The app can be run for development using `npm run dev:brc` (BRC) or `npm run dev:ga2` (GA2), and accessed at `http://localhost:3000`.
 
+Gene pages (`/data/genes`) are behind the `demo` feature flag: open any page with `?demo=true` once to turn it on in that browser. They read from the backend API at `http://localhost:8000`, which needs gene data; see [Gene data (local)](backend/api/README.md#gene-data-local).
+
 ## Building the app locally
 
 Build with `npm run build-local:brc` (BRC) or `npm run build-local:ga2` (GA2), then serve the built app with `npm run start:brc` / `npm run start:ga2`, accessed at `http://localhost:3000`.
@@ -38,7 +40,7 @@ To stop the stack:
 cd backend && docker compose down
 ```
 
-Note: The backend uses `backend/api/.env.example` for default configuration. To customize settings, create `backend/api/.env` which will override the defaults.
+Note: The backend uses `backend/api/.env.example` for default configuration. To customize settings, create `backend/api/.env` which will override the defaults. Settings that switch a feature on just by being present, like `DATABASE_URL` and `AI_API_KEY`, are commented out there and need to go in `backend/api/.env`.
 
 # BRC Analytics Data Catalog
 

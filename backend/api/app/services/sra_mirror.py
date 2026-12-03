@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypeVar
 
 import duckdb
 
@@ -77,6 +77,7 @@ _ACCESSION_BATCH_SIZE = 500
 # promising a column the file may not have. If you add a column to a query,
 # add it here in the same change.
 CAPABILITY_ANNOTATION = "annotation"
+CAPABILITY_BIOSAMPLE = "biosample"
 CAPABILITY_COHORT = "cohort"
 CAPABILITY_COORDINATES = "coordinates"
 CAPABILITY_EXPORT = "export"
@@ -101,6 +102,12 @@ _RUN_DETAIL_COLUMNS: Tuple[str, ...] = (
 
 _CAPABILITY_COLUMNS: Dict[str, Tuple[str, ...]] = {
     CAPABILITY_ANNOTATION: _RUN_DETAIL_COLUMNS,
+    # Kept out of _RUN_DETAIL_COLUMNS for the reason coordinates are: the
+    # builder has written `biosample` since schema_version 5, but the
+    # schema_version 3 file predates it, and annotating a page must not go
+    # dark there to add one optional field. runs_by_accession asks this
+    # capability and selects NULL when it is closed.
+    CAPABILITY_BIOSAMPLE: ("acc", "biosample"),
     CAPABILITY_COHORT: (
         "acc",
         "assay_type",
@@ -208,9 +215,8 @@ EXPORT_UNAVAILABLE = "unavailable"
 # runs -- so a pathological selection is an order of magnitude past that. 5M
 # is ~3.3x the largest measured probe and holds the artifact to ~75 MB parquet
 # / ~740 MB TSV and the write to ~7s, which matters because the write happens
-# inside the process-wide aggregation lock where it delays every other user's
-# search. Past that a browser download stops being a useful way to move the
-# data anyway.
+# inside a merge slot, holding the full hit list in memory while it runs. Past
+# that a browser download stops being a useful way to move the data anyway.
 EXPORT_MAX_ROWS = 5_000_000
 
 # Retention. Exports are ~16 MB each and nothing else ever deletes them.
@@ -306,6 +312,22 @@ _SORTABLE_COLUMNS: Dict[str, str] = {
 # with non-zero runs in the mirror. NCBI's 2024 ICTV-aligned virus
 # renames produced new species-level taxids (HIV-1 = 3418650, not the
 # old 11676, etc.) -- using the new ones.
+#
+# Note: These aliases are being transitioned to living in the catalog
+# input (`other_names` in taxa.yml). Any new aliases should be
+# mirrored there, in display format. Currently, it's assumed that the
+# aliases in taxa.yml will be matched against loosely with respect
+# to punctuation (e.g. only "C. auris" is listed, not "C.auris"); when the
+# aliases below are retired in favor of the catalog data, it may be
+# necessary to update the matching algorithm and/or add some missing
+# name variants to taxa.yml.
+#
+# Additional notes regarding mirrored aliases:
+# - Aliases already received from NCBI are not included in the catalog input.
+# - All taxonomy IDs below are for species, as that's what organisms
+#   correspond to, but the catalog's aliases may be applied to taxa of
+#   any level, and so are narrowed as appropriate (e.g. "COVID-19" is linked
+#   specifically to SARS-CoV-2, not the entire SARS-CoV species).
 _ORGANISM_ALIASES: Dict[str, int] = {
     # Viruses
     "sars-cov-2": 3418604,
@@ -809,7 +831,7 @@ def _shape_geography(
     return geography
 
 
-def _export_sql(with_coordinates: bool) -> str:
+def _export_sql(with_coordinates: bool, with_metadata: bool = False) -> str:
     """Materialize a complete hit list, joined to the mirror, as one parquet.
 
     The hits arrive as a staging file read inline for the same reason
@@ -853,8 +875,11 @@ def _export_sql(with_coordinates: bool) -> str:
         are appended rather than always selected, because a mirror older than
         schema_version 6 would fail the whole write for them -- and an export
         of 13 columns is worth far more than no export at all.
+    @param with_metadata: whether $3 binds a MAP of footer key-values. Bound
+        rather than spliced in, since one of them is a user's FASTA header.
     """
     coordinates = ", r.lat AS latitude, r.lon AS longitude" if with_coordinates else ""
+    metadata = ", KV_METADATA $3" if with_metadata else ""
     return f"""
         COPY (
           SELECT h.accession, h.score,
@@ -876,7 +901,7 @@ def _export_sql(with_coordinates: bool) -> str:
                             'fp_correction':'DOUBLE'}}) h
           LEFT JOIN runs r ON r.acc = h.accession
           ORDER BY h.ordinal
-        ) TO $2 (FORMAT parquet, COMPRESSION zstd)
+        ) TO $2 (FORMAT parquet, COMPRESSION zstd{metadata})
     """
 
 
@@ -1062,6 +1087,35 @@ def sweep_exports(export_dir: str) -> int:
     return deleted
 
 
+_T = TypeVar("_T")
+
+# Least time from the end of one reopen attempt, successful or not, to the
+# start of the next. Each one ends every other reader's query, so a failure
+# that keeps coming back costs them at most one cut-off a minute, and a
+# reader rerun after a reopen has that long before the next can end it.
+_REOPEN_MIN_INTERVAL_SECONDS = 60
+
+
+def _blames_the_database(exc: BaseException) -> bool:
+    """Whether a failure blames the open database rather than the statement.
+
+    Bad bytes in its buffer pool, an instance DuckDB has invalidated, a handle
+    closed under the reader: these are what a reopen can fix. An IO error
+    counts only when DuckDB calls the data corrupt, which is how every
+    corruption check in its storage layer words it ("Corrupted RLE segment",
+    "Database file appears to be corrupted", "Corrupt database file"). The
+    rest -- a full export disk, an unreadable staging file, a spill with no
+    room -- would fail the same way on a fresh instance, after the reopen had
+    ended every other reader's query. The class alone cannot tell them apart.
+    """
+    if isinstance(
+        exc,
+        (duckdb.InternalException, duckdb.FatalException, duckdb.ConnectionException),
+    ):
+        return True
+    return isinstance(exc, duckdb.IOException) and "corrupt" in str(exc).lower()
+
+
 def _synchronized(method):
     """Serialize a public method on the instance lock.
 
@@ -1077,12 +1131,19 @@ def _synchronized(method):
     Queries are sub-200ms and usually cache hits, so the serialization cost
     is negligible; per-thread duckdb cursors could restore read parallelism
     later if it ever matters.
+
+    The call goes through _retried_on_reopen like the cursor reads do, with
+    the retry outside the lock: a reopen needs the lock, and these share the
+    instance the cursor reads go bad on.
     """
 
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
-        with self._lock:
-            return method(self, *args, **kwargs)
+        def locked():
+            with self._lock:
+                return method(self, *args, **kwargs)
+
+        return self._retried_on_reopen(method.__name__, locked)
 
     return wrapper
 
@@ -1104,6 +1165,16 @@ class SRAMirrorService:
         # tools execute in FastMCP's worker threadpool, so both are touched
         # from multiple threads. RLock so a future nested call can't deadlock.
         self._lock = threading.RLock()
+        # Counts reopens, so a reader whose read failed can tell whether
+        # the connection it failed on is still the one in service.
+        self._generation = 0
+        # When the last reopen attempt ended, on time.monotonic(); None until
+        # one has.
+        self._last_reopen_at: Optional[float] = None
+        # Counts cache clears. A reopen that cannot open the file clears the
+        # cache without moving the generation, so this is what a read checks
+        # before it caches an answer.
+        self._cache_epoch = 0
         self._initialize()
 
     def _cache_get(self, key: Tuple) -> Optional[Any]:
@@ -1138,20 +1209,30 @@ class SRAMirrorService:
         while len(self._cache) >= _CACHE_MAX_ENTRIES:
             del self._cache[next(iter(self._cache))]
 
-    def _initialize(self) -> None:
+    def _initialize(self) -> bool:
         # Path('').exists() is True (it resolves to '.'), so guard the empty
         # case explicitly and require an actual file -- otherwise an unset
         # SRA_MIRROR_PATH falls through to duckdb.connect('', read_only=True),
         # which raises and logs a scary traceback on every default-deploy boot.
         if not self.mirror_path:
             logger.info("SRA_MIRROR_PATH not set -- SRA mirror service disabled")
-            return
+            return False
         if not Path(self.mirror_path).is_file():
-            logger.warning(
-                "SRA mirror not found at %s -- service will report unavailable",
-                self.mirror_path,
-            )
-            return
+            # A reopen leaves the closed handle in place rather than None, so
+            # the service stays on and its reads fail; "unavailable" is only
+            # true at startup.
+            if self._con is None:
+                logger.warning(
+                    "SRA mirror not found at %s -- service will report unavailable",
+                    self.mirror_path,
+                )
+            else:
+                logger.warning(
+                    "SRA mirror not found at %s on reopen -- the service stays "
+                    "on and its reads fail until a later reopen finds the file",
+                    self.mirror_path,
+                )
+            return False
         # Build into locals and only publish to self on full success, so a
         # query failure after connect() can't leave self._con pointing at a
         # half-initialized handle. Distinct except arms give an actionable log
@@ -1208,13 +1289,124 @@ class SRAMirrorService:
                     self.schema_version or "unknown",
                     ", ".join(missing),
                 )
-            return
+            return True
 
         # Reached only on a caught failure: close the opened handle so the
-        # file lock doesn't linger until GC, and stay unavailable.
+        # file lock doesn't linger until GC. self._con is left as it was --
+        # None at startup, so the service stays unavailable, and the closed
+        # handle on a reopen (see reopen for why that one is not cleared).
         if con is not None:
             con.close()
-        self._con = None
+        return False
+
+    @property
+    def generation(self) -> int:
+        """How many times the mirror has been reopened since startup."""
+        return self._generation
+
+    def reopen(self, seen: int) -> None:
+        """
+        Swap the connection for one on a fresh database instance.
+
+        DuckDB gives every connection to an open file the same instance, so
+        connecting again hands back the buffer pool the bad read came out of.
+        Closing this connection first is what lets go of it. That waits for
+        any cursor still running on another thread and then ends it, which is
+        why the reads go through _retried_on_reopen.
+
+        @param seen: the generation the caller's read failed on. A reopen
+            another caller has done since is not repeated, and none is tried
+            within _REOPEN_MIN_INTERVAL_SECONDS of the last attempt.
+        """
+        with self._lock:
+            if self._con is None or self._generation != seen:
+                return
+            if (
+                self._last_reopen_at is not None
+                and time.monotonic() - self._last_reopen_at
+                < _REOPEN_MIN_INTERVAL_SECONDS
+            ):
+                return
+            try:
+                # Closed, not cleared. None reads to every caller as a mirror
+                # that was never configured, and that is cached as an answer;
+                # a closed handle fails the read instead, and the first read
+                # to fail once the interval is up tries the reopen again.
+                self._con.close()
+                # Before the new connection is tried, so a reopen that fails
+                # does not leave the old instance's answers being served.
+                self._cache.clear()
+                self._cache_epoch += 1
+                if not self._initialize():
+                    logger.warning(
+                        "SRA mirror at %s did not reopen; reads fail until it does",
+                        self.mirror_path,
+                    )
+                    return
+                self._generation += 1
+            finally:
+                # Taken at the end: the close waits out any query still
+                # running, which can be most of the interval by itself.
+                self._last_reopen_at = time.monotonic()
+
+    def _retried_on_reopen(self, name: str, read: Callable[[], _T]) -> _T:
+        """
+        Run a read, and once more on a reopened mirror if it fails in a way
+        that blames the open database.
+
+        A read that passes the second time is reported here, at error, since
+        nothing else will ever show that it happened -- unless what it failed
+        on was another caller's reopen cutting it off, which is logged at
+        warning, as that caller's read is the one that found the problem. One
+        that fails again is raised with the first failure as its cause and
+        left for the caller to report, so one broken read is one event. A read
+        is rerun only on a connection newer than the one it failed on: when no
+        reopen happened -- too soon after the last, or the file would not open
+        -- its own failure is raised unchanged.
+        """
+        # Under the lock, so a read that arrives while a reopen is in progress
+        # waits for it first. It is still noted before the read has its
+        # connection, so a reopen that slips in between leaves it one behind.
+        with self._lock:
+            seen = self._generation
+        try:
+            return read()
+        except duckdb.Error as first:
+            # A reopen on another thread ends this read's cursor with whatever
+            # the interrupted call happens to raise, so that case is told
+            # apart by the generation rather than by the class. Under the
+            # lock, because the cursor ends at the close and the generation
+            # only moves once the new connection is open: read unlocked, a
+            # reader cut off by a reopen still in progress looks untouched.
+            with self._lock:
+                cut_off = self._generation != seen
+            if not cut_off and not _blames_the_database(first):
+                raise
+            self.reopen(seen)
+            with self._lock:
+                reopened = self._generation != seen
+            if not reopened:
+                raise
+            try:
+                result = read()
+            except duckdb.Error as second:
+                logger.warning(
+                    "SRA mirror %s failed again after a reopen: %s", name, second
+                )
+                raise second from first
+            if cut_off:
+                logger.warning(
+                    "SRA mirror %s was cut off by a reopen and passed when rerun",
+                    name,
+                )
+            else:
+                logger.error(
+                    "SRA mirror %s failed with %s and passed on a reopened mirror",
+                    name,
+                    type(first).__name__,
+                    exc_info=first,
+                )
+            return result
 
     def is_available(self) -> bool:
         return self._con is not None
@@ -1253,10 +1445,10 @@ class SRAMirrorService:
         """A short stamp of which capabilities this mirror can serve.
 
         Exists so a cached artifact can record the mirror it was computed
-        against. A capability set cannot change while the process runs -- the
-        columns are read once at startup -- so anything derived from it is
-        stable for the lifetime of the process and changes exactly when a new
-        file is picked up. That is the property a cache key wants.
+        against. The columns are read when the mirror is opened -- at startup,
+        and again by a reopen -- so anything derived from it holds for as long
+        as one connection does and changes exactly when a different file is
+        picked up. That is the property a cache key wants.
 
         Ordered and joined rather than hashed: it is short enough to read in a
         Redis key, and a fingerprint you can eyeball beats one you have to
@@ -1713,6 +1905,14 @@ class SRAMirrorService:
         if not wanted:
             return {}
 
+        # A constant rather than an interpolated value: the choice is between
+        # two fixed expressions, never anything a caller sent.
+        biosample = (
+            "nullif(biosample, '')"
+            if self.has_capability(CAPABILITY_BIOSAMPLE)
+            else "NULL"
+        )
+
         cache_key = ("runs_by_accession", tuple(wanted))
         if (cached := self._cache_get(cache_key)) is not None:
             return cached
@@ -1726,13 +1926,13 @@ class SRAMirrorService:
             batch = wanted[start : start + _ACCESSION_BATCH_SIZE]
             rows.extend(
                 self._con.execute(
-                    """
+                    f"""
                     SELECT acc, sra_study, bioproject, organism, assay_type,
                            platform,
                            nullif(instrument, 'unspecified'),
                            librarylayout, releasedate,
                            nullif(geo_loc_name_country_calc, 'uncalculated'),
-                           mbases
+                           mbases, {biosample}
                     FROM runs WHERE acc IN (SELECT UNNEST(?))
                     """,
                     [batch],
@@ -1743,6 +1943,7 @@ class SRAMirrorService:
             r[0]: {
                 "assay_type": r[4],
                 "bioproject": r[2],
+                "biosample": r[11],
                 "country": r[9],
                 "instrument": r[6],
                 "library_layout": r[7],
@@ -1785,6 +1986,13 @@ class SRAMirrorService:
         @raises ValueError: for a column that is not sortable.
         @raises RuntimeError: when the mirror cannot answer.
         """
+        return self._retried_on_reopen(
+            "order_hits", lambda: self._order_hits(hits, column, descending)
+        )
+
+    def _order_hits(
+        self, hits: List[Dict[str, Any]], column: str, descending: bool
+    ) -> List[int]:
         expr = _SORTABLE_COLUMNS.get(column)
         if expr is None:
             raise ValueError(f"not a sortable column: {column!r}")
@@ -1851,6 +2059,11 @@ class SRAMirrorService:
         a half-filled cohort is worse than none, since the whole reason it
         exists is to be the number that can be trusted.
         """
+        return self._retried_on_reopen(
+            "cohort_for_accessions", lambda: self._cohort_for_accessions(accessions)
+        )
+
+    def _cohort_for_accessions(self, accessions: List[str]) -> Optional[Dict[str, Any]]:
         if not self._con or not accessions:
             return None
 
@@ -1873,6 +2086,9 @@ class SRAMirrorService:
             if (cached := self._cache_get(cache_key)) is not None:
                 return cached
             cursor = self._con.cursor()
+            # A reopen that lands before the cache write has already cleared
+            # the cache; this answer came from the instance it let go of.
+            taken_on = self._cache_epoch
 
         # The staging file is the join's right-hand side; it exists only for
         # the duration of the statement and never outlives the call.
@@ -1922,7 +2138,8 @@ class SRAMirrorService:
             "total": len(accessions),
         }
         with self._lock:
-            self._cache_put(cache_key, cohort)
+            if self._cache_epoch == taken_on:
+                self._cache_put(cache_key, cohort)
         return cohort
 
     # Not @_synchronized, for the same reason as cohort_for_accessions above:
@@ -1956,6 +2173,13 @@ class SRAMirrorService:
             accession/score dicts.
         @returns: the geography dict, or None if there is nothing to say.
         """
+        return self._retried_on_reopen(
+            "geography_for_hits", lambda: self._geography_for_hits(hits)
+        )
+
+    def _geography_for_hits(
+        self, hits: List[Dict[str, Any]]
+    ) -> Optional[Dict[str, Any]]:
         if not self._con or not self.has_capability(CAPABILITY_GEOGRAPHY):
             return None
         if not hits:
@@ -1990,6 +2214,8 @@ class SRAMirrorService:
             if (cached := self._cache_get(cache_key)) is not None:
                 return cached
             cursor = self._con.cursor()
+            # Checked at the cache write, as in _cohort_for_accessions.
+            taken_on = self._cache_epoch
 
         staging = None
         try:
@@ -2012,7 +2238,8 @@ class SRAMirrorService:
 
         geography = _shape_geography(rows, located)
         with self._lock:
-            self._cache_put(cache_key, geography)
+            if self._cache_epoch == taken_on:
+                self._cache_put(cache_key, geography)
         return geography
 
     # Not @_synchronized, for the reason spelled out above cohort_for_accessions:
@@ -2021,7 +2248,11 @@ class SRAMirrorService:
     # download. The cursor gives it its own connection onto the open database;
     # the lock covers only the handoff.
     def export_hits(
-        self, job_id: str, hits: List[Dict[str, Any]], export_dir: str
+        self,
+        job_id: str,
+        hits: List[Dict[str, Any]],
+        export_dir: str,
+        metadata: Optional[Dict[str, str]] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Write a search's complete hit list, enriched from the mirror, to disk.
@@ -2039,12 +2270,38 @@ class SRAMirrorService:
         @param hits: every hit, before the display cap, as accession/score/shard
             dicts in ranked order.
         @param export_dir: configured export directory.
+        @param metadata: key-values for the parquet footer -- the search's
+            query and parameters -- or None for none. The footer leaves the
+            columns, and so the TSV, exactly as they were.
         @returns: {"rows": n, "status": ...} describing what a caller may now
             advertise, or None when nothing was written and nothing should be
             said about it -- the mirror is unavailable, the feature is off, or
             there were no hits. A write failure raises rather than returning a
             status, so the caller can tell a broken write from a disabled one.
         """
+        record = self._retried_on_reopen(
+            "export_hits",
+            lambda: self._export_hits(job_id, hits, export_dir, metadata),
+        )
+        destination = export_file_path(export_dir, job_id)
+        if record is None or record["status"] != EXPORT_AVAILABLE or not destination:
+            return record
+        # Count the file, not the input. They agree only while runs.acc happens
+        # to be unique -- there is no constraint on it -- and a LEFT JOIN that
+        # fanned out would put a row count in the download's filename that the
+        # file does not have. Outside the retry: the count opens a connection
+        # of its own, so a failure there is no reason to reopen the mirror or
+        # write the export again.
+        record["rows"] = export_row_count(destination)
+        return record
+
+    def _export_hits(
+        self,
+        job_id: str,
+        hits: List[Dict[str, Any]],
+        export_dir: str,
+        metadata: Optional[Dict[str, str]],
+    ) -> Optional[Dict[str, Any]]:
         destination = export_file_path(export_dir, job_id)
         if not self._con or destination is None or not hits:
             return None
@@ -2077,14 +2334,20 @@ class SRAMirrorService:
         )
         os.close(fd)
         partial = Path(partial_name)
-        with self._lock:
-            cursor = self._con.cursor()
 
         # The staging file is the join's left-hand side and never outlives the
         # call; it carries the rank because the app's md5 tie-break has no SQL
         # equivalent, and the export ships in the order the app ranked it.
+        #
+        # Everything after mkstemp sits inside the try, the cursor and the
+        # rename included: a failure anywhere past that point must take the
+        # partial with it, or the export directory collects empty files that
+        # only the hourly sweep ever removes.
+        cursor = None
         staging = None
         try:
+            with self._lock:
+                cursor = self._con.cursor()
             staging = tempfile.NamedTemporaryFile(
                 "w", suffix=".tsv", prefix="kmindex-export-", delete=False
             )
@@ -2095,10 +2358,16 @@ class SRAMirrorService:
                     f"{'' if correction is None else correction}\n"
                 )
             staging.close()
+            parameters: List[Any] = [staging.name, str(partial)]
+            if metadata:
+                parameters.append(metadata)
             cursor.execute(
-                _export_sql(self.has_capability(CAPABILITY_COORDINATES)),
-                [staging.name, str(partial)],
+                _export_sql(
+                    self.has_capability(CAPABILITY_COORDINATES), bool(metadata)
+                ),
+                parameters,
             )
+            partial.replace(destination)
         except Exception:
             try:
                 partial.unlink(missing_ok=True)
@@ -2106,20 +2375,14 @@ class SRAMirrorService:
                 pass
             raise
         finally:
-            cursor.close()
+            if cursor is not None:
+                cursor.close()
             if staging is not None:
                 staging.close()
                 Path(staging.name).unlink(missing_ok=True)
 
-        partial.replace(destination)
-        # Count the file, not the input. They agree only while runs.acc happens
-        # to be unique -- there is no constraint on it -- and a LEFT JOIN that
-        # fanned out would put a row count in the download's filename that the
-        # file does not have.
-        return {
-            "rows": export_row_count(destination),
-            "status": EXPORT_AVAILABLE,
-        }
+        # Rows are counted by export_hits once the write is through.
+        return {"rows": None, "status": EXPORT_AVAILABLE}
 
     @_synchronized
     def get_study_runs(self, accession: str, limit: int = 200) -> Dict[str, Any]:

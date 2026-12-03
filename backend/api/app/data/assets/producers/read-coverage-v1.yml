@@ -1,0 +1,27 @@
+id: read-coverage
+version: 1
+title: Read alignments and coverage
+workflow:
+  file: workflows/read-coverage.gxwf.yml
+inputs:
+  - label: genome
+    datatype: fasta
+    source: assembly_fasta
+  - label: reads
+    datatype: fastqsanger
+outputs:
+  - label: alignments
+    role: alignments
+    filename: alignments.bam
+    datatype: bam
+    index:
+      metadata_file: bam_index
+      filename: alignments.bam.bai
+  - label: coverage
+    role: coverage
+    filename: coverage.bw
+    datatype: bigwig
+  - label: mapping_stats
+    role: mapping-stats
+    filename: mapping-stats.tsv
+    datatype: tabular

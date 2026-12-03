@@ -4,44 +4,61 @@ These cover the failure modes where an incomplete result could be presented --
 or worse, cached -- as a complete one, plus the merge-time bookkeeping. They
 stub bioblend rather than touching a real Galaxy instance.
 
-Mocked job statuses carry params=None, which models a status that did not come
-with the job's parameters -- one served from the status cache, where the field
+Mocked job statuses carry job=None, which models a status that did not come
+with the job's dict -- one served from the status cache, where the field
 is excluded. The code under test then falls back to the stubbed show_job, which
 is the path most of these tests are exercising. TestJobMetadataIsFetchedOnce
 covers the other side, where the parameters are carried and no fetch happens.
 """
 
+import asyncio
+import dataclasses
 import json
 import logging
+import time
 from typing import get_args
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
+import requests
 from pydantic import ValidationError
 
 from app.core.cache import CacheTTL
+from app.core.galaxy_credential import GalaxyCredential
 from app.models.galaxy import (
     MAX_QUERY_BASES,
+    UNNAMED_QUERY,
     GalaxyJobState,
     GalaxyJobStatus,
     KmindexHit,
     KmindexQuerySubmission,
     KmindexSort,
+    query_bases,
 )
 from app.services import galaxy_service
 from app.services.galaxy_service import (
     KMINDEX_AGG_CACHE_PREFIX,
     KMINDEX_AGGREGATING_PREFIX,
+    KMINDEX_INDEX_CACHE_PREFIX,
+    KMINDEX_INDEX_COOLDOWN_PREFIX,
+    KMINDEX_INDEX_COOLDOWN_SECONDS,
+    KMINDEX_INDEX_LAST_GOOD_PREFIX,
     KMINDEX_ORDER_CACHE_PREFIX,
     KMINDEX_UNATTRIBUTED,
     GalaxyJobAggregating,
     GalaxyJobFailed,
     GalaxyJobNotComplete,
+    GalaxyJobNotFound,
     GalaxyService,
+    KmindexExportTooLarge,
+    KmindexFiltersUnavailable,
     _default_order,
     _submitted_index_names,
     _submitted_threshold,
+    _submitted_zvalue,
 )
+from app.services.kmindex_filters import KmindexFilters
+from app.services.kmindex_indexes import FALLBACK_INDEX_NAMES
 from app.services.sra_mirror import _SORTABLE_COLUMNS
 
 
@@ -54,6 +71,7 @@ def service(monkeypatch):
     get_settings.cache_clear()
 
     cache = MagicMock()
+    cache.claim = AsyncMock(return_value=True)
     cache.delete = AsyncMock(return_value=True)
     cache.get = AsyncMock(return_value=None)
     cache.set = AsyncMock(return_value=True)
@@ -70,18 +88,21 @@ class TestJobOutputsFailFast:
     """A failure reading outputs must not look like 'this job had no outputs'."""
 
     @pytest.mark.asyncio
-    async def test_show_dataset_failure_raises_rather_than_returning_empty(
+    async def test_outputs_come_from_the_job_dict_without_a_get_per_output(
         self, service
     ):
+        # An all-index search has thousands of outputs. One show_dataset each,
+        # on the poll that sees the job finish, is the burst Galaxy 429s.
         service.gi.jobs.show_job = MagicMock(
-            return_value={"outputs": {"out1": {"id": "ds1"}}}
+            return_value={"outputs": {f"out{i}": {"id": f"ds{i}"} for i in range(2869)}}
         )
-        service.gi.datasets.show_dataset = MagicMock(
-            side_effect=RuntimeError("429 Too Many Requests")
-        )
+        service.gi.datasets.show_dataset = MagicMock()
 
-        with pytest.raises(Exception, match="Failed to get outputs"):
-            await service._get_job_outputs("job1")
+        outputs = await service._get_job_outputs("job1")
+
+        assert len(outputs) == 2869
+        assert (outputs[7].name, outputs[7].dataset.id) == ("out7", "ds7")
+        service.gi.datasets.show_dataset.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_show_job_failure_raises(self, service):
@@ -126,6 +147,50 @@ class TestJobStatusStates:
         assert not status.is_complete
 
     @pytest.mark.asyncio
+    async def test_a_failed_job_carries_its_stderr(self, service):
+        # Galaxy only returns stderr in the full job dict, so without the
+        # second fetch every "failed" answer has no reason attached.
+        full = {**self._job("error"), "exit_code": 139, "stderr": "Segmentation fault"}
+        service.gi.jobs.show_job = MagicMock(
+            side_effect=lambda job_id, full_details=False: (
+                full if full_details else self._job("error")
+            )
+        )
+
+        status = await service.get_job_status("job1")
+
+        assert status.stderr == "Segmentation fault"
+        assert status.exit_code == 139
+
+    @pytest.mark.asyncio
+    async def test_a_failed_full_fetch_still_answers_failed(self, service, caplog):
+        # The reason is a nice-to-have; the state is what ends the polling.
+        def show_job(job_id, full_details=False):
+            if full_details:
+                raise RuntimeError("galaxy timed out")
+            return self._job("error")
+
+        service.gi.jobs.show_job = MagicMock(side_effect=show_job)
+
+        with caplog.at_level("WARNING", logger=galaxy_service.logger.name):
+            status = await service.get_job_status("job1")
+
+        assert status.is_complete and not status.is_successful
+        assert status.stderr is None
+        assert "galaxy timed out" in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", ["ok", "running"])
+    async def test_only_a_failed_job_pays_for_the_full_fetch(self, service, state):
+        # Every open search polls this; the full dict is only worth it once.
+        service.gi.jobs.show_job = MagicMock(return_value=self._job(state))
+        service._get_job_outputs = AsyncMock(return_value=[])
+
+        await service.get_job_status("job1")
+
+        service.gi.jobs.show_job.assert_called_once_with("job1")
+
+    @pytest.mark.asyncio
     async def test_a_state_the_enum_does_not_list_is_not_a_500(self, service):
         service.gi.jobs.show_job = MagicMock(
             return_value=self._job("some_future_state")
@@ -157,12 +222,87 @@ class TestJobStatusStates:
         service.gi.jobs.show_job.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_a_paused_job_is_not_cached_because_it_can_be_resumed(self, service):
-        service.gi.jobs.show_job = MagicMock(return_value=self._job("paused"))
+    @pytest.mark.parametrize("state", ["paused", "queued", "running"])
+    async def test_an_unsettled_job_is_cached_only_briefly(self, service, state):
+        # Paused can be resumed and the others are still moving, so none of
+        # them earns the hour a settled state gets -- but every open search
+        # polls, and a few seconds of staleness is what keeps that off Galaxy.
+        service.gi.jobs.show_job = MagicMock(return_value=self._job(state))
 
         await service.get_job_status("job1")
 
-        service.cache.set.assert_not_awaited()
+        service.cache.set.assert_awaited_once()
+        assert service.cache.set.await_args.args[2] == (
+            galaxy_service.LIVE_JOB_STATUS_TTL
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_briefly_cached_running_status_is_served_without_galaxy(
+        self, service
+    ):
+        service.cache.get = AsyncMock(
+            return_value={
+                "created_time": "t0",
+                "is_complete": False,
+                "is_successful": False,
+                "job_id": "job1",
+                "state": "running",
+                "updated_time": "t1",
+            }
+        )
+        service.gi.jobs.show_job = MagicMock()
+
+        status = await service.get_job_status("job1")
+
+        assert status.state == "running"
+        service.gi.jobs.show_job.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "code, body, confirmed",
+        [
+            (404, '{"err_msg": "Object not found", "err_code": 404001}', True),
+            (400, b'{"err_msg": "Malformed id", "err_code": 400009}', True),
+            # A proxy or a maintenance page: a 404, but not Galaxy's word.
+            (404, "<html><body>Down for maintenance</body></html>", False),
+            (404, b"", False),
+        ],
+    )
+    async def test_an_id_galaxy_does_not_know_is_not_found(
+        self, service, code, body, confirmed
+    ):
+        from bioblend import ConnectionError as BioblendConnectionError
+
+        service.gi.jobs.show_job = MagicMock(
+            side_effect=BioblendConnectionError("nope", status_code=code, body=body)
+        )
+
+        with pytest.raises(GalaxyJobNotFound) as caught:
+            await service.get_job_status("0123456789abcdef")
+
+        assert caught.value.confirmed is confirmed
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "code, body",
+        [
+            (502, "Bad Gateway"),
+            (400, '{"err_msg": "Request validation failed", "err_code": 400008}'),
+        ],
+    )
+    async def test_other_galaxy_errors_are_not_mistaken_for_a_missing_job(
+        self, service, code, body
+    ):
+        from bioblend import ConnectionError as BioblendConnectionError
+
+        service.gi.jobs.show_job = MagicMock(
+            side_effect=BioblendConnectionError("down", status_code=code, body=body)
+        )
+
+        with pytest.raises(Exception) as excinfo:
+            await service.get_job_status("0123456789abcdef")
+
+        assert not isinstance(excinfo.value, GalaxyJobNotFound)
 
     @pytest.mark.asyncio
     async def test_only_a_successful_job_fetches_its_outputs(self, service):
@@ -178,6 +318,53 @@ class TestJobStatusStates:
 
         assert status.is_complete and status.outputs == []
         service.gi.datasets.show_dataset.assert_not_called()
+
+    async def _paused_poll_errors(self, service, caplog):
+        service.gi.jobs.show_job = MagicMock(return_value=self._job("paused"))
+        with caplog.at_level(logging.ERROR, logger="app.services.galaxy_service"):
+            await service.get_job_status("job1")
+        return [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    @pytest.mark.asyncio
+    async def test_a_paused_job_is_reported_as_an_error_with_the_quota(
+        self, service, caplog
+    ):
+        # Galaxy pauses an over-quota user's jobs; for the shared service
+        # account that silently fails every search, so it has to reach Sentry.
+        service.gi.users.get_current_user = MagicMock(
+            return_value={"quota_percent": 100.0}
+        )
+
+        errors = await self._paused_poll_errors(service, caplog)
+
+        assert len(errors) == 1
+        assert "paused" in errors[0].getMessage()
+        assert "100.0%" in errors[0].getMessage()
+
+    @pytest.mark.asyncio
+    async def test_a_pause_already_reported_this_hour_is_not_reported_again(
+        self, service, caplog
+    ):
+        service.cache.claim = AsyncMock(return_value=False)
+
+        assert not await self._paused_poll_errors(service, caplog)
+        service.gi.users.get_current_user.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_paused_job_under_a_user_credential_is_not_reported(
+        self, service, caplog
+    ):
+        service.credential = GalaxyCredential(kind="user", secret="tok")
+
+        assert not await self._paused_poll_errors(service, caplog)
+
+    @pytest.mark.asyncio
+    async def test_a_paused_job_is_reported_even_if_the_quota_read_fails(
+        self, service, caplog
+    ):
+        service.gi.users.get_current_user = MagicMock(side_effect=RuntimeError("429"))
+
+        assert await self._paused_poll_errors(service, caplog)
 
     @pytest.mark.asyncio
     async def test_a_status_poll_logs_nothing_at_info(self, service, caplog):
@@ -219,7 +406,7 @@ class TestMergeBookkeeping:
             is_successful=True,
             state="ok",
             outputs=outputs,
-            params=None,
+            job=None,
         )
 
     @pytest.mark.asyncio
@@ -239,6 +426,30 @@ class TestMergeBookkeeping:
         assert aggregate["shards_searched"] == 1
         assert aggregate["shards_with_hits"] == 1
         assert aggregate["shards_with_hits"] <= aggregate["shards_searched"]
+
+    @pytest.mark.asyncio
+    async def test_hits_are_merged_off_the_event_loop(self, service, monkeypatch):
+        # A million-hit merge on the loop would stall every status poll while
+        # it ran, and with partner merges overlapping that stall would stack.
+        import threading
+
+        merged_on = []
+        real = galaxy_service._merge_shard_hits
+
+        def _spy(*args):
+            merged_on.append(threading.get_ident())
+            return real(*args)
+
+        monkeypatch.setattr(galaxy_service, "_merge_shard_hits", _spy)
+        service.get_job_status = AsyncMock(return_value=self._status(1))
+        service._download_shard = AsyncMock(
+            return_value={"IDX_1": {"q": {"SRR1": 0.9}}}
+        )
+
+        aggregate = await service._aggregate_shards("job1")
+
+        assert aggregate["total_matches"] == 1
+        assert merged_on and merged_on[0] != threading.get_ident()
 
     @pytest.mark.asyncio
     async def test_equal_scores_order_deterministically(self, service):
@@ -296,12 +507,58 @@ class TestQueryValidation:
     def test_headerless_sequence_accepted(self):
         assert KmindexQuerySubmission(sequence="ACGT", indexes=["GENOMIC_BCT"])
 
+    def test_headerless_sequence_gets_a_header(self):
+        # kmindex segfaults on a query with no header line, so a bare pasted
+        # sequence has to reach Galaxy as a one-record FASTA.
+        submission = KmindexQuerySubmission(
+            sequence="ACGT\nTTGA\n", indexes=["GENOMIC_BCT"]
+        )
+        assert submission.sequence == f">{UNNAMED_QUERY}\nACGT\nTTGA\n"
+
+    def test_existing_header_is_kept(self):
+        submission = KmindexQuerySubmission(
+            sequence="\n>mine\nACGT\n", indexes=["GENOMIC_BCT"]
+        )
+        assert submission.sequence == ">mine\nACGT\n"
+
+    def test_indented_header_is_kept(self):
+        # The form sends the textarea as typed, so a paste can start with
+        # spaces before the ">".
+        submission = KmindexQuerySubmission(
+            sequence="  >mine desc\nACGT\n", indexes=["GENOMIC_BCT"]
+        )
+        assert submission.sequence == ">mine desc\nACGT\n"
+        assert query_bases(submission.sequence) == 4
+
+    def test_the_added_name_reads_as_no_name(self):
+        # kmindex reports hits under the header's name. Ours is a placeholder,
+        # so the results page falls back to the job id and the assistant hears
+        # "unnamed" rather than a name the user never chose.
+        shard = {"GENOMIC_VRL": {UNNAMED_QUERY: {"SRR1": 0.9}}}
+        _, query_name, *_ = galaxy_service._merge_shard_hits([shard], 0.5)
+        assert query_name is None
+
+    def test_a_query_the_user_named_query_keeps_its_name(self):
+        shard = {"GENOMIC_VRL": {"query": {"SRR1": 0.9}}}
+        _, query_name, *_ = galaxy_service._merge_shard_hits([shard], 0.5)
+        assert query_name == "query"
+
+    def test_blank_sequence_gets_no_header(self):
+        # A made-up header would hide the blank input from the empty check
+        # and send a header alone to Galaxy.
+        submission = KmindexQuerySubmission(sequence="  \n", indexes=["GENOMIC_BCT"])
+        assert submission.sequence == "  \n"
+
+    def test_an_indented_first_header_does_not_slip_a_second_record_in(self):
+        with pytest.raises(ValidationError, match="one sequence per query"):
+            KmindexQuerySubmission(sequence="  >a\nAC\n>b\nGT", indexes=["GENOMIC_BCT"])
+
 
 class TestQueryLengthCap:
     """The UI enforces the same ceiling, but the UI is not the only caller."""
 
     def test_over_limit_rejected(self):
-        with pytest.raises(ValidationError, match="the limit is 2500"):
+        with pytest.raises(ValidationError, match="the limit is 5000"):
             KmindexQuerySubmission(
                 sequence=">q\n" + "A" * (MAX_QUERY_BASES + 1), indexes=["GENOMIC_BCT"]
             )
@@ -322,6 +579,25 @@ class TestQueryLengthCap:
         """max_length guards against a multi-megabyte body reaching the validators."""
         with pytest.raises(ValidationError):
             KmindexQuerySubmission(sequence="A" * 100_000, indexes=["GENOMIC_BCT"])
+
+
+class TestThreshold:
+    """Range and default follow logan-search.org."""
+
+    def test_default_is_half(self):
+        submission = KmindexQuerySubmission(sequence="ACGT", indexes=["GENOMIC_BCT"])
+        assert submission.threshold == 0.5
+
+    def test_floor_accepted(self):
+        assert KmindexQuerySubmission(
+            sequence="ACGT", indexes=["GENOMIC_BCT"], threshold=0.25
+        )
+
+    def test_below_floor_rejected(self):
+        with pytest.raises(ValidationError):
+            KmindexQuerySubmission(
+                sequence="ACGT", indexes=["GENOMIC_BCT"], threshold=0.2
+            )
 
 
 class TestIndexSelection:
@@ -388,7 +664,7 @@ class TestTieBreakIsArchiveNeutral:
             is_successful=True,
             state="ok",
             outputs=outputs,
-            params=None,
+            job=None,
         )
 
     @pytest.mark.asyncio
@@ -447,7 +723,7 @@ class TestCapReporting:
             is_successful=True,
             state="ok",
             outputs=outputs,
-            params=None,
+            job=None,
         )
 
     @staticmethod
@@ -643,7 +919,7 @@ class TestIndexAttribution:
             is_successful=True,
             state="ok",
             outputs=outputs,
-            params=None,
+            job=None,
         )
 
     @staticmethod
@@ -854,7 +1130,7 @@ class TestVersionedAggregateCacheKey:
             is_successful=True,
             state="ok",
             outputs=outputs,
-            params=None,
+            job=None,
         )
 
     @staticmethod
@@ -1030,7 +1306,7 @@ class TestCohortOverTheFullHitSet:
             is_successful=True,
             state="ok",
             outputs=outputs,
-            params=None,
+            job=None,
         )
 
     @staticmethod
@@ -1152,7 +1428,7 @@ class TestCohortOverTheFullHitSet:
         assert service._page_kmindex(aggregate, "job1", 5, 0).cohort is None
         mirror.cohort_for_accessions.assert_not_called()
         _key, _value, ttl = service.cache.set.call_args.args
-        assert ttl == CacheTTL.ONE_DAY
+        assert ttl == galaxy_service.KMINDEX_AGG_TTL
 
     @pytest.mark.asyncio
     async def test_failed_cohort_read_still_caches_the_correct_hit_list(self, service):
@@ -1186,8 +1462,7 @@ class TestCohortOverTheFullHitSet:
         reaches the query. What that check cannot see remains: a corrupt page,
         a revoked file handle, a duckdb version disagreement. Every results
         poll and every page click would otherwise re-download all 84 shard
-        datasets from a rate-limited Galaxy, serialized against every other
-        kmindex user on the process-wide aggregation lock.
+        datasets from Galaxy, each time taking one of the few merge slots.
         """
         store = {}
         service.cache.make_key = MagicMock(
@@ -1320,7 +1595,7 @@ class TestGeographyInTheAggregationWindow:
         mirror.cohort_for_accessions.assert_called_once()
         # A steady state, so it is cached for a day rather than retried hourly.
         _key, _value, ttl = service.cache.set.call_args.args
-        assert ttl == CacheTTL.ONE_DAY
+        assert ttl == galaxy_service.KMINDEX_AGG_TTL
 
     @pytest.mark.asyncio
     async def test_a_broken_geography_read_shortens_the_ttl_like_the_cohort(
@@ -1343,6 +1618,79 @@ class TestGeographyInTheAggregationWindow:
         assert ttl == CacheTTL.ONE_HOUR
 
     @pytest.mark.asyncio
+    async def test_a_broken_read_is_reported_with_the_error_that_broke_it(
+        self, service, caplog
+    ):
+        mirror = self._mirror(service, _cohort_payload(total=5, in_mirror=5))
+        broken = RuntimeError("geography read failed")
+        mirror.geography_for_hits = MagicMock(side_effect=broken)
+        self._wire(service, hits=5)
+
+        with caplog.at_level(logging.ERROR, logger=galaxy_service.logger.name):
+            await service._aggregate_shards("job1")
+
+        # One event for the degraded aggregate, with the failure on it. Logged
+        # only as a warning, the cause reached Sentry as a breadcrumb and the
+        # event itself said no more than "geography query failed".
+        (record,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert "geography query failed" in record.getMessage()
+        assert record.exc_info[1] is broken
+
+    @pytest.mark.asyncio
+    async def test_two_broken_reads_are_one_event_carrying_the_first(
+        self, service, caplog
+    ):
+        cohort_broken = RuntimeError("cohort read failed")
+        mirror = self._mirror(service, side_effect=cohort_broken)
+        mirror.geography_for_hits = MagicMock(
+            side_effect=RuntimeError("geography read failed")
+        )
+        self._wire(service, hits=5)
+
+        with caplog.at_level(logging.ERROR, logger=galaxy_service.logger.name):
+            await service._aggregate_shards("job1")
+
+        (record,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert "cohort query and geography query failed" in record.getMessage()
+        assert record.exc_info[1] is cohort_broken
+
+    @pytest.mark.parametrize(
+        "problem, message",
+        [
+            ("index list unreadable", "index list unreadable"),
+            ("index list empty", "index list parsed as empty"),
+            ("shard failed", "1/2 shards failed to download"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_broken_read_rides_on_the_event_when_the_hit_list_is_wrong_too(
+        self, service, caplog, monkeypatch, problem, message
+    ):
+        # Each of these logs its own error and skips the branch that names
+        # degraded reads, so that event is the only one there is.
+        mirror = self._mirror(service, _cohort_payload(total=5, in_mirror=5))
+        broken = RuntimeError("geography read failed")
+        mirror.geography_for_hits = MagicMock(side_effect=broken)
+        self._wire(service, hits=5)
+        if problem == "index list unreadable":
+            service.gi.jobs.show_job = MagicMock(return_value={"params": {}})
+        elif problem == "index list empty":
+            service.gi.jobs.show_job = MagicMock(return_value=self._job([]))
+        else:
+            # The second shard fails on the first pass and on the retry sweep.
+            monkeypatch.setattr(galaxy_service, "KMINDEX_RETRY_SWEEP_DELAY", 0)
+            shard = service._download_shard.return_value
+            service.get_job_status = AsyncMock(return_value=self._status(2))
+            service._download_shard = AsyncMock(side_effect=[shard, None, None])
+
+        with caplog.at_level(logging.ERROR, logger=galaxy_service.logger.name):
+            await service._aggregate_shards("job1")
+
+        (record,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert message in record.getMessage()
+        assert record.exc_info[1] is broken
+
+    @pytest.mark.asyncio
     async def test_a_wider_mirror_invalidates_what_the_narrow_one_cached(self, service):
         """The rollout this whole mechanism exists to serve.
 
@@ -1357,13 +1705,12 @@ class TestGeographyInTheAggregationWindow:
         """
         store = {}
         service.cache.make_key = MagicMock(
-            # The marker is keyed on the job alone; everything else here hangs
-            # on the mirror fingerprint being in the key, so keep the KeyError
-            # that says so.
+            # Only the aggregate is keyed on the mirror too; keep the KeyError
+            # that says its fingerprint is in the key.
             side_effect=lambda prefix, params: (
-                f"{prefix}:{params['job_id']}"
-                if prefix == KMINDEX_AGGREGATING_PREFIX
-                else f"{prefix}:{params['job_id']}:{params['mirror']}"
+                f"{prefix}:{params['job_id']}:{params['mirror']}"
+                if prefix == KMINDEX_AGG_CACHE_PREFIX
+                else f"{prefix}:{params['job_id']}"
             )
         )
         service.cache.get = AsyncMock(side_effect=lambda key: store.get(key))
@@ -1384,7 +1731,7 @@ class TestGeographyInTheAggregationWindow:
         # Cached for a day, because nothing about it is going to change while
         # this process is up.
         (_key, _value, ttl) = service.cache.set.call_args.args
-        assert ttl == CacheTTL.ONE_DAY
+        assert ttl == galaxy_service.KMINDEX_AGG_TTL
 
         # The mirror is rebuilt and the backend restarts onto it.
         wide = self._mirror(service, _cohort_payload(total=5, in_mirror=5))
@@ -1405,13 +1752,12 @@ class TestGeographyInTheAggregationWindow:
         # change of mirror may cost a re-aggregation.
         store = {}
         service.cache.make_key = MagicMock(
-            # The marker is keyed on the job alone; everything else here hangs
-            # on the mirror fingerprint being in the key, so keep the KeyError
-            # that says so.
+            # Only the aggregate is keyed on the mirror too; keep the KeyError
+            # that says its fingerprint is in the key.
             side_effect=lambda prefix, params: (
-                f"{prefix}:{params['job_id']}"
-                if prefix == KMINDEX_AGGREGATING_PREFIX
-                else f"{prefix}:{params['job_id']}:{params['mirror']}"
+                f"{prefix}:{params['job_id']}:{params['mirror']}"
+                if prefix == KMINDEX_AGG_CACHE_PREFIX
+                else f"{prefix}:{params['job_id']}"
             )
         )
         service.cache.get = AsyncMock(side_effect=lambda key: store.get(key))
@@ -1606,7 +1952,7 @@ class TestJobMetadataIsFetchedOnce:
         service.sra_mirror = None
         self._wire(service)
         cached_shape = (await service.get_job_status("job1")).model_copy(
-            update={"params": None}
+            update={"job": None}
         )
         service.gi.jobs.show_job.reset_mock()
         service.get_job_status = AsyncMock(return_value=cached_shape)
@@ -1622,15 +1968,15 @@ class TestJobMetadataIsFetchedOnce:
             state=GalaxyJobState.OK,
             created_time="t0",
             updated_time="t1",
-            params={"db_opts|kmindex": ["GENOMIC_BCT"]},
+            job={"params": {"db_opts|kmindex": ["GENOMIC_BCT"]}},
         )
 
         # Carried in-process for the aggregation path...
-        assert status.params == {"db_opts|kmindex": ["GENOMIC_BCT"]}
+        assert status.job == {"params": {"db_opts|kmindex": ["GENOMIC_BCT"]}}
         # ...but excluded from the public response model and from the dict the
         # status cache stores, so a job's raw tool parameters stay internal.
-        assert "params" not in status.model_dump()
-        assert "params" not in status.model_dump_json()
+        assert "job" not in status.model_dump()
+        assert "GENOMIC_BCT" not in status.model_dump_json()
 
 
 class TestExportOfTheFullMatchSet:
@@ -1656,7 +2002,7 @@ class TestExportOfTheFullMatchSet:
             is_successful=True,
             state="ok",
             outputs=outputs,
-            params=None,
+            job=None,
         )
 
     @staticmethod
@@ -1769,7 +2115,9 @@ class TestExportOfTheFullMatchSet:
         seen = {}
         mirror = self._mirror(service, {"rows": 5, "status": "available"})
         mirror.export_hits = MagicMock(
-            side_effect=lambda *args: seen.setdefault("thread", threading.get_ident())
+            side_effect=lambda *args, **kwargs: seen.setdefault(
+                "thread", threading.get_ident()
+            )
             and {"rows": 5, "status": "available"}
         )
         self._wire(service, hits=5)
@@ -1817,7 +2165,7 @@ class TestExportOfTheFullMatchSet:
         assert results.export_status == "too_large"
         assert results.export_rows is None
         _key, _value, ttl = service.cache.set.call_args.args
-        assert ttl == CacheTTL.ONE_DAY
+        assert ttl == galaxy_service.KMINDEX_AGG_TTL
 
     @pytest.mark.asyncio
     async def test_a_swept_file_is_not_advertised_by_the_cached_aggregate(
@@ -1925,19 +2273,21 @@ class TestExportOfTheFullMatchSet:
 class TestExportEndpoint:
     """Serving a materialized export.
 
-    The file is a finished artifact: the endpoint never touches Galaxy and
-    never needs the mirror, so a job whose export exists stays downloadable
-    even while both are down.
+    The file is a finished artifact: the endpoint never needs the mirror, and
+    Galaxy only to follow a job-cache copy to its original, so a job whose
+    export exists stays downloadable even while both are down.
     """
 
     @staticmethod
-    def _client(export_dir, monkeypatch):
+    def _client(export_dir, monkeypatch, galaxy=None):
         """A test client over the galaxy router alone, with the export
         directory configured.
 
         @param export_dir: value for KMINDEX_EXPORT_DIR, or None to leave it
             unset.
         @param monkeypatch: the test's monkeypatch fixture.
+        @param galaxy: the service the endpoint gets; by default one that
+            knows of no copies, so no test here can reach a real Galaxy.
         @returns: a TestClient.
         """
         from fastapi import FastAPI
@@ -1951,10 +2301,30 @@ class TestExportEndpoint:
             monkeypatch.setenv("KMINDEX_EXPORT_DIR", str(export_dir))
         get_settings.cache_clear()
 
+        if galaxy is None:
+            galaxy = MagicMock()
+            galaxy.for_job.return_value = galaxy
+            galaxy.source_job_id = AsyncMock(side_effect=lambda job_id: job_id)
         app = FastAPI()
         app.include_router(galaxy_api.router, prefix="/galaxy")
         app.dependency_overrides[check_rate_limit] = lambda: None
+        app.dependency_overrides[galaxy_api.get_galaxy_service] = lambda: galaxy
         return TestClient(app)
+
+    @staticmethod
+    def _copy_of(original):
+        """A service that knows every job asked about is a copy of original."""
+        galaxy = MagicMock()
+        galaxy.for_job.return_value = galaxy
+        galaxy.source_job_id = AsyncMock(return_value=original)
+        return galaxy
+
+    @staticmethod
+    def _never_asked():
+        galaxy = MagicMock()
+        galaxy.for_job.return_value = galaxy
+        galaxy.source_job_id = AsyncMock(side_effect=AssertionError("asked Galaxy"))
+        return galaxy
 
     @staticmethod
     def _export(directory, job_id="job1", accessions=("SRR1", "SRR2"), columns=None):
@@ -1991,11 +2361,18 @@ class TestExportEndpoint:
         finally:
             con.close()
 
-    def test_a_job_with_no_file_404s(self, tmp_path, monkeypatch):
-        client = self._client(tmp_path, monkeypatch)
+    def test_a_job_with_no_file_is_merged_on_demand(self, tmp_path, monkeypatch):
+        galaxy = MagicMock()
+        galaxy.for_job.return_value = galaxy
+        galaxy.source_job_id = AsyncMock(side_effect=lambda job_id: job_id)
+        galaxy.ensure_kmindex_export = AsyncMock(
+            side_effect=GalaxyJobNotFound("No Galaxy job job1")
+        )
+        client = self._client(tmp_path, monkeypatch, galaxy=galaxy)
 
         response = client.get("/galaxy/kmindex/jobs/job1/export")
 
+        galaxy.ensure_kmindex_export.assert_awaited_once_with("job1", lane="native")
         assert response.status_code == 404
         assert "job1" in response.json()["detail"]
 
@@ -2006,17 +2383,22 @@ class TestExportEndpoint:
 
         assert client.get("/galaxy/kmindex/jobs/job1/export").status_code == 404
 
-    def test_an_export_written_before_the_score_correction_404s(
+    def test_an_export_written_before_the_score_correction_is_remerged(
         self, tmp_path, monkeypatch
     ):
         # Its scores are the raw kmindex ratios and it has no ani column, and
-        # both formats take their header off the file -- so it downloads
-        # cleanly and disagrees with every score on the results page. Nothing
-        # else retires it: the retention sweep runs only from inside
-        # export_hits, so a job nobody re-searches serves it indefinitely.
+        # both formats take their header off the file -- so it would download
+        # cleanly and disagree with every score on the results page. It counts
+        # as missing, and a merge rewrites it.
         from app.services.sra_mirror import EXPORT_COLUMNS
 
-        client = self._client(tmp_path, monkeypatch)
+        galaxy = MagicMock()
+        galaxy.for_job.return_value = galaxy
+        galaxy.source_job_id = AsyncMock(side_effect=lambda job_id: job_id)
+        galaxy.ensure_kmindex_export = AsyncMock(
+            side_effect=GalaxyJobAggregating("Results for job job1 are being merged")
+        )
+        client = self._client(tmp_path, monkeypatch, galaxy=galaxy)
         self._export(
             tmp_path,
             columns=[c for c in EXPORT_COLUMNS if c not in ("ani", "fp_correction")],
@@ -2024,11 +2406,59 @@ class TestExportEndpoint:
 
         response = client.get("/galaxy/kmindex/jobs/job1/export")
 
-        assert response.status_code == 404
-        assert "job1" in response.json()["detail"]
+        assert response.status_code == 202
         assert (
-            client.get("/galaxy/kmindex/jobs/job1/export?format=tsv").status_code == 404
+            client.get("/galaxy/kmindex/jobs/job1/export?format=tsv").status_code == 202
         )
+        assert galaxy.ensure_kmindex_export.await_count == 2
+
+    def test_a_copy_with_no_file_of_its_own_downloads_its_originals(
+        self, tmp_path, monkeypatch
+    ):
+        client = self._client(tmp_path, monkeypatch, galaxy=self._copy_of("orig"))
+        self._export(tmp_path, job_id="orig", accessions=("SRR1", "SRR2", "SRR3"))
+
+        response = client.get("/galaxy/kmindex/jobs/copy1/export")
+
+        assert response.status_code == 200
+        assert response.content == (tmp_path / "orig.parquet").read_bytes()
+        assert "copy1" in response.headers["content-disposition"]
+
+    def test_a_copys_stale_file_gives_way_to_its_originals(self, tmp_path, monkeypatch):
+        # Written under the copy's own id before copies shared their
+        # original's, and before the score correction. Nothing rewrites it.
+        from app.services.sra_mirror import EXPORT_COLUMNS
+
+        client = self._client(tmp_path, monkeypatch, galaxy=self._copy_of("orig"))
+        self._export(tmp_path, job_id="orig")
+        self._export(
+            tmp_path,
+            job_id="copy1",
+            columns=[c for c in EXPORT_COLUMNS if c not in ("ani", "fp_correction")],
+        )
+
+        response = client.get("/galaxy/kmindex/jobs/copy1/export")
+
+        assert response.status_code == 200
+        assert response.content == (tmp_path / "orig.parquet").read_bytes()
+
+    def test_an_original_with_a_current_file_never_asks_galaxy(
+        self, tmp_path, monkeypatch
+    ):
+        client = self._client(tmp_path, monkeypatch, galaxy=self._never_asked())
+        self._export(tmp_path)
+
+        assert client.get("/galaxy/kmindex/jobs/job1/export").status_code == 200
+
+    def test_a_download_that_cannot_name_a_file_never_asks_galaxy(
+        self, tmp_path, monkeypatch
+    ):
+        client = self._client(tmp_path, monkeypatch, galaxy=self._never_asked())
+        assert client.get("/galaxy/kmindex/jobs/job.1/export").status_code == 404
+
+        monkeypatch.delenv("KMINDEX_EXPORT_DIR", raising=False)
+        client = self._client(None, monkeypatch, galaxy=self._never_asked())
+        assert client.get("/galaxy/kmindex/jobs/job1/export").status_code == 404
 
     def test_a_job_id_that_is_not_an_identifier_404s(self, tmp_path, monkeypatch):
         # It is a filename here, so it never gets to be a path.
@@ -2124,6 +2554,429 @@ class TestCachedKmindexRead:
         assert await service.get_cached_kmindex_results("job1") is None
 
 
+class TestCachedKmindexExport:
+    """The assistant's way onto the export: Redis and a stat, never a merge."""
+
+    @staticmethod
+    def _write_export(path, with_ani=True):
+        import duckdb
+
+        cols = "'SRR1' AS accession, 0.9 AS score" + (
+            ", 0.95 AS ani" if with_ani else ""
+        )
+        con = duckdb.connect()
+        con.execute(f"COPY (SELECT {cols}) TO '{path}' (FORMAT parquet)")
+        con.close()
+
+    class _NoGalaxy:
+        """Any use of the Galaxy client at all fails the test."""
+
+        def __getattr__(self, name):
+            raise AssertionError(f"touched Galaxy: gi.{name}")
+
+    @classmethod
+    def _forbid_cold_path(cls, service):
+        service._load_aggregate = AsyncMock(side_effect=AssertionError("cold path"))
+        service._aggregate_shards = AsyncMock(side_effect=AssertionError("cold"))
+        service._resolve_source = AsyncMock(side_effect=AssertionError("galaxy"))
+        service.get_job_status = AsyncMock(side_effect=AssertionError("status"))
+        service.gi = cls._NoGalaxy()
+
+    @pytest.mark.asyncio
+    async def test_a_copy_whose_original_is_not_cached_is_none(self, service):
+        # The status cache names an original, but nothing is cached under it
+        # either: still None, and still no Galaxy call to go and find out.
+        service._agg_cache_key = lambda job_id: f"agg:{job_id}"
+
+        async def get(key):
+            if key == service.cache.make_key("galaxy:job_status", {"job_id": "copy1"}):
+                return {"copied_from_job_id": "orig1"}
+            return None
+
+        service.cache.get = AsyncMock(side_effect=get)
+        self._forbid_cold_path(service)
+
+        assert await service.get_cached_kmindex_export("copy1") is None
+
+    @pytest.mark.asyncio
+    async def test_hit_returns_the_current_export(self, service, monkeypatch, tmp_path):
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+        self._write_export(tmp_path / "job1.parquet")
+        service.cache.get = AsyncMock(
+            return_value={"export": {"status": "available", "rows": 1}}
+        )
+        self._forbid_cold_path(service)
+
+        assert await service.get_cached_kmindex_export("job1") == (
+            tmp_path / "job1.parquet"
+        )
+        service._load_aggregate.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_miss_is_none_without_aggregating(self, service):
+        service.cache.get = AsyncMock(return_value=None)
+        self._forbid_cold_path(service)
+
+        assert await service.get_cached_kmindex_export("job1") is None
+        service._load_aggregate.assert_not_called()
+        service._aggregate_shards.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_copy_reads_its_originals_export(
+        self, service, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+        self._write_export(tmp_path / "orig1.parquet")
+        aggregate = {"export": {"status": "available", "rows": 1}}
+        # The fixture's cache is a mock whose make_key returns one shared
+        # object, so give each job a key of its own.
+        service._agg_cache_key = lambda job_id: f"agg:{job_id}"
+        orig_key = "agg:orig1"
+
+        status_key = service.cache.make_key("galaxy:job_status", {"job_id": "copy1"})
+
+        async def get(key):
+            if key == orig_key:
+                return aggregate
+            # The copy's cached status names its original, as Galaxy's job
+            # cache records it.
+            if key == status_key:
+                return {"copied_from_job_id": "orig1"}
+            return None
+
+        service.cache.get = AsyncMock(side_effect=get)
+        self._forbid_cold_path(service)
+
+        assert await service.get_cached_kmindex_export("copy1") == (
+            tmp_path / "orig1.parquet"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_search_too_large_to_export_says_so(
+        self, service, monkeypatch, tmp_path
+    ):
+        # Not None: None sends the user to the results page to rebuild the
+        # export, and no visit ever produces one for this search.
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+        service.cache.get = AsyncMock(return_value={"export": {"status": "too_large"}})
+        self._forbid_cold_path(service)
+
+        with pytest.raises(KmindexExportTooLarge, match="too many runs"):
+            await service.get_cached_kmindex_export("job1")
+
+    async def _assert_unavailable(self, service):
+        """Cached, with no export behind it: the page can't rebuild that
+        either, so it is the service's own reason rather than a miss -- and
+        not the too-large one, which is permanent."""
+        self._forbid_cold_path(service)
+        with pytest.raises(KmindexFiltersUnavailable, match="right now") as exc:
+            await service.get_cached_kmindex_export("job1")
+        assert not isinstance(exc.value, KmindexExportTooLarge)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", ["unavailable", "bogus"])
+    async def test_no_export_recorded_is_unavailable(
+        self, service, monkeypatch, tmp_path, status
+    ):
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+        self._write_export(tmp_path / "job1.parquet")
+        service.cache.get = AsyncMock(return_value={"export": {"status": status}})
+
+        await self._assert_unavailable(service)
+
+    @pytest.mark.asyncio
+    async def test_a_claimed_export_with_no_file_is_unavailable(
+        self, service, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+        service.cache.get = AsyncMock(return_value={"export": {"status": "available"}})
+
+        await self._assert_unavailable(service)
+
+    @pytest.mark.asyncio
+    async def test_a_stale_export_is_unavailable(self, service, monkeypatch, tmp_path):
+        # Written before the score correction: no `ani` column.
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+        self._write_export(tmp_path / "job1.parquet", with_ani=False)
+        service.cache.get = AsyncMock(return_value={"export": {"status": "available"}})
+
+        await self._assert_unavailable(service)
+
+    @pytest.mark.asyncio
+    async def test_no_export_dir_is_unavailable(self, service, monkeypatch):
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", "")
+        service.cache.get = AsyncMock(return_value={"export": {"status": "available"}})
+
+        await self._assert_unavailable(service)
+
+
+class TestKmindexIndexList:
+    """
+    The index picker's options come off the pinned tool's form, the one Galaxy
+    call every visitor's search page makes. Reading it per page view is what got
+    us rate-limited, and waiting on it per request is what hung the page, so it
+    is cached, refilled in the background when it lapses, and never waited on.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _fresh_refresh_slots(self, monkeypatch):
+        monkeypatch.setattr(galaxy_service, "_INDEX_REFRESHES", {})
+
+    @staticmethod
+    async def _settle():
+        """Let any background refresh run to the end."""
+        while galaxy_service._INDEX_REFRESHES:
+            await asyncio.gather(
+                *galaxy_service._INDEX_REFRESHES.values(), return_exceptions=True
+            )
+            # The done callback that frees the slot runs on the next tick.
+            await asyncio.sleep(0)
+
+    @staticmethod
+    def _store_backed(service, store=None):
+        """Point a service's cache at a dict, standing in for Redis."""
+        store = {} if store is None else store
+        service.cache.make_key = MagicMock(
+            side_effect=lambda prefix, params: json.dumps(
+                [prefix, params], sort_keys=True
+            )
+        )
+        service.cache.get = AsyncMock(side_effect=store.get)
+        service.cache.set = AsyncMock(
+            side_effect=lambda key, value, ttl: store.__setitem__(key, value)
+        )
+        return store
+
+    @staticmethod
+    def _tool_form(names):
+        return {"inputs": [{"name": "kmindex", "options": [[n, n] for n in names]}]}
+
+    @staticmethod
+    def _cached_lists(service, store):
+        """What is held as an answer, ignoring the short failure marker."""
+        return [
+            store[key]
+            for prefix in (KMINDEX_INDEX_CACHE_PREFIX, KMINDEX_INDEX_LAST_GOOD_PREFIX)
+            if (key := service._index_cache_key(prefix)) in store
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_cached_list_asks_galaxy_nothing(self, service):
+        # Including the history: a cache hit has to cost no Galaxy call at all,
+        # or the fix leaves half the traffic in place.
+        service.cache.get = AsyncMock(return_value=["A", "B"])
+        service._get_or_create_shared_history = AsyncMock(
+            side_effect=AssertionError("history")
+        )
+        service.gi.tools.build = MagicMock(side_effect=AssertionError("cold path"))
+
+        assert await service.list_kmindex_indexes() == ["A", "B"]
+        assert galaxy_service._INDEX_REFRESHES == {}
+
+    @pytest.mark.asyncio
+    async def test_a_miss_answers_from_the_last_good_list_without_waiting(
+        self, service
+    ):
+        # The regression this guards: the request awaited Galaxy, and a slow or
+        # 429ing Galaxy hung the search page for everyone queued behind it.
+        store = self._store_backed(service)
+        store[service._index_cache_key(KMINDEX_INDEX_LAST_GOOD_PREFIX)] = ["A", "B"]
+        released = asyncio.Event()
+
+        async def slow_galaxy():
+            await released.wait()
+            return ["A", "B", "C"]
+
+        service._build_kmindex_index_list = AsyncMock(side_effect=slow_galaxy)
+
+        indexes = await asyncio.wait_for(service.list_kmindex_indexes(), timeout=1)
+
+        assert indexes == ["A", "B"]
+        assert len(galaxy_service._INDEX_REFRESHES) == 1
+        released.set()
+        await self._settle()
+        assert await service.list_kmindex_indexes() == ["A", "B", "C"]
+
+    @pytest.mark.asyncio
+    async def test_a_cold_cache_answers_with_the_shipped_names(self, service):
+        self._store_backed(service)
+        service._get_or_create_shared_history = AsyncMock(return_value="h1")
+        service.gi.tools.build = MagicMock(return_value=self._tool_form(["A"]))
+
+        assert await service.list_kmindex_indexes() == list(FALLBACK_INDEX_NAMES)
+        await self._settle()
+        assert await service.list_kmindex_indexes() == ["A"]
+
+    @pytest.mark.asyncio
+    async def test_a_refresh_is_cached_for_a_day_and_kept_far_longer(self, service):
+        store = self._store_backed(service)
+        service._get_or_create_shared_history = AsyncMock(return_value="h1")
+        service.gi.tools.build = MagicMock(return_value=self._tool_form(["A", "B"]))
+
+        await service.list_kmindex_indexes()
+        await self._settle()
+
+        assert service.gi.tools.build.call_count == 1
+        assert [c.args[2] for c in service.cache.set.call_args_list] == [
+            CacheTTL.ONE_DAY,
+            CacheTTL.THIRTY_DAYS,
+        ]
+        assert self._cached_lists(service, store) == [["A", "B"], ["A", "B"]]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_misses_start_one_refresh(self, service):
+        # A TTL expiry or a deploy puts every open search page on the miss path
+        # at once, and the router builds a service per request, so the slot has
+        # to be process-wide -- a burst of reads is what Galaxy answers with 429.
+        store = {}
+        builds = []
+
+        def build(**kwargs):
+            builds.append(kwargs)
+            # Keep the first refresh in flight while the others arrive.
+            time.sleep(0.05)
+            return self._tool_form(["A"])
+
+        services = [service] + [GalaxyService(MagicMock()) for _ in range(4)]
+        for svc in services:
+            svc.gi = MagicMock()
+            svc._galaxy_available = True
+            svc.gi.tools.build = MagicMock(side_effect=build)
+            svc._get_or_create_shared_history = AsyncMock(return_value="h1")
+            self._store_backed(svc, store)
+
+        lists = await asyncio.gather(*(s.list_kmindex_indexes() for s in services))
+        await self._settle()
+
+        assert lists == [list(FALLBACK_INDEX_NAMES)] * len(services)
+        assert len(builds) == 1
+        assert await service.list_kmindex_indexes() == ["A"]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_refresh_cools_down_before_another_is_tried(self, service):
+        # The burst that trips the rate limit arrives while it is tripped, so
+        # the misses behind a failure must not each start a read -- on the
+        # service account that also leaves a timestamped stray history behind
+        # per attempt.
+        store = self._store_backed(service)
+        store[service._index_cache_key(KMINDEX_INDEX_LAST_GOOD_PREFIX)] = ["A", "B"]
+        service._get_or_create_shared_history = AsyncMock(return_value="h1")
+        service.gi.tools.build = MagicMock(
+            side_effect=Exception("Unexpected HTTP status code: 429")
+        )
+
+        for _ in range(3):
+            assert await service.list_kmindex_indexes() == ["A", "B"]
+            await self._settle()
+
+        assert service.gi.tools.build.call_count == 1
+        assert service._get_or_create_shared_history.await_count == 1
+        cooldown_key = service._index_cache_key(KMINDEX_INDEX_COOLDOWN_PREFIX)
+        assert store[cooldown_key] is True
+        assert service.cache.set.call_args_list[-1].args == (
+            cooldown_key,
+            True,
+            KMINDEX_INDEX_COOLDOWN_SECONDS,
+        )
+
+        # Once the marker lapses, the next miss tries again.
+        del store[cooldown_key]
+        service.gi.tools.build = MagicMock(return_value=self._tool_form(["A", "B"]))
+        await service.list_kmindex_indexes()
+        await self._settle()
+        assert service.gi.tools.build.call_count == 1
+        assert await service.list_kmindex_indexes() == ["A", "B"]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_refresh_caches_no_answer(self, service):
+        store = self._store_backed(service)
+        service._get_or_create_shared_history = AsyncMock(return_value="h1")
+        service.gi.tools.build = MagicMock(
+            side_effect=Exception("Unexpected HTTP status code: 429")
+        )
+
+        assert await service.list_kmindex_indexes() == list(FALLBACK_INDEX_NAMES)
+        await self._settle()
+        assert self._cached_lists(service, store) == []
+
+    @pytest.mark.asyncio
+    async def test_a_galaxy_that_never_answers_frees_the_slot(
+        self, service, monkeypatch
+    ):
+        # bioblend sets no request timeout, and a refresh that never ends would
+        # hold the single-flight slot for the life of the process.
+        monkeypatch.setattr(galaxy_service, "KMINDEX_INDEX_READ_TIMEOUT", 0.05)
+        self._store_backed(service)
+
+        async def never_answers():
+            await asyncio.sleep(30)
+
+        service._build_kmindex_index_list = AsyncMock(side_effect=never_answers)
+
+        await service.list_kmindex_indexes()
+        await asyncio.wait_for(self._settle(), timeout=5)
+
+        assert galaxy_service._INDEX_REFRESHES == {}
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_tool_form_is_never_cached_as_an_answer(self, service):
+        # No options parsed is a failed read, not a search with nothing to
+        # search -- caching it would hold the picker empty for a day.
+        store = self._store_backed(service)
+        service._get_or_create_shared_history = AsyncMock(return_value="h1")
+        service.gi.tools.build = MagicMock(return_value={"inputs": []})
+
+        assert await service.list_kmindex_indexes() == list(FALLBACK_INDEX_NAMES)
+        await self._settle()
+        assert self._cached_lists(service, store) == []
+        assert service._index_cache_key(KMINDEX_INDEX_COOLDOWN_PREFIX) in store
+
+    @pytest.mark.asyncio
+    async def test_the_warm_refresh_waits_for_the_answer(self, service):
+        # The boot-time warm is the one caller that should wait: it is what
+        # keeps the long-lived copy current across restarts.
+        store = self._store_backed(service)
+        store[service._index_cache_key(KMINDEX_INDEX_COOLDOWN_PREFIX)] = True
+        service._get_or_create_shared_history = AsyncMock(return_value="h1")
+        service.gi.tools.build = MagicMock(return_value=self._tool_form(["A"]))
+
+        assert await service.refresh_kmindex_indexes() == ["A"]
+        assert self._cached_lists(service, store) == [["A"], ["A"]]
+
+    @pytest.mark.asyncio
+    async def test_the_warm_joins_a_refresh_already_in_flight(self, service):
+        self._store_backed(service)
+        released = asyncio.Event()
+
+        async def slow_galaxy():
+            await released.wait()
+            return ["A"]
+
+        service._build_kmindex_index_list = AsyncMock(side_effect=slow_galaxy)
+        await service.list_kmindex_indexes()
+        warm = asyncio.create_task(service.refresh_kmindex_indexes())
+        await asyncio.sleep(0)
+        released.set()
+
+        assert await warm == ["A"]
+        assert service._build_kmindex_index_list.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_shutdown_cancels_a_refresh_still_reading(self, service):
+        self._store_backed(service)
+
+        async def never_answers():
+            await asyncio.sleep(30)
+
+        service._build_kmindex_index_list = AsyncMock(side_effect=never_answers)
+        await service.list_kmindex_indexes()
+        (task,) = galaxy_service._INDEX_REFRESHES.values()
+
+        await asyncio.wait_for(galaxy_service.cancel_kmindex_index_refreshes(), 1)
+
+        assert task.cancelled()
+
+
 class TestSubmittedThreshold:
     """The threshold comes back off the job the way the index list does."""
 
@@ -2142,6 +2995,27 @@ class TestSubmittedThreshold:
         # A threshold outside 0..1 is not one kmindex could have applied, so
         # it is treated as unreadable rather than trusted.
         assert _submitted_threshold({"threshold": "1.5"}) is None
+
+
+class TestSubmittedZvalue:
+    """The z-value comes back off the job the way the threshold does."""
+
+    def test_reads_a_json_encoded_int(self):
+        assert _submitted_zvalue({"zvalue": "5"}) == 5
+
+    def test_reads_a_bare_int(self):
+        assert _submitted_zvalue({"zvalue": 3}) == 3
+
+    def test_missing_or_garbage_is_none(self):
+        assert _submitted_zvalue(None) is None
+        assert _submitted_zvalue({}) is None
+        assert _submitted_zvalue({"zvalue": "high"}) is None
+
+    def test_a_boolean_is_not_a_zvalue(self):
+        # int(True) is 1, which would put a z-value in the footer the job
+        # never ran at.
+        assert _submitted_zvalue({"zvalue": "true"}) is None
+        assert _submitted_zvalue({"zvalue": True}) is None
 
 
 class TestFalsePositiveCorrection:
@@ -2164,7 +3038,7 @@ class TestFalsePositiveCorrection:
             is_successful=True,
             state="ok",
             outputs=outputs,
-            params=params,
+            job=None if params is None else {"params": params},
         )
 
     @pytest.mark.asyncio
@@ -2390,7 +3264,7 @@ class TestHitOrdering:
         args = service.sra_mirror.order_hits.call_args.args
         assert args[1:] == ("organism", False)
         service.cache.set.assert_awaited_once_with(
-            "order-key", [2, 0, 1], CacheTTL.ONE_DAY
+            "order-key", [2, 0, 1], galaxy_service.KMINDEX_AGG_TTL
         )
         # The key is scoped to the job, the listing, the mirror and the sort, so
         # a re-aggregated listing, a rebuilt mirror or another column cannot
@@ -2627,8 +3501,8 @@ class TestAggregatingMarker:
         marker_key = self._keyed(service)
         during = {}
 
-        async def _aggregate(_job_id):
-            during["set"] = list(service.cache.set.call_args_list)
+        async def _aggregate(_job_id, *_, **__):
+            during["claimed"] = list(service.cache.claim.call_args_list)
             during["deleted"] = list(service.cache.delete.call_args_list)
             return _listing(3)
 
@@ -2636,9 +3510,24 @@ class TestAggregatingMarker:
 
         await service.get_kmindex_results("job1")
 
-        assert during["set"] == [call(marker_key, "1", CacheTTL.ONE_HOUR)]
+        assert during["claimed"] == [call(marker_key, CacheTTL.ONE_HOUR)]
         assert during["deleted"] == []
         service.cache.delete.assert_awaited_once_with(marker_key)
+
+    @pytest.mark.asyncio
+    async def test_a_lost_claim_is_told_to_come_back_not_merged_again(self, service):
+        # The marker check before the lane lock races, and the two lanes don't
+        # share a lock, so the claim is what stops one job merging twice.
+        marker_key = self._keyed(service)
+        service.cache.claim = AsyncMock(return_value=False)
+        service._aggregate_shards = AsyncMock()
+
+        with pytest.raises(GalaxyJobAggregating, match="still being merged"):
+            await service.get_kmindex_results("job1", lane="partner")
+
+        service._aggregate_shards.assert_not_awaited()
+        # Not ours to clear: the winner is still merging under it.
+        assert call(marker_key) not in service.cache.delete.call_args_list
 
     @pytest.mark.asyncio
     async def test_a_failed_aggregation_still_clears_the_marker(self, service):
@@ -2668,6 +3557,218 @@ class TestAggregatingMarker:
             await service.get_kmindex_results("job1")
 
         service._aggregate_shards.assert_not_awaited()
+
+
+class TestAggregationLanes:
+    """
+    Partner merges and BRC merges take slots in separate lanes.
+
+    A partner search covers every index, so its cold merge can run for
+    minutes; with one process-wide lock, every BRC user's cold read would sit
+    behind it. Partner merges overlap up to KMINDEX_PARTNER_MERGES, and a
+    partner caller polls, so when every slot is taken it is told to come back
+    rather than parked.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _fresh_locks(self, monkeypatch):
+        monkeypatch.setattr(
+            galaxy_service,
+            "_AGGREGATION_LANES",
+            {
+                "native": asyncio.Semaphore(1),
+                "partner": asyncio.Semaphore(galaxy_service.KMINDEX_PARTNER_MERGES),
+            },
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_partner_merge_does_not_hold_up_a_native_read(self, service):
+        service.sra_mirror = None
+        service.cache.make_key = MagicMock(
+            side_effect=lambda prefix, params: f"{prefix}:{params['job_id']}"
+        )
+        release = asyncio.Event()
+        partner_merging = asyncio.Event()
+
+        async def _aggregate(job_id, *_, **__):
+            if job_id == "partner_job":
+                partner_merging.set()
+                await release.wait()
+            return _listing(1)
+
+        service._aggregate_shards = AsyncMock(side_effect=_aggregate)
+
+        partner = asyncio.create_task(
+            service.get_kmindex_results("partner_job", lane="partner")
+        )
+        # Looking up whether the job is a job-cache copy comes first, so the
+        # merge starts a few turns of the loop later, not on the first.
+        await asyncio.wait_for(partner_merging.wait(), timeout=1)
+
+        native = await asyncio.wait_for(
+            service.get_kmindex_results("native_job"), timeout=1
+        )
+
+        assert native.total_hits == 1
+        release.set()
+        await partner
+
+    @pytest.mark.asyncio
+    async def test_a_result_cached_before_the_claim_is_not_merged_again(self, service):
+        # The other lane finished, cached and released the marker between this
+        # request's miss and its claim; the claim succeeds, but merging again
+        # would repeat every download.
+        service.sra_mirror = None
+        landed = _listing(1)
+        reads = iter([None, None, None, landed])
+        service.cache.get = AsyncMock(side_effect=lambda _key: next(reads, None))
+        # Not a job-cache copy; keeps that lookup out of the counted reads.
+        service._resolve_source = AsyncMock(return_value=("job1", None))
+        service._aggregate_shards = AsyncMock()
+
+        results = await service.get_kmindex_results("job1", lane="partner")
+
+        service._aggregate_shards.assert_not_awaited()
+        assert results.total_hits == 1
+
+    @pytest.mark.asyncio
+    async def test_one_job_is_merged_once_across_both_lanes(self, service):
+        # A native reader and a partner reader both miss the aggregate and the
+        # marker, then take their own lane locks. Only one may merge.
+        service.sra_mirror = None
+        claimed: set = set()
+
+        async def _claim(key, _ttl):
+            if key in claimed:
+                return False
+            claimed.add(key)
+            return True
+
+        service.cache.claim = AsyncMock(side_effect=_claim)
+        release = asyncio.Event()
+
+        async def _aggregate(_job_id, *_, **__):
+            await release.wait()
+            return _listing(1)
+
+        service._aggregate_shards = AsyncMock(side_effect=_aggregate)
+
+        native = asyncio.create_task(service.get_kmindex_results("job1"))
+        await asyncio.sleep(0)
+        with pytest.raises(GalaxyJobAggregating):
+            await service.get_kmindex_results("job1", lane="partner")
+        release.set()
+        await native
+
+        service._aggregate_shards.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_full_partner_lane_answers_come_back_later(self, service):
+        service.sra_mirror = None
+        service._aggregate_shards = AsyncMock()
+        slots = galaxy_service._AGGREGATION_LANES["partner"]
+
+        for _ in range(galaxy_service.KMINDEX_PARTNER_MERGES):
+            await slots.acquire()
+        try:
+            with pytest.raises(GalaxyJobAggregating, match="queued"):
+                await service.get_kmindex_results("job2", lane="partner")
+        finally:
+            for _ in range(galaxy_service.KMINDEX_PARTNER_MERGES):
+                slots.release()
+
+        service._aggregate_shards.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_partner_merges_of_different_jobs_overlap(self, service):
+        # A classroom's distinct queries finish together; they should merge
+        # side by side up to the cap, and only the one past it is turned away.
+        service.sra_mirror = None
+        service.cache.make_key = MagicMock(
+            side_effect=lambda prefix, params: f"{prefix}:{params['job_id']}"
+        )
+        service._resolve_source = AsyncMock(side_effect=lambda job_id: (job_id, None))
+        cap = galaxy_service.KMINDEX_PARTNER_MERGES
+        started = 0
+        release = asyncio.Event()
+
+        async def _aggregate(*_, **__):
+            nonlocal started
+            started += 1
+            await release.wait()
+            return _listing(1)
+
+        service._aggregate_shards = AsyncMock(side_effect=_aggregate)
+
+        merges = [
+            asyncio.create_task(service.get_kmindex_results(f"job{i}", lane="partner"))
+            for i in range(cap)
+        ]
+        for _ in range(100):
+            if started == cap:
+                break
+            await asyncio.sleep(0.01)
+        assert started == cap
+
+        with pytest.raises(GalaxyJobAggregating, match="queued"):
+            await service.get_kmindex_results("one_too_many", lane="partner")
+
+        release.set()
+        for merge in merges:
+            assert (await merge).total_hits == 1
+
+    @pytest.mark.asyncio
+    async def test_a_busy_native_lane_still_waits_its_turn(self, service):
+        service.sra_mirror = None
+        service._aggregate_shards = AsyncMock(return_value=_listing(1))
+        slots = galaxy_service._AGGREGATION_LANES["native"]
+
+        await slots.acquire()
+        reader = asyncio.create_task(service.get_kmindex_results("job3"))
+        await asyncio.sleep(0.01)
+        assert not reader.done()
+        slots.release()
+
+        assert (await reader).total_hits == 1
+
+    @pytest.mark.asyncio
+    async def test_a_busy_native_lane_turns_away_a_caller_that_wont_wait(self, service):
+        service.sra_mirror = None
+        service._aggregate_shards = AsyncMock(return_value=_listing(1))
+        slots = galaxy_service._AGGREGATION_LANES["native"]
+
+        await slots.acquire()
+        try:
+            with pytest.raises(GalaxyJobAggregating, match="queued"):
+                # If wait is ignored this blocks on the held slot; fail fast.
+                await asyncio.wait_for(
+                    service.get_kmindex_results("job4", wait=False), timeout=5
+                )
+        finally:
+            slots.release()
+
+        service._aggregate_shards.assert_not_awaited()
+
+
+class TestAggregateTTL:
+    """
+    Every job's aggregate is cached for the same two hours, whichever lane merged it.
+
+    A day of all-index aggregates at the partner submit budget would be ~2 GB of
+    Redis; past the TTL a read just re-merges from the job's outputs.
+    """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("lane", ["native", "partner"])
+    async def test_both_lanes_cache_for_the_same_ttl(self, service, lane):
+        service.sra_mirror = None
+        TestCohortOverTheFullHitSet._wire(TestCohortOverTheFullHitSet(), service)
+
+        await service.get_kmindex_results("job1", lane=lane)
+
+        ttls = {c.args[2] for c in service.cache.set.call_args_list if c.args[0] == "k"}
+        assert ttls == {galaxy_service.KMINDEX_AGG_TTL}
+        assert galaxy_service.KMINDEX_AGG_TTL == 2 * CacheTTL.ONE_HOUR
 
 
 class TestResultsEndpoint:
@@ -2800,3 +3901,1593 @@ class TestResultsEndpoint:
         response = client.get("/galaxy/kmindex/jobs/job1/results")
 
         assert response.status_code == 500
+
+
+class TestGalaxyServiceTimeouts:
+    """Tests that bioblend socket timeouts work and are retried properly."""
+
+    @pytest.mark.asyncio
+    async def test_silent_galaxy_times_out(self, monkeypatch):
+        import socket
+        import threading
+
+        from app.core.config import get_settings
+
+        # Bind a silent socket to accept a connection and drop it
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(1)
+        port = sock.getsockname()[1]
+
+        # Accept one connection in a thread to complete the handshake but send nothing
+        def accept_and_hold():
+            try:
+                conn, _ = sock.accept()
+                time.sleep(1.0)
+                conn.close()
+            except Exception:
+                pass
+
+        t = threading.Thread(target=accept_and_hold)
+        t.daemon = True
+        t.start()
+
+        try:
+            monkeypatch.setattr(galaxy_service, "GALAXY_REQUEST_TIMEOUT", 0.1)
+            # GALAXY_BASE_URL is derived from GALAXY_API_URL, so this is the knob.
+            monkeypatch.setenv("GALAXY_API_URL", f"http://127.0.0.1:{port}/api")
+            monkeypatch.setenv("GALAXY_API_KEY", "test-key")
+            get_settings.cache_clear()
+
+            cache = MagicMock()
+            svc = GalaxyService(cache)
+
+            start = time.monotonic()
+            with pytest.raises(Exception) as exc:
+                await asyncio.to_thread(svc._fetch_shard, "fake_ds")
+            duration = time.monotonic() - start
+
+            # Should fail well before the thread's 1.0s sleep
+            assert duration < 0.5
+            err_str = str(exc.value).lower()
+            assert "timeout" in err_str or "timed out" in err_str
+        finally:
+            sock.close()
+            get_settings.cache_clear()
+
+    @pytest.mark.asyncio
+    async def test_download_shard_retries_on_timeout(self, service, monkeypatch):
+        monkeypatch.setattr(galaxy_service, "KMINDEX_DOWNLOAD_ATTEMPTS", 2)
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+
+        # Make the first call fail with a timeout, and the second succeed
+        service.gi.make_get_request = MagicMock(
+            side_effect=[
+                requests.exceptions.ReadTimeout("Read timed out"),
+                MagicMock(status_code=200, content=b'{"IDX_1": {"q": {"SRR1": 1.0}}}'),
+            ]
+        )
+
+        sem = asyncio.Semaphore(1)
+        result = await service._download_shard("ds1", sem)
+
+        assert service.gi.make_get_request.call_count == 2
+        assert result == {"IDX_1": {"q": {"SRR1": 1.0}}}
+
+    @pytest.mark.asyncio
+    async def test_a_shard_is_one_get_and_a_429_is_retried(self, service, monkeypatch):
+        # bioblend's download_dataset asks show_dataset for the state first,
+        # doubling the requests a rate-limited Galaxy sees for every shard.
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.make_get_request = MagicMock(
+            side_effect=[
+                MagicMock(status_code=429, text="Too Many Requests"),
+                MagicMock(status_code=200, content=b'{"IDX_1": {"q": {"SRR1": 1.0}}}'),
+            ]
+        )
+        service.gi.datasets.show_dataset = MagicMock()
+
+        result = await service._download_shard("ds1", asyncio.Semaphore(1))
+
+        assert result == {"IDX_1": {"q": {"SRR1": 1.0}}}
+        assert service.gi.make_get_request.call_count == 2
+        assert service.gi.make_get_request.call_args.args == (
+            "https://galaxy.example/api/datasets/ds1/display",
+        )
+        service.gi.datasets.show_dataset.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [502, 503, 504])
+    async def test_a_gateway_error_is_retried_like_a_rate_limit(
+        self, service, monkeypatch, status
+    ):
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.make_get_request = MagicMock(
+            side_effect=[
+                MagicMock(status_code=status, text="Bad Gateway"),
+                MagicMock(status_code=200, content=b'{"IDX_1": {"q": {"SRR1": 1.0}}}'),
+            ]
+        )
+
+        result = await service._download_shard("ds1", asyncio.Semaphore(1))
+
+        assert result == {"IDX_1": {"q": {"SRR1": 1.0}}}
+
+    @pytest.mark.asyncio
+    async def test_a_non_retryable_shard_error_gives_up(self, service):
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.make_get_request = MagicMock(
+            return_value=MagicMock(status_code=403, text="Forbidden")
+        )
+
+        assert await service._download_shard("ds1", asyncio.Semaphore(1)) is None
+        assert service.gi.make_get_request.call_count == 1
+
+
+def _zip_of(shards: dict) -> bytes:
+    """A collection archive as Galaxy serves it: one JSON file per shard."""
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr("kmindex query results (json)/", "")
+        for name, body in shards.items():
+            z.writestr(f"kmindex query results (json)/{name}.json", body)
+    return buffer.getvalue()
+
+
+def _archive_response(payload: bytes, status_code: int = 200, headers=None):
+    response = MagicMock(status_code=status_code, text="")
+    response.iter_content = MagicMock(return_value=iter([payload]))
+    response.headers = requests.structures.CaseInsensitiveDict(
+        {"Content-Length": str(len(payload))} if headers is None else headers
+    )
+    return response
+
+
+class TestCollectionDownload:
+    """
+    A kmindex job's shards come down as one collection archive.
+
+    One GET per shard is thousands of requests for an all-index search, which
+    Galaxy rate-limits long before the merge finishes. The per-shard path is
+    kept as the fallback for when the archive can't be had or can't be trusted.
+    """
+
+    @staticmethod
+    def _status(shard_count, collection_id="hdca1"):
+        outputs = [
+            MagicMock(name=f"out{i}", dataset=MagicMock(id=f"ds{i}"))
+            for i in range(shard_count)
+        ]
+        return MagicMock(outputs=outputs, output_collection_id=collection_id)
+
+    @staticmethod
+    def _shards(n):
+        return {
+            f"IDX_{i}": json.dumps({f"IDX_{i}": {"q": {f"SRR{i}": 0.9}}})
+            for i in range(n)
+        }
+
+    def test_the_collection_id_comes_off_the_job(self):
+        job = {"output_collections": {"output": {"src": "hdca", "id": "c1"}}}
+
+        assert galaxy_service._output_collection_id(job) == "c1"
+        assert galaxy_service._output_collection_id({}) is None
+        # Two collections leave it ambiguous which holds the shards.
+        job["output_collections"]["other"] = {"src": "hdca", "id": "c2"}
+        assert galaxy_service._output_collection_id(job) is None
+
+    @pytest.mark.asyncio
+    async def test_every_shard_comes_from_one_request(self, service):
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.make_get_request = MagicMock(
+            return_value=_archive_response(_zip_of(self._shards(3)))
+        )
+        service._download_shard = AsyncMock()
+
+        shards = await service._download_collection("job1", self._status(3))
+
+        assert sorted(next(iter(s)) for s in shards) == ["IDX_0", "IDX_1", "IDX_2"]
+        assert service.gi.make_get_request.call_count == 1
+        assert service.gi.make_get_request.call_args.args == (
+            "https://galaxy.example/api/dataset_collections/hdca1/download",
+        )
+        service._download_shard.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_rate_limited_archive_is_retried(self, service, monkeypatch):
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.make_get_request = MagicMock(
+            side_effect=[
+                _archive_response(b"", status_code=429),
+                _archive_response(_zip_of(self._shards(2))),
+            ]
+        )
+
+        shards = await service._download_collection("job1", self._status(2))
+
+        assert len(shards) == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "drop",
+        [
+            requests.exceptions.ConnectionError("Connection reset by peer"),
+            requests.exceptions.ChunkedEncodingError("Connection broken"),
+        ],
+    )
+    async def test_a_stream_dropped_midway_is_retried_not_abandoned(
+        self, service, monkeypatch, drop
+    ):
+        # Falling back here would be the per-shard flood the archive avoids.
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        service.gi.url = "https://galaxy.example/api"
+        dropped = _archive_response(b"")
+        dropped.iter_content = MagicMock(side_effect=drop)
+        service.gi.make_get_request = MagicMock(
+            side_effect=[dropped, _archive_response(_zip_of(self._shards(2)))]
+        )
+        service._download_shard = AsyncMock()
+
+        shards = await service._download_collection("job1", self._status(2))
+
+        assert len(shards) == 2
+        service._download_shard.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_truncated_archive_is_retried(self, service, monkeypatch):
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        service.gi.url = "https://galaxy.example/api"
+        whole = _zip_of(self._shards(2))
+        service.gi.make_get_request = MagicMock(
+            side_effect=[
+                _archive_response(whole[: len(whole) // 2]),
+                _archive_response(whole),
+            ]
+        )
+
+        assert len(await service._download_collection("job1", self._status(2))) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_short_archive_falls_back_rather_than_reading_as_no_hits(
+        self, service
+    ):
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.make_get_request = MagicMock(
+            return_value=_archive_response(_zip_of(self._shards(2)))
+        )
+
+        assert await service._download_collection("job1", self._status(3)) is None
+
+    @pytest.mark.asyncio
+    async def test_non_json_members_are_not_counted_as_shards(self, service):
+        import io
+        import zipfile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as z:
+            for name, body in self._shards(2).items():
+                z.writestr(f"results/{name}.json", body)
+            z.writestr("results/manifest.txt", "two shards")
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.make_get_request = MagicMock(
+            return_value=_archive_response(buffer.getvalue())
+        )
+
+        shards = await service._download_collection("job1", self._status(2))
+
+        assert len(shards) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_bad_member_counts_as_a_failed_shard(self, service):
+        shards = self._shards(2)
+        shards["IDX_1"] = "{not json"
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.make_get_request = MagicMock(
+            return_value=_archive_response(_zip_of(shards))
+        )
+
+        result = await service._download_collection("job1", self._status(2))
+
+        assert result.count(None) == 1
+
+    @pytest.mark.asyncio
+    async def test_no_collection_means_per_shard_downloads(self, service):
+        service.gi.make_get_request = MagicMock()
+
+        assert await service._download_collection("job1", self._status(2, None)) is None
+        service.gi.make_get_request.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_the_merge_falls_back_when_the_archive_fails(self, service):
+        service.sra_mirror = None
+        service.get_job_status = AsyncMock(return_value=self._status(2))
+        service._job_dict = AsyncMock(return_value=None)
+        service._download_collection = AsyncMock(return_value=None)
+        service._download_shard = AsyncMock(
+            side_effect=lambda ds_id, sem: {
+                f"IDX_{ds_id[2:]}": {"q": {f"SRR{ds_id[2:]}": 0.9}}
+            }
+        )
+        service.get_job_status.return_value.is_complete = True
+        service.get_job_status.return_value.is_successful = True
+        service.get_job_status.return_value.job = None
+
+        aggregate = await service._aggregate_shards("job1")
+
+        assert aggregate["shards_searched"] == 2
+        assert aggregate["shards_failed"] == 0
+        assert service._download_shard.await_count == 2
+
+
+def _merged_status(dataset_id="merged1"):
+    """A finished 0.7.1 job: one merged results dataset and no collection."""
+    from app.models.galaxy import GalaxyDataset, GalaxyJobOutput
+
+    status = _status_of("job1")
+    status.outputs = [
+        GalaxyJobOutput(
+            id=dataset_id,
+            name="output_merged_json",
+            dataset=GalaxyDataset(id=dataset_id, name="output_merged_json"),
+        )
+    ]
+    return status
+
+
+class TestMergedOutput:
+    """
+    kmindex_query 0.7.1 writes one merged results file in place of the
+    collection. Its top-level keys are the shards the collection used to hold,
+    so it has to aggregate exactly as those shards did -- and a job from 0.7.0
+    still has to come down through its collection.
+    """
+
+    # kmindex's own layout: a key for every shard searched, an empty object
+    # for a shard with no hits, and {query: {}} for one whose hits were all
+    # under the threshold.
+    MERGED = {
+        "GENOMIC_BCT_0": {"q1": {"SRR1": 0.9, "SRR2": 0.6}},
+        "GENOMIC_BCT_1": {},
+        "GENOMIC_PHG_0_null": {"q1": {"SRR3": 0.7}},
+        "GENOMIC_PHG_1": {"q1": {}},
+    }
+
+    @pytest.fixture()
+    def merged(self, service):
+        service.sra_mirror = None
+        service.gi.url = "https://galaxy.example/api"
+        service.get_job_status = AsyncMock(return_value=_merged_status())
+        service._job_dict = AsyncMock(
+            return_value={
+                "params": {
+                    "db_opts": json.dumps(
+                        {
+                            "db_opts_selector": "db",
+                            "kmindex": ["GENOMIC_BCT", "GENOMIC_PHG"],
+                        }
+                    ),
+                    "threshold": '"0.5"',
+                }
+            }
+        )
+        # None, so a dispatch slip falls through to the per-shard path and
+        # trips assert_not_awaited instead of merging a MagicMock.
+        service._download_collection = AsyncMock(return_value=None)
+        service._download_shard = AsyncMock()
+        service.gi.make_get_request = MagicMock(
+            return_value=_archive_response(json.dumps(self.MERGED).encode())
+        )
+        return service
+
+    @pytest.mark.asyncio
+    async def test_a_merged_job_is_read_in_one_download(self, merged):
+        aggregate = await merged._aggregate_shards("job1")
+
+        assert merged.gi.make_get_request.call_count == 1
+        assert merged.gi.make_get_request.call_args.args == (
+            "https://galaxy.example/api/datasets/merged1/display",
+        )
+        merged._download_collection.assert_not_awaited()
+        merged._download_shard.assert_not_awaited()
+        assert [h["accession"] for h in aggregate["hits"]] == ["SRR1", "SRR3", "SRR2"]
+        assert aggregate["query_name"] == "q1"
+
+    @pytest.mark.asyncio
+    async def test_shard_accounting_counts_the_shards_inside_the_file(self, merged):
+        # One file, but four shards searched -- the results page reports
+        # coverage in shards, and "1 of 1" would say nothing.
+        aggregate = await merged._aggregate_shards("job1")
+
+        assert aggregate["shards_searched"] == 4
+        assert aggregate["shards_with_hits"] == 2
+        assert aggregate["shards_failed"] == 0
+
+    @pytest.mark.asyncio
+    async def test_hits_are_still_attributed_to_their_index(self, merged):
+        aggregate = await merged._aggregate_shards("job1")
+
+        assert {h["shard"] for h in aggregate["hits"]} == {
+            "GENOMIC_BCT_0",
+            "GENOMIC_PHG_0_null",
+        }
+        assert aggregate["per_index"] == [
+            {"hits_after_cap": 2, "hits_before_cap": 2, "index": "GENOMIC_BCT"},
+            {"hits_after_cap": 1, "hits_before_cap": 1, "index": "GENOMIC_PHG"},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_rate_limited_download_is_retried(self, merged, monkeypatch):
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        merged.gi.make_get_request = MagicMock(
+            side_effect=[
+                _archive_response(b"", status_code=429),
+                _archive_response(json.dumps(self.MERGED).encode()),
+            ]
+        )
+
+        aggregate = await merged._aggregate_shards("job1")
+
+        assert aggregate["total_matches"] == 3
+        assert merged.gi.make_get_request.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_a_truncated_download_is_retried(self, merged, monkeypatch):
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        whole = json.dumps(self.MERGED).encode()
+        merged.gi.make_get_request = MagicMock(
+            side_effect=[
+                _archive_response(whole[: len(whole) // 2]),
+                _archive_response(whole),
+            ]
+        )
+
+        assert (await merged._aggregate_shards("job1"))["total_matches"] == 3
+        assert merged.gi.make_get_request.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_a_download_cut_inside_a_character_is_retried(
+        self, merged, monkeypatch
+    ):
+        # Cut mid-way through a multi-byte character, the bytes fail to decode
+        # before they ever fail to parse.
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        whole = json.dumps(
+            {"GENOMIC_BCT_0": {"r\u00e9sum\u00e9": {"SRR1": 0.9}}}, ensure_ascii=False
+        ).encode()
+        cut = whole.index("\u00e9".encode()) + 1
+        merged.gi.make_get_request = MagicMock(
+            side_effect=[
+                _archive_response(whole[:cut]),
+                _archive_response(whole),
+            ]
+        )
+
+        assert (await merged._aggregate_shards("job1"))["total_matches"] == 1
+        assert merged.gi.make_get_request.call_count == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "response, requests",
+        [
+            # Worth waiting out: the whole budget, then fail.
+            (
+                lambda: _archive_response(b"", status_code=503),
+                galaxy_service.KMINDEX_MERGED_ATTEMPTS,
+            ),
+            # Gone or refused, or read fine and wrong: asking again won't help.
+            (lambda: _archive_response(b"", status_code=404), 1),
+            (lambda: _archive_response(b"{}"), 1),
+            (lambda: _archive_response(b"[]"), 1),
+            (
+                lambda: _archive_response(
+                    b'{"IDX_0": {"q": {"SRR1": 0.9}}, "IDX_1": [1]}'
+                ),
+                1,
+            ),
+            # kmindex writes {} for a shard with no hits, never null, so a null
+            # can't be read as one searched clean.
+            (
+                lambda: _archive_response(
+                    b'{"IDX_0": {"q": {"SRR1": 0.9}}, "IDX_1": null}'
+                ),
+                1,
+            ),
+        ],
+        ids=[
+            "unavailable",
+            "gone",
+            "no-shards",
+            "not-a-dict",
+            "shard-not-a-dict",
+            "shard-null",
+        ],
+    )
+    async def test_an_unreadable_file_fails_uncached(
+        self, merged, monkeypatch, response, requests
+    ):
+        # The file is the whole result. Read as zero hits, it would be cached
+        # as a complete answer to a query that matched things.
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        sent = []
+
+        def answer(*a, **k):
+            sent.append(response())
+            return sent[-1]
+
+        merged.gi.make_get_request = MagicMock(side_effect=answer)
+
+        # Named, so the log line says which job's results to go and look at.
+        with pytest.raises(Exception, match="kmindex job job1: .*merged results"):
+            await merged._aggregate_shards("job1")
+
+        assert len(sent) == requests
+        for r in sent:
+            r.close.assert_called_once()
+        merged.cache.set.assert_not_called()
+        merged._download_shard.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_an_empty_file_fails_the_job(self, merged, monkeypatch, caplog):
+        # Galaxy Test has finished kmindex jobs "ok" with a 0-byte merged file.
+        # Nothing will ever fill it, so it is the job that failed: asking again
+        # only repeats the error on every read, and a partner should be told
+        # to resubmit rather than handed a 502.
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        sent = []
+
+        def answer(*a, **k):
+            sent.append(_archive_response(b""))
+            return sent[-1]
+
+        merged.gi.make_get_request = MagicMock(side_effect=answer)
+        merged.gi.make_delete_request = MagicMock(
+            return_value=MagicMock(
+                status_code=200, json=lambda: {"success_count": 1, "errors": []}
+            )
+        )
+
+        with caplog.at_level("WARNING", logger=galaxy_service.logger.name):
+            with pytest.raises(GalaxyJobFailed, match="job1.*empty") as failed:
+                await merged._aggregate_shards("job1")
+
+        # The endpoints answer a failed job without logging, and this is
+        # Galaxy misbehaving rather than the caller, so it leaves a trace here.
+        assert [r.levelname for r in caplog.records] == ["WARNING"]
+        assert "job1" in caplog.text and "merged1" in caplog.text
+        # Which dataset is for the log; the message goes out to callers.
+        assert "merged1" not in str(failed.value)
+        assert len(sent) == 1
+        sent[0].close.assert_called_once()
+        merged.cache.set.assert_not_called()
+        # Deleted, not purged: Galaxy's job cache skips a job with a deleted
+        # output, so the same search sent again runs instead of coming back
+        # as a copy of this one.
+        merged.gi.make_delete_request.assert_called_once_with(
+            "https://galaxy.example/api/datasets",
+            payload={"datasets": [{"id": "merged1", "src": "hda"}]},
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "response",
+        [
+            MagicMock(status_code=403, text="no"),
+            MagicMock(
+                status_code=200,
+                json=lambda: {"success_count": 0, "errors": [{"dataset": "x"}]},
+            ),
+        ],
+        ids=["http-error", "refused-in-body"],
+    )
+    async def test_an_empty_file_it_cant_delete_still_fails_the_job(
+        self, merged, caplog, response
+    ):
+        merged.gi.make_get_request = MagicMock(return_value=_archive_response(b""))
+        merged.gi.make_delete_request = MagicMock(return_value=response)
+
+        with caplog.at_level("WARNING", logger=galaxy_service.logger.name):
+            with pytest.raises(GalaxyJobFailed, match="empty"):
+                await merged._aggregate_shards("job1")
+
+        assert "could not delete" in caplog.text
+        assert all(r.levelname == "WARNING" for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_an_empty_file_on_the_legacy_galaxy_is_left_alone(self, merged):
+        # The legacy Galaxy is read-only, and a resubmit goes to the primary,
+        # whose job cache is its own, so there's nothing to clear.
+        merged.target = dataclasses.replace(merged.target, legacy=True)
+        merged.gi.make_get_request = MagicMock(return_value=_archive_response(b""))
+
+        with pytest.raises(GalaxyJobFailed, match="empty"):
+            await merged._aggregate_shards("job1")
+
+        merged.gi.make_delete_request.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_an_empty_file_reaches_a_results_read_as_a_failed_job(self, merged):
+        # The endpoints turn GalaxyJobFailed into a 422 only if the read lets
+        # it out as itself, and the merge claim has to come off for the next
+        # read to find the same answer rather than "still being merged".
+        merged.gi.make_get_request = MagicMock(return_value=_archive_response(b""))
+
+        with pytest.raises(GalaxyJobFailed, match="empty"):
+            await merged.get_kmindex_results("job1", lane="partner")
+
+        assert merged.gi.make_get_request.call_count == 1
+        merged.cache.set.assert_not_called()
+        merged.cache.delete.assert_awaited_once_with(merged._aggregating_key("job1"))
+
+    @pytest.mark.asyncio
+    async def test_an_empty_chunked_body_is_the_file(self, merged):
+        # Chunked encoding ends with an explicit last chunk, so a cut-off
+        # stream raises; an empty one that ends cleanly is the file.
+        merged.gi.make_get_request = MagicMock(
+            return_value=_archive_response(
+                b"", headers={"Transfer-Encoding": "chunked"}
+            )
+        )
+
+        with pytest.raises(GalaxyJobFailed, match="empty"):
+            await merged._aggregate_shards("job1")
+
+        assert merged.gi.make_get_request.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_file_where_no_shard_matched_is_zero_hits_not_a_failure(
+        self, merged
+    ):
+        # The line between "matched nothing" and "empty file": kmindex keys
+        # every shard it searched, so a search with no hits is still a file.
+        nothing = {
+            "GENOMIC_BCT_0": {},
+            "GENOMIC_BCT_1": {"q1": {}},
+            "GENOMIC_PHG_0": {},
+        }
+        merged.gi.make_get_request = MagicMock(
+            return_value=_archive_response(json.dumps(nothing).encode())
+        )
+
+        aggregate = await merged._aggregate_shards("job1")
+
+        assert aggregate["total_matches"] == 0
+        assert aggregate["hits"] == []
+        assert aggregate["shards_searched"] == 3
+        assert aggregate["shards_with_hits"] == 0
+        assert aggregate["shards_failed"] == 0
+        merged.gi.make_delete_request.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_an_unframed_empty_body_is_retried_not_a_failed_job(
+        self, merged, monkeypatch
+    ):
+        # With neither Content-Length nor chunking, the body ends wherever the
+        # connection does, so a drop before the first byte reads as a clean,
+        # empty 200. That says nothing about the file, so it mustn't fail the
+        # job and send the caller off to resubmit.
+        monkeypatch.setattr(galaxy_service, "KMINDEX_BACKOFF_SECONDS", 0.01)
+        sent = []
+
+        def answer(*a, **k):
+            sent.append(_archive_response(b"", headers={"Connection": "close"}))
+            return sent[-1]
+
+        merged.gi.make_get_request = MagicMock(side_effect=answer)
+
+        with pytest.raises(Exception, match="could not read merged results") as e:
+            await merged._aggregate_shards("job1")
+
+        assert not isinstance(e.value, GalaxyJobFailed)
+        assert len(sent) == galaxy_service.KMINDEX_MERGED_ATTEMPTS
+        merged.cache.set.assert_not_called()
+        merged.gi.make_delete_request.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_an_older_job_still_reads_its_collection(self, merged):
+        # Results links for jobs run before 0.7.1 have to keep loading.
+        from app.models.galaxy import GalaxyDataset, GalaxyJobOutput
+
+        old = _status_of("job1")
+        old.outputs = [
+            GalaxyJobOutput(
+                id=f"ds{i}",
+                name=f"__new_primary_file_output_json|IDX_{i}__",
+                dataset=GalaxyDataset(id=f"ds{i}", name="x"),
+            )
+            for i in range(2)
+        ]
+        old.output_collection_id = "hdca1"
+        merged.get_job_status = AsyncMock(return_value=old)
+        merged._download_collection = AsyncMock(
+            return_value=[{"IDX_0": {"q": {"SRR1": 0.9}}}, {"IDX_1": {}}]
+        )
+
+        aggregate = await merged._aggregate_shards("job1")
+
+        merged._download_collection.assert_awaited_once()
+        merged.gi.make_get_request.assert_not_called()
+        assert aggregate["shards_searched"] == 2
+
+
+def _status_of(job_id, copied_from=None):
+    """A finished job's status, as get_job_status would build it."""
+    return GalaxyJobStatus(
+        copied_from_job_id=copied_from,
+        created_time="t0",
+        is_complete=True,
+        is_successful=True,
+        job_id=job_id,
+        state="ok",
+        updated_time="t1",
+    )
+
+
+class TestJobCacheCopies:
+    """
+    Galaxy answers a repeated query with a copy of the finished job, under a
+    new id. A classroom of copies has to read one aggregate, built once under
+    the original, rather than each re-merging thousands of shards from Galaxy.
+    """
+
+    @pytest.fixture()
+    def wired(self, service):
+        store = {}
+        service.sra_mirror = None
+        service.cache.make_key = MagicMock(
+            side_effect=lambda prefix, params: f"{prefix}:{params['job_id']}"
+        )
+        service.cache.get = AsyncMock(side_effect=lambda key: store.get(key))
+
+        async def _set(key, value, ttl=None):
+            store[key] = value
+            return True
+
+        service.cache.set = AsyncMock(side_effect=_set)
+        statuses = {
+            "orig": _status_of("orig"),
+            "copy1": _status_of("copy1", copied_from="orig"),
+            "copy2": _status_of("copy2", copied_from="orig"),
+        }
+        service.get_job_status = AsyncMock(side_effect=lambda job_id: statuses[job_id])
+        merged = []
+
+        async def _aggregate(job_id, status=None):
+            merged.append(job_id)
+            store[f"{KMINDEX_AGG_CACHE_PREFIX}:{job_id}"] = _listing(2)
+            return _listing(2)
+
+        service._aggregate_shards = AsyncMock(side_effect=_aggregate)
+        service._export_state = MagicMock(
+            return_value={"bytes": None, "rows": None, "status": "unavailable"}
+        )
+        return service, store, merged
+
+    @pytest.mark.asyncio
+    async def test_copies_share_one_merge_under_the_original(self, wired):
+        service, _, merged = wired
+
+        first = await service.get_kmindex_results("copy1")
+        second = await service.get_kmindex_results("copy2")
+
+        assert merged == ["orig"]
+        # Each caller's page still names the job they asked for.
+        assert (first.job_id, second.job_id) == ("copy1", "copy2")
+        assert first.total_hits == second.total_hits == 2
+        # The export file was written under the original, so that's where its
+        # state is read from.
+        assert service._export_state.call_args.args[1] == "orig"
+
+    @pytest.mark.asyncio
+    async def test_a_copys_merge_is_claimed_under_the_original(self, wired):
+        service, _, _ = wired
+
+        await service.get_kmindex_results("copy1")
+
+        claimed = service.cache.claim.call_args.args[0]
+        assert claimed == service._aggregating_key("orig")
+
+    @pytest.mark.asyncio
+    async def test_a_copy_waiting_on_a_merge_hears_its_own_id(self, wired):
+        # The partner API hands this message back as the 202 detail, and the
+        # original's id belongs to whoever ran it first.
+        service, store, _ = wired
+        store[service._aggregating_key("orig")] = True
+
+        with pytest.raises(GalaxyJobAggregating) as raised:
+            await service.get_kmindex_results("copy1")
+
+        assert "copy1" in str(raised.value)
+        assert "orig" not in str(raised.value)
+
+    @pytest.mark.asyncio
+    async def test_a_job_that_isnt_a_copy_is_its_own_source(self, wired):
+        service, _, merged = wired
+
+        assert await service.source_job_id("orig") == "orig"
+        await service.get_kmindex_results("orig")
+        assert merged == ["orig"]
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_original_stops_at_the_copy(self, service):
+        # The copy's outputs are still the original's datasets, so merging the
+        # copy itself is the right fallback when the link can't be followed.
+        async def _status(job_id):
+            if job_id == "orig":
+                raise GalaxyJobNotFound("purged")
+            return _status_of(job_id, copied_from="orig")
+
+        service.get_job_status = AsyncMock(side_effect=_status)
+        assert await service.source_job_id("copy1") == "copy1"
+
+    @pytest.mark.asyncio
+    async def test_a_copy_cycle_does_not_spin(self, service):
+        statuses = {
+            "a": _status_of("a", copied_from="b"),
+            "b": _status_of("b", copied_from="a"),
+        }
+        service.get_job_status = AsyncMock(side_effect=lambda job_id: statuses[job_id])
+        assert await service.source_job_id("a") == "b"
+        assert service.get_job_status.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_the_assistant_read_follows_a_cached_copy_link(self, wired):
+        service, store, _ = wired
+        await service.get_kmindex_results("orig")
+        store["galaxy:job_status:copy1"] = _status_of(
+            "copy1", copied_from="orig"
+        ).model_dump()
+        service.get_job_status = AsyncMock(side_effect=AssertionError("Galaxy"))
+
+        page = await service.get_cached_kmindex_results("copy1")
+
+        assert page is not None
+        assert page.job_id == "copy1"
+        assert page.total_hits == 2
+
+    @pytest.mark.asyncio
+    async def test_a_filtered_page_of_a_copy_reads_the_originals_export(
+        self, wired, monkeypatch, tmp_path
+    ):
+        service, _, merged = wired
+        service._filterable_export = AsyncMock(return_value=tmp_path / "x.parquet")
+        service._fill_biosample = AsyncMock()
+        monkeypatch.setattr(
+            galaxy_service.kmindex_filters,
+            "subset_page",
+            lambda *args: {"hits": [], "matched": 0},
+        )
+
+        page = await service.get_filtered_kmindex_results(
+            "copy1", KmindexFilters(platform=["ILLUMINA"])
+        )
+
+        assert merged == ["orig"]
+        assert service._filterable_export.call_args.args[1] == "orig"
+        assert service._export_state.call_args.args[1] == "orig"
+        assert page.job_id == "copy1"
+        assert page.filtered
+
+    @pytest.mark.asyncio
+    async def test_a_filtered_summary_of_a_copy_reads_the_originals_export(self, wired):
+        service, _, _ = wired
+        service._filterable_export = AsyncMock(
+            side_effect=KmindexFiltersUnavailable("none")
+        )
+
+        with pytest.raises(KmindexFiltersUnavailable):
+            await service.get_filtered_kmindex_summary(
+                "copy1", KmindexFilters(platform=["ILLUMINA"])
+            )
+
+        assert service._filterable_export.call_args.args[1] == "orig"
+
+
+class TestExportOfACopy:
+    """A job-cache copy's export is the file its original wrote."""
+
+    @pytest.mark.asyncio
+    async def test_the_file_is_found_under_the_original_and_named_for_the_copy(
+        self, tmp_path, monkeypatch
+    ):
+        import duckdb
+
+        from app.api.v1 import galaxy as galaxy_module
+
+        path = tmp_path / "export.parquet"
+        duckdb.sql(
+            "COPY (SELECT * FROM (VALUES ('SRR1', 0.9)) t(accession, score)) "
+            f"TO '{path}' (FORMAT parquet)"
+        )
+        looked_up = []
+        monkeypatch.setattr(
+            galaxy_module,
+            "export_file_path",
+            lambda _d, job_id: (
+                looked_up.append(job_id)
+                or (path if job_id == "orig" else tmp_path / "none.parquet")
+            ),
+        )
+        monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
+        galaxy = MagicMock()
+        galaxy.is_available.return_value = True
+        galaxy.source_job_id = AsyncMock(return_value="orig")
+
+        response = await galaxy_module.serve_kmindex_export("copy1", "parquet", galaxy)
+
+        assert looked_up == ["copy1", "orig"]
+        assert "copy1" in response.headers["content-disposition"]
+
+    @pytest.mark.asyncio
+    async def test_an_original_with_its_own_file_never_asks_galaxy(
+        self, tmp_path, monkeypatch
+    ):
+        import duckdb
+
+        from app.api.v1 import galaxy as galaxy_module
+
+        path = tmp_path / "export.parquet"
+        duckdb.sql(
+            "COPY (SELECT * FROM (VALUES ('SRR1', 0.9)) t(accession, score)) "
+            f"TO '{path}' (FORMAT parquet)"
+        )
+        monkeypatch.setattr(galaxy_module, "export_file_path", lambda _d, _j: path)
+        monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
+        galaxy = MagicMock()
+        galaxy.is_available.return_value = True
+        galaxy.source_job_id = AsyncMock(side_effect=AssertionError("Galaxy"))
+
+        response = await galaxy_module.serve_kmindex_export("orig", "parquet", galaxy)
+
+        assert "orig" in response.headers["content-disposition"]
+        galaxy.source_job_id.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_filtered_download_of_a_copy_is_cut_from_the_originals_file(
+        self, tmp_path, monkeypatch
+    ):
+        from app.api.v1 import galaxy as galaxy_module
+
+        path = tmp_path / "export.parquet"
+        path.write_bytes(b"")
+        looked_up = []
+        monkeypatch.setattr(
+            galaxy_module,
+            "export_file_path",
+            lambda _d, job_id: (
+                looked_up.append(job_id)
+                or (path if job_id == "orig" else tmp_path / "none.parquet")
+            ),
+        )
+        monkeypatch.setattr(galaxy_service, "export_is_current", lambda _p: True)
+        monkeypatch.setattr(galaxy_module, "subset_row_count", lambda _p, _f: 1)
+        monkeypatch.setattr(
+            galaxy_module, "iter_subset_tsv", lambda _p, _f: iter([b"SRR1\t0.9\n"])
+        )
+        galaxy = MagicMock()
+        galaxy.is_available.return_value = True
+        galaxy.source_job_id = AsyncMock(return_value="orig")
+
+        # Through the endpoint, so the filtered branch is held to passing the
+        # service along too.
+        response = await galaxy_module.export_kmindex_results(
+            "copy1",
+            format="tsv",
+            filters=KmindexFilters(platform=["ILLUMINA"]),
+            galaxy_service=galaxy,
+            _rate_limit=None,
+        )
+
+        assert looked_up == ["copy1", "orig"]
+        disposition = response.headers["content-disposition"]
+        assert "copy1" in disposition and "filtered" in disposition
+
+
+class TestCopyLinkIsRemembered:
+    @pytest.mark.asyncio
+    async def test_a_resolved_copy_needs_no_galaxy_afterwards(self, service):
+        store = {}
+        service.cache.make_key = MagicMock(
+            side_effect=lambda prefix, params: f"{prefix}:{params['job_id']}"
+        )
+        service.cache.get = AsyncMock(side_effect=lambda key: store.get(key))
+
+        async def _set(key, value, ttl=None):
+            store[key] = value
+            return True
+
+        service.cache.set = AsyncMock(side_effect=_set)
+        statuses = {
+            "orig": _status_of("orig"),
+            "copy1": _status_of("copy1", copied_from="orig"),
+        }
+        service.get_job_status = AsyncMock(side_effect=lambda job_id: statuses[job_id])
+        assert await service.source_job_id("copy1") == "orig"
+
+        # Galaxy goes away: the export link the results page offered still
+        # finds its file under the original.
+        service.get_job_status = AsyncMock(side_effect=RuntimeError("down"))
+        assert await service.source_job_id("copy1") == "orig"
+        service.get_job_status.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_remembered_link_resolves_with_galaxy_off(self, service):
+        store = {}
+        service.cache.make_key = MagicMock(
+            side_effect=lambda prefix, params: f"{prefix}:{params['job_id']}"
+        )
+        service.cache.get = AsyncMock(side_effect=lambda key: store.get(key))
+        store[service._copy_of_key("copy1")] = "orig"
+        service.gi = None
+
+        assert not service.is_available()
+        assert await service.source_job_id("copy1") == "orig"
+        assert await service.source_job_id("orig") == "orig"
+
+    @pytest.mark.asyncio
+    async def test_a_chain_cut_short_by_a_failed_read_is_not_remembered(self, service):
+        store = {}
+        service.cache.make_key = MagicMock(
+            side_effect=lambda prefix, params: f"{prefix}:{params['job_id']}"
+        )
+        service.cache.get = AsyncMock(side_effect=lambda key: store.get(key))
+
+        async def _set(key, value, ttl=None):
+            store[key] = value
+            return True
+
+        service.cache.set = AsyncMock(side_effect=_set)
+        statuses = {
+            "orig": _status_of("orig"),
+            "c1": _status_of("c1", copied_from="orig"),
+            "c2": _status_of("c2", copied_from="c1"),
+        }
+        orig_down = True
+
+        async def _status(job_id):
+            if job_id == "orig" and orig_down:
+                raise RuntimeError("transient")
+            return statuses[job_id]
+
+        service.get_job_status = AsyncMock(side_effect=_status)
+
+        # It stops at the last job that answered, as before, but says nothing
+        # of it for the next read.
+        assert await service.source_job_id("c2") == "c1"
+        assert store == {}
+
+        orig_down = False
+        assert await service.source_job_id("c2") == "orig"
+        assert list(store.values()) == ["orig"]
+
+
+KMINDEX_TOOL = "toolshed.g2.bx.psu.edu/repos/iuc/kmindex/kmindex_query/0.7.1+galaxy0"
+
+
+def _kmindex_job(fasta_id="query1", copied_from=None, **overrides):
+    """A kmindex job dict as a plain show_job returns it."""
+    job = {
+        "copied_from_job_id": copied_from,
+        "create_time": "2026-11-01T12:34:56.789012",
+        "id": "job1",
+        "inputs": {"fastx": {"id": fasta_id, "src": "hda", "uuid": "u"}},
+        "outputs": {"output_merged_json": {"id": "merged1", "src": "hda"}},
+        "params": {
+            "db_opts": json.dumps(
+                {
+                    "__current_case__": 0,
+                    "db_opts_selector": "db",
+                    "kmindex": ["GENOMIC_BCT", "METAGENOMIC_ENV"],
+                }
+            ),
+            "format": '"json"',
+            "threshold": "0.7",
+            "zvalue": "5",
+        },
+        "state": "ok",
+        "tool_id": KMINDEX_TOOL,
+        "tool_version": "0.7.1+galaxy0",
+        "update_time": "2026-11-01T12:40:00",
+    }
+    job.update(overrides)
+    return job
+
+
+class _Displayed:
+    """A dataset display response, read whole or streamed in chunks."""
+
+    def __init__(self, status_code, body, chunk=1024):
+        self.status_code = status_code
+        self.content = body
+        self.text = body.decode("utf-8", "replace")
+        self.chunks_read = 0
+        self._chunk = chunk
+
+    def iter_content(self, chunk_size=1):
+        for start in range(0, len(self.content), self._chunk):
+            self.chunks_read += 1
+            yield self.content[start : start + self._chunk]
+
+    def close(self):
+        pass
+
+
+def _display(contents):
+    """make_get_request, answering a dataset display from `contents` by id."""
+
+    def _get(url, params=None, **kwargs):
+        dataset_id = url.rsplit("/", 2)[-2]
+        if dataset_id not in contents:
+            return _Displayed(404, b"No such dataset")
+        body = contents[dataset_id]
+        return _Displayed(200, body if isinstance(body, bytes) else body.encode())
+
+    return MagicMock(side_effect=_get)
+
+
+def _store_cache(service):
+    """Give the service a dict-backed cache, and return the dict."""
+    store = {}
+    service.cache.make_key = MagicMock(
+        side_effect=lambda prefix, params: f"{prefix}:{params['job_id']}"
+    )
+    service.cache.get = AsyncMock(side_effect=lambda key: store.get(key))
+
+    async def _set(key, value, ttl=None):
+        store[key] = value
+        return True
+
+    service.cache.set = AsyncMock(side_effect=_set)
+    return store
+
+
+class TestKmindexQuery:
+    """
+    The query a search ran, and the parameters it ran at, read back off Galaxy.
+
+    We keep no query sequences ourselves, so the job's own input dataset is
+    the record of what was searched -- the same bytes kmindex saw.
+    """
+
+    FASTA = ">16S fragment\nACGTACGTACGTACGTACGTACGTACGTACGTACGT\n"
+
+    @pytest.fixture()
+    def wired(self, service):
+        jobs = {"job1": _kmindex_job()}
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.jobs.show_job = MagicMock(side_effect=lambda job_id: jobs[job_id])
+        service.gi.make_get_request = _display({"query1": self.FASTA})
+        service.get_job_status = AsyncMock(
+            side_effect=lambda job_id: _status_of(
+                job_id, copied_from=jobs[job_id].get("copied_from_job_id")
+            )
+        )
+        _store_cache(service)
+        return service, jobs
+
+    @pytest.mark.asyncio
+    async def test_the_query_and_every_parameter_come_off_the_job(self, wired):
+        service, _ = wired
+
+        query = await service.get_kmindex_query("job1")
+
+        assert query == {
+            "galaxy_url": service.target.base_url,
+            "indexes": ["GENOMIC_BCT", "METAGENOMIC_ENV"],
+            "kmer_size": 31,
+            "query_fasta": self.FASTA,
+            "search_date": "2026-11-01T12:34:56.789012+00:00",
+            "threshold": 0.7,
+            "tool_id": KMINDEX_TOOL,
+            "tool_version": "0.7.1+galaxy0",
+            "zvalue": 5,
+        }
+        # The input dataset, displayed raw rather than as a preview.
+        url = service.gi.make_get_request.call_args.args[0]
+        assert url == "https://galaxy.example/api/datasets/query1/display"
+        assert service.gi.make_get_request.call_args.kwargs["params"] == {
+            "preview": "false"
+        }
+
+    @pytest.mark.asyncio
+    async def test_an_unnamed_query_comes_back_under_the_header_it_was_given(
+        self, wired
+    ):
+        service, _ = wired
+        sent = galaxy_service._normalized_fasta(
+            KmindexQuerySubmission(
+                indexes=["GENOMIC_BCT"], sequence="ACGTACGTAC\nGTACGT"
+            ).sequence
+        )
+        service.gi.make_get_request = _display({"query1": sent})
+
+        query = await service.get_kmindex_query("job1")
+
+        assert query["query_fasta"] == f">{UNNAMED_QUERY}\nACGTACGTAC\nGTACGT\n"
+
+    @pytest.mark.asyncio
+    async def test_it_is_read_from_galaxy_once(self, wired):
+        service, _ = wired
+
+        first = await service.get_kmindex_query("job1")
+        second = await service.get_kmindex_query("job1")
+
+        assert first == second
+        assert service.gi.make_get_request.call_count == 1
+        # The repeat answers from Redis without even a status read.
+        assert service.get_job_status.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_copy_answers_with_its_originals_query(self, wired):
+        service, jobs = wired
+        jobs["orig"] = _kmindex_job(
+            fasta_id="orig_query", create_time="2026-10-01T09:00:00"
+        )
+        jobs["copy1"] = _kmindex_job(
+            fasta_id="copy_query",
+            copied_from="orig",
+            create_time="2026-11-02T09:00:00",
+        )
+        service.gi.make_get_request = _display({"orig_query": self.FASTA})
+
+        query = await service.get_kmindex_query("copy1")
+
+        assert query["query_fasta"] == self.FASTA
+        # When the search ran is when the original did: its results are the
+        # ones the copy serves.
+        assert query["search_date"] == "2026-10-01T09:00:00+00:00"
+
+    @pytest.mark.asyncio
+    async def test_a_copy_asked_after_its_original_reads_galaxy_once(self, wired):
+        service, jobs = wired
+        store = _store_cache(service)
+        jobs["orig"] = _kmindex_job(fasta_id="orig_query")
+        jobs["copy1"] = _kmindex_job(fasta_id="copy_query", copied_from="orig")
+        service.gi.make_get_request = _display({"orig_query": self.FASTA})
+
+        original = await service.get_kmindex_query("orig")
+        copy = await service.get_kmindex_query("copy1")
+        again = await service.get_kmindex_query("copy1")
+
+        assert copy == again == original
+        assert service.gi.jobs.show_job.call_count == 1
+        assert service.gi.make_get_request.call_count == 1
+        # One record, under the original; the copy only keeps its link to it.
+        assert [
+            k for k in store if k.startswith(galaxy_service.KMINDEX_QUERY_PREFIX)
+        ] == [f"{galaxy_service.KMINDEX_QUERY_PREFIX}:orig"]
+        # The second ask of the copy resolved from Redis alone.
+        assert service.get_job_status.await_count == 3
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_job_is_not_found(self, service):
+        from bioblend import ConnectionError as BioblendConnectionError
+
+        _store_cache(service)
+        service.gi.jobs.show_job = MagicMock(
+            side_effect=BioblendConnectionError("gone", status_code=404, body="")
+        )
+
+        with pytest.raises(GalaxyJobNotFound):
+            await service.get_kmindex_query("0123456789abcdef")
+
+    @pytest.mark.asyncio
+    async def test_a_job_that_is_not_a_search_has_no_query(self, wired):
+        service, jobs = wired
+        jobs["job1"] = _kmindex_job(tool_id="random_lines1")
+
+        with pytest.raises(galaxy_service.KmindexQueryUnavailable):
+            await service.get_kmindex_query("job1")
+
+    @pytest.mark.asyncio
+    async def test_a_purged_query_dataset_is_unavailable(self, wired):
+        service, _ = wired
+        service.gi.make_get_request = _display({})
+
+        with pytest.raises(galaxy_service.KmindexQueryUnavailable):
+            await service.get_kmindex_query("job1")
+
+    @pytest.mark.asyncio
+    async def test_an_oversized_query_is_unavailable_without_reading_it_all(
+        self, wired
+    ):
+        # Any kmindex job the credential can read is served, not only ones
+        # submitted through our 5,000-base form, so the read has to be bounded.
+        service, _ = wired
+        responses = []
+        display = _display({"query1": b">big\n" + b"A" * (1 << 20)})
+
+        def _get(*args, **kwargs):
+            responses.append(display(*args, **kwargs))
+            return responses[-1]
+
+        service.gi.make_get_request = MagicMock(side_effect=_get)
+
+        with pytest.raises(galaxy_service.KmindexQueryUnavailable):
+            await service.get_kmindex_query("job1")
+
+        assert service.gi.make_get_request.call_args.kwargs["stream"] is True
+        limit = galaxy_service.KMINDEX_QUERY_MAX_BYTES
+        assert responses[0].chunks_read <= limit // 1024 + 1
+        # Nothing worth a month in Redis came of it.
+        assert not service.cache.set.await_count
+
+    @pytest.mark.asyncio
+    async def test_a_query_at_the_cap_is_served(self, wired):
+        service, _ = wired
+        body = ">q\n" + "A" * (galaxy_service.KMINDEX_QUERY_MAX_BYTES - 4) + "\n"
+        service.gi.make_get_request = _display({"query1": body})
+
+        query = await service.get_kmindex_query("job1")
+
+        assert query["query_fasta"] == body
+
+    @pytest.mark.asyncio
+    async def test_a_query_that_is_not_text_is_unavailable(self, wired):
+        # kmindex_query accepts gzip'd FASTA, which isn't a query we can hand
+        # back as text; that is "no query to download", not Galaxy failing.
+        service, _ = wired
+        service.gi.make_get_request = _display({"query1": b"\x1f\x8b\x08\xff"})
+
+        with pytest.raises(galaxy_service.KmindexQueryUnavailable):
+            await service.get_kmindex_query("job1")
+
+    @pytest.mark.asyncio
+    async def test_asking_never_merges(self, wired):
+        service, _ = wired
+        service._aggregate_shards = AsyncMock(side_effect=AssertionError("merged"))
+
+        await service.get_kmindex_query("job1")
+
+        service._aggregate_shards.assert_not_awaited()
+
+
+class TestExportFooter:
+    """The export is written with its search's query and parameters."""
+
+    FASTA = ">16S fragment\nACGTACGTAC\n"
+
+    @pytest.mark.asyncio
+    async def test_the_footer_carries_the_query_and_parameters_but_no_job_id(
+        self, service, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+        _store_cache(service)
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.jobs.show_job = MagicMock(return_value=_kmindex_job())
+        service.gi.make_get_request = _display({"query1": self.FASTA})
+        service.get_job_status = AsyncMock(
+            return_value=TestExportOfTheFullMatchSet._status(1)
+        )
+        service._download_shard = AsyncMock(
+            return_value={"GENOMIC_BCT_10_null": {"q": {"SRR000001": 1.0}}}
+        )
+        mirror = TestExportOfTheFullMatchSet()._mirror(
+            service, {"rows": 1, "status": "available"}
+        )
+
+        await service._aggregate_shards("2f780abfeae3f54e")
+
+        footer = mirror.export_hits.call_args.kwargs["metadata"]
+        assert footer == {
+            "logan.galaxy_url": service.target.base_url,
+            "logan.indexes": '["GENOMIC_BCT", "METAGENOMIC_ENV"]',
+            "logan.kmer_size": "31",
+            "logan.metadata_version": "1",
+            "logan.query_fasta": self.FASTA,
+            "logan.search_date": "2026-11-01T12:34:56.789012+00:00",
+            "logan.threshold": "0.7",
+            "logan.tool_id": KMINDEX_TOOL,
+            "logan.tool_version": "0.7.1+galaxy0",
+            "logan.zvalue": "5",
+        }
+        assert not any("2f780abfeae3f54e" in value for value in footer.values())
+        assert not any("job" in key for key in footer)
+
+    @pytest.mark.asyncio
+    async def test_a_query_galaxy_wont_return_costs_the_footer_not_the_file(
+        self, service, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+        _store_cache(service)
+        service.gi.jobs.show_job = MagicMock(return_value=_kmindex_job())
+        service.gi.make_get_request = _display({})
+        service.get_job_status = AsyncMock(
+            return_value=TestExportOfTheFullMatchSet._status(1)
+        )
+        service._download_shard = AsyncMock(
+            return_value={"GENOMIC_BCT_10_null": {"q": {"SRR000001": 1.0}}}
+        )
+        mirror = TestExportOfTheFullMatchSet()._mirror(
+            service, {"rows": 1, "status": "available"}
+        )
+
+        await service._aggregate_shards("job1")
+
+        mirror.export_hits.assert_called_once()
+        assert mirror.export_hits.call_args.kwargs["metadata"] is None
+
+    def _cold(self, service, monkeypatch, tmp_path):
+        """A finished search whose show_job answers status, outputs and query."""
+        monkeypatch.setattr(service.settings, "KMINDEX_EXPORT_DIR", str(tmp_path))
+        _store_cache(service)
+        service.gi.url = "https://galaxy.example/api"
+        service.gi.jobs.show_job = MagicMock(
+            return_value=_kmindex_job(outputs={"out0": {"id": "ds0", "src": "hda"}})
+        )
+        service.gi.datasets.show_dataset = MagicMock(
+            side_effect=lambda ds_id: {
+                "id": ds_id,
+                "name": ds_id,
+                "state": "ok",
+                "file_ext": "json",
+            }
+        )
+        service.gi.make_get_request = _display({"query1": self.FASTA})
+        service._download_shard = AsyncMock(
+            return_value={"GENOMIC_BCT_10_null": {"q": {"SRR000001": 1.0}}}
+        )
+        return TestExportOfTheFullMatchSet()._mirror(
+            service, {"rows": 1, "status": "available"}
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_cold_merge_reads_the_job_once(
+        self, service, monkeypatch, tmp_path
+    ):
+        # The status read already holds the job dict the footer is built from;
+        # the merge's parameters and the footer's come off that one copy.
+        mirror = self._cold(service, monkeypatch, tmp_path)
+
+        aggregate = await service._aggregate_shards("job1")
+
+        assert service.gi.jobs.show_job.call_count == 1
+        footer = mirror.export_hits.call_args.kwargs["metadata"]
+        assert footer["logan.query_fasta"] == self.FASTA
+        assert footer["logan.indexes"] == '["GENOMIC_BCT", "METAGENOMIC_ENV"]'
+        assert {s["index"] for s in aggregate["per_index"]} == {
+            "GENOMIC_BCT",
+            "METAGENOMIC_ENV",
+        }
+
+    @pytest.mark.asyncio
+    async def test_a_cached_status_still_reads_the_job_once(
+        self, service, monkeypatch, tmp_path
+    ):
+        # The results page polls status to completion first, so the merge
+        # usually starts from the status cache, which carries no job dict.
+        mirror = self._cold(service, monkeypatch, tmp_path)
+        await service.get_job_status("job1")
+        service.gi.jobs.show_job.reset_mock()
+
+        await service._aggregate_shards("job1")
+
+        assert service.gi.jobs.show_job.call_count == 1
+        assert mirror.export_hits.call_args.kwargs["metadata"]["logan.zvalue"] == "5"
+
+    @pytest.mark.asyncio
+    async def test_no_export_asks_galaxy_for_no_query(self, service):
+        # Exports off is the default deployment; it shouldn't pay a show_job
+        # and a download per aggregation for a footer nothing writes.
+        service.sra_mirror = None
+        service._kmindex_query_record = AsyncMock(side_effect=AssertionError("asked"))
+        TestExportOfTheFullMatchSet()._wire(service, hits=2)
+
+        await service._aggregate_shards("job1")
+
+        service._kmindex_query_record.assert_not_awaited()
+
+    def test_values_galaxy_did_not_give_are_left_out(self):
+        footer = galaxy_service.export_metadata(
+            {
+                "indexes": None,
+                "kmer_size": 31,
+                "query_fasta": ">q\nACGT\n",
+                "threshold": None,
+                "zvalue": None,
+            }
+        )
+
+        assert footer == {
+            "logan.kmer_size": "31",
+            "logan.metadata_version": "1",
+            "logan.query_fasta": ">q\nACGT\n",
+        }
+
+
+class TestQueryEndpoint:
+    """GET /kmindex/jobs/{job_id}/query.fasta."""
+
+    JOB = "2f780abfeae3f54e"
+
+    @staticmethod
+    def _client(galaxy):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app.api.v1 import galaxy as galaxy_api
+        from app.core.dependencies import check_rate_limit
+
+        app = FastAPI()
+        app.include_router(galaxy_api.router, prefix="/galaxy")
+        app.dependency_overrides[check_rate_limit] = lambda: None
+        app.dependency_overrides[galaxy_api.get_galaxy_service] = lambda: galaxy
+        return TestClient(app)
+
+    @staticmethod
+    def _galaxy(**kwargs):
+        galaxy = MagicMock()
+        galaxy.for_job.return_value = galaxy
+        galaxy.is_available.return_value = True
+        galaxy.get_kmindex_query = AsyncMock(**kwargs)
+        return galaxy
+
+    def test_the_query_is_read_from_the_galaxy_that_holds_the_job(self):
+        # A 16-character id is a Galaxy Test job; asking the primary Galaxy for
+        # it would 404 a query that exists.
+        primary = self._galaxy(side_effect=AssertionError("asked the primary"))
+        legacy = self._galaxy(return_value={"query_fasta": ">q\nACGT\n"})
+        primary.for_job.return_value = legacy
+
+        response = self._client(primary).get(
+            f"/galaxy/kmindex/jobs/{self.JOB}/query.fasta"
+        )
+
+        assert response.status_code == 200
+        primary.for_job.assert_called_once_with(self.JOB)
+        legacy.get_kmindex_query.assert_awaited_once_with(self.JOB)
+        primary.get_kmindex_query.assert_not_awaited()
+
+    def test_the_query_downloads_as_a_named_fasta(self):
+        fasta = f">{UNNAMED_QUERY}\nACGTACGTAC\n"
+        galaxy = self._galaxy(return_value={"query_fasta": fasta})
+
+        response = self._client(galaxy).get(
+            f"/galaxy/kmindex/jobs/{self.JOB}/query.fasta"
+        )
+
+        assert response.status_code == 200
+        assert response.content == fasta.encode()
+        assert response.headers["content-type"].startswith("text/x-fasta")
+        assert response.headers["content-disposition"] == (
+            f'attachment; filename="logan-{self.JOB}-query.fasta"'
+        )
+        galaxy.get_kmindex_query.assert_awaited_once_with(self.JOB)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            GalaxyJobNotFound("No Galaxy job"),
+            galaxy_service.KmindexQueryUnavailable("gone"),
+        ],
+    )
+    def test_no_job_or_no_query_is_a_404(self, error):
+        galaxy = self._galaxy(side_effect=error)
+
+        response = self._client(galaxy).get(
+            f"/galaxy/kmindex/jobs/{self.JOB}/query.fasta"
+        )
+
+        assert response.status_code == 404
+        assert self.JOB in response.json()["detail"]
+
+    def test_galaxy_failing_is_a_502(self):
+        galaxy = self._galaxy(side_effect=RuntimeError("timed out"))
+
+        response = self._client(galaxy).get(
+            f"/galaxy/kmindex/jobs/{self.JOB}/query.fasta"
+        )
+
+        assert response.status_code == 502
+
+    def test_an_id_that_is_not_a_galaxy_id_is_refused(self):
+        galaxy = self._galaxy(side_effect=AssertionError("asked Galaxy"))
+
+        response = self._client(galaxy).get('/galaxy/kmindex/jobs/x"y/query.fasta')
+
+        assert response.status_code == 422

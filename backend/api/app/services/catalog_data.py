@@ -1,9 +1,39 @@
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+from app.core.errors import CallerInputError
+
 logger = logging.getLogger(__name__)
+
+_TRS_VERSION_SUFFIX = re.compile(r"/versions/[^/]+$")
+
+
+def trs_id_key(workflow_id: str) -> str:
+    """Normalise a TRS id for lookup. The catalog stores versioned ids
+    (`#workflow/github.com/iwc-workflows/rnaseq-pe/main/versions/v1.4`) but a
+    model often passes the bare form, or drops the `#`; the catalog carries
+    one version per workflow, so any version names the same entry."""
+    key = _TRS_VERSION_SUFFIX.sub("", workflow_id.strip().lower().rstrip("/"))
+    return key if key.startswith("#") else f"#{key}"
+
+
+def assembly_fasta_url(accession: str) -> str:
+    """The URL of an assembly's gzipped FASTA on UCSC's GenArk hub, as the
+    site fills in ASSEMBLY_FASTA_URL. The asset publisher fetches genomes
+    from it too, so both build it here."""
+    parts = accession.split("_", 1)
+    if len(parts) != 2 or len(parts[1]) < 9:
+        raise ValueError(f"Invalid accession format: '{accession}'")
+    prefix, suffix = parts
+    return (
+        "https://hgdownload.soe.ucsc.edu/hubs/"
+        f"{prefix}/"
+        f"{suffix[:3]}/{suffix[3:6]}/{suffix[6:9]}/"
+        f"{accession}/{accession}.fa.gz"
+    )
 
 
 def _is_assembly_scope(wf: Dict[str, Any]) -> bool:
@@ -31,6 +61,7 @@ class CatalogData:
         self._assemblies_by_accession: Dict[str, Dict[str, Any]] = {}
         self._assemblies_by_tax_id: Dict[str, List[Dict[str, Any]]] = {}
         self._workflows_by_iwc_id: Dict[str, Dict[str, Any]] = {}
+        self._iwc_id_by_trs_key: Dict[str, str] = {}
         self._lineage_by_tax_id: Dict[str, Set[str]] = {}
 
         self._load()
@@ -39,7 +70,9 @@ class CatalogData:
         for name in ("organisms", "assemblies", "workflows"):
             path = self.catalog_path / f"{name}.json"
             if not path.exists():
-                logger.warning(f"Catalog file not found: {path}")
+                # Error, not warning: with a file missing every lookup becomes a
+                # not-found, and those are kept out of Sentry as caller errors.
+                logger.error(f"Catalog file not found: {path}")
                 continue
             with open(path) as f:
                 data = json.load(f)
@@ -88,14 +121,35 @@ class CatalogData:
                     else:
                         existing.update(lineage_strs)
 
+        # A workflow can be listed under several categories. Index it once,
+        # preferring an ASSEMBLY-scope copy (the only kind the tools serve),
+        # and remember every category that lists an ASSEMBLY-scope copy --
+        # the same ones get_workflows_in_category returns it under.
         for cat in self.workflow_categories:
             for wf in cat.get("workflows", []):
-                iwc_id = wf.get("iwcId", "")
-                if iwc_id:
-                    self._workflows_by_iwc_id[iwc_id] = {
-                        **wf,
-                        "_category": cat.get("name", ""),
-                    }
+                iwc_id = wf.get("iwcId")
+                if not iwc_id:
+                    continue
+                existing = self._workflows_by_iwc_id.get(iwc_id)
+                if existing is None or (
+                    not _is_assembly_scope(existing) and _is_assembly_scope(wf)
+                ):
+                    categories = existing["_categories"] if existing else []
+                    existing = {**wf, "_categories": categories}
+                    self._workflows_by_iwc_id[iwc_id] = existing
+                name = cat.get("name", "")
+                if _is_assembly_scope(wf) and name not in existing["_categories"]:
+                    existing["_categories"].append(name)
+
+        # Index TRS ids from the deduplicated entries, ASSEMBLY scope first, so
+        # a TRS id never resolves to a hidden copy when a servable one exists.
+        indexed = sorted(
+            self._workflows_by_iwc_id.items(),
+            key=lambda item: not _is_assembly_scope(item[1]),
+        )
+        for iwc_id, wf in indexed:
+            if wf.get("trsId"):
+                self._iwc_id_by_trs_key.setdefault(trs_id_key(wf["trsId"]), iwc_id)
 
     # -- Organism methods --
 
@@ -208,7 +262,7 @@ class CatalogData:
                 or cat.get("name", "").lower() == cat_lower
             ):
                 return [
-                    self._condense_workflow(wf)
+                    self._condense_workflow(wf, cat.get("name", ""))
                     for wf in cat.get("workflows", [])
                     if _is_assembly_scope(wf)
                 ]
@@ -218,32 +272,50 @@ class CatalogData:
         self, ploidies: List[str], taxonomy_id: str = ""
     ) -> List[Dict[str, Any]]:
         """Find workflows compatible with given ploidies and optional taxonomy ID."""
+        # The catalog stores ploidy upper-case; accept 'haploid' too.
+        ploidies = [p.upper() for p in ploidies]
         results = []
-        for cat in self.workflow_categories:
-            for wf in cat.get("workflows", []):
-                if not _is_assembly_scope(wf):
+        for wf in self._assembly_workflows():
+            wf_ploidy = wf.get("ploidy")
+            wf_tax = wf.get("taxonomyId")
+            # Ploidy must match (None/ANY = universal)
+            if (
+                wf_ploidy is not None
+                and wf_ploidy != "ANY"
+                and wf_ploidy not in ploidies
+            ):
+                continue
+            # Taxonomy must match if specified on both sides;
+            # check against the full lineage so a workflow targeting
+            # e.g. Bacteria (2) matches E. coli (562)
+            if taxonomy_id and wf_tax is not None:
+                lineage = self._lineage_by_tax_id.get(str(taxonomy_id), set())
+                if str(wf_tax) not in lineage:
                     continue
-                wf_ploidy = wf.get("ploidy")
-                wf_tax = wf.get("taxonomyId")
-                # Ploidy must match (None/ANY = universal)
-                if (
-                    wf_ploidy is not None
-                    and wf_ploidy != "ANY"
-                    and wf_ploidy not in ploidies
-                ):
-                    continue
-                # Taxonomy must match if specified on both sides;
-                # check against the full lineage so a workflow targeting
-                # e.g. Bacteria (2) matches E. coli (562)
-                if taxonomy_id and wf_tax is not None:
-                    lineage = self._lineage_by_tax_id.get(str(taxonomy_id), set())
-                    if str(wf_tax) not in lineage:
-                        continue
-                results.append(self._condense_workflow(wf))
+            results.append(self._condense_workflow(wf))
         return results
 
+    def get_all_workflows(self) -> List[Dict[str, Any]]:
+        """Every ASSEMBLY-scope workflow once, with all its categories."""
+        return [self._condense_workflow(wf) for wf in self._assembly_workflows()]
+
+    def _assembly_workflows(self) -> List[Dict[str, Any]]:
+        """Each ASSEMBLY-scope workflow once, in catalog order."""
+        return [
+            wf for wf in self._workflows_by_iwc_id.values() if _is_assembly_scope(wf)
+        ]
+
+    def _find_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        """Look up a workflow by IWC id or TRS id. Returns it regardless of
+        scope -- callers apply the ASSEMBLY-scope check."""
+        wf = self._workflows_by_iwc_id.get(workflow_id)
+        if wf is None and workflow_id:
+            iwc_id = self._iwc_id_by_trs_key.get(trs_id_key(workflow_id))
+            wf = self._workflows_by_iwc_id.get(iwc_id) if iwc_id else None
+        return wf
+
     def get_workflow_details(self, iwc_id: str) -> Optional[Dict[str, Any]]:
-        wf = self._workflows_by_iwc_id.get(iwc_id)
+        wf = self._find_workflow(iwc_id)
         if wf and _is_assembly_scope(wf):
             return self._condense_workflow(wf)
         return None
@@ -251,7 +323,7 @@ class CatalogData:
     def check_workflow_assembly_compatibility(
         self, iwc_id: str, accession: str
     ) -> Dict[str, Any]:
-        wf = self._workflows_by_iwc_id.get(iwc_id)
+        wf = self._find_workflow(iwc_id)
         asm = self._assemblies_by_accession.get(accession)
         if not wf or not _is_assembly_scope(wf):
             return {"compatible": False, "reason": f"Workflow '{iwc_id}' not found"}
@@ -299,15 +371,15 @@ class CatalogData:
         gene model URL, accession) and flags user-supplied inputs
         (sequencing data) as unresolved.
         """
-        wf = self._workflows_by_iwc_id.get(iwc_id)
+        wf = self._find_workflow(iwc_id)
         # Fail closed for non-ASSEMBLY-scope workflows: resolving inputs for one
-        # would expose its name/TRS id/parameters by IWC id even though the
-        # listing tools hide it (#1321).
+        # would expose its name/TRS id/parameters by IWC or TRS id even though
+        # the listing tools hide it (#1321).
         if not wf or not _is_assembly_scope(wf):
-            raise ValueError(f"Workflow '{iwc_id}' not found")
+            raise CallerInputError(f"Workflow '{iwc_id}' not found")
         asm = self._assemblies_by_accession.get(accession)
         if not asm:
-            raise ValueError(f"Assembly '{accession}' not found")
+            raise CallerInputError(f"Assembly '{accession}' not found")
 
         resolved: Dict[str, Any] = {}
         unresolved: List[Dict[str, Any]] = []
@@ -324,7 +396,7 @@ class CatalogData:
             elif variable == "ASSEMBLY_FASTA_URL":
                 # URL is constructed from UCSC's directory convention --
                 # not all assemblies may be hosted there
-                resolved[key] = self._build_fasta_url(accession)
+                resolved[key] = assembly_fasta_url(accession)
             elif variable == "GENE_MODEL_URL":
                 # Catalog JSON uses the string "None" (not null) for missing gene models
                 gene_url = asm.get("geneModelUrl")
@@ -374,24 +446,18 @@ class CatalogData:
             ),
         }
 
-    def _build_fasta_url(self, accession: str) -> str:
-        parts = accession.split("_", 1)
-        if len(parts) != 2 or len(parts[1]) < 9:
-            raise ValueError(f"Invalid accession format: '{accession}'")
-        prefix, suffix = parts
-        return (
-            "https://hgdownload.soe.ucsc.edu/hubs/"
-            f"{prefix}/"
-            f"{suffix[:3]}/{suffix[3:6]}/{suffix[6:9]}/"
-            f"{accession}/{accession}.fa.gz"
-        )
-
-    def _condense_workflow(self, wf: Dict[str, Any]) -> Dict[str, Any]:
+    def _condense_workflow(
+        self, wf: Dict[str, Any], category_name: Optional[str] = None
+    ) -> Dict[str, Any]:
+        indexed = self._workflows_by_iwc_id.get(wf.get("iwcId") or "", {})
+        categories = indexed.get("_categories", [])
         return {
             "iwcId": wf.get("iwcId"),
             "name": wf.get("workflowName"),
             "description": wf.get("workflowDescription"),
-            "category": wf.get("_category", ""),
+            # The category it was looked up under, else the first that lists it.
+            "category": category_name or (categories[0] if categories else ""),
+            "categories": list(categories),
             "ploidy": wf.get("ploidy"),
             "taxonomyId": wf.get("taxonomyId"),
             "trsId": wf.get("trsId"),
