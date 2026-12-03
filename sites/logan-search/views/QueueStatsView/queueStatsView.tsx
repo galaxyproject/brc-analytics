@@ -38,19 +38,40 @@ import { ChartBox, StatGrid } from "./queueStatsView.styles";
 // read the same answer.
 const HISTORY_POLL_MS = 5 * 60_000;
 
+type HistoryFailure = "error" | "galaxy-down" | null;
+
+const HISTORY_FAILURE_TEXT: Record<NonNullable<HistoryFailure>, string> = {
+  error:
+    "The history could not be loaded. This page will try again in a few minutes.",
+  "galaxy-down":
+    "Galaxy isn't answering right now, so the history can't be read. Searches sent without signing in are kept and start when it's back. This page will check again in a few minutes.",
+};
+
+/**
+ * Whether a failed read was the backend saying Galaxy isn't answering.
+ * @param error - What the read rejected with.
+ * @returns True for a 503.
+ */
+function isGalaxyDown(error: unknown): boolean {
+  return (
+    (error as { response?: { status?: number } } | null)?.response?.status ===
+    503
+  );
+}
+
 /**
  * The searches in the chosen window, refreshed every few minutes.
  * @param range - Hours to cover, or null before the URL has been read.
- * @returns The history, null before this window's lands, and whether the last read failed.
+ * @returns The history, null before this window's lands, and why the last read failed, if it did.
  */
 function useQueueHistory(range: QueueRange | null): {
-  failed: boolean;
+  failure: HistoryFailure;
   history: QueueHistory | null;
 } {
   // Tagged with the window it was read for, so switching shows "Loading"
   // rather than the other window's figures under the new heading.
   const [state, setState] = useState<{
-    failed: boolean;
+    failure: HistoryFailure;
     history: QueueHistory | null;
     range: QueueRange;
   } | null>(null);
@@ -69,12 +90,12 @@ function useQueueHistory(range: QueueRange | null): {
           // An answer that lands after the switch would retag the state with
           // the old window and strand the new one on "Loading".
           if (controller.signal.aborted) return;
-          setState({ failed: false, history: next, range });
+          setState({ failure: null, history: next, range });
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (controller.signal.aborted) return;
           setState((prev) => ({
-            failed: true,
+            failure: isGalaxyDown(error) ? "galaxy-down" : "error",
             history: prev?.range === range ? prev.history : null,
             range,
           }));
@@ -87,8 +108,8 @@ function useQueueHistory(range: QueueRange | null): {
       controller.abort();
     };
   }, [range]);
-  if (!state || state.range !== range) return { failed: false, history: null };
-  return { failed: state.failed, history: state.history };
+  if (!state || state.range !== range) return { failure: null, history: null };
+  return { failure: state.failure, history: state.history };
 }
 
 /**
@@ -201,7 +222,7 @@ const WaitChart = ({
 export const QueueStatsView = (): JSX.Element => {
   const queue = useKmindexQueue(true);
   const [range, setRange] = useQueueRange();
-  const { failed, history } = useQueueHistory(range);
+  const { failure, history } = useQueueHistory(range);
   const shownRange = range ?? DEFAULT_QUEUE_RANGE;
   // Until the URL is read the window isn't known, and the exported HTML
   // shouldn't claim the default for a ?hours=72 link.
@@ -274,9 +295,7 @@ export const QueueStatsView = (): JSX.Element => {
               </Stack>
               {!history ? (
                 <Typography color="textSecondary" variant="body2">
-                  {failed
-                    ? "The history could not be loaded. This page will try again in a few minutes."
-                    : "Loading…"}
+                  {failure ? HISTORY_FAILURE_TEXT[failure] : "Loading…"}
                 </Typography>
               ) : (
                 <>

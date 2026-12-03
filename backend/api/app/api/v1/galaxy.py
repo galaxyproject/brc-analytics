@@ -52,6 +52,7 @@ from app.services.galaxy_service import (
     GalaxyJobFailed,
     GalaxyJobNotComplete,
     GalaxyJobNotFound,
+    GalaxyNotAnswering,
     GalaxyService,
     GalaxySubmitNotStarted,
     KmindexExportEmpty,
@@ -366,6 +367,16 @@ def get_queue_galaxy_service(
     return GalaxyService(cache, credential=credential)
 
 
+def _queue_unreadable(e: Exception) -> HTTPException:
+    # An outage isn't our bug, so a warning rather than a Sentry event per poll.
+    logger.warning(f"Galaxy isn't answering a queue read: {type(e).__name__}")
+    return HTTPException(
+        status_code=503,
+        detail=kmindex_holds.QUEUE_DOWN_MESSAGE,
+        headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
+    )
+
+
 @router.get("/kmindex/queue", response_model=KmindexQueueStatus)
 async def kmindex_queue(
     galaxy_service: GalaxyService = Depends(get_queue_galaxy_service),
@@ -377,6 +388,8 @@ async def kmindex_queue(
     try:
         return await galaxy_service.get_kmindex_queue()
     except Exception as e:
+        if isinstance(e, GalaxyNotAnswering):
+            raise _queue_unreadable(e) from e
         logger.exception("Failed to read the kmindex queue")
         raise HTTPException(
             status_code=502, detail="Failed to read the search queue"
@@ -395,6 +408,8 @@ async def kmindex_queue_history(
     try:
         return await galaxy_service.get_kmindex_queue_history(hours)
     except Exception as e:
+        if isinstance(e, GalaxyNotAnswering):
+            raise _queue_unreadable(e) from e
         logger.exception("Failed to read the kmindex queue history")
         raise HTTPException(
             status_code=502, detail="Failed to read the search queue history"
