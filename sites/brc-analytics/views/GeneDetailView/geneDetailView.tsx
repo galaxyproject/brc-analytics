@@ -1,6 +1,7 @@
 import { GenesPanel } from "@brc/components/Genes/genes.styles";
 import { BackPageHero as BackPageHeroLayout } from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/backPageView.styles";
 import { BackPageHero } from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/components/BackPageHero/backPageHero";
+import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { replaceParameters } from "@databiosphere/findable-ui/lib/utils/replaceParameters";
 import {
   Table,
@@ -19,8 +20,9 @@ import {
   geneTitle,
 } from "@repo/shared/services/genes/label";
 import { GENOME_BROWSER_IMAGE_PROPS } from "@repo/shared/viewModelBuilders/constants";
+import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sectionTitle";
 import Link from "next/link";
-import { type JSX } from "react";
+import { type JSX, useId } from "react";
 import { BionymSection } from "./components/BionymSection/bionymSection";
 import { BionymSummary } from "./components/BionymSummary/bionymSummary";
 import { OffSiteLink } from "./components/OffSiteLink/offSiteLink";
@@ -56,6 +58,7 @@ export const GeneDetailView = ({
   const ncbiGeneId = getNcbiGeneId(gene.aliases);
   const ncbiGeneUrl = getNcbiGeneUrl(ncbiGeneId);
   const previousIds = getPreviousIds(gene.aliases);
+  const transcriptsHeadingId = useId();
 
   return (
     <GeneBackPageView>
@@ -111,8 +114,14 @@ export const GeneDetailView = ({
           <FieldValue>{formatAnnotation(gene.provenance)}</FieldValue>
         </FieldList>
       </GenesPanel>
-      {bionym && bionym.summary.length > 0 && <BionymSummary bionym={bionym} />}
-      <GenesPanel>
+      <GenesPanel aria-labelledby={transcriptsHeadingId} as="section">
+        <SectionTitle
+          component="h2"
+          id={transcriptsHeadingId}
+          variant={TYPOGRAPHY_PROPS.VARIANT.HEADING_SMALL}
+        >
+          Transcripts
+        </SectionTitle>
         <TableContainer>
           <Table>
             <TableHead>
@@ -144,6 +153,7 @@ export const GeneDetailView = ({
           </Table>
         </TableContainer>
       </GenesPanel>
+      {bionym && bionym.summary.length > 0 && <BionymSummary bionym={bionym} />}
       {bionym && <BionymSection bionym={bionym} />}
     </GeneBackPageView>
   );
