@@ -4,7 +4,6 @@ import type {
   AnalysisSchema,
   AssistantChatResponse,
   ClearableField,
-  LoganContext,
   SuggestionChip,
 } from "@repo/shared/services/api-client/types";
 import { assistantAPIClient } from "@repo/shared/services/assistant-api-client";
@@ -77,7 +76,6 @@ export const useAssistantChat = ({
   const [suggestions, setSuggestions] = useState<SuggestionChip[]>([]);
   const [isSaved, setIsSaved] = useState(false);
   const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
-  const [logan, setLogan] = useState<LoganContext | null>(null);
   const [loading, setLoading] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -174,7 +172,6 @@ export const useAssistantChat = ({
     setSuggestions([]);
     setIsSaved(false);
     setHandoffUrl(null);
-    setLogan(null);
     setLoading(false);
     setIsRestoring(false);
     setError(null);
@@ -211,7 +208,6 @@ export const useAssistantChat = ({
           setSchema(restored.schema_state);
           setSuggestions(restored.suggestions);
           setHandoffUrl(restored.handoff_url);
-          setLogan(restored.logan ?? null);
           // Whether this is already on disk is the server's to answer.
           // Inferring it from auth state instead would re-save every signed-in
           // session on every mount just to find out.
@@ -316,7 +312,6 @@ export const useAssistantChat = ({
         setSchema(created.schema_state);
         setSuggestions(created.suggestions);
         setHandoffUrl(created.handoff_url);
-        setLogan(created.logan ?? null);
         // ?sessionId= goes too: it names the conversation this one displaced,
         // and left behind it would be restored over the Logan session.
         stripQueryParam(router, [
@@ -501,7 +496,6 @@ export const useAssistantChat = ({
         setSchema(response.schema_state);
         setSuggestions(response.suggestions);
         setHandoffUrl(response.handoff_url);
-        setLogan(response.logan ?? null);
         // Latched, not mirrored: a later turn whose write fails does not
         // un-save the turns already on disk, and flickering the label would
         // say something worse than either state on its own. A reply that
@@ -671,7 +665,6 @@ export const useAssistantChat = ({
       isSaved: isSaved && !isSignedOut,
       lastSave,
       loading,
-      logan,
       messages,
       savedAnalysisId,
       schema,

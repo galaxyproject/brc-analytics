@@ -2,7 +2,7 @@
  * Maps the assistant's `data_source` schema field onto handoff inputs.
  *
  * Lives with the provider rather than either view because both sides need it:
- * the assistant's SchemaPanel to dispatch a handoff, and the stepper to
+ * the assistant's setup panel to dispatch a handoff, and the stepper to
  * rehydrate one from a session id in the URL. Keeping it here points both
  * views at the provider instead of at each other.
  */
