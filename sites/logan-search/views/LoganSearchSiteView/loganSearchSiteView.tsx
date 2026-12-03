@@ -41,12 +41,15 @@ const LoganSearchStart = ({ initial }: LoganSearchStartProps): JSX.Element => {
   const search = useKmindexSearch();
   const { record } = useRecentSearches();
   // A reload while Galaxy was still holding the search comes back with
-  // ?request=, and the hook picks the wait up without a submit, so nothing
+  // ?request= (or ?hold=, while Galaxy was down), and the hook picks the wait
+  // up without a submit, so nothing
   // calls onSubmitted when the job appears. Send that one on to its results
   // here instead -- unless a new search is sent first, which onSubmitted
   // takes care of.
   const resumingRef = useRef(
-    new URLSearchParams(window.location.search).has("request")
+    ["request", "hold"].some((name) =>
+      new URLSearchParams(window.location.search).has(name)
+    )
   );
   const { isSubmitting, jobId } = search;
   useEffect(() => {

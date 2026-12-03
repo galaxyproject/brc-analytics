@@ -644,6 +644,27 @@ class KmindexSubmitQueued(BaseModel):
     )
 
 
+class KmindexSubmitHeld(BaseModel):
+    """A search kept because Galaxy wasn't answering (HTTP 202)."""
+
+    hold_id: str = Field(..., description="Poll /kmindex/holds/{id} for it")
+    message: str
+    status: Literal["held"] = "held"
+
+
+class KmindexHoldStatus(BaseModel):
+    """Where a search kept through a Galaxy outage has got to."""
+
+    hold_id: str
+    job_id: Optional[str] = Field(
+        default=None, description="Set once Galaxy has made the job"
+    )
+    status: Literal["held", "queued", "submitted", "failed", "expired"]
+    tool_request_id: Optional[str] = Field(
+        default=None, description="Set once Galaxy has the search"
+    )
+
+
 class KmindexToolRequestStatus(BaseModel):
     """Whether Galaxy has made the job for a queued search yet."""
 

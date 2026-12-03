@@ -1734,3 +1734,200 @@ describe("waiting on a held search through a lapsed session", () => {
     expect(result.current.pendingRequestId).toBe(REQUEST_ID);
   });
 });
+
+describe("a search held while Galaxy isn't answering", () => {
+  const HOLD_ID = "0b9f6a52-1c3e-4c5e-9d1a-2f0e8b7c6d5a";
+  const HELD_REQUEST_ID = "f2a1c0de9b8a7766";
+  const SUBMISSION = {
+    indexes: ["GENOMIC_BCT"],
+    sequence: ">q\nACGT",
+    threshold: 0.5,
+    zvalue: 6,
+  };
+
+  /**
+   * Answer each poll of the hold in turn; the last answer repeats. Requests
+   * and job status answer as Galaxy would once it has the search.
+   * @param answers - One per hold poll.
+   */
+  function holdAnswers(answers: unknown[]): void {
+    let asked = 0;
+    mockKy.get.mockImplementation((url: string) => {
+      if (url.includes("/kmindex/indexes")) return jsonOf(INDEXES);
+      if (url.includes("/kmindex/holds/")) {
+        const answer = answers[Math.min(asked, answers.length - 1)];
+        asked += 1;
+        return answer instanceof Error
+          ? {
+              json: (): Promise<unknown> => Promise.reject(answer),
+            }
+          : jsonOf(answer);
+      }
+      if (url.includes("/kmindex/requests/"))
+        return jsonOf({
+          job_id: JOB_ID,
+          status: "submitted",
+          tool_request_id: HELD_REQUEST_ID,
+        });
+      if (url.includes("/status")) return jsonOf(COMPLETE_STATUS);
+      return jsonOf(RESULTS);
+    });
+  }
+
+  const held = { hold_id: HOLD_ID, status: "held" };
+  const queued = {
+    hold_id: HOLD_ID,
+    job_id: null,
+    status: "queued",
+    tool_request_id: HELD_REQUEST_ID,
+  };
+
+  beforeEach(() => {
+    mockKy.post.mockReturnValue(
+      jsonOf({ hold_id: HOLD_ID, message: "held", status: "held" })
+    );
+  });
+
+  it("says it's held instead of reporting a failure", async () => {
+    holdAnswers([held]);
+    const { result } = await renderSettled();
+
+    let settled = false;
+    act(() => {
+      result.current.submit(SUBMISSION).then(() => {
+        settled = true;
+      });
+    });
+    await advance(0);
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.isSubmitting).toBe(false);
+    expect(result.current.pendingHoldId).toBe(HOLD_ID);
+    expect(result.current.pendingRequestId).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("hold")).toBe(
+      HOLD_ID
+    );
+    expect(settled).toBe(false);
+  });
+
+  it("follows the search into Galaxy's queue and on to its job", async () => {
+    holdAnswers([held, queued]);
+    const { result } = await renderSettled();
+
+    let submitted: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      submitted = result.current.submit(SUBMISSION);
+    });
+    await advance(120000);
+
+    await expect(submitted).resolves.toBe(JOB_ID);
+    expect(result.current.pendingHoldId).toBeNull();
+    expect(result.current.pendingRequestId).toBeNull();
+    expect(result.current.jobId).toBe(JOB_ID);
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("job")).toBe(JOB_ID);
+    expect(params.get("hold")).toBeNull();
+    expect(params.get("request")).toBeNull();
+  });
+
+  it("goes straight to the job when Galaxy made one at once", async () => {
+    holdAnswers([{ hold_id: HOLD_ID, job_id: JOB_ID, status: "submitted" }]);
+    const { result } = await renderSettled();
+
+    let submitted: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      submitted = result.current.submit(SUBMISSION);
+    });
+    await advance(60000);
+
+    await expect(submitted).resolves.toBe(JOB_ID);
+    expect(result.current.jobId).toBe(JOB_ID);
+    expect(result.current.pendingHoldId).toBeNull();
+  });
+
+  it("picks the wait back up from ?hold= after a reload", async () => {
+    setUrl(`?hold=${HOLD_ID}`);
+    holdAnswers([held, queued]);
+
+    const { result } = await renderSettled();
+    expect(result.current.pendingHoldId).toBe(HOLD_ID);
+
+    await advance(120000);
+    expect(result.current.jobId).toBe(JOB_ID);
+  });
+
+  it.each([
+    ["failed", "couldn't be started"],
+    ["expired", "didn't come back"],
+  ])("stops with a reason when the hold is %s", async (status, words) => {
+    setUrl(`?hold=${HOLD_ID}`);
+    holdAnswers([{ hold_id: HOLD_ID, status }]);
+
+    const { result } = await renderSettled();
+    await advance(0);
+
+    expect(result.current.pendingHoldId).toBeNull();
+    expect(result.current.error).toContain(words);
+    expect(new URLSearchParams(window.location.search).get("hold")).toBeNull();
+  });
+
+  it("stops when the backend has no such hold", async () => {
+    setUrl(`?hold=${HOLD_ID}`);
+    holdAnswers([new MockHTTPError(404, "No such held search")]);
+
+    const { result } = await renderSettled();
+    await advance(0);
+
+    expect(result.current.pendingHoldId).toBeNull();
+    expect(result.current.error).toContain("No such held search");
+  });
+
+  it("keeps checking a hold through a failed poll", async () => {
+    setUrl(`?hold=${HOLD_ID}`);
+    holdAnswers([
+      new MockHTTPError(500, "Internal Server Error"),
+      held,
+      queued,
+    ]);
+
+    const { result } = await renderSettled();
+    await advance(0);
+    expect(result.current.pendingHoldId).toBe(HOLD_ID);
+    expect(result.current.error).toBeNull();
+
+    await advance(240000);
+    expect(result.current.jobId).toBe(JOB_ID);
+  });
+
+  it("says when checks on a hold keep failing, until one answers", async () => {
+    setUrl(`?hold=${HOLD_ID}`);
+    const down = new MockHTTPError(502, "Bad Gateway");
+    holdAnswers([down, down, down, held]);
+
+    const { result } = await renderSettled();
+    await advance(0);
+    await advance(60000);
+    expect(result.current.pollWarning).toBeNull();
+    await advance(60000);
+    expect(result.current.pollWarning).toContain("still trying");
+    expect(result.current.pendingHoldId).toBe(HOLD_ID);
+
+    await advance(60000);
+    expect(result.current.pollWarning).toBeNull();
+    expect(result.current.pendingHoldId).toBe(HOLD_ID);
+  });
+
+  it("is cleared by reset", async () => {
+    holdAnswers([held]);
+    const { result } = await renderSettled();
+    act(() => {
+      result.current.submit(SUBMISSION).catch(() => undefined);
+    });
+    await advance(0);
+
+    act(() => result.current.reset());
+
+    expect(result.current.pendingHoldId).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("hold")).toBeNull();
+  });
+});

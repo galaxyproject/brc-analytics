@@ -10,9 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
-from app.db.crud import create_notification, finish_notification
-from app.db.models import Base, KmindexNotification
-from app.models.galaxy import GalaxyJobStatus
+from app.db.crud import create_notification, finish_notification, mark_hold_failed
+from app.db.models import Base, KmindexHeldSearch, KmindexNotification
+from app.models.galaxy import GalaxyJobResponse, GalaxyJobStatus
 from app.services import kmindex_notifier
 from app.services.galaxy_service import (
     GalaxyJobAggregating,
@@ -21,6 +21,7 @@ from app.services.galaxy_service import (
     GalaxySubmitNotStarted,
 )
 from app.services.kmindex_notifier import notify_pass
+from tests.test_galaxy_outage import _bioblend, _wrapped
 
 URL = "https://brc-analytics.org/logan-search?job="
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -464,8 +465,16 @@ async def test_loop_runs_both_when_notifications_on(monkeypatch):
     notify = AsyncMock(return_value={})
     monkeypatch.setattr(kmindex_notifier, "book_held_requests", book)
     monkeypatch.setattr(kmindex_notifier, "notify_pass", notify)
+    monkeypatch.setattr(
+        kmindex_notifier, "send_held_searches", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(
+        kmindex_notifier, "expire_held_searches", AsyncMock(return_value=0)
+    )
+    galaxy = MagicMock()
+    galaxy.is_reachable = AsyncMock(return_value=True)
     try:
-        await kmindex_notifier.run_once(MagicMock())
+        await kmindex_notifier.run_once(galaxy)
     finally:
         get_settings.cache_clear()
 
@@ -654,6 +663,7 @@ async def test_sending_switched_off_still_books_and_drops_old_addresses(
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
     get_settings.cache_clear()
     primary = MagicMock()
+    primary.is_reachable = AsyncMock(return_value=True)
     primary.cache.keys_matching = AsyncMock(return_value=[])
     old = datetime.now(timezone.utc) - timedelta(days=10)
     recent = datetime.now(timezone.utc) - timedelta(days=1)
@@ -668,3 +678,477 @@ async def test_sending_switched_off_still_books_and_drops_old_addresses(
     assert (row.status, row.email) == ("expired", None)
     row = await _row(db, recent_id)
     assert (row.status, row.email) == ("pending", "ana@example.org")
+
+
+# --- searches held through a Galaxy outage --------------------------------------
+
+
+def _down_error():
+    from tests.test_kmindex_hold_submit import _down
+
+    return _down()
+
+
+def _refused_error():
+    from tests.test_kmindex_hold_submit import _refused
+
+    return _refused()
+
+
+def _holding_galaxy(*answers):
+    from tests.test_kmindex_submit_pending import FakeCache
+
+    primary, reader = MagicMock(), MagicMock()
+    primary.cache = FakeCache()
+    primary.credential = None
+    primary.for_job = MagicMock(return_value=reader)
+    primary.submit_kmindex_query = AsyncMock(side_effect=list(answers))
+    reader.get_job_status = AsyncMock(return_value=_status(True, True))
+    reader.get_kmindex_results = AsyncMock(return_value=MagicMock())
+    return primary
+
+
+async def _hold(factory, key, created=NOW):
+    from app.db.crud import hold_search
+    from app.models.galaxy import KmindexQuerySubmission
+
+    submission = KmindexQuerySubmission(sequence="ACGT", indexes=["GENOMIC_BCT"])
+    async with factory() as session:
+        hold = await hold_search(
+            session, search_key=key, submission=submission.model_dump_json()
+        )
+        hold.created_at = created
+        await session.commit()
+        return hold.id
+
+
+async def _get_hold(factory, hold_id):
+    from app.db.crud import get_hold
+
+    async with factory() as session:
+        return await get_hold(session, hold_id)
+
+
+@pytest.mark.asyncio
+async def test_held_searches_go_to_galaxy_oldest_first(db, monkeypatch):
+    from app.models.galaxy import GalaxyJobResponse
+    from app.services import kmindex_pending
+    from app.services.galaxy_service import ToolRequestPending
+
+    book = AsyncMock()
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", book)
+    older = await _hold(db, "older", created=NOW - timedelta(hours=1))
+    newer = await _hold(db, "newer")
+    galaxy = _holding_galaxy(
+        GalaxyJobResponse(job_id="job1"), ToolRequestPending("req2", 0)
+    )
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 2
+
+    first, second = [await _get_hold(db, i) for i in (older, newer)]
+    assert (first.status, first.galaxy_job_id, first.submission) == (
+        "sent",
+        "job1",
+        None,
+    )
+    assert (second.status, second.tool_request_id) == ("sent", "req2")
+    sent = galaxy.submit_kmindex_query.await_args_list[0]
+    assert sent.args[0].indexes == ["GENOMIC_BCT"] and sent.kwargs["wait"] == 0
+    assert book.await_args.args[1] == "job1"
+    # The held tool request is followed and booked like any other.
+    assert await kmindex_pending.request_record(galaxy.cache, "req2")
+    # Remembered under its search, so the same search sent again attaches to it.
+    assert await kmindex_pending.queued_for(galaxy.cache, "newer") == "req2"
+
+
+@pytest.mark.asyncio
+async def test_galaxy_still_down_stops_the_batch(db):
+    first = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    second = await _hold(db, "b")
+    galaxy = _holding_galaxy(_down_error())
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 0
+
+    assert galaxy.submit_kmindex_query.await_count == 1
+    one, two = [await _get_hold(db, i) for i in (first, second)]
+    assert one.status == two.status == "waiting"
+
+
+@pytest.mark.asyncio
+async def test_a_send_that_never_connected_is_tried_every_pass(db):
+    # Nothing reached Galaxy, so trying again can't run the search twice.
+    hold_id = await _hold(db, "a")
+    galaxy = _holding_galaxy(*[_down_error() for _ in range(4)])
+
+    for _ in range(4):
+        await kmindex_notifier.send_held_searches(galaxy)
+
+    assert galaxy.submit_kmindex_query.await_count == 4
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.attempts) == ("waiting", 0)
+
+
+def _maybe_received_error():
+    """A tool request POST whose answer never came back: Galaxy may have it."""
+    import requests
+
+    from app.services.galaxy_service import ToolRequestUnconfirmed
+
+    try:
+        try:
+            try:
+                raise requests.exceptions.ReadTimeout("no answer")
+            except requests.exceptions.ReadTimeout as e:
+                raise ToolRequestUnconfirmed("no answer") from e
+        except ToolRequestUnconfirmed as e:
+            raise Exception("kmindex query submission failed") from e
+    except Exception as e:
+        return e
+
+
+async def _age_last_attempt(factory, hold_id, by):
+    async with factory() as session:
+        hold = await session.get(KmindexHeldSearch, hold_id)
+        hold.last_attempt_at = hold.last_attempt_at - by
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_send_galaxy_may_have_received_is_resent_once_later(db):
+    hold_id = await _hold(db, "a")
+    galaxy = _holding_galaxy(_maybe_received_error(), _maybe_received_error())
+
+    await kmindex_notifier.send_held_searches(galaxy)
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.attempts) == ("waiting", 1)
+
+    # Not straight away: Galaxy just answered the probe and still lost the reply.
+    await kmindex_notifier.send_held_searches(galaxy)
+    assert galaxy.submit_kmindex_query.await_count == 1
+
+    await _age_last_attempt(db, hold_id, kmindex_notifier.HELD_RESEND_DELAY)
+    await kmindex_notifier.send_held_searches(galaxy)
+
+    assert galaxy.submit_kmindex_query.await_count == 2
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.submission) == ("failed", None)
+
+
+@pytest.mark.asyncio
+async def test_a_hold_waiting_to_be_resent_does_not_block_the_rest(db, monkeypatch):
+    from app.models.galaxy import GalaxyJobResponse
+
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", AsyncMock())
+
+    waiting = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    other = await _hold(db, "b")
+    galaxy = _holding_galaxy(_maybe_received_error(), GalaxyJobResponse(job_id="job2"))
+    await kmindex_notifier.send_held_searches(galaxy)
+
+    await kmindex_notifier.send_held_searches(galaxy)
+
+    assert (await _get_hold(db, waiting)).status == "waiting"
+    assert (await _get_hold(db, other)).galaxy_job_id == "job2"
+
+
+@pytest.mark.asyncio
+async def test_a_maintenance_page_does_not_fail_a_held_search(db):
+    # The day's history isn't cached after an outage, so its lookup is the
+    # first thing a 200 maintenance page breaks.
+    from tests.test_galaxy_outage import _html_200, _wrapped
+
+    hold_id = await _hold(db, "a")
+    galaxy = _holding_galaxy(
+        _wrapped(_html_200(), GalaxySubmitNotStarted("kmindex query submission failed"))
+    )
+
+    await kmindex_notifier.send_held_searches(galaxy)
+
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.attempts) == ("waiting", 0)
+
+
+@pytest.mark.asyncio
+async def test_a_hold_a_proxy_refuses_does_not_block_the_rest(db, monkeypatch):
+    # Galaxy answered the probe, so a 4xx page for one search (too large for
+    # the proxy, say) is about that search: the ones behind it still go.
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", AsyncMock())
+    stuck = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    other = await _hold(db, "b")
+    galaxy = _holding_galaxy(
+        _wrapped(
+            _bioblend(413, "<html>Request Entity Too Large</html>"),
+            GalaxySubmitNotStarted("kmindex query submission failed"),
+        ),
+        GalaxyJobResponse(job_id="job2"),
+    )
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 1
+
+    hold = await _get_hold(db, stuck)
+    # Counted, so it sits out the resend delay and fails after the limit
+    # instead of taking a batch slot every pass until it expires.
+    assert (hold.status, hold.attempts) == ("waiting", 1)
+    assert (await _get_hold(db, other)).galaxy_job_id == "job2"
+    await kmindex_notifier.send_held_searches(galaxy)
+    assert galaxy.submit_kmindex_query.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "throttled",
+    [
+        _bioblend(429, '{"err_msg": "Too many requests", "err_code": 429001}'),
+        _wrapped(
+            _bioblend(429, "<html>Too Many Requests</html>"),
+            GalaxySubmitNotStarted("kmindex query submission failed"),
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_429_leaves_the_hold_waiting_and_stops_the_batch(db, throttled):
+    # Galaxy throttles the service account while the backlog drains after an
+    # outage: that's no answer about the search, and the rest would get the
+    # same, so wait for the next pass without counting it.
+    first = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    second = await _hold(db, "b")
+    galaxy = _holding_galaxy(throttled, GalaxyJobResponse(job_id="job1"))
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 0
+
+    assert galaxy.submit_kmindex_query.await_count == 1
+    one, two = [await _get_hold(db, i) for i in (first, second)]
+    assert (one.status, one.attempts, one.submission is not None) == (
+        "waiting",
+        0,
+        True,
+    )
+    assert (two.status, two.attempts) == ("waiting", 0)
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 1
+    assert (await _get_hold(db, first)).galaxy_job_id == "job1"
+
+
+@pytest.mark.parametrize("where", ["history", "tool_request"])
+@pytest.mark.asyncio
+async def test_a_429_from_the_real_submit_leaves_the_hold_waiting(db, where):
+    # The same, through submit_kmindex_query rather than a hand-built error:
+    # Galaxy throttling the history lookup or the tool request POST.
+    from unittest.mock import patch
+
+    from app.core.galaxy_credential import GalaxyCredential
+    from app.services.galaxy_service import GalaxyService
+    from app.services.kmindex_indexes import FALLBACK_INDEX_NAMES
+    from tests.test_kmindex_submit_pending import FakeCache
+
+    throttled = _bioblend(429, '{"err_msg": "Too many requests"}')
+    with patch("app.services.galaxy_service.GalaxyInstance"):
+        galaxy = GalaxyService(
+            FakeCache(), credential=GalaxyCredential(kind="service", secret="k")
+        )
+    galaxy.list_kmindex_indexes = AsyncMock(return_value=list(FALLBACK_INDEX_NAMES))
+    if where == "history":
+        galaxy._get_or_create_shared_history = AsyncMock(side_effect=throttled)
+    else:
+        galaxy._get_or_create_shared_history = AsyncMock(return_value="h1")
+        galaxy.gi.make_post_request.side_effect = throttled
+    hold_id = await _hold(db, "a")
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 0
+
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.attempts) == ("waiting", 0)
+
+
+@pytest.mark.asyncio
+async def test_a_hold_that_no_longer_validates_is_failed_not_raised(db, monkeypatch):
+    # A deploy during the outage can change what a search may hold; the pass
+    # must not die on it every minute, taking booking and emails with it.
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", AsyncMock())
+    broken = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    other = await _hold(db, "b")
+    async with db() as session:
+        hold = await session.get(KmindexHeldSearch, broken)
+        hold.submission = '{"sequence": "ACGT", "indexes": []}'
+        await session.commit()
+    galaxy = _holding_galaxy(GalaxyJobResponse(job_id="job2"))
+
+    assert await kmindex_notifier.send_held_searches(galaxy) == 1
+
+    assert (await _get_hold(db, broken)).status == "failed"
+    assert (await _get_hold(db, other)).galaxy_job_id == "job2"
+
+
+@pytest.mark.asyncio
+async def test_a_hold_past_the_watch_limit_is_expired_not_sent(db, monkeypatch):
+    # The sweep that expires it used to run only after the pass had sent it.
+    _settings_env(monkeypatch)
+    monkeypatch.setattr(
+        kmindex_notifier, "book_held_requests", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(kmindex_notifier, "notify_pass", AsyncMock(return_value={}))
+    old = await _hold(db, "a", created=datetime.now(timezone.utc) - timedelta(days=8))
+    galaxy = _holding_galaxy()
+    galaxy.is_reachable = AsyncMock(return_value=True)
+
+    await kmindex_notifier.run_once(galaxy)
+
+    galaxy.submit_kmindex_query.assert_not_awaited()
+    assert (await _get_hold(db, old)).status == "expired"
+
+
+@pytest.mark.asyncio
+async def test_a_search_galaxy_refuses_is_failed_and_dropped(db, monkeypatch):
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", AsyncMock())
+    hold_id = await _hold(db, "a", created=NOW - timedelta(hours=1))
+    other = await _hold(db, "b")
+    galaxy = _holding_galaxy(_refused_error(), GalaxyJobResponse(job_id="job2"))
+
+    # The refusal is about that search alone: the one behind it still goes.
+    assert await kmindex_notifier.send_held_searches(galaxy) == 1
+
+    hold = await _get_hold(db, hold_id)
+    assert (hold.status, hold.submission) == ("failed", None)
+    assert (await _get_hold(db, other)).galaxy_job_id == "job2"
+
+
+@pytest.mark.asyncio
+async def test_an_email_on_a_hold_waits_then_follows_the_job(db, mail, monkeypatch):
+    from app.models.galaxy import GalaxyJobResponse
+
+    monkeypatch.setattr(kmindex_notifier, "book_kmindex_job", AsyncMock())
+    hold_id = await _hold(db, "a")
+    row_id = await _add(db, hold_id=hold_id)
+    galaxy = _holding_galaxy(GalaxyJobResponse(job_id="job5"))
+
+    counts = await notify_pass(galaxy, now=NOW)
+    assert counts["waiting"] == 1
+    mail.assert_not_awaited()
+
+    await kmindex_notifier.send_held_searches(galaxy)
+    await notify_pass(galaxy, now=NOW)
+
+    mail.assert_awaited_once_with("ready", "ana@example.org", URL + "job5", str(row_id))
+
+
+@pytest.mark.asyncio
+async def test_an_email_on_a_refused_hold_says_failed(db, mail):
+    hold_id = await _hold(db, "a")
+    row_id = await _add(db, hold_id=hold_id)
+    galaxy = _holding_galaxy(_refused_error())
+
+    await kmindex_notifier.send_held_searches(galaxy)
+    await notify_pass(galaxy, now=NOW)
+
+    mail.assert_awaited_once_with(
+        "failed",
+        "ana@example.org",
+        "https://brc-analytics.org/logan-search",
+        str(row_id),
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_email_saved_after_its_hold_was_sent_still_follows_the_job(db, mail):
+    # The submit saves the email just after the hold, and the watcher can send
+    # the hold in between; the row must pick the hold's ids up for itself.
+    from app.db.crud import mark_hold_sent
+
+    hold_id = await _hold(db, "a")
+    async with db() as session:
+        await mark_hold_sent(
+            session, hold_id, tool_request_id=None, galaxy_job_id="job5"
+        )
+        await session.commit()
+    row_id = await _add(db, hold_id=hold_id)
+    galaxy = _holding_galaxy()
+
+    await notify_pass(galaxy, now=NOW)
+
+    mail.assert_awaited_once_with("ready", "ana@example.org", URL + "job5", str(row_id))
+    assert (await _row(db, row_id)).galaxy_job_id == "job5"
+
+
+@pytest.mark.asyncio
+async def test_an_email_on_an_expired_hold_says_stopped(db, mail):
+    # Dated after its hold, as when the search was sent again with an
+    # address; an older row gets "stopped" from the watch limit on its own.
+    hold_id = await _hold(db, "a", created=NOW - timedelta(days=8))
+    row_id = await _add(db, hold_id=hold_id)
+    galaxy = _holding_galaxy()
+
+    await kmindex_notifier.sweep_notifications(NOW)
+    await notify_pass(galaxy, now=NOW)
+
+    mail.assert_awaited_once_with(
+        "stopped",
+        "ana@example.org",
+        "https://brc-analytics.org/logan-search",
+        str(row_id),
+    )
+
+
+@pytest.mark.asyncio
+async def test_sweep_expires_old_holds(db):
+    old = await _hold(db, "old", created=NOW - timedelta(days=8))
+    new = await _hold(db, "new")
+    done = await _hold(db, "done", created=NOW - timedelta(days=31))
+    async with db() as session:
+        await mark_hold_failed(session, done)
+        await session.commit()
+
+    await kmindex_notifier.sweep_notifications(NOW)
+
+    assert (await _get_hold(db, old)).status == "expired"
+    assert (await _get_hold(db, old)).submission is None
+    assert (await _get_hold(db, new)).status == "waiting"
+    # A finished hold past retention is deleted, not kept for good.
+    assert await _get_hold(db, done) is None
+
+
+@pytest.mark.asyncio
+async def test_a_pass_while_galaxy_is_down_asks_it_nothing(monkeypatch):
+    _settings_env(monkeypatch)
+    galaxy = MagicMock()
+    galaxy.is_reachable = AsyncMock(return_value=False)
+    calls = {
+        name: AsyncMock(return_value={} if name == "notify_pass" else 0)
+        for name in ("send_held_searches", "book_held_requests", "notify_pass")
+    }
+    for name, mock in calls.items():
+        monkeypatch.setattr(kmindex_notifier, name, mock)
+    sweep = AsyncMock()
+    monkeypatch.setattr(kmindex_notifier, "sweep_notifications", sweep)
+    try:
+        await kmindex_notifier.run_once(galaxy)
+    finally:
+        get_settings.cache_clear()
+
+    for mock in calls.values():
+        mock.assert_not_awaited()
+    sweep.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_pass_with_galaxy_back_sends_holds_first(monkeypatch):
+    _settings_env(monkeypatch)
+    galaxy = MagicMock()
+    galaxy.is_reachable = AsyncMock(return_value=True)
+    order = []
+
+    def recorder(name, value):
+        async def call(*args, **kwargs):
+            order.append(name)
+            return value
+
+        return call
+
+    monkeypatch.setattr(kmindex_notifier, "expire_held_searches", recorder("expire", 0))
+    monkeypatch.setattr(kmindex_notifier, "send_held_searches", recorder("send", 0))
+    monkeypatch.setattr(kmindex_notifier, "book_held_requests", recorder("book", 0))
+    monkeypatch.setattr(kmindex_notifier, "notify_pass", recorder("notify", {}))
+    try:
+        await kmindex_notifier.run_once(galaxy)
+    finally:
+        get_settings.cache_clear()
+
+    assert order == ["expire", "send", "book", "notify"]

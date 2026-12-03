@@ -48,6 +48,7 @@ export const LoganSearchStatus = ({
     isLoadingResults,
     jobId,
     jobStatus,
+    pendingHoldId,
     pendingRequestId,
     pollWarning,
     results,
@@ -71,6 +72,31 @@ export const LoganSearchStatus = ({
       <Alert severity="error" sx={{ mt: 2 }}>
         {error}
       </Alert>
+    );
+  }
+
+  if (!jobId && pendingHoldId) {
+    return (
+      <Card sx={{ mt: 2 }}>
+        <CardContent>
+          <ControlRow>
+            <Typography variant="subtitle1">Search saved</Typography>
+            <Chip color="warning" label="Galaxy isn't answering" size="small" />
+          </ControlRow>
+          <LinearProgress sx={{ mt: 2 }} />
+          {pollWarning && (
+            <Alert severity="warning" sx={{ mt: 2 }}>
+              {pollWarning}
+            </Alert>
+          )}
+          <Typography color="textSecondary" sx={{ mt: 1 }} variant="body2">
+            Galaxy isn&apos;t answering right now, usually because it&apos;s
+            down for maintenance. Your search is saved and will start when
+            it&apos;s back. There&apos;s no need to send it again; this page
+            keeps checking, and you can come back to this link later.
+          </Typography>
+        </CardContent>
+      </Card>
     );
   }
 

@@ -259,6 +259,10 @@ interface KmindexSearchState {
   // and `appliedSort(results)` and has to keep doing so -- a header wired to
   // `sort` here would light a column the server may never have sorted by.
   pageSize: number;
+  // A search the backend kept because Galaxy wasn't answering when it was
+  // sent, which lasts as long as the outage. Set instead of pendingRequestId
+  // until the backend has sent it on.
+  pendingHoldId: string | null;
   // A search Galaxy accepted but hasn't made a job for yet, which it has done
   // for hours at a stretch. Set instead of jobId until the job appears.
   pendingRequestId: string | null;
@@ -291,12 +295,24 @@ export type KmindexSortColumn =
 export type KmindexSortOrder = "asc" | "desc";
 
 /**
- * What the submit answers: the job (200), or the tool request Galaxy is still
- * holding (202).
+ * What the submit answers: the job (200), the tool request Galaxy is still
+ * holding (202), or the hold the backend kept it in while Galaxy was down
+ * (202).
  */
 type KmindexSubmitAnswer =
   | { identity?: string | null; job_id: string; status?: "submitted" }
-  | { identity?: string | null; status: "queued"; tool_request_id: string };
+  | { identity?: string | null; status: "queued"; tool_request_id: string }
+  | { hold_id: string; identity?: string | null; status: "held" };
+
+/**
+ * Where a held search has got to: still held, handed to Galaxy (queued, then
+ * submitted), or given up on.
+ */
+interface KmindexHoldAnswer {
+  job_id?: string | null;
+  status: "expired" | "failed" | "held" | "queued" | "submitted";
+  tool_request_id?: string | null;
+}
 
 export interface KmindexSort {
   column: KmindexSortColumn;
@@ -323,6 +339,17 @@ const REQUEST_POLLING_INTERVAL = 10000;
 const REQUEST_WAIT_BUDGET_MS = 24 * 60 * 60 * 1000;
 const REQUEST_WAIT_GAVE_UP =
   "Galaxy still hasn't started this search after a day. Send it again.";
+// A held search waits on an outage, which is measured in hours, and the
+// backend only sends held searches once a minute.
+const HOLD_POLLING_INTERVAL = 30000;
+// "failed" also covers a send whose answer was lost twice, when Galaxy may
+// in fact be running it, so it doesn't say Galaxy refused it.
+const HOLD_ENDED: Partial<Record<KmindexHoldAnswer["status"], string>> = {
+  expired:
+    "Galaxy didn't come back in time for this search to run. Send it again.",
+  failed:
+    "This search couldn't be started when Galaxy came back. Send it again.",
+};
 // Merging the shards of a search that fanned out over many indexes runs well
 // past the 300 s this request and dev's nginx both give up at. The backend
 // finishes the merge regardless and caches what it got, so asking again is
@@ -376,6 +403,7 @@ const INITIAL_STATE: KmindexSearchState = {
   jobStatus: null,
   notifyAvailable: false,
   pageSize: PAGE_SIZE,
+  pendingHoldId: null,
   pendingRequestId: null,
   pollWarning: null,
   results: null,
@@ -554,6 +582,15 @@ function syncJobParam(jobId: string | null): void {
  */
 function syncRequestParam(requestId: string | null): void {
   syncParam("request", requestId);
+}
+
+/**
+ * Put a search the backend is holding through a Galaxy outage in the URL, or
+ * clear it, so a reload goes on waiting for it.
+ * @param holdId - The backend's hold id, or null to drop the parameter.
+ */
+function syncHoldParam(holdId: string | null): void {
+  syncParam("hold", holdId);
 }
 
 /**
@@ -1034,6 +1071,130 @@ export const useKmindexSearch = (
     [startPolling, stopPolling]
   );
 
+  const waitForHold = useCallback(
+    (holdId: string, firstDelay: number): Promise<string | null> => {
+      stopPolling();
+      const generation = pollGenerationRef.current;
+      let failures = 0;
+      let resolve!: (jobId: string | null) => void;
+      const settled = new Promise<string | null>((res) => {
+        resolve = res;
+      });
+      pendingResolveRef.current = resolve;
+
+      /**
+       * Stop waiting and say why.
+       * @param message - What the page shows in place of the wait.
+       */
+      const stop = (message: string): void => {
+        syncHoldParam(null);
+        setState((prev) => ({ ...prev, error: message, pendingHoldId: null }));
+        if (pendingResolveRef.current === resolve) {
+          pendingResolveRef.current = null;
+          resolve(null);
+        }
+      };
+
+      /**
+       * Ask again after a failed check, backing off as any poll does, and
+       * say so once it keeps happening, so the card doesn't promise it's
+       * checking while every check fails.
+       * @param error - Why the check failed.
+       */
+      const retry = async (error: unknown): Promise<void> => {
+        failures += 1;
+        if (failures >= POLLING_FAILURES_BEFORE_WARNING) {
+          const message = await toErrorMessage(
+            error,
+            "Lost touch with the server"
+          );
+          if (generation !== pollGenerationRef.current) return;
+          setState((prev) => ({
+            ...prev,
+            pollWarning: `${message} -- still trying.`,
+          }));
+        }
+        bookTick(
+          pollRef,
+          tick,
+          Math.min(
+            HOLD_POLLING_INTERVAL * 2 ** failures,
+            POLLING_BACKOFF_CAP_MS
+          )
+        );
+      };
+
+      /**
+       * Ask once where the hold has got to. The backend answers even while
+       * Galaxy is down, so a failure here is the backend's own, and is
+       * retried with the same backoff as any poll.
+       */
+      const tick = async (): Promise<void> => {
+        let answer: KmindexHoldAnswer;
+        try {
+          answer = await ky
+            .get(`${API_BASE_URL}/galaxy/kmindex/holds/${holdId}`, {
+              credentials: "include",
+              retry: 0,
+              timeout: 30000,
+            })
+            .json<KmindexHoldAnswer>();
+        } catch (error: unknown) {
+          if (generation !== pollGenerationRef.current) return;
+          if (error instanceof HTTPError && error.response.status === 404) {
+            const message = await toErrorMessage(
+              error,
+              "Lost track of the search"
+            );
+            if (generation !== pollGenerationRef.current) return;
+            stop(message);
+            return;
+          }
+          await retry(error);
+          return;
+        }
+        if (generation !== pollGenerationRef.current) return;
+        failures = 0;
+        setState((prev) => ({ ...prev, pollWarning: null }));
+        const ended = HOLD_ENDED[answer.status];
+        if (ended) {
+          stop(ended);
+          return;
+        }
+        if (answer.job_id) {
+          const jobId = answer.job_id;
+          pendingResolveRef.current = null;
+          resolve(jobId);
+          syncHoldParam(null);
+          syncJobParam(jobId);
+          setState((prev) => ({ ...prev, jobId, pendingHoldId: null }));
+          startPolling(jobId);
+          return;
+        }
+        if (answer.tool_request_id) {
+          // Galaxy has it now: wait on its tool request like any queued
+          // search, and hand that wait's answer on to whoever awaits this one.
+          const requestId = answer.tool_request_id;
+          pendingResolveRef.current = null;
+          syncHoldParam(null);
+          syncRequestParam(requestId);
+          setState((prev) => ({
+            ...prev,
+            pendingHoldId: null,
+            pendingRequestId: requestId,
+          }));
+          waitForJob(requestId, 0).then(resolve, () => resolve(null));
+          return;
+        }
+        bookTick(pollRef, tick, HOLD_POLLING_INTERVAL);
+      };
+
+      bookTick(pollRef, tick, firstDelay);
+      return settled;
+    },
+    [startPolling, stopPolling, waitForJob]
+  );
+
   // Reattach to a job named in the URL (?job=<galaxy job id>). A search can
   // outlive its page by a long way -- Vista queues have run past 40 minutes --
   // so the job id needs to be shareable and survive a reload. Polling handles
@@ -1050,9 +1211,16 @@ export const useKmindexSearch = (
     }
     // Or go on waiting for a search Galaxy was still holding (?request=).
     const requestId = params.get("request");
-    if (!requestId) return;
-    setState((prev) => ({ ...prev, pendingRequestId: requestId }));
-    void waitForJob(requestId, 0);
+    if (requestId) {
+      setState((prev) => ({ ...prev, pendingRequestId: requestId }));
+      void waitForJob(requestId, 0);
+      return;
+    }
+    // Or for one the backend kept through a Galaxy outage (?hold=).
+    const holdId = params.get("hold");
+    if (!holdId) return;
+    setState((prev) => ({ ...prev, pendingHoldId: holdId }));
+    void waitForHold(holdId, 0);
     // Mount only -- re-running this would restart polling on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional mount-only reattach
   }, []);
@@ -1061,6 +1229,7 @@ export const useKmindexSearch = (
     async (submission: KmindexSubmission): Promise<string | null> => {
       stopPolling();
       syncRequestParam(null);
+      syncHoldParam(null);
       fetchedRef.current = null;
       resultsRef.current = null;
       requestSeqRef.current += 1;
@@ -1080,6 +1249,7 @@ export const useKmindexSearch = (
         isSubmitting: true,
         jobId: null,
         jobStatus: null,
+        pendingHoldId: null,
         pendingRequestId: null,
         pollWarning: null,
         results: null,
@@ -1100,6 +1270,21 @@ export const useKmindexSearch = (
           .json<KmindexSubmitAnswer>();
         if (generation !== pollGenerationRef.current) return null;
         const identity = answer.identity ?? null;
+
+        // A 202: Galaxy wasn't answering, and the backend kept the search to
+        // send it when Galaxy is back.
+        if (answer.status === "held") {
+          const holdId = answer.hold_id;
+          setState((prev) => ({
+            ...prev,
+            identity,
+            isSubmitting: false,
+            pendingHoldId: holdId,
+          }));
+          syncJobParam(null);
+          syncHoldParam(holdId);
+          return await waitForHold(holdId, HOLD_POLLING_INTERVAL);
+        }
 
         // A 202: Galaxy took the search but hasn't made its job yet.
         if (answer.status === "queued") {
@@ -1133,7 +1318,7 @@ export const useKmindexSearch = (
         return null;
       }
     },
-    [startPolling, stopPolling, waitForJob]
+    [startPolling, stopPolling, waitForHold, waitForJob]
   );
 
   const goToPage = useCallback(
@@ -1191,6 +1376,7 @@ export const useKmindexSearch = (
     sortRef.current = DEFAULT_SORT;
     syncJobParam(null);
     syncRequestParam(null);
+    syncHoldParam(null);
     setState((prev) => ({
       ...INITIAL_STATE,
       indexes: prev.indexes,

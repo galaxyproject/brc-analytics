@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.core.galaxy_credential import GalaxyCredential
 from app.db.models import Base, KmindexNotification
 from app.models.galaxy import GalaxyJobResponse
-from app.services import kmindex_notify
+from app.services import kmindex_holds, kmindex_notify
 from app.services.kmindex_notify import normalise_address, result_url_for
 from tests.test_galaxy_submit_ownership import (  # noqa: F401 -- fixture
     SUBMISSION_PAYLOAD,
@@ -44,6 +44,8 @@ def notify(galaxy, monkeypatch):  # noqa: F811 -- fixture
     caps = AsyncMock()
     monkeypatch.setattr(kmindex_notify, "save_notification", saves)
     monkeypatch.setattr(kmindex_notify, "check_caps", caps)
+    # No table behind the in-memory URL; holds have their own tests.
+    monkeypatch.setattr(kmindex_holds, "waiting_hold_for", AsyncMock(return_value=None))
     yield service, client, saves, caps
     get_settings.cache_clear()
 
@@ -406,6 +408,7 @@ def test_direct_job_writes_notification(notify):
     saves.assert_awaited_once_with(
         address="ana@example.org",
         galaxy_job_id="job1",
+        hold_id=None,
         result_url=BRC,
         tool_request_id=None,
     )
@@ -419,6 +422,7 @@ def test_queued_submit_writes_notification_by_tool_request(notify):
     saves.assert_awaited_once_with(
         address="ana@example.org",
         galaxy_job_id=None,
+        hold_id=None,
         result_url=BRC,
         tool_request_id="aaaaaaaaaaaaaaaa",
     )
@@ -448,6 +452,7 @@ def test_resubmit_once_held_search_has_a_job_names_both_ids(notify):
     assert saves.await_args.kwargs == {
         "address": "ana@example.org",
         "galaxy_job_id": "job7",
+        "hold_id": None,
         "result_url": BRC,
         "tool_request_id": "aaaaaaaaaaaaaaaa",
     }

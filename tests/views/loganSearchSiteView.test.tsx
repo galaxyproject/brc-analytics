@@ -167,6 +167,31 @@ describe("LoganSearchSiteView", () => {
     );
   });
 
+  test("a reload while the backend held the search goes to its results once it starts", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/?hold=0b9f6a52-1c3e-4c5e-9d1a-2f0e8b7c6d5a"
+    );
+    mockKy.get.mockImplementation((url: string) => {
+      if (url.includes("/kmindex/indexes"))
+        return jsonOf({ count: 2, indexes: ["GENOMIC_BCT", "GENOMIC_INV"] });
+      if (url.includes("/kmindex/holds/"))
+        return jsonOf({
+          hold_id: "0b9f6a52-1c3e-4c5e-9d1a-2f0e8b7c6d5a",
+          job_id: "late2",
+          status: "submitted",
+        });
+      return jsonOf({ is_complete: false, job_id: "late2", state: "queued" });
+    });
+
+    renderPage();
+
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/results?job=late2")
+    );
+  });
+
   test("a new search sent after dropping a resumed wait goes to its results once", async () => {
     window.history.replaceState(null, "", "/?request=aaaaaaaaaaaaaaaa");
     mockKy.get.mockImplementation((url: string) => {

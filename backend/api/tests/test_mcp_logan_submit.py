@@ -193,6 +193,21 @@ class TestAnonymous:
         assert not env.cache.store
 
     @pytest.mark.asyncio
+    async def test_galaxy_not_answering_is_a_503_to_retry_later(self, env, monkeypatch):
+        from tests.test_kmindex_hold_submit import _down
+
+        _as(monkeypatch, _request())
+        env.galaxy.submit_kmindex_query.side_effect = [
+            _down(),
+            GalaxyJobResponse(job_id="a" * 16),
+        ]
+        out = await _submit()
+        assert out["status_code"] == 503
+        assert out["retry_after_seconds"] > 0
+        # Nothing reached Galaxy, so sending it again isn't held off.
+        assert (await _submit())["status"] == "submitted"
+
+    @pytest.mark.asyncio
     async def test_bad_arguments_are_a_422_without_touching_galaxy(
         self, env, monkeypatch
     ):
@@ -314,9 +329,22 @@ class TestDedupe:
         assert (await _submit())["status"] == "reused"
 
     @pytest.mark.asyncio
-    async def test_ambiguous_failure_is_not_blindly_retried(self, env, monkeypatch):
+    @pytest.mark.parametrize(
+        "failure", ["reply-lost", "read-timeout", "gateway-timeout"]
+    )
+    async def test_ambiguous_failure_is_not_blindly_retried(
+        self, env, monkeypatch, failure
+    ):
+        from tests.test_partner_api import _maybe_received_error, _unconfirmed_504
+
+        errors = {
+            "reply-lost": lambda: RuntimeError("reply lost"),
+            # Galaxy looks down, but the POST connected: it may have it.
+            "read-timeout": _maybe_received_error,
+            "gateway-timeout": _unconfirmed_504,
+        }
         _as(monkeypatch, _request())
-        env.galaxy.submit_kmindex_query.side_effect = RuntimeError("reply lost")
+        env.galaxy.submit_kmindex_query.side_effect = errors[failure]()
         first = await _submit()
         again = await _submit()
         assert first["status_code"] == 502
@@ -330,9 +358,8 @@ class TestDedupe:
         # that lapses first lets a retry start a second search. This pins the
         # usual path; a stale-history retry or a last poll past the deadline
         # can run longer, and the proxy's 300 s limit is what bounds those.
-        slowest = (
-            galaxy_service.KMINDEX_TOOL_REQUEST_TIMEOUT
-            + 3 * galaxy_service.GALAXY_REQUEST_TIMEOUT
+        slowest = galaxy_service.KMINDEX_TOOL_REQUEST_TIMEOUT + 3 * sum(
+            galaxy_service.GALAXY_REQUEST_TIMEOUT
         )
         assert logan_mcp.CLAIM_TTL > slowest
 

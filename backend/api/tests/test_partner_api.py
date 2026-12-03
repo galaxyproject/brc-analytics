@@ -42,6 +42,23 @@ PAYLOAD = {"indexes": ["GENOMIC_BCT"], "sequence": ">q\nACGTACGTAC\n"}
 SUNSET = (datetime.now(timezone.utc) + timedelta(days=90)).replace(microsecond=0)
 
 
+def _maybe_received_error():
+    from tests.test_kmindex_notifier import _maybe_received_error as build
+
+    return build()
+
+
+def _unconfirmed_504():
+    from app.services.galaxy_service import ToolRequestUnconfirmed
+    from tests.test_galaxy_outage import _bioblend, _wrapped
+
+    return _wrapped(
+        _bioblend(504, ""),
+        ToolRequestUnconfirmed("no answer"),
+        Exception("kmindex query submission failed"),
+    )
+
+
 class FakeCache:
     """Enough of CacheService for the router: JSON values, SET NX."""
 
@@ -330,6 +347,33 @@ class TestIdempotency:
         assert failed.status_code == 502
         assert retried.json()["job_id"] == JOB_ID
 
+    @pytest.mark.parametrize("where", ["history lookup", "tool request"])
+    def test_galaxy_not_answering_is_a_503_and_frees_the_key(self, partner_env, where):
+        from tests.test_galaxy_outage import _bioblend, _wrapped
+        from tests.test_kmindex_hold_submit import _down
+
+        client, galaxy, _ = partner_env
+        headers = {**HEADERS, "Idempotency-Key": "abc"}
+        down = (
+            _wrapped(
+                _bioblend(502, "<html>Bad Gateway</html>"),
+                GalaxySubmitNotStarted("history lookup failed"),
+            )
+            if where == "history lookup"
+            else _down()
+        )
+        galaxy.submit_kmindex_query.side_effect = [
+            down,
+            GalaxyJobResponse(job_id=JOB_ID, upload_dataset_id="ds1"),
+        ]
+
+        failed = client.post(f"{BASE}/jobs", json=PAYLOAD, headers=headers)
+        retried = client.post(f"{BASE}/jobs", json=PAYLOAD, headers=headers)
+
+        assert failed.status_code == 503
+        assert failed.headers["Retry-After"]
+        assert retried.json()["job_id"] == JOB_ID
+
     def test_an_unknown_index_is_a_400_and_frees_the_key(self, partner_env):
         client, galaxy, _ = partner_env
         headers = {**HEADERS, "Idempotency-Key": "abc"}
@@ -351,8 +395,11 @@ class TestIdempotency:
             RuntimeError("read timed out"),
             # Galaxy took the request and made no job in time: it may still.
             ToolRequestPending("aaaaaaaaaaaaaaaa", 120),
+            # Galaxy looks down, but the POST connected: it may have it.
+            _maybe_received_error(),
+            _unconfirmed_504(),
         ],
-        ids=["timeout", "still-queued"],
+        ids=["timeout", "still-queued", "read-timeout", "gateway-timeout"],
     )
     def test_an_ambiguous_failure_keeps_the_key_so_a_retry_cannot_duplicate(
         self, partner_env, failure

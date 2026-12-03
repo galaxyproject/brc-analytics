@@ -219,4 +219,23 @@ describe("LoganSearch after Search is pressed", () => {
 
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
+
+  it("scrolls a search saved through an outage into view", async () => {
+    mockKy.post.mockReturnValue(
+      jsonOf({ hold_id: "hold-1", message: "held", status: "held" })
+    );
+    mockKy.get.mockImplementation((url: string) => {
+      if (url.includes("/kmindex/indexes"))
+        return jsonOf({ count: 1, indexes: ["GENOMIC_BCT"] });
+      if (url.includes("/kmindex/holds/"))
+        return jsonOf({ hold_id: "hold-1", status: "held" });
+      return jsonOf({});
+    });
+
+    await search();
+
+    const saved = screen.getByText("Search saved");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrolledTo()[0].contains(saved)).toBe(true);
+  });
 });

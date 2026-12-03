@@ -16,6 +16,7 @@ from typing import Dict, List, Literal, Optional, Tuple
 
 import duckdb
 import requests
+import urllib3
 from bioblend import ConnectionError as BioblendConnectionError
 from bioblend.galaxy import GalaxyInstance
 
@@ -241,6 +242,76 @@ def galaxy_says_missing(status: Optional[int], body: object) -> bool:
         body = body.decode("utf-8", errors="replace")
     body = str(body or "")
     return _names_missing_job(status, body) and (status != 404 or "err_code" in body)
+
+
+def _outage_answer(e: BioblendConnectionError) -> bool:
+    status = getattr(e, "status_code", None)
+    if status is None or status >= 500:
+        return True
+    if status == 429:
+        return False
+    body = getattr(e, "body", None)
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", errors="replace")
+    # A 4xx without Galaxy's JSON came from a proxy, a WAF or a holding page.
+    return "err_code" not in str(body or "")
+
+
+def is_galaxy_outage(e: BaseException) -> bool:
+    """
+    Whether a failure means Galaxy isn't there to answer, rather than Galaxy
+    answering no: nothing connected, a timeout, a 5xx, or a page Galaxy didn't
+    write. Galaxy's own JSON errors and 429 are answers, as is a request Galaxy
+    failed itself. Follows the cause chain, since the submit path wraps.
+    """
+    seen = set()
+    current: Optional[BaseException] = e
+    unconfirmed = False
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        # InvalidJSONError: a 200 that isn't JSON, a maintenance page say.
+        if isinstance(
+            current,
+            (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.InvalidJSONError,
+            ),
+        ):
+            return True
+        if isinstance(current, BioblendConnectionError):
+            return _outage_answer(current)
+        unconfirmed = unconfirmed or isinstance(current, ToolRequestUnconfirmed)
+        current = current.__cause__ or current.__context__
+    return unconfirmed
+
+
+def _never_connected(e: BaseException) -> bool:
+    if isinstance(e, requests.exceptions.ConnectTimeout):
+        return True
+    # Refused and unresolvable come as a ConnectionError over urllib3's
+    # NewConnectionError, which is a ConnectTimeoutError; a connection dropped
+    # mid-request is a ConnectionError over something else.
+    if isinstance(e, requests.exceptions.ConnectionError) and e.args:
+        reason = getattr(e.args[0], "reason", None)
+        return isinstance(reason, urllib3.exceptions.ConnectTimeoutError)
+    return False
+
+
+def galaxy_never_got_it(e: BaseException) -> bool:
+    """
+    Whether a failed submit certainly left nothing queued in Galaxy: it failed
+    before the tool request went out, or that request never connected. Anything
+    else -- a read timeout, a dropped connection, a 5xx -- may have landed.
+    """
+    seen = set()
+    current: Optional[BaseException] = e
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, GalaxySubmitNotStarted) or _never_connected(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def is_missing_job_error(e: BioblendConnectionError) -> bool:
@@ -517,8 +588,11 @@ KMINDEX_STUCK_AFTER = timedelta(hours=24)
 # here because requests' timeout is connect + inter-byte read, not total transfer
 # time. This means a download that is actually progressing will never trip it,
 # only a silent socket will. Therefore, a single timeout value is safe for every
-# call site, both short RPCs and long dataset downloads.
-GALAXY_REQUEST_TIMEOUT = 30.0
+# call site, both short RPCs and long dataset downloads. Connecting gets its own
+# shorter limit: a Galaxy whose VM is off never answers the SYN, and every call
+# would otherwise wait the full read timeout to find that out.
+GALAXY_CONNECT_TIMEOUT = 5.0
+GALAXY_REQUEST_TIMEOUT = (GALAXY_CONNECT_TIMEOUT, 30.0)
 
 # /api/jobs queues a tool request and creates the job in a background task, so a
 # submit polls for the job id. It showed up in about 2 s on
@@ -1128,6 +1202,24 @@ class GalaxyService:
     def is_available(self) -> bool:
         """Check if Galaxy service is available."""
         return self._galaxy_available and self.gi is not None
+
+    async def is_reachable(self) -> bool:
+        """Whether Galaxy answers at all: one cheap read.
+
+        Only a transport failure or a page that isn't Galaxy's JSON means no;
+        anything else is a bug and raises, rather than looking like an outage.
+        """
+        if not self.is_available():
+            return False
+        try:
+            response = await asyncio.to_thread(
+                self.gi.make_get_request, f"{self.gi.url}/version"
+            )
+            # A maintenance page can answer 200; only Galaxy's own JSON counts.
+            version = response.json()
+        except (requests.exceptions.RequestException, ValueError):
+            return False
+        return isinstance(version, dict) and "version_major" in version
 
     def galaxy_login_url(self) -> str:
         """The Galaxy OIDC login URL that links the user's account (302 flow)."""

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -29,19 +30,21 @@ from app.models.galaxy import (
     GalaxyJobResult,
     GalaxyJobStatus,
     GalaxyJobSubmission,
+    KmindexHoldStatus,
     KmindexOrder,
     KmindexQuerySubmission,
     KmindexQueueHistory,
     KmindexQueueStatus,
     KmindexResults,
     KmindexSort,
+    KmindexSubmitHeld,
     KmindexSubmitQueued,
     KmindexSummary,
     KmindexToolRequestStatus,
     KmindexWebSubmission,
 )
 from app.models.logan import JOB_ID_PATTERN
-from app.services import kmindex_notify, kmindex_pending
+from app.services import kmindex_holds, kmindex_notify, kmindex_pending
 from app.services.galaxy_service import (
     AggregationLane,
     GalaxyAccountNotLinkedError,
@@ -59,6 +62,8 @@ from app.services.galaxy_service import (
     ShardFetchError,
     ToolRequestNotFound,
     ToolRequestPending,
+    galaxy_never_got_it,
+    is_galaxy_outage,
     is_unlinked_account_error,
     usable_export_file,
 )
@@ -443,13 +448,31 @@ def _queued_response(
 class _SentSearch:
     """
     A submit's response, and every id the search is known by: its job, its
-    held tool request, or both when a held search has just become a job -- an
-    email asked for on the request has to find this one.
+    held tool request, or both when a held search has just become a job, or
+    the hold when Galaxy was down -- an email asked for on the request has to
+    find this one.
     """
 
     response: Any
     job_id: Optional[str] = None
     tool_request_id: Optional[str] = None
+    hold_id: Optional[uuid.UUID] = None
+
+
+def _held_response(hold_id: uuid.UUID) -> JSONResponse:
+    body = KmindexSubmitHeld(
+        hold_id=str(hold_id),
+        message=(f"{kmindex_holds.HELD_MESSAGE} Poll /kmindex/holds/{hold_id} for it."),
+    )
+    return JSONResponse(status_code=202, content=body.model_dump())
+
+
+def _galaxy_down() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail=kmindex_holds.DOWN_MESSAGE,
+        headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
+    )
 
 
 async def _send_kmindex_search(
@@ -457,7 +480,12 @@ async def _send_kmindex_search(
     submission: KmindexQuerySubmission,
     galaxy_service: GalaxyService,
 ) -> _SentSearch:
-    """Send a search to Galaxy, or attach it to the same search already waiting."""
+    """
+    Send a search to Galaxy, or attach it to the same search already waiting.
+
+    When Galaxy isn't there to answer, an anonymous search is held to send
+    later; anyone else is told to try again.
+    """
     credential = galaxy_service.credential
     search = kmindex_pending.search_key(
         kmindex_pending.requester(credential, client_ip(request)),
@@ -488,6 +516,13 @@ async def _send_kmindex_search(
         if held:
             return _SentSearch(_queued_response(held, credential), tool_request_id=held)
 
+    if kmindex_holds.can_hold(credential):
+        # Held through an outage and not sent yet: sending it to Galaxy now as
+        # well would run it twice once the watcher gets to the hold.
+        hold_id = await kmindex_holds.waiting_hold_for(search)
+        if hold_id is not None:
+            return _SentSearch(_held_response(hold_id), hold_id=hold_id)
+
     if not await kmindex_pending.claim_search(galaxy_service.cache, search):
         # The same search is being sent right now, from another tab or a
         # reload mid-submit, and may have just been handed back.
@@ -517,10 +552,24 @@ async def _send_kmindex_search(
             _queued_response(e.tool_request_id, credential),
             tool_request_id=e.tool_request_id,
         )
-    except Exception:
+    except Exception as e:
         # Nothing queued to attach to, so the same search may go again.
         await kmindex_pending.forget(galaxy_service.cache, search)
-        raise
+        if not is_galaxy_outage(e):
+            raise
+        logger.warning(f"Galaxy isn't answering a submit: {type(e).__name__}")
+        hold_id = None
+        if kmindex_holds.can_hold(credential):
+            hold_id = await kmindex_holds.hold_for_outage(
+                search, submission, maybe_sent=not galaxy_never_got_it(e)
+            )
+        if hold_id is None:
+            if not galaxy_never_got_it(e):
+                # Galaxy may have queued it; a Retry-After would invite a
+                # second copy, as on the partner and MCP paths.
+                raise
+            raise _galaxy_down() from e
+        return _SentSearch(_held_response(hold_id), hold_id=hold_id)
     # The job is there; the same search sent after this is a new one.
     await kmindex_pending.forget(galaxy_service.cache, search)
     logger.info(f"kmindex query submitted successfully: {response.job_id}")
@@ -531,7 +580,10 @@ async def _send_kmindex_search(
 @router.post(
     "/kmindex/submit",
     response_model=GalaxyJobResponse,
-    responses={202: {"model": KmindexSubmitQueued}},
+    responses={
+        202: {"model": KmindexSubmitQueued | KmindexSubmitHeld},
+        503: {"description": "Galaxy isn't answering; see Retry-After"},
+    },
 )
 async def submit_kmindex_query(
     request: Request,
@@ -544,7 +596,9 @@ async def submit_kmindex_query(
     Submit a Logan/kmindex sequence search. Poll the returned job_id for status.
 
     A 202 means Galaxy accepted the search but hasn't made its job yet: poll
-    the returned tool_request_id instead. Sending the same search again while
+    the returned tool_request_id instead. A 202 with status "held" means
+    Galaxy wasn't answering and the search was kept to send later: poll the
+    hold_id. Sending the same search again while
     it waits attaches to it rather than queueing it twice.
 
     notify_email asks for one email when the search finishes. Only for
@@ -573,7 +627,9 @@ async def submit_kmindex_query(
         sent = await _send_kmindex_search(request, submission, galaxy_service)
         if notify is not None:
             await notify.save(
-                galaxy_job_id=sent.job_id, tool_request_id=sent.tool_request_id
+                galaxy_job_id=sent.job_id,
+                hold_id=sent.hold_id,
+                tool_request_id=sent.tool_request_id,
             )
         return sent.response
 
@@ -596,6 +652,21 @@ async def submit_kmindex_query(
         raise HTTPException(
             status_code=500, detail="Failed to submit kmindex query"
         ) from e
+
+
+@router.get("/kmindex/holds/{hold_id}", response_model=KmindexHoldStatus)
+async def get_kmindex_hold(
+    hold_id: str = PathParam(...),
+    _rate_limit=Depends(check_rate_limit),
+):
+    """
+    Where a search kept through a Galaxy outage has got to. Once it is
+    "queued", follow its tool_request_id; once "submitted", its job_id.
+    """
+    status = await kmindex_holds.hold_status(hold_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="No such held search")
+    return status
 
 
 @router.get(
