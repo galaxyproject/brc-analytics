@@ -436,7 +436,7 @@ describe("useAssistantChat switching conversations on the page", () => {
 
     expect(result.current.state.messages).toEqual([]);
     expect(result.current.state.schema).toBeNull();
-    expect(result.current.state.isSaved).toBe(false);
+    expect(result.current.state.savedAnalysisId).toBeNull();
     expect(result.current.state.error).toMatch(/no longer available/i);
     // Nothing is shown, so the history highlights nothing and the conversation
     // can be picked again to retry.
