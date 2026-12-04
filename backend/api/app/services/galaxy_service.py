@@ -1515,7 +1515,10 @@ class GalaxyService:
                 )
                 if is_unlinked_account_error(e):
                     raise GalaxyAccountNotLinkedError(self.galaxy_login_url()) from e
-            logger.error(f"Failed to submit kmindex query: {str(e)}")
+            # Galaxy not answering is expected; the callers decide what to
+            # tell the user, and an error here is a Sentry event per attempt.
+            log = logger.warning if is_galaxy_outage(e) else logger.error
+            log(f"Failed to submit kmindex query: {str(e)}")
             if isinstance(e, GalaxySubmitNotStarted):
                 raise
             # A request Galaxy answered with an error queued nothing; one whose

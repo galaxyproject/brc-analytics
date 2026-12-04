@@ -105,6 +105,15 @@ def galaxy_down(e: Exception) -> Optional[HTTPException]:
     return None
 
 
+def _log_not_started(down: Optional[HTTPException], message: str) -> None:
+    # An outage is expected and answered with a 503 to retry; an error record
+    # here would be a Sentry event per attempt.
+    if down is not None:
+        logger.warning(message)
+    else:
+        logger.error(message)
+
+
 def submission_fingerprint(submission: KmindexQuerySubmission) -> str:
     body = json.dumps(submission.model_dump(), sort_keys=True)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
@@ -221,7 +230,7 @@ async def submit_partner_job(
             # Galaxy queued nothing, so no job exists and a retry is safe.
             if idem_key is not None:
                 await cache.delete(idem_key)
-            logger.error(f"Partner {partner.partner_id} submit failed: {e}")
+            _log_not_started(down, f"Partner {partner.partner_id} submit failed: {e}")
             raise down or HTTPException(
                 status_code=502, detail="Failed to submit kmindex query"
             ) from e
@@ -298,7 +307,7 @@ async def submit_anonymous_job(
     except Exception as e:
         down = galaxy_down(e)
         if down is not None or isinstance(e, GalaxySubmitNotStarted):
-            logger.error(f"MCP submit failed: {e}")
+            _log_not_started(down, f"MCP submit failed: {e}")
             raise down or HTTPException(
                 status_code=502, detail="Failed to submit kmindex query"
             ) from e
