@@ -216,7 +216,7 @@ Then the weights. This locus has entropy `H = 1.51` bits, carrying four alleles 
 138 of the 145 specimens with data, so `P = (138/145)² = 0.91` — sharing it is barely evidence of
 anything, and the weight says so. The locus contributes
 
-> δ = H × `δ_raw` × P = 1.51 × 2 × 0.91 = **2.75**
+> δ = H × `δ_raw` × P = 1.51 × 2 × 0.906 = **2.74**
 
 One locus, one pair. The same runs at every locus, and the scores are averaged.
 
@@ -521,7 +521,7 @@ The index `k` runs strictly over columns in locus groups typed in **both** speci
 
 #### Key Characteristics:
 
-- **Multiplicity of Infection (MOI):** _Cyclospora_ infections often contain multiple distinct parasite strains within a single patient. As the worked example above shows, the legacy heuristic actually rewards co-infection — a pair sharing one strain scores lower when one specimen carries additional strains. The heuristic's step-function scoring (capped at 2 when any allele is shared, starting at 4 when none is) does not measure continuous allele sharing. PyEuk's wIBS distance does, keeping true outbreak cases together.
+- **Multiplicity of Infection (MOI):** _Cyclospora_ infections often contain multiple distinct parasite strains within a single patient. As the table in "What the arithmetic actually rewards" shows, the legacy heuristic's step-function scoring (capped at 2 when any allele is shared, starting at 4 when none is) rewards co-infection: a mixed infection sharing one strain with another specimen scores 1, while two single-strain specimens with different strains score 4. wIBS instead scores each haplotype column separately, so every extra strain in a mixed infection adds distance.
 - **Pairwise-Complete vs. Complete-Case:** Pairwise-complete estimation avoids discarding samples with sporadic locus dropouts. Pairs with no shared loci default to zero distance — a clustering hazard, since two specimens with no comparable loci are treated as maximally similar rather than unknown. The 10% completeness filter reduces but does not guarantee against this case.
 - **Performance Acceleration:** The vectorized, Numba-accelerated pairwise distance kernel evaluates the cohort's 10,296 pairwise comparisons (144 specimens) in under **50 milliseconds**.
 
@@ -566,7 +566,7 @@ Ward's agglomerative hierarchical clustering iteratively merges clusters to mini
 ΔESS(A, B) = [ (|A| · |B|) / (|A| + |B|) ] · ||m_A − m_B||²
 ```
 
-- **100% Deterministic Tie-Breaking:** Legacy R implementations resolved tied distances using random selection (`ties.method = "random"`), causing cluster memberships to fluctuate between runs. PyEuk eliminates the random tie-breaking and passes a deterministic, exactly symmetric PSD distance matrix to SciPy's Ward linkage, producing identical dendrograms across independent runs on the same input.
+- **Deterministic output:** The legacy pipeline introduced run-to-run randomness before clustering, when it ranked distances for the ensemble with `ties.method = "random"` (see run.r line 32 above). PyEuk has no ensemble rank step. It passes an exactly symmetric Euclidean distance matrix (whose Gram matrix is PSD) to SciPy's Ward linkage, producing identical dendrograms across independent runs on the same input.
 
 <Alert icon={false} severity="success">
 
@@ -619,8 +619,8 @@ The dendrogram alone does not specify the number of discrete outbreak clusters. 
 
 In routine surveillance where no outbreak labels are known in advance, PyEuk evaluates the relative jump in merge heights across the dendrogram:
 
-- Consecutive merge heights are ranked by relative gap: `rel_gap = (h_k − h_{k-1}) / h_root`, where `h_root` is the full tree height.
-- Candidate cluster counts `k ≥ 2` are accepted if the gap exceeds 22% of total tree height and the smallest cluster contains at least `max(5, 10% of N)` specimens.
+- Consecutive merge heights are ranked by relative gap: `rel_gap_i = (h_i − h_{i-1}) / h_root`, where `h_i` is the i-th merge height and `h_root` is the full tree height.
+- Candidate cluster counts `k ≥ 2` are accepted if the gap at the corresponding cut is at least 22% of total tree height (`rel_gap ≥ 0.22`) and the smallest cluster contains at least `max(5, 10% of N)` specimens.
 - If no partition meets these criteria, the cohort is returned as a single unpartitioned cluster (`k = 1`).
 
 #### Mode B: Calibrated Outbreak Threshold (Supervised Reference Mode)
@@ -631,7 +631,7 @@ When epidemiological gold-standard reference pairs are available (`2018_gold_clu
 Threshold = Median_gold + 3 × 1.4826 × MAD_gold
 ```
 
-The tree is cut at the smallest `k ∈ {2, ..., 50}` where at least 95% of within-cluster pairwise distances fall below this calibrated threshold.
+The tree is cut at the smallest `k ∈ {max(2, k_min), ..., 50}` where at least 95% of within-cluster pairwise distances fall below this calibrated threshold. If no k in that range qualifies, [describe fallback].
 
 <Alert icon={false} severity="info">
   **Why cluster-tightness measures were not used.** The obvious label-free
@@ -655,8 +655,8 @@ The tree is cut at the smallest `k ∈ {2, ..., 50}` where at least 95% of withi
 
 PyEuk outputs a tabular report mapping each specimen to a numeric cluster assignment (`Assigned_cluster`), with `-1` marking specimens excluded by the completeness filter:
 
-| Specimen ID      | Assigned Cluster | Epidemiological Interpretation  |
-| :--------------- | :--------------- | :------------------------------ |
+| `Seq_ID`         | `Assigned_cluster` | Epidemiological Interpretation  |
+| :--------------- | :----------------- | :------------------------------ |
 | `CDC_2018_IL036` | 1                | Vendor A outbreak               |
 | `CDC_2018_IL126` | 1                | Vendor A outbreak               |
 | `CDC_2018_WI100` | 2                | Vendor B outbreak               |
