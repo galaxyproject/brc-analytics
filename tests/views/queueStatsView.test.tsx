@@ -389,7 +389,11 @@ describe("QueueStatsView", () => {
     );
     renderPage();
 
-    expect(await screen.findByText(/Galaxy isn't answering/)).toBeTruthy();
+    // A status region, so a screen reader hears it replace "Loading…".
+    expect(await screen.findByText(/Galaxy isn't answering/)).toHaveAttribute(
+      "role",
+      "status"
+    );
     expect(
       screen.queryByText(/The history could not be loaded/)
     ).not.toBeInTheDocument();

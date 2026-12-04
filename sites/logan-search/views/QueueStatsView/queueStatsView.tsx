@@ -306,7 +306,7 @@ export const QueueStatsView = (): JSX.Element => {
                 </ToggleButtonGroup>
               </Stack>
               {!history ? (
-                <Typography color="textSecondary" variant="body2">
+                <Typography color="textSecondary" role="status" variant="body2">
                   {failure ? HISTORY_FAILURE_TEXT[failure] : "Loading…"}
                 </Typography>
               ) : (
