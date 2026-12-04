@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "bundle_id": "genome-alignment-v1-GCA_900093555.2-df573e0ac21c-5bd5133f",
+  "published_at": "2026-11-25T01:20:43.861341Z",
+  "producer": {
+    "id": "genome-alignment",
+    "version": 1
+  },
+  "subject": {
+    "assembly": "GCA_900093555.2",
+    "compared_to": "GCF_000002415.2"
+  },
+  "recipe": {
+    "inputs": {
+      "target": {
+        "sha256": "0a4402f08324f9978ecdfe46297ce1590af67028a0bf41c5439da26ba5835210",
+        "size": 29624952,
+        "source": "https://hgdownload.soe.ucsc.edu/hubs/GCA/900/093/555/GCA_900093555.2/GCA_900093555.2.fa.gz"
+      },
+      "query": {
+        "sha256": "1fd6dd049c624ee27daac8aa87d87f92a6f025e1577651999f90e2ce1942fe9a",
+        "size": 27599242,
+        "source": "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/415/GCF_000002415.2/GCF_000002415.2.fa.gz"
+      }
+    },
+    "recipe_hash": "df573e0ac21c1563b7cd6730cdcd513c06487ab7af6b56f3fa98886e91d010b5"
+  },
+  "galaxy": {
+    "base_url": "http://localhost:8080",
+    "invocation_id": "fb85969571388350",
+    "history_id": "a32a1d9364c1b029",
+    "workflow_id": "ba03619785539f8c"
+  },
+  "files": [
+    {
+      "role": "alignment",
+      "filename": "alignment.paf",
+      "datatype": "paf",
+      "dataset_id": "c75cc6bd94b18109",
+      "url": "http://localhost:8080/api/datasets/c75cc6bd94b18109/display?to_ext=paf",
+      "size": 501403,
+      "sha256": "e3f12b55fbf42ed9e86f5b949ae8ddd579689a6ae31f4dd7e3fc9b4d7bb89484",
+      "index": null
+    }
+  ],
+  "ro_crate": {
+    "role": "ro-crate",
+    "filename": "ro-crate.zip",
+    "datatype": "zip",
+    "dataset_id": "54504b7a9a13a00f",
+    "url": "http://localhost:8080/api/datasets/54504b7a9a13a00f/display?to_ext=zip",
+    "size": 14163,
+    "sha256": "132dcbca36283b796cc1ab17b1fd4c52a1512892bd4ffdf4a13a5177f576ac5c",
+    "index": null
+  }
+}

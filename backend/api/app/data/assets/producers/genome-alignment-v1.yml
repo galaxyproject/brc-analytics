@@ -1,0 +1,17 @@
+id: genome-alignment
+version: 1
+title: Genome alignment
+workflow:
+  file: workflows/genome-alignment.gxwf.yml
+inputs:
+  - label: target
+    datatype: fasta
+    source: assembly_fasta
+  - label: query
+    datatype: fasta
+    source: compared_assembly_fasta
+outputs:
+  - label: alignment
+    role: alignment
+    filename: alignment.paf
+    datatype: paf

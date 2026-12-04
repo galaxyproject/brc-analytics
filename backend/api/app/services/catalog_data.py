@@ -23,7 +23,13 @@ def trs_id_key(workflow_id: str) -> str:
 def assembly_fasta_url(accession: str) -> str:
     """The URL of an assembly's gzipped FASTA on UCSC's GenArk hub, as the
     site fills in ASSEMBLY_FASTA_URL. The asset publisher fetches genomes
-    from it too, so both build it here."""
+    from it too, so both build it here.
+
+    Released asset manifests record this URL as their genome inputs' source,
+    and a manifest loads only while that still equals what this returns
+    (check_bundle in asset_registry.py). Changing the form here therefore
+    drops every released bundle from the catalog; if the site's URL has to
+    move, give the asset catalog its own copy of the old form first."""
     parts = accession.split("_", 1)
     if len(parts) != 2 or len(parts[1]) < 9:
         raise ValueError(f"Invalid accession format: '{accession}'")

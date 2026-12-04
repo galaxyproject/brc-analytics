@@ -218,9 +218,184 @@ def test_resolver_not_found(client, versions, path, method):
 def test_resolver_routes_are_in_the_schema_once(client):
     paths = client.get("/openapi.json").json()["paths"]
     resolver = [p for p in paths if p.startswith(f"{PREFIX}/files/")]
-    assert len(resolver) == 3
+    # Three forms, and the comparison versions of the version and latest ones.
+    assert len(resolver) == 5
     for path in resolver:
         assert list(paths[path]) == ["get"]
+
+
+# Comparisons
+
+THIRD_ACCESSION = "GCA_900093555.2"
+
+
+@pytest.fixture
+def comparisons():
+    return {
+        "vs-other-v1": make_manifest(
+            compared_to=OTHER_ACCESSION, published_at="2026-01-01T00:00:00Z"
+        ),
+        "vs-other-v2": make_manifest(
+            compared_to=OTHER_ACCESSION,
+            version=2,
+            published_at="2026-02-01T00:00:00Z",
+        ),
+        # Newer than both, but another comparison.
+        "vs-third": make_manifest(
+            compared_to=THIRD_ACCESSION, published_at="2026-03-01T00:00:00Z"
+        ),
+        # The same two assemblies the other way round.
+        "reversed": make_manifest(
+            accession=OTHER_ACCESSION,
+            compared_to=ACCESSION,
+            published_at="2026-04-01T00:00:00Z",
+        ),
+    }
+
+
+@pytest.fixture
+def comparison_client(versions, comparisons):
+    catalog = AssetCatalog([*versions.values(), *comparisons.values()])
+    app = FastAPI()
+    app.include_router(assets.router, prefix=assets.ASSETS_PREFIX)
+    app.dependency_overrides[get_asset_catalog] = lambda: catalog
+    return TestClient(app)
+
+
+def listing(client, accession):
+    body = client.get(f"{PREFIX}/assemblies/{accession}").json()
+    return [
+        (
+            p["producer"],
+            p["assembly"],
+            p["compared_to"],
+            p["side"],
+            p["latest"],
+            [b["bundle_id"] for b in p["bundles"]],
+        )
+        for p in body["producers"]
+    ]
+
+
+def test_assembly_lists_each_comparison_and_its_side(
+    comparison_client, versions, comparisons
+):
+    ids = {name: m.bundle_id for name, m in {**versions, **comparisons}.items()}
+    pilot = [ids[n] for n in ("v2-new", "v2-old", "v1-new", "v1-old")]
+    assert listing(comparison_client, ACCESSION) == [
+        ("read-coverage", ACCESSION, None, "assembly", pilot[0], pilot),
+        (
+            "synteny",
+            ACCESSION,
+            OTHER_ACCESSION,
+            "assembly",
+            ids["vs-other-v2"],
+            [ids["vs-other-v2"], ids["vs-other-v1"]],
+        ),
+        (
+            "synteny",
+            ACCESSION,
+            THIRD_ACCESSION,
+            "assembly",
+            ids["vs-third"],
+            [ids["vs-third"]],
+        ),
+        (
+            "synteny",
+            OTHER_ACCESSION,
+            ACCESSION,
+            "compared_to",
+            ids["reversed"],
+            [ids["reversed"]],
+        ),
+    ]
+    # The compared side sees the comparison too.
+    assert listing(comparison_client, THIRD_ACCESSION) == [
+        (
+            "synteny",
+            ACCESSION,
+            THIRD_ACCESSION,
+            "compared_to",
+            ids["vs-third"],
+            [ids["vs-third"]],
+        ),
+    ]
+
+
+def test_comparison_bundle_carries_its_subject(comparison_client, comparisons):
+    manifest = comparisons["vs-third"]
+    body = comparison_client.get(f"{PREFIX}/bundles/{manifest.bundle_id}").json()
+    assert body["subject"] == {"assembly": ACCESSION, "compared_to": THIRD_ACCESSION}
+
+
+VS_OTHER = f"files/{ACCESSION}/synteny/vs/{OTHER_ACCESSION}"
+
+# (path, the comparison it should resolve to, Cache-Control). A path's
+# {name} is that comparison's bundle id.
+COMPARISON_CASES = [
+    (f"{VS_OTHER}/v1", "vs-other-v1", "public, max-age=3600"),
+    (f"{VS_OTHER}/v2", "vs-other-v2", "public, max-age=3600"),
+    (f"{VS_OTHER}/latest", "vs-other-v2", "public, max-age=300"),
+    (
+        f"files/{ACCESSION}/synteny/vs/{THIRD_ACCESSION}/latest",
+        "vs-third",
+        "public, max-age=300",
+    ),
+    (
+        f"files/{OTHER_ACCESSION}/synteny/vs/{ACCESSION}/latest",
+        "reversed",
+        "public, max-age=300",
+    ),
+    ("files/bundles/{vs-third}", "vs-third", "public, max-age=86400"),
+]
+
+
+@pytest.mark.parametrize(
+    "path, expected, cache_control",
+    COMPARISON_CASES,
+    ids=[path for path, _, _ in COMPARISON_CASES],
+)
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_comparison_resolver_redirects(
+    comparison_client, comparisons, path, expected, cache_control, method
+):
+    bundle_ids = {name: m.bundle_id for name, m in comparisons.items()}
+    path = path.format_map(bundle_ids)
+    manifest = comparisons[expected]
+    response = comparison_client.request(
+        method, f"{PREFIX}/{path}/coverage.bw", follow_redirects=False
+    )
+    assert response.status_code == 302
+    assert response.headers["location"] == url_of(manifest, "coverage.bw")
+    assert response.headers["cache-control"] == cache_control
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # A comparison has no plain version or latest form.
+        f"files/{ACCESSION}/synteny/latest/coverage.bw",
+        f"files/{ACCESSION}/synteny/v1/coverage.bw",
+        # Nor does an ordinary producer have a comparison form.
+        f"files/{ACCESSION}/read-coverage/vs/{OTHER_ACCESSION}/latest/coverage.bw",
+        # A comparison nobody published, or that's only the other way round.
+        f"files/{THIRD_ACCESSION}/synteny/vs/{ACCESSION}/latest/coverage.bw",
+        f"files/{ACCESSION}/synteny/vs/{OTHER_ACCESSION}/v3/coverage.bw",
+        f"files/{ACCESSION}/synteny/vs/{OTHER_ACCESSION}/latest/other.bw",
+        # Malformed.
+        f"files/{ACCESSION}/synteny/vs/GCA_1.1/latest/coverage.bw",
+        f"files/{ACCESSION}/synteny/vs/{OTHER_ACCESSION}/v01/coverage.bw",
+        f"files/{ACCESSION}/synteny/vs/{OTHER_ACCESSION}/vx/coverage.bw",
+    ],
+)
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_comparison_resolver_not_found(comparison_client, path, method):
+    response = comparison_client.request(
+        method, f"{PREFIX}/{path}", follow_redirects=False
+    )
+    assert response.status_code == 404
+    if method == "GET":
+        assert response.json() == {"detail": "No such file"}
 
 
 # Wiring into the app

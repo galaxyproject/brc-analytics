@@ -1,24 +1,12 @@
+import {
+  type JBrowseAssembly,
+  type UriLocation,
+} from "@brc/views/EntityView/assembly/components/jbrowse/types";
+
 /**
- * The slice of JBrowse 2's config the asset tracks use. JBrowse's own types
- * are derived from its state tree and too broad to build against.
+ * The slice of JBrowse 2's config the genome browser's tracks use, beside
+ * the assembly shared with the synteny views.
  */
-
-export interface UriLocation {
-  locationType: "UriLocation";
-  uri: string;
-}
-
-export interface JBrowseAssembly {
-  name: string;
-  refNameAliases: {
-    adapter: { location: UriLocation; type: "RefNameAliasAdapter" };
-  };
-  sequence: {
-    adapter: { twoBitLocation: UriLocation; type: "TwoBitAdapter" };
-    trackId: string;
-    type: "ReferenceSequenceTrack";
-  };
-}
 
 export type JBrowseAdapter =
   | {

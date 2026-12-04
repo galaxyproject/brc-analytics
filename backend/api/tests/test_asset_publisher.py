@@ -20,8 +20,9 @@ from email.policy import HTTP
 import httpx
 import pytest
 import yaml
+from pydantic import ValidationError
 
-from app.models.assets import Producer, recipe_hash
+from app.models.assets import Producer, Subject, recipe_hash
 from app.services import asset_publisher
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_galaxy import (
@@ -45,7 +46,12 @@ from app.services.asset_publisher import (
     UnknownAssembly,
     workflow_tag,
 )
-from app.services.asset_registry import ProducerRegistry, check_bundle
+from app.services.asset_registry import (
+    ProducerRegistry,
+    RegistryError,
+    check_bundle,
+    genome_inputs,
+)
 from app.services.asset_store import load_manifest, recipe_lock_path
 from app.services.catalog_data import assembly_fasta_url
 from scripts import publish_assets
@@ -235,6 +241,8 @@ class FakeGalaxy:
         # Knobs.
         self.invocation_state = "scheduled"
         self.job_states = ["ok", "ok", "ok"]
+        # What a run makes: output label -> (content, extension).
+        self.outputs = dict(OUTPUT_CONTENT)
         # How many /api/jobs polls see every job still running.
         self.jobs_running_for = 0
         # Whether the newest job is updated after the first page of a
@@ -297,7 +305,7 @@ class FakeGalaxy:
         return dataset_id
 
     def output(self, label: str, history_id: str) -> str:
-        content, extension = OUTPUT_CONTENT[label]
+        content, extension = self.outputs[label]
         if label in self.empty_outputs:
             content = b""
         with_index = label == "alignments" and self.with_index
@@ -364,7 +372,7 @@ class FakeGalaxy:
         invocation_id = self.new_id()
         outputs = {
             label: {"id": self.output(label, history_id), "src": "hda"}
-            for label in OUTPUT_CONTENT
+            for label in self.outputs
             if label not in self.missing_outputs
         }
         self.invocations[invocation_id] = {
@@ -604,6 +612,19 @@ class FakeGalaxy:
 @pytest.fixture
 def galaxy():
     return FakeGalaxy()
+
+
+def runs_like(galaxy: FakeGalaxy, producer: Producer) -> FakeGalaxy:
+    """Make the fake's runs look like producer's: its declared outputs, and
+    one ok job for each step of its workflow."""
+    galaxy.outputs = {
+        o.label: (f"the {o.role} of a run".encode(), o.datatype)
+        for o in producer.outputs
+    }
+    path = asset_publisher.ASSETS_DIR / producer.workflow.file
+    steps = yaml.safe_load(path.read_text())["steps"]
+    galaxy.job_states = ["ok"] * len(steps)
+    return galaxy
 
 
 @pytest.fixture
@@ -2275,3 +2296,405 @@ def test_cli_needs_the_assembly_catalog(cli_galaxy, monkeypatch, tmp_path, capsy
 def test_cli_reads_the_repos_catalog_by_default(monkeypatch):
     monkeypatch.delenv("CATALOG_PATH", raising=False)
     assert "GCF_009858895.2" in publish_assets.catalog_assemblies()
+
+
+# Comparing two assemblies
+
+# A third assembly in the catalog, to compare with.
+THIRD_ACCESSION = "GCA_900093555.2"
+COMPARISON_CATALOG = CATALOG | {THIRD_ACCESSION}
+
+
+@pytest.fixture
+def comparison_producer(producer):
+    """The pilot producer with its reads swapped for the compared assembly's
+    genome; the fake Galaxy runs it like the pilot."""
+    data = producer.model_dump()
+    data["inputs"] = [
+        i
+        if i["label"] == "genome"
+        else {
+            "label": "query",
+            "datatype": "fasta",
+            "source": "compared_assembly_fasta",
+        }
+        for i in data["inputs"]
+    ]
+    return Producer.model_validate(data)
+
+
+@pytest.fixture
+def alignment_producer():
+    """The shipped producer that compares two assemblies."""
+    return ProducerRegistry.load().get("genome-alignment", 1)
+
+
+def compare_publisher(galaxy, bundles_dir, **kwargs):
+    kwargs.setdefault("assemblies", COMPARISON_CATALOG)
+    return make_publisher(galaxy, bundles_dir, **kwargs)
+
+
+def input_dataset(galaxy, invocation_id, label):
+    invocation = galaxy.invocations[invocation_id]
+    [dataset_id] = [
+        r["id"] for r in invocation["inputs"].values() if r["label"] == label
+    ]
+    return galaxy.datasets[dataset_id]
+
+
+def test_genome_inputs_include_the_compared_genome(comparison_producer):
+    subject = Subject(assembly=ACCESSION, compared_to=OTHER_ACCESSION)
+    assert genome_inputs(comparison_producer, subject) == {
+        "genome": (ACCESSION, assembly_fasta_url(ACCESSION)),
+        "query": (OTHER_ACCESSION, assembly_fasta_url(OTHER_ACCESSION)),
+    }
+    with pytest.raises(RegistryError, match="name the other assembly"):
+        genome_inputs(comparison_producer, Subject(assembly=ACCESSION))
+
+
+def test_run_and_publish_a_comparison(galaxy, comparison_producer, bundles_dir):
+    publisher = compare_publisher(galaxy, bundles_dir)
+    started = publisher.run(
+        comparison_producer, ACCESSION, {}, compared_to=OTHER_ACCESSION
+    )
+    result = publisher.publish(
+        comparison_producer,
+        ACCESSION,
+        started.invocation_id,
+        compared_to=OTHER_ACCESSION,
+    )
+
+    assert galaxy.history_names == [
+        f"BRC assets: read-coverage v1 {ACCESSION} vs {OTHER_ACCESSION}"
+    ]
+    for label, accession in [("genome", ACCESSION), ("query", OTHER_ACCESSION)]:
+        dataset = input_dataset(galaxy, started.invocation_id, label)
+        url = assembly_fasta_url(accession)
+        assert [s["source_uri"] for s in dataset["sources"]] == [url]
+        assert (dataset["extension"], dataset["auto_decompress"]) == ("fasta", True)
+        assert result.manifest.recipe.inputs[label].source == url
+
+    manifest = result.manifest
+    assert manifest.subject.assembly == ACCESSION
+    assert manifest.subject.compared_to == OTHER_ACCESSION
+    assert manifest.bundle_id == started.bundle_id
+    # Filed under its assembly, and written with compared_to.
+    assert written(bundles_dir) == [
+        bundles_dir / ACCESSION / f"{started.bundle_id}.json"
+    ]
+    on_disk = json.loads(result.path.read_text())
+    assert on_disk["subject"] == {
+        "assembly": ACCESSION,
+        "compared_to": OTHER_ACCESSION,
+    }
+    check_bundle(load_manifest(result.path), comparison_producer)
+
+
+def test_run_and_publish_the_shipped_genome_alignment(
+    galaxy, alignment_producer, bundles_dir
+):
+    producer = alignment_producer
+    runs_like(galaxy, producer)
+    publisher = compare_publisher(galaxy, bundles_dir)
+    started = publisher.run(producer, ACCESSION, {}, compared_to=OTHER_ACCESSION)
+    result = publisher.publish(
+        producer, ACCESSION, started.invocation_id, compared_to=OTHER_ACCESSION
+    )
+
+    # Both genomes come from their assemblies, labelled the producer's way.
+    for label, accession in [("target", ACCESSION), ("query", OTHER_ACCESSION)]:
+        dataset = input_dataset(galaxy, started.invocation_id, label)
+        url = assembly_fasta_url(accession)
+        assert [s["source_uri"] for s in dataset["sources"]] == [url]
+        assert result.manifest.recipe.inputs[label].source == url
+    # One job, for the workflow's one minimap2 step.
+    [job] = galaxy.jobs[started.invocation_id]
+    assert job["state"] == "ok"
+    # One PAF, with no index.
+    [file] = result.manifest.files
+    assert (file.role, file.filename, file.datatype, file.index) == (
+        "alignment",
+        "alignment.paf",
+        "paf",
+        None,
+    )
+    assert result.manifest.subject.compared_to == OTHER_ACCESSION
+    assert result.path == bundles_dir / ACCESSION / f"{result.manifest.bundle_id}.json"
+    check_bundle(load_manifest(result.path), producer)
+
+
+def test_a_manifest_without_a_comparison_has_no_compared_to(
+    galaxy, producer, inputs, bundles_dir
+):
+    result = run_and_publish(make_publisher(galaxy, bundles_dir), producer, inputs)
+    assert json.loads(result.path.read_text())["subject"] == {"assembly": ACCESSION}
+
+
+def test_each_comparison_is_its_own_recipe(galaxy, comparison_producer, bundles_dir):
+    publisher = compare_publisher(galaxy, bundles_dir)
+    bundles = []
+    for compared_to in (OTHER_ACCESSION, THIRD_ACCESSION):
+        started = publisher.run(
+            comparison_producer, ACCESSION, {}, compared_to=compared_to
+        )
+        publisher.publish(
+            comparison_producer,
+            ACCESSION,
+            started.invocation_id,
+            compared_to=compared_to,
+        )
+        bundles.append(started.bundle_id)
+    # No --force needed: comparing with another assembly is another recipe.
+    assert len(set(bundles)) == 2
+    assert len(written(bundles_dir)) == 2
+
+
+@pytest.mark.parametrize("command", ["run", "publish"])
+def test_a_comparison_needs_a_compared_assembly(
+    galaxy, comparison_producer, bundles_dir, command
+):
+    publisher = compare_publisher(galaxy, bundles_dir)
+    with pytest.raises(InputError, match="compares the assembly with another"):
+        if command == "run":
+            publisher.run(comparison_producer, ACCESSION, {})
+        else:
+            publisher.publish(comparison_producer, ACCESSION, "0" * 16)
+    assert galaxy.requests == []
+
+
+@pytest.mark.parametrize("command", ["run", "publish"])
+def test_a_compared_assembly_is_refused_without_a_comparison(
+    galaxy, producer, inputs, bundles_dir, command
+):
+    publisher = compare_publisher(galaxy, bundles_dir)
+    with pytest.raises(InputError, match="doesn't compare assemblies"):
+        if command == "run":
+            publisher.run(producer, ACCESSION, inputs, compared_to=OTHER_ACCESSION)
+        else:
+            publisher.publish(
+                producer, ACCESSION, "0" * 16, compared_to=OTHER_ACCESSION
+            )
+    assert galaxy.requests == []
+
+
+@pytest.mark.parametrize("command", ["run", "publish"])
+def test_an_assembly_isnt_compared_with_itself(
+    galaxy, comparison_producer, bundles_dir, command
+):
+    publisher = compare_publisher(galaxy, bundles_dir)
+    with pytest.raises(InputError, match="with itself"):
+        if command == "run":
+            publisher.run(comparison_producer, ACCESSION, {}, compared_to=ACCESSION)
+        else:
+            publisher.publish(
+                comparison_producer, ACCESSION, "0" * 16, compared_to=ACCESSION
+            )
+    assert galaxy.requests == []
+
+
+@pytest.mark.parametrize("command", ["run", "publish"])
+def test_a_compared_value_that_isnt_an_accession_fails_validation(
+    galaxy, comparison_producer, bundles_dir, command
+):
+    # The CLI types --compare-to as an accession, so anything
+    # else reaching the publisher is a caller's bug, not a catalog miss.
+    publisher = compare_publisher(galaxy, bundles_dir)
+    with pytest.raises(ValidationError):
+        if command == "run":
+            publisher.run(comparison_producer, ACCESSION, {}, compared_to="nope")
+        else:
+            publisher.publish(
+                comparison_producer, ACCESSION, "0" * 16, compared_to="nope"
+            )
+    assert galaxy.requests == []
+
+
+@pytest.mark.parametrize("command", ["run", "publish"])
+def test_the_compared_assembly_must_be_in_the_catalog(
+    galaxy, comparison_producer, bundles_dir, command
+):
+    publisher = compare_publisher(galaxy, bundles_dir)
+    with pytest.raises(UnknownAssembly, match="GCF_999999999.1 isn't an assembly"):
+        if command == "run":
+            publisher.run(
+                comparison_producer, ACCESSION, {}, compared_to="GCF_999999999.1"
+            )
+        else:
+            publisher.publish(
+                comparison_producer,
+                ACCESSION,
+                "0" * 16,
+                compared_to="GCF_999999999.1",
+            )
+    assert galaxy.requests == []
+
+
+def test_run_refuses_the_compared_genome_as_an_input(
+    galaxy, comparison_producer, tmp_path, bundles_dir
+):
+    genome = tmp_path / "other.fasta"
+    genome.write_bytes(GENOME)
+    with pytest.raises(
+        InputError, match=f"query .* {OTHER_ACCESSION}'s genome, the assembly compared"
+    ):
+        compare_publisher(galaxy, bundles_dir).run(
+            comparison_producer,
+            ACCESSION,
+            {"query": str(genome)},
+            compared_to=OTHER_ACCESSION,
+        )
+    assert galaxy.requests == []
+
+
+@pytest.mark.parametrize(
+    "assembly, compared_to",
+    [
+        # Compared with another assembly than the one it ran on.
+        (ACCESSION, THIRD_ACCESSION),
+        # The two genomes swapped.
+        (OTHER_ACCESSION, ACCESSION),
+    ],
+)
+def test_publish_checks_the_compared_genomes_source(
+    galaxy, comparison_producer, bundles_dir, assembly, compared_to
+):
+    publisher = compare_publisher(galaxy, bundles_dir)
+    started = publisher.run(
+        comparison_producer, ACCESSION, {}, compared_to=OTHER_ACCESSION
+    )
+    with pytest.raises(InputError, match="should have been fetched from"):
+        publisher.publish(
+            comparison_producer,
+            assembly,
+            started.invocation_id,
+            compared_to=compared_to,
+        )
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+
+@pytest.mark.parametrize("label", ["genome", "query"])
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://user:secret@example.org/genome.fa.gz",
+        "https://example.org/genome.fa.gz?token=secret",
+    ],
+)
+def test_a_compared_genome_source_mismatch_doesnt_echo_credentials(
+    galaxy, comparison_producer, bundles_dir, label, uri
+):
+    publisher = compare_publisher(galaxy, bundles_dir)
+    started = publisher.run(
+        comparison_producer, ACCESSION, {}, compared_to=OTHER_ACCESSION
+    )
+    invocation = galaxy.invocations[started.invocation_id]
+    [dataset_id] = [
+        r["id"] for r in invocation["inputs"].values() if r["label"] == label
+    ]
+    galaxy.datasets[dataset_id]["sources"] = [
+        {"extra_files_path": None, "source_uri": uri, "transform": []}
+    ]
+    with pytest.raises(InputError, match="should have been fetched from") as caught:
+        publisher.publish(
+            comparison_producer,
+            ACCESSION,
+            started.invocation_id,
+            compared_to=OTHER_ACCESSION,
+        )
+    assert "secret" not in str(caught.value)
+
+
+def test_publish_refuses_an_uploaded_compared_genome(
+    galaxy, comparison_producer, tmp_path, bundles_dir
+):
+    genome = tmp_path / "other.fasta"
+    genome.write_bytes(GENOME)
+    operator = comparison_producer.model_dump()
+    operator["inputs"][1]["source"] = "operator"
+    started = compare_publisher(galaxy, bundles_dir).run(
+        Producer.model_validate(operator), ACCESSION, {"query": str(genome)}
+    )
+    with pytest.raises(InputError, match="has it from an uploaded file"):
+        compare_publisher(galaxy, bundles_dir).publish(
+            comparison_producer,
+            ACCESSION,
+            started.invocation_id,
+            compared_to=OTHER_ACCESSION,
+        )
+    assert written(bundles_dir) == []
+
+
+@pytest.fixture
+def cli_comparison(cli_galaxy, alignment_producer, tmp_path):
+    catalog = tmp_path / "catalog"
+    (catalog / "assemblies.json").write_text(
+        json.dumps([{"accession": a} for a in sorted(COMPARISON_CATALOG)])
+    )
+    return runs_like(cli_galaxy, alignment_producer)
+
+
+def cli_argv(command, bundles_dir, *extra, producer="genome-alignment"):
+    argv = [command, "--producer", producer, "--version", "1"]
+    argv += ["--assembly", ACCESSION, "--poll-interval", "0"]
+    return argv + ["--bundles-dir", str(bundles_dir), *extra]
+
+
+def test_cli_run_a_comparison(cli_comparison, bundles_dir, capsys):
+    argv = cli_argv("run", bundles_dir, "--compare-to", OTHER_ACCESSION)
+    assert publish_assets.main(argv) == 0
+    [path] = written(bundles_dir)
+    assert load_manifest(path).subject.compared_to == OTHER_ACCESSION
+    assert f"compared:   {ACCESSION} vs {OTHER_ACCESSION}" in capsys.readouterr().out
+
+
+def test_cli_publish_a_comparison(
+    cli_comparison, alignment_producer, tmp_path, bundles_dir
+):
+    started = compare_publisher(cli_comparison, tmp_path / "elsewhere").run(
+        alignment_producer, ACCESSION, {}, compared_to=OTHER_ACCESSION
+    )
+    argv = cli_argv("publish", bundles_dir, "--invocation", started.invocation_id)
+    assert publish_assets.main(argv + ["--compare-to", OTHER_ACCESSION]) == 0
+    assert [p.stem for p in written(bundles_dir)] == [started.bundle_id]
+
+
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        ([], "compares the assembly with another"),
+        (["--compare-to", ACCESSION], "with itself"),
+        (["--compare-to", "GCF_999999999.1"], "isn't an assembly in the BRC catalog"),
+    ],
+)
+def test_cli_checks_the_compared_assembly(
+    cli_comparison, bundles_dir, capsys, extra, message
+):
+    argv = cli_argv("run", bundles_dir, *extra)
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    assert message in capsys.readouterr().err
+    assert cli_comparison.requests == []
+
+
+def test_cli_refuses_compare_to_without_a_comparison(
+    cli_galaxy, inputs, bundles_dir, capsys
+):
+    argv = cli_argv(
+        "run",
+        bundles_dir,
+        f"--input=reads={inputs['reads']}",
+        producer="read-coverage",
+    )
+    argv += ["--compare-to", OTHER_ACCESSION]
+    assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
+    assert "doesn't compare assemblies" in capsys.readouterr().err
+    assert cli_galaxy.requests == []
+
+
+def test_cli_compare_to_must_be_an_accession(capsys):
+    with pytest.raises(SystemExit):
+        publish_assets.build_parser().parse_args(
+            ["run", "--producer", "p", "--version", "1", "--assembly", ACCESSION]
+            + ["--compare-to", "not-an-accession"]
+        )
+    assert "not an assembly accession" in capsys.readouterr().err

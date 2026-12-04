@@ -1,27 +1,23 @@
+import { latestBundle } from "@brc/views/EntityView/assembly/components/assets/utils";
+import { uri } from "@brc/views/EntityView/assembly/components/jbrowse/utils";
 import { type createViewState } from "@jbrowse/react-linear-genome-view2";
 import {
   type AssemblyAssetsResponse,
   type AssetBundle,
   type AssetFile,
 } from "@repo/shared/services/assets/types";
-import { buildHubFileUrl } from "@repo/shared/utils/galaxy-api/url-utils";
-import {
-  type JBrowseAssembly,
-  type JBrowseTrack,
-  type UriLocation,
-} from "./types";
+import { type JBrowseTrack } from "./types";
 
 /**
- * Each producer's latest bundle. The API always names one of the bundles it
- * lists, so a producer whose latest isn't there shows nothing.
+ * Each producer's latest bundle about this assembly alone. A comparison of
+ * two assemblies belongs in a synteny view, not on a linear genome view.
  * @param assets - The assembly's published bundles.
- * @returns The bundle each producer names as its latest.
+ * @returns The bundle each such producer names as its latest.
  */
 export function latestBundles(assets: AssemblyAssetsResponse): AssetBundle[] {
-  return assets.producers.flatMap(
-    ({ bundles, latest }) =>
-      bundles.find(({ bundle_id }) => bundle_id === latest) ?? []
-  );
+  return assets.producers
+    .filter(({ compared_to }) => !compared_to)
+    .flatMap((entry) => latestBundle(entry) ?? []);
 }
 
 /**
@@ -61,32 +57,6 @@ export function buildTrack(
 }
 
 /**
- * The JBrowse assembly for an accession: UCSC's 2bit, with its chromAlias
- * file so GenBank, RefSeq and UCSC sequence names all resolve.
- * @param accession - The assembly's accession.
- * @returns The assembly config.
- */
-export function buildAssembly(accession: string): JBrowseAssembly {
-  return {
-    name: accession,
-    refNameAliases: {
-      adapter: {
-        location: uri(buildHubFileUrl(accession, "chromAlias.txt")),
-        type: "RefNameAliasAdapter",
-      },
-    },
-    sequence: {
-      adapter: {
-        twoBitLocation: uri(buildHubFileUrl(accession, "2bit")),
-        type: "TwoBitAdapter",
-      },
-      trackId: `${accession}-reference`,
-      type: "ReferenceSequenceTrack",
-    },
-  };
-}
-
-/**
  * Show the assembly's first sequence in full, as the view's own "Open" button
  * would, rather than leaving the reader at JBrowse's location form: the site
  * doesn't know a sequence's name until JBrowse has read the 2bit.
@@ -106,13 +76,4 @@ export async function openFirstSequence(
   } catch (error) {
     console.warn(`Couldn't open ${assemblyName} in the genome browser`, error);
   }
-}
-
-/**
- * A JBrowse location for a URL.
- * @param url - The URL.
- * @returns The location.
- */
-function uri(url: string): UriLocation {
-  return { locationType: "UriLocation", uri: url };
 }

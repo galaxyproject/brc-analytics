@@ -78,7 +78,40 @@ const OLDER = readCoverage("rc-old", "2026-11-20T10:00:00Z");
 const ASSETS: AssemblyAssetsResponse = {
   accession: ACCESSION,
   producers: [
-    { bundles: [LATEST, OLDER], latest: "rc-new", producer: "read-coverage" },
+    {
+      assembly: ACCESSION,
+      bundles: [LATEST, OLDER],
+      compared_to: null,
+      latest: "rc-new",
+      producer: "read-coverage",
+      side: "assembly",
+    },
+  ],
+};
+
+const OTHER = "GCF_000864765.1";
+const ALIGNMENT: AssetBundle = {
+  bundle_id: "ga-vs-other",
+  files: [file("alignment", "alignment.paf", "paf", "ga-vs-other")],
+  producer: { id: "genome-alignment", version: 1 },
+  published_at: "2026-11-25T01:26:19Z",
+  ro_crate: file("ro-crate", "ro-crate.zip", "zip", "ga-vs-other"),
+  subject: { assembly: ACCESSION, compared_to: OTHER },
+};
+
+// The assembly's coverage plus a comparison with another assembly.
+const WITH_COMPARISON: AssemblyAssetsResponse = {
+  ...ASSETS,
+  producers: [
+    ...ASSETS.producers,
+    {
+      assembly: ACCESSION,
+      bundles: [ALIGNMENT],
+      compared_to: OTHER,
+      latest: ALIGNMENT.bundle_id,
+      producer: "genome-alignment",
+      side: "assembly",
+    },
   ],
 };
 
@@ -170,6 +203,18 @@ describe("partitionLatest's config", () => {
     expect(trackIds).toEqual(["rc-new-coverage"]);
   });
 
+  it("leaves out comparisons with other assemblies", () => {
+    expect(partitionLatest(WITH_COMPARISON).config).toEqual(
+      partitionLatest(ASSETS).config
+    );
+    expect(
+      partitionLatest({
+        ...WITH_COMPARISON,
+        producers: [WITH_COMPARISON.producers[1]],
+      }).config
+    ).toBeUndefined();
+  });
+
   it("is undefined when nothing published can be shown", () => {
     const bundle = { ...LATEST, files: [LATEST.files[2]] };
     const assets = {
@@ -214,6 +259,12 @@ describe("partitionLatest's downloads", () => {
       "alignments.bam",
       "ro-crate.zip",
     ]);
+  });
+
+  it("leaves out comparisons, which the synteny section offers", () => {
+    expect(partitionLatest(WITH_COMPARISON).downloads).toEqual(
+      partitionLatest(ASSETS).downloads
+    );
   });
 
   it("is empty when nothing is published", () => {
