@@ -317,17 +317,20 @@ def _publish_item(
 ) -> ItemOutcome:
     """Wait on an invoked item's invocation and publish it."""
     item = outcome.item
+    invocation_id = outcome.invocation_id
+    # _invoke_item sets it on every item it leaves still to run.
+    assert invocation_id is not None
     logger.info(
         "item %d (%s): publishing invocation %s",
         outcome.number,
         item.describe(),
-        outcome.invocation_id,
+        invocation_id,
     )
     try:
         result = publisher.publish(
             producer,
             item.assembly,
-            outcome.invocation_id,
+            invocation_id,
             force=force,
             compared_to=item.compare_to,
         )
