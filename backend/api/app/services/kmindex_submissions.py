@@ -31,8 +31,6 @@ SubmissionSource = Literal["native", "partner", "mcp"]
 WRITE_TIMEOUT_SECONDS = 5.0
 # Bounds the queue history's wait on a slow database the same way.
 READ_TIMEOUT_SECONDS = 5.0
-# Keeps each IN list well under SQLite's bound-parameter limit.
-SIZE_LOOKUP_CHUNK = 500
 
 
 async def record_submission(
@@ -124,9 +122,7 @@ async def query_bases_for(galaxy_job_ids: Iterable[str]) -> Optional[dict[str, i
 
 
 async def _read_sizes(job_ids: list[str]) -> dict[str, int]:
-    sizes: dict[str, int] = {}
+    # One IN list: the history lists at most 10,000 jobs, under both SQLite's
+    # and Postgres's bound-parameter limits.
     async with db_session() as db:
-        for start in range(0, len(job_ids), SIZE_LOOKUP_CHUNK):
-            chunk = job_ids[start : start + SIZE_LOOKUP_CHUNK]
-            sizes.update(await get_kmindex_query_bases(db, chunk))
-    return sizes
+        return await get_kmindex_query_bases(db, job_ids)
