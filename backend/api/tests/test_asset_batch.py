@@ -891,7 +891,7 @@ def test_cli_batch_passes_object_stores_through(
         assert payload["preferred_outputs_object_store_id"] == "permanent"
 
 
-def test_cli_batch_timeout_is_each_invocations(
+def test_cli_batch_passes_its_timeout_to_each_wait(
     cli_galaxy, reads, bundles_dir, tmp_path, capsys
 ):
     cli_galaxy.job_states = ["running"] * 3
@@ -909,7 +909,9 @@ def test_cli_batch_timeout_is_each_invocations(
     argv = ["batch", str(path), "--bundles-dir", str(bundles_dir), "--timeout", "0"]
     assert publish_assets.main(argv) == publish_assets.EXIT_FAILED
     lines = capsys.readouterr().out.strip().splitlines()
-    for line, invocation_id in zip(lines, cli_galaxy.invocations, strict=False):
+    # Both were invoked, and each wait gave up on its own invocation.
+    assert len(cli_galaxy.invocations) == 2
+    for line, invocation_id in zip(lines[:-1], cli_galaxy.invocations, strict=True):
         assert (
             f"failed: gave up after 0s waiting for invocation {invocation_id}" in line
         )
