@@ -150,6 +150,26 @@ const PAF = [
   "",
 ].join("\n");
 
+/**
+ * A PAF line, as minimap2 writes one, aligning 20 kb of a 30 kb query q1
+ * (5,000 to 25,000) to a 110 kb target t1.
+ * @param targetStart - Where on t1 the alignment starts.
+ * @param matching - The matching bases (column 10).
+ * @param type - The alignment type: P for primary, S for secondary.
+ * @returns The line.
+ */
+function repeatLine(
+  targetStart: number,
+  matching: string | number,
+  type: string
+): string {
+  return [
+    ...["q1", 30000, 5000, 25000, "+"],
+    ...["t1", 110000, targetStart, targetStart + 20000, matching, 20000, 60],
+    `tp:A:${type}`,
+  ].join("\t");
+}
+
 describe("comparisonLabel", () => {
   it("names the other assembly", () => {
     const comparisons = listComparisons(PVP01_ASSETS, NAMES);
@@ -259,6 +279,18 @@ describe("summarizePaf", () => {
       ])
     );
   });
+
+  it("doesn't count a secondary alignment's bases again", () => {
+    // A 20 kb repeat in the query that fits the target twice, as minimap2
+    // writes it: the better fit primary, the other secondary.
+    const text = [
+      repeatLine(30000, 20000, "P"),
+      repeatLine(80000, 19960, "S"),
+    ].join("\n");
+    const summary = summarizePaf(text, "assembly");
+    expect(summary.matches.get("t1")).toEqual(new Map([["q1", 20000]]));
+    expect(summary.other).toEqual([{ length: 30000, name: "q1" }]);
+  });
 });
 
 describe("summarizePaf's checks", () => {
@@ -292,6 +324,13 @@ describe("summarizePaf's checks", () => {
         new PafError(3, `has a ${label} that isn't a whole number`)
       );
     }
+  });
+
+  it("checks a secondary alignment's matching bases too", () => {
+    const text = repeatLine(80000, "12x", "S");
+    expect(() => summarizePaf(text, "assembly")).toThrow(
+      new PafError(1, "has a matching bases that isn't a whole number")
+    );
   });
 });
 
