@@ -10,7 +10,7 @@ description: "A complete manuscript describing PyEuk — an open, catalogue-free
 title: "PyEuk: a tool suite for catalogue-free multilocus typing"
 ---
 
-<a href="https://doi.org/10.64898/2026.09.10.750732">
+<a href="https://www.biorxiv.org/content/10.64898/2026.09.10.750732v1">
   <img
     alt="bioRxiv preprint"
     src="/learn/blog/off-the-catalogue-typing-without-a-registry/biorxiv.svg"
@@ -31,7 +31,9 @@ Sergei Kosakovsky Pond, Danielle Callan, Anton Nekrutenko
   2](/learn/blog/genotyping-cyclospora-from-haplotype-calls-to-outbreak-clusters)
   dissected CDC's typing pipeline and introduced PyEuk. This part presents the
   complete manuscript describing PyEuk and its validation across *Cyclospora*
-  and *Plasmodium vivax* cohorts.
+  and *Plasmodium vivax* cohorts. For updated methods, validation details, and
+  results, see the [PyEuk
+  preprint](https://www.biorxiv.org/content/10.64898/2026.09.10.750732v1).
 </Alert>
 
 ---
@@ -67,28 +69,25 @@ Hierarchical clustering trees are often cut at fixed thresholds, which can impos
 <Figure
   alt="Overview of PyEuk Standard and Panel-Inference workflows"
   caption={
-    <figcaption>
-      <span>
-        <b>Figure 1. The two PyEuk workflows.</b> <b>(A) Standard workflow</b>,
-        used when the panel is known. <code>bwa-mem2</code> (
-        <a href="https://doi.org/10.1109/IPDPS.2019.00041">
-          Vasimuddin et al. 2019
-        </a>
-        ) aligns reads to the panel, and <code>define-windows</code>,{" "}
-        <code>call-haplotypes</code>, <code>build-sheet</code>,{" "}
-        <code>eukaryotyping</code>, and <code>cluster</code> produce the sweep
-        and report. <b>(B) Panel-Inference workflow</b>, used when the panel is
-        unavailable. <code>bwa-mem2</code> (
-        <a href="https://doi.org/10.1109/IPDPS.2019.00041">
-          Vasimuddin et al. 2019
-        </a>
-        ) aligns reads to the reference genome, and <code>derive-panel</code>{" "}
-        identifies amplicon coverage peaks and writes their reference sequences
-        to a panel FASTA. This becomes the panel input for (A). The tag above
-        each step indicates whether it operates on one specimen or the full
-        cohort.
-      </span>
-    </figcaption>
+    <span>
+      <b>Figure 1. The two PyEuk workflows.</b> <b>(A) Standard workflow</b>,
+      used when the panel is known. <code>bwa-mem2</code> (
+      <a href="https://doi.org/10.1109/IPDPS.2019.00041">
+        Vasimuddin et al. 2019
+      </a>
+      ) aligns reads to the panel, and <code>define-windows</code>,{" "}
+      <code>call-haplotypes</code>, <code>build-sheet</code>,{" "}
+      <code>eukaryotyping</code>, and <code>cluster</code> produce the sweep and
+      report. <b>(B) Panel-Inference workflow</b>, used when the panel is
+      unavailable. <code>bwa-mem2</code> (
+      <a href="https://doi.org/10.1109/IPDPS.2019.00041">
+        Vasimuddin et al. 2019
+      </a>
+      ) aligns reads to the reference genome, and <code>derive-panel</code>{" "}
+      identifies amplicon coverage peaks and writes their reference sequences to
+      a panel FASTA. This becomes the panel input for (A). The tag above each
+      step indicates whether it operates on one specimen or the full cohort.
+    </span>
   }
   src="/learn/blog/off-the-catalogue-typing-without-a-registry/fig_workflow.svg"
 />
@@ -106,31 +105,29 @@ Reconstructing the typing panel _de novo_ preserves the branching structure of t
 <Figure
   alt="Outbreak cluster recovery trees for curated and derived panels"
   caption={
-    <figcaption>
-      <span>
-        <b>
-          Figure 2. Outbreak cluster recovery and topological congruence between
-          curated and derived amplicon panels.
-        </b>{" "}
-        Facing Ward hierarchical trees constructed from pairwise
-        heterozygosity-weighted identity-by-state (wIBS) distances for 153
-        clinical <i>Cyclospora cayetanensis</i> specimens from the 2018
-        foodborne outbreak. Leaves are coloured by epidemiologically verified
-        tracebacks (Vendor A in blue, Vendor B in orange).{" "}
-        <b>(A) Curated panel:</b> Using the published eight-marker CDC panel,
-        the primary bifurcation separates the two suppliers with an adjusted
-        Rand index of 0.9737, misplacing only a single Vendor B specimen into
-        the Vendor A cluster. <b>(B) Derived panel:</b> Using a six-amplicon
-        panel reconstructed <i>de novo</i> by <code>derive-panel</code> from raw
-        reads mapped to the draft assembly CcayRef3 without target metadata, the
-        primary bifurcation achieves complete vendor separation (adjusted Rand
-        index 1.0000; 98 Vendor A and 55 Vendor B specimens). Across the full
-        cohort, branching topologies are highly congruent (cophenetic
-        correlation <i>r</i> = 0.9755, Baker's Gamma γ = 0.9269), demonstrating
-        that uncurated sequencing reads and a draft reference genome are
-        sufficient to reconstruct transmission chains with high fidelity.
-      </span>
-    </figcaption>
+    <span>
+      <b>
+        Figure 2. Outbreak cluster recovery and topological congruence between
+        curated and derived amplicon panels.
+      </b>{" "}
+      Facing Ward hierarchical trees constructed from pairwise
+      heterozygosity-weighted identity-by-state (wIBS) distances for 153
+      clinical <i>Cyclospora cayetanensis</i> specimens from the 2018 foodborne
+      outbreak. Leaves are coloured by epidemiologically verified tracebacks
+      (Vendor A in blue, Vendor B in orange). <b>(A) Curated panel:</b> Using
+      the published eight-marker CDC panel, the primary bifurcation separates
+      the two suppliers with an adjusted Rand index of 0.9737, misplacing only a
+      single Vendor B specimen into the Vendor A cluster.{" "}
+      <b>(B) Derived panel:</b> Using a six-amplicon panel reconstructed{" "}
+      <i>de novo</i> by <code>derive-panel</code> from raw reads mapped to the
+      draft assembly CcayRef3 without target metadata, the primary bifurcation
+      achieves complete vendor separation (adjusted Rand index 1.0000; 98 Vendor
+      A and 55 Vendor B specimens). Across the full cohort, branching topologies
+      are highly congruent (cophenetic correlation <i>r</i> = 0.9755, Baker's
+      Gamma γ = 0.9269), demonstrating that uncurated sequencing reads and a
+      draft reference genome are sufficient to reconstruct transmission chains
+      with high fidelity.
+    </span>
   }
   src="/learn/blog/off-the-catalogue-typing-without-a-registry/fig_supplied_vs_derived.svg"
 />
@@ -140,43 +137,41 @@ Whereas the 2018 benchmark presented a binary traceback (_k_ = 2), molecular sur
 Rather than imposing an arbitrary cut on this multi-cluster population, PyEuk's unsupervised bootstrap sweep reports a range of [16, 25] groups, bracketing the published count of 24. This stability range holds regardless of whether the analysis is restricted to the focal outbreak cohort or expanded across the entire surveillance repository. Of the 66 clinical specimens evaluated in the published study, 65 pass completeness filtering, yielding 16 stable cores with 95% of pairs decisively resolved. When expanded to all 99 libraries in the BioProject archive—which includes technical replicates, alternative PCR preparations, and inoculated matrix samples alongside clinical specimens (84 passing filtering; [Leonard et al. 2024](https://pubmed.ncbi.nlm.nih.gov/38792677/))—the sweep yields a consistent structure of 18 stable cores (96% of pairs resolved) across the same [16, 25] range. When evaluated at the published benchmark of _k_ = 24, the resulting Ward tree displays strong concordance with the FDA grouping (adjusted Rand index 0.84; Figure 3). Although the two analyses disagree on the broader branching order connecting these clusters (Baker's Gamma γ = 0.63)—as expected when comparing heterozygosity-weighted identity-by-state (wIBS) distances against a classifier ensemble across differing marker sets (45 derived vs. 52 curated loci)—the cluster memberships themselves show high concordance. PyEuk thus approximates the multi-cluster architecture reported by the FDA without requiring its curated primer schemes or custom lab-specific classification pipelines.
 
 <Figure
-  alt="Tanglegram comparing FDA cluster assignments to PyEuk tree"
+  alt="PyEuk Ward tree with published TAS cluster and stable core color strips"
   caption={
-    <figcaption>
-      <span>
-        <b>
-          Figure 3. Unsupervised cluster concordance with published
-          multi-cluster outbreak groupings.
-        </b>{" "}
-        <b>(A)</b> Ward hierarchical tree constructed from pairwise
-        heterozygosity-weighted identity-by-state (wIBS) distances across 65
-        clinical <i>Cyclospora cayetanensis</i> specimens (CDC01–CDC66;
-        PRJNA1052691) using a 45-amplicon panel derived <i>de novo</i> without
-        reference panel coordinates. Adjacent color strips indicate genetic
-        lineage (Lineage / Species A in green, divergent Lineage / Species B in
-        vermillion), the 24 published targeted amplicon sequencing (TAS)
-        clusters (
-        <a href="https://pubmed.ncbi.nlm.nih.gov/38792677/">
-          Leonard et al. 2024
-        </a>
-        ), and PyEuk's 16 stable transmission cores (thin outlines denote
-        singletons outside stable cores). <b>(B)</b> Metadata color legend.
-        Genetic lineages denote Lineage / Species A (<i>n</i> = 55, green) and
-        Lineage / Species B (<i>n</i> = 10, vermillion). Swatches denote the 24
-        published TAS clusters (<i>C</i>
-        <sub>01</sub>–<i>C</i>
-        <sub>24</sub>;{" "}
-        <a href="https://pubmed.ncbi.nlm.nih.gov/38792677/">
-          Leonard et al. 2024
-        </a>
-        ) and PyEuk's 16 stable transmission cores (≥ 90% bootstrap
-        co-assignment; thin outlines denote unassigned singletons, <i>n</i> =
-        4). Concordance benchmarks at the published partition (<i>k</i> = 24)
-        are adjusted Rand index 0.8408, sweep stability range [16, 25] clusters,
-        95.2% pairwise resolution, Baker's Gamma γ = 0.6266, and cophenetic
-        correlation <i>r</i> = 0.6953.
-      </span>
-    </figcaption>
+    <span>
+      <b>
+        Figure 3. Unsupervised cluster concordance with published multi-cluster
+        outbreak groupings.
+      </b>{" "}
+      <b>(A)</b> Ward hierarchical tree constructed from pairwise
+      heterozygosity-weighted identity-by-state (wIBS) distances across 65
+      clinical <i>Cyclospora cayetanensis</i> specimens (CDC01–CDC66;
+      PRJNA1052691) using a 45-amplicon panel derived <i>de novo</i> without
+      reference panel coordinates. Adjacent color strips indicate genetic
+      lineage (Lineage / Species A in green, divergent Lineage / Species B in
+      vermillion), the 24 published targeted amplicon sequencing (TAS) clusters
+      (
+      <a href="https://pubmed.ncbi.nlm.nih.gov/38792677/">
+        Leonard et al. 2024
+      </a>
+      ), and PyEuk's 16 stable transmission cores (thin outlines denote
+      singletons outside stable cores). <b>(B)</b> Metadata color legend.
+      Genetic lineages denote Lineage / Species A (<i>n</i> = 55, green) and
+      Lineage / Species B (<i>n</i> = 10, vermillion). Swatches denote the 24
+      published TAS clusters (<i>C</i>
+      <sub>01</sub>–<i>C</i>
+      <sub>24</sub>;{" "}
+      <a href="https://pubmed.ncbi.nlm.nih.gov/38792677/">
+        Leonard et al. 2024
+      </a>
+      ) and PyEuk's 16 stable transmission cores (≥ 90% bootstrap co-assignment;
+      thin outlines denote unassigned singletons, <i>n</i> = 4). Concordance
+      benchmarks at the published partition (<i>k</i> = 24) are adjusted Rand
+      index 0.8408, sweep stability range [16, 25] clusters, 95.2% pairwise
+      resolution, Baker's Gamma γ = 0.6266, and cophenetic correlation <i>r</i>{" "}
+      = 0.6953.
+    </span>
   }
   src="/learn/blog/off-the-catalogue-typing-without-a-registry/fig_leonard_tanglegram.svg"
 />
@@ -194,38 +189,36 @@ Analyzing structured specimen identifiers indicates that these 283 transmission 
 <Figure
   alt="National surveillance dendrogram, transmission core landscape, and state reach"
   caption={
-    <figcaption>
-      <span>
-        <b>
-          Figure 4. Macro-population structure and transmission core dynamics
-          across eight thousand national surveillance isolates.
-        </b>{" "}
-        <b>(A)</b> Macro-population architecture across 8,058 clinical{" "}
-        <i>Cyclospora</i> specimens (PRJNA578931) typed across a derived
-        45-amplicon panel. Hierarchical clustering under Ward's criterion
-        separates the population into three major clades (I–III, consistent with
-        the tripartite lineage structure reported for <i>Cyclospora</i>;{" "}
-        <a href="https://pubmed.ncbi.nlm.nih.gov/36560856/">
-          Barratt et al. 2023
-        </a>
-        ). Within each clade, fine-scale divergence harbors numerous
-        transmission cores (≥ 90% bootstrap co-assignment). <b>(B)</b>{" "}
-        Transmission core landscape across 262 state-annotated stable cores (of
-        283 cores total), plotting core size (isolate count, log scale) against
-        interstate dispersion (number of US states spanned among annotated
-        members). Marker size reflects total isolates; colors denote primary
-        reporting state. Callouts highlight landmark transmission archetypes:
-        expansive interstate distribution networks (Core 12 uniting 610
-        specimens across 24 states and six years; Core 51 spanning 19 states)
-        alongside localized point-source outbreaks (Core 1, 49% Illinois; Core
-        2, 83% Wisconsin; Core 210, 63% New York among state-annotated
-        isolates). <b>(C)</b> Interstate reach and persistence profiles across
-        262 annotated cores, demonstrating that 70.6% of cores cross state lines
-        (up to 24 states) and 60.7% persist across multiple transmission seasons
-        (≥ 2 collection years, with some cores observed across up to six years),
-        capturing the dual architecture of national foodborne transmission.
-      </span>
-    </figcaption>
+    <span>
+      <b>
+        Figure 4. Macro-population structure and transmission core dynamics
+        across eight thousand national surveillance isolates.
+      </b>{" "}
+      <b>(A)</b> Macro-population architecture across 8,058 clinical{" "}
+      <i>Cyclospora</i> specimens (PRJNA578931) typed across a derived
+      45-amplicon panel. Hierarchical clustering under Ward's criterion
+      separates the population into three major clades (I–III, consistent with
+      the tripartite lineage structure reported for <i>Cyclospora</i>;{" "}
+      <a href="https://pubmed.ncbi.nlm.nih.gov/36560856/">
+        Barratt et al. 2023
+      </a>
+      ). Within each clade, fine-scale divergence harbors numerous transmission
+      cores (≥ 90% bootstrap co-assignment). <b>(B)</b> Transmission core
+      landscape across 262 state-annotated stable cores (of 283 cores total),
+      plotting core size (isolate count, log scale) against interstate
+      dispersion (number of US states spanned among annotated members). Marker
+      size reflects total isolates; colors denote primary reporting state.
+      Callouts highlight landmark transmission archetypes: expansive interstate
+      distribution networks (Core 12 uniting 610 specimens across 24 states and
+      six years; Core 51 spanning 19 states) alongside localized point-source
+      outbreaks (Core 1, 49% Illinois; Core 2, 83% Wisconsin; Core 210, 63% New
+      York among state-annotated isolates). <b>(C)</b> Interstate reach and
+      persistence profiles across 262 annotated cores, demonstrating that 70.6%
+      of cores cross state lines (up to 24 states) and 60.7% persist across
+      multiple transmission seasons (≥ 2 collection years, with some cores
+      observed across up to six years), capturing the dual architecture of
+      national foodborne transmission.
+    </span>
   }
   src="/learn/blog/off-the-catalogue-typing-without-a-registry/fig_cdc8k_tree_cores_states.svg"
 />
@@ -244,45 +237,42 @@ Controlling _Plasmodium vivax_ requires teasing apart whether recurrent malaria 
 
 From the eleven short amplicons developed by [Rosado et al. (2026)](https://pubmed.ncbi.nlm.nih.gov/42111217/), PyEuk derived 13 catalogue-free windows, generating a 277 by 101 specimen-by-haplotype sheet across 142 Peruvian and 135 Solomon Islands isolates. Operating entirely unsupervised and blind to geographic and clinical annotations, the resulting continuous heterozygosity-weighted identity-by-state (wIBS) metric resolves the parasite population across two distinct biological scales (Figure 5).
 
-At the macro-geographic scale, PyEuk cleanly separates the two continental populations (Figure 5A). Cutting the dendrogram at two groups segregates 140 of 142 Peruvian isolates into one clade and all 135 Solomon Islands isolates into the other, yielding an adjusted Rand index of 0.9712 against continental origin. The two discordant Peruvian isolates form a tightly linked pair (_d_ = 0.019) positioned at the basal boundary between clades. Below this continental split, PyEuk identifies 51 stable transmission cores across an unsupervised stability sweep of [17, 37] clusters, partitioning 93.3% of specimen pairs with high bootstrap support (≥ 90%; all 51 cores are country-specific, with 19 in Peru and 32 in the Solomon Islands).
+At the macro-geographic scale, PyEuk cleanly separates the two continental populations (Figure 5A). Cutting the dendrogram at two groups segregates 140 of 142 Peruvian isolates into one clade and all 135 Solomon Islands isolates into the other, yielding an adjusted Rand index of 0.9712 against continental origin. The two discordant Peruvian isolates form a tightly linked pair (_d_ = 0.019) positioned at the basal boundary between clades. Below this continental split, PyEuk identifies 51 stable transmission cores across an unsupervised stability sweep of [17, 37] clusters, partitioning 93.3% of specimen pairs with high bootstrap support (≥ 90%).
 
 <Figure
-  alt="Continental lineage tree and clinical recurrence ROC curve in Plasmodium vivax"
+  alt="Continental lineage tree and recurrence-pair distance distributions in Plasmodium vivax"
   caption={
-    <figcaption>
-      <span>
-        <b>
-          Figure 5. Continental population architecture and clinical recurrence
-          discrimination in <i>Plasmodium vivax</i>.
-        </b>{" "}
-        <b>(A)</b> Continental macro-architecture across 277 clinical{" "}
-        <i>P. vivax</i> isolates (PRJNA1153071) typed across eleven amplicons.
-        Deep divergence at the root separates the population into two
-        continental branches (ARI = 0.9712 against country of origin), grouping
-        140 of 142 Peru isolates (blue) and all 135 Solomon Islands isolates
-        (vermillion). Below this primary split, PyEuk resolves 51 stable
-        transmission cores across an unsupervised sweep of [17, 37] clusters
-        (93.3% pairwise resolution; all 51 cores are country-specific, with 19
-        in Peru and 32 in the Solomon Islands). Two boundary Peruvian isolates
-        group adjacent to the Solomon Islands clade (<i>d</i> = 0.019).{" "}
-        <b>(B)</b> Pairwise heterozygosity-weighted identity-by-state (wIBS)
-        distance distributions across 91 longitudinal patient recurrence pairs.
-        Pairs classified as homologous probable relapses by{" "}
-        <a href="https://pubmed.ncbi.nlm.nih.gov/42111217/">
-          Rosado et al. (2026)
-        </a>{" "}
-        (<i>n</i> = 34) exhibit near-zero divergence (median 0.0208), whereas
-        heterologous probable reinfections (<i>n</i> = 51) sprawl across the
-        tree (median 0.1545; undecided, <i>n</i> = 6, median 0.1432). An
-        empirical threshold of <i>d</i> ≤ 0.070 (dashed line) separates
-        homologous from heterologous pairs. <b>(C)</b> Classification
-        concordance under the empirical threshold (<i>d</i> ≤ 0.070), achieving
-        92.9% overall concordance against the investigator classification (79 of
-        85 evaluable pairs, ROC AUC = 0.9608) with 85.3% sensitivity for
-        homologous pairs (29 of 34 caught) and 98.0% specificity against
-        heterologous pairs (50 of 51 confirmed).
-      </span>
-    </figcaption>
+    <span>
+      <b>
+        Figure 5. Continental population architecture and clinical recurrence
+        discrimination in <i>Plasmodium vivax</i>.
+      </b>{" "}
+      <b>(A)</b> Continental macro-architecture across 277 clinical{" "}
+      <i>P. vivax</i> isolates (PRJNA1153071) typed across eleven amplicons.
+      Deep divergence at the root separates the population into two continental
+      branches (ARI = 0.9712 against country of origin), grouping 140 of 142
+      Peru isolates (blue) and all 135 Solomon Islands isolates (vermillion).
+      Below this primary split, PyEuk resolves 51 stable transmission cores
+      across an unsupervised sweep of [17, 37] clusters (93.3% pairwise
+      resolution). Two boundary Peruvian isolates group adjacent to the Solomon
+      Islands clade (<i>d</i> = 0.019). <b>(B)</b> Pairwise
+      heterozygosity-weighted identity-by-state (wIBS) distance distributions
+      across 91 longitudinal patient recurrence pairs. Pairs classified as
+      homologous probable relapses by{" "}
+      <a href="https://pubmed.ncbi.nlm.nih.gov/42111217/">
+        Rosado et al. (2026)
+      </a>{" "}
+      (<i>n</i> = 34) exhibit near-zero divergence (median 0.0208), whereas
+      heterologous probable reinfections (<i>n</i> = 51) sprawl across the tree
+      (median 0.1545; undecided, <i>n</i> = 6, median 0.1432). An empirical
+      threshold of <i>d</i> ≤ 0.070 (dashed line) separates homologous from
+      heterologous pairs. <b>(C)</b> Classification concordance under the
+      empirical threshold (<i>d</i> ≤ 0.070), achieving 92.9% overall
+      concordance against the investigator classification (79 of 85 evaluable
+      pairs, ROC AUC = 0.9608) with 85.3% sensitivity for homologous pairs (29
+      of 34 caught) and 98.0% specificity against heterologous pairs (50 of 51
+      confirmed).
+    </span>
   }
   src="/learn/blog/off-the-catalogue-typing-without-a-registry/fig_pvampseq_tree.svg"
 />
@@ -306,28 +296,25 @@ Projecting these distance-mode clusters across collection year (2003–2024) and
 <Figure
   alt="CDC AmpliSeq surveillance cases by diagnosis state and collection year"
   caption={
-    <figcaption>
-      <span>
-        <b>Figure 6. CDC AmpliSeq surveillance footprint.</b> Bubbles show
-        specimens by U.S. state of diagnosis (rows, 29 states) and collection
-        year (columns, 2003–2024). Bubble area represents specimen count (
-        <i>n</i> = 169). State identifies the jurisdiction of diagnosis for an
-        imported case. The archive does not record the parasite's country of
-        exposure. Rings identify cells containing a genotype assigned to a
-        multi-specimen distance-mode group (Ward linkage cut at 0.0869).{" "}
-        <b>grp66</b> (vermillion) encompasses 27 specimens across seven states
-        (17 in New York; 26 in 2023 and 1 in 2022), and <b>grp65</b> (blue)
-        encompasses 10 specimens across five states (Florida, Louisiana,
-        Arkansas, New York, and Texas) detected across four years within the
-        2017–2024 observation window (2017, 2022, 2023, and 2024). Five further
-        genotypes (green) each link a smaller set of cells. A dashed ring marks
-        a two-specimen cluster within a single cell. Clustering includes all 169
-        retained specimens (100 groups, including 89 singletons). The adjusted
-        Rand agreement in the text uses the 157 specimens also labelled in the
-        deposited cluster table. Eight specimens lack a recorded state and six
-        lack a year, shown as ‘unknown’.
-      </span>
-    </figcaption>
+    <span>
+      <b>Figure 6. CDC AmpliSeq surveillance footprint.</b> Bubbles show
+      specimens by U.S. state of diagnosis (rows, 29 states) and collection year
+      (columns, 2003–2024). Bubble area represents specimen count (<i>n</i> =
+      169). State identifies the jurisdiction of diagnosis for an imported case.
+      The archive does not record the parasite's country of exposure. Rings
+      identify cells containing a genotype assigned to a multi-specimen
+      distance-mode group (Ward linkage cut at 0.0869). <b>grp66</b>{" "}
+      (vermillion) encompasses 27 specimens across seven states (17 in New York;
+      26 in 2023 and 1 in 2022), and <b>grp65</b> (blue) encompasses 10
+      specimens across five states (Florida, Louisiana, Arkansas, New York, and
+      Texas) detected across four years within the 2017–2024 observation window
+      (2017, 2022, 2023, and 2024). Five further genotypes (green) each link a
+      smaller set of cells. A dashed ring marks a two-specimen cluster within a
+      single cell. Clustering includes all 169 retained specimens (100 groups,
+      including 89 singletons). The adjusted Rand agreement in the text uses the
+      157 specimens also labelled in the deposited cluster table. Eight
+      specimens lack a recorded state and six lack a year, shown as ‘unknown’.
+    </span>
   }
   src="/learn/blog/off-the-catalogue-typing-without-a-registry/fig_cdc_footprint.svg"
 />
@@ -745,26 +732,24 @@ disease manifestations, serodiagnosis and drug sensitivity. Acta Trop. 2018;184:
 <Figure
   alt="Per-amplicon median read depth across cohorts for derived versus supplied panels"
   caption={
-    <figcaption>
-      <span>
-        <b>
-          Figure S1. Per-amplicon coverage across cohorts, derived versus
-          supplied panels.
-        </b>{" "}
-        Each point shows an amplicon's median read depth across specimens. Bars
-        mark cohort medians and bands mark interquartile ranges. Depth is
-        plotted on a log scale. Derived panels (left) select amplicons from
-        coverage peaks and have high, even coverage. Supplied panels (right)
-        include poorly covered amplicons and show lower, more variable depth,
-        particularly the 495-amplicon CDC AmpliSeq panel, where some amplicons
-        have only tens of reads. In the clearest comparison, both{" "}
-        <i>Cyclospora</i> panels use the same 153 libraries: median per-amplicon
-        coverage across covered regions is 588 for the supplied panel and 5,464
-        for the derived panel, which selects the coverage peaks. Absolute depth
-        depends on sequencing effort and is not comparable across cohorts. The
-        relevant comparison is variation within and between panel types.
-      </span>
-    </figcaption>
+    <span>
+      <b>
+        Figure S1. Per-amplicon coverage across cohorts, derived versus supplied
+        panels.
+      </b>{" "}
+      Each point shows an amplicon's median read depth across specimens. Bars
+      mark cohort medians and bands mark interquartile ranges. Depth is plotted
+      on a log scale. Derived panels (left) select amplicons from coverage peaks
+      and have high, even coverage. Supplied panels (right) include poorly
+      covered amplicons and show lower, more variable depth, particularly the
+      495-amplicon CDC AmpliSeq panel, where some amplicons have only tens of
+      reads. In the clearest comparison, both <i>Cyclospora</i> panels use the
+      same 153 libraries: median per-amplicon coverage across covered regions is
+      588 for the supplied panel and 5,464 for the derived panel, which selects
+      the coverage peaks. Absolute depth depends on sequencing effort and is not
+      comparable across cohorts. The relevant comparison is variation within and
+      between panel types.
+    </span>
   }
   src="/learn/blog/off-the-catalogue-typing-without-a-registry/figS1_coverage.svg"
 />
@@ -772,24 +757,21 @@ disease manifestations, serodiagnosis and drug sensitivity. Acta Trop. 2018;184:
 <Figure
   alt="Schematic of window coordinate boundaries and spanning read requirements"
   caption={
-    <figcaption>
-      <span>
-        <b>Figure S2. The window haplotype.</b> A window is an interval on a
-        reference sequence. Only reads covering every base contribute a
-        haplotype: read 3 starts inside the window and read 4 ends inside it, so
-        both are excluded. Each of the other four reads contributes one
-        haplotype. Names describe differences from the reference:{" "}
-        <code>45T&gt;A,57T&gt;C</code> denotes two differences, and{" "}
-        <code>=</code> denotes a reference match. The specimen has two
-        haplotypes at this window, each supported by two reads. This is an
-        illustrative schematic demonstrating coordinate boundaries and spanning
-        requirements; production calling incorporates upstream alignment
-        filtering (MAPQ ≥ 20, proper pairs), left-alignment indel normalization,
-        and minimum spanning read count (<i>N</i>
-        <sub>span</sub> ≥ 30) and abundance frequency (<i>f</i>
-        <sub>hap</sub> ≥ 0.05) thresholds.
-      </span>
-    </figcaption>
+    <span>
+      <b>Figure S2. The window haplotype.</b> A window is an interval on a
+      reference sequence. Only reads covering every base contribute a haplotype:
+      read 3 starts inside the window and read 4 ends inside it, so both are
+      excluded. Each of the other four reads contributes one haplotype. Names
+      describe differences from the reference: <code>45T&gt;A,57T&gt;C</code>{" "}
+      denotes two differences, and <code>=</code> denotes a reference match. The
+      specimen has two haplotypes at this window, each supported by two reads.
+      This is an illustrative schematic demonstrating coordinate boundaries and
+      spanning requirements; production calling incorporates upstream alignment
+      filtering (MAPQ ≥ 20, proper pairs), left-alignment indel normalization,
+      and minimum spanning read count (<i>N</i>
+      <sub>span</sub> ≥ 30) and abundance frequency (<i>f</i>
+      <sub>hap</sub> ≥ 0.05) thresholds.
+    </span>
   }
   src="/learn/blog/off-the-catalogue-typing-without-a-registry/figS2_encoding.svg"
 />

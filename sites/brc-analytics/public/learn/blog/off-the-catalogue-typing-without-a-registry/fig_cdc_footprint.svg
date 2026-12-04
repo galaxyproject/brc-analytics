@@ -160,16 +160,16 @@
 <circle cx="716.0" cy="179.2" r="5.5" fill="none" stroke="#0072B2" stroke-width="2.0" stroke-opacity="0.95"/>
 <circle cx="716.0" cy="179.2" r="7.9" fill="none" stroke="#009E73" stroke-width="2.0" stroke-opacity="0.95"/>
 <line x1="664.0" y1="276.75" x2="352.0" y2="279.75" stroke="#D55E00" stroke-width="1" opacity="0.7"/>
-<text x="352.0" y="279.75" font-size="10.5" font-weight="600" fill="#D55E00">grp66 · 27 cases across 7 states, 2023</text>
+<text x="352.0" y="279.75" font-size="10.5" font-weight="600" fill="#D55E00">grp66 · 27 cases across 7 states, 2022–2023</text>
 <line x1="404.0" y1="179.25" x2="394.0" y2="163.25" stroke="#0072B2" stroke-width="1" opacity="0.7"/>
-<text x="394.0" y="163.25" font-size="10.5" font-weight="600" fill="#0072B2">grp65 · persists 2017–2024</text>
+<text x="394.0" y="163.25" font-size="10.5" font-weight="600" fill="#0072B2">grp65 · detected in 4 years, 2017–2024</text>
 <text x="824" y="140" font-size="11.5" font-weight="700" fill="#22303f">Genotype linkage</text>
 <circle cx="831" cy="158" r="4.4" fill="#8894a3" fill-opacity="0.5"/>
 <circle cx="831" cy="158" r="6.2" fill="none" stroke="#D55E00" stroke-width="2.0"/>
-<text x="844" y="161.5" font-size="10" fill="#5c6b7a">grp66 (7 states, 2023)</text>
+<text x="844" y="161.5" font-size="10" fill="#5c6b7a">grp66 (7 states, 2022–2023)</text>
 <circle cx="831" cy="177" r="4.4" fill="#8894a3" fill-opacity="0.5"/>
 <circle cx="831" cy="177" r="6.2" fill="none" stroke="#0072B2" stroke-width="2.0"/>
-<text x="844" y="180.5" font-size="10" fill="#5c6b7a">grp65 (2017–2024)</text>
+<text x="844" y="180.5" font-size="10" fill="#5c6b7a">grp65 (4 years, 2017–2024)</text>
 <circle cx="831" cy="196" r="4.4" fill="#8894a3" fill-opacity="0.5"/>
 <circle cx="831" cy="196" r="6.2" fill="none" stroke="#009E73" stroke-width="2.0"/>
 <text x="844" y="199.5" font-size="10" fill="#5c6b7a">other linked genotype</text>
