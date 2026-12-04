@@ -25,6 +25,7 @@ from app.core import dependencies
 from app.core.cache import CacheService, CacheTTL
 from app.core.config import get_settings
 from app.core.dependencies import check_partner_submit_rate_limit
+from app.core.errors import GalaxyDownHTTPException
 from app.core.partner_keys import Partner
 from app.models.galaxy import KmindexQuerySubmission
 from app.services.galaxy_service import (
@@ -96,7 +97,7 @@ def galaxy_down(e: Exception) -> Optional[HTTPException]:
     answer, so that stays the caller's 502 and is never invited to retry.
     """
     if is_galaxy_outage(e) and galaxy_never_got_it(e):
-        return HTTPException(
+        return GalaxyDownHTTPException(
             status_code=503,
             detail=DOWN_MESSAGE,
             headers={"Retry-After": str(RETRY_AFTER_SECONDS)},

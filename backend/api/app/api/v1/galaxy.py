@@ -22,6 +22,7 @@ from app.core.dependencies import (
     get_galaxy_credential,
     get_sra_mirror_service,
 )
+from app.core.errors import GalaxyDownHTTPException
 from app.core.galaxy_credential import GalaxyCredential
 from app.core.rate_limit import client_ip
 from app.models.galaxy import (
@@ -370,7 +371,7 @@ def get_queue_galaxy_service(
 def _queue_unreadable(e: Exception) -> HTTPException:
     # An outage isn't our bug, so a warning rather than a Sentry event per poll.
     logger.warning(f"Galaxy isn't answering a queue read: {type(e).__name__}")
-    return HTTPException(
+    return GalaxyDownHTTPException(
         status_code=503,
         detail=kmindex_holds.QUEUE_DOWN_MESSAGE,
         headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
@@ -483,7 +484,7 @@ def _held_response(hold_id: uuid.UUID) -> JSONResponse:
 
 
 def _galaxy_down() -> HTTPException:
-    return HTTPException(
+    return GalaxyDownHTTPException(
         status_code=503,
         detail=kmindex_holds.DOWN_MESSAGE,
         headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
