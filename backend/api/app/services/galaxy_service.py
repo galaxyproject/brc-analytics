@@ -3547,8 +3547,9 @@ class GalaxyService:
     async def get_kmindex_queue_history(self, hours: int = 24) -> KmindexQueueHistory:
         """Every search submitted in the last `hours`, with how long it waited.
 
-        Timestamps and durations only -- no job ids or queries -- because the
-        page that shows this is public, just unlisted. Cached for five minutes.
+        Timestamps, durations and query sizes -- no job ids or query content --
+        because the page that shows this is public, just unlisted. Cached for
+        five minutes.
         """
         if not self.is_available():
             raise Exception("Galaxy service not available")
