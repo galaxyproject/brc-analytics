@@ -422,6 +422,43 @@ describe("GeneDetailView", () => {
       Array.from(second.querySelectorAll("td"), (td) => td.textContent)
     ).toStrictEqual(["—", "tRNA-Ala", "—", "—"]);
   });
+
+  it("puts the transcripts table in a section titled Transcripts", () => {
+    renderGene({
+      ...GENE,
+      transcripts: [
+        {
+          gff3RowId: "rna-XM_001347979.2",
+          location: GENE.location,
+          proteinAccession: "XP_001348015.1",
+          proteinProduct: "apical membrane antigen 1",
+          transcriptId: "XM_001347979.2",
+          transcriptProduct: "apical membrane antigen 1",
+        },
+      ],
+    });
+    const section = screen.getByRole("region", { name: "Transcripts" });
+    const table = within(section).getByRole("table");
+    expect(within(table).getByText("XM_001347979.2")).toBeInTheDocument();
+  });
+
+  it("shows the transcripts after the gene's fields and before BioNym's summary and evidence", () => {
+    renderGene(GENE, BIONYM);
+    const transcripts = screen.getByRole("region", { name: "Transcripts" });
+    expect(
+      screen.getByText("Gene ID").compareDocumentPosition(transcripts) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent)
+    ).toStrictEqual([
+      "Transcripts",
+      "Summary by BioNym",
+      "Evidence gathered by BioNym",
+    ]);
+  });
 });
 
 describe("GeneDetailView's BioNym summary", () => {
