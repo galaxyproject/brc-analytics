@@ -10,19 +10,28 @@ import pytest
 import requests
 from fastapi import HTTPException
 
+from app.api.v1 import galaxy as galaxy_routes
+from app.api.v1 import partner as partner_module
 from app.core import dependencies
 from app.core.galaxy_credential import GalaxyCredential
 from app.services import logan_jobs
 from app.services.galaxy_service import GalaxyService, GalaxySubmitNotStarted
 from tests.test_galaxy_credential import _known_indexes, _submission  # noqa: F401
+from tests.test_galaxy_outage import _bioblend, _wrapped
+from tests.test_galaxy_submit_ownership import app_client  # noqa: F401
 from tests.test_kmindex_hold_submit import _down
+from tests.test_kmindex_submit_pending import galaxy  # noqa: F401
 from tests.test_partner_api import (  # noqa: F401
     BASE,
     HEADERS,
+    JOB_ID,
     PAYLOAD,
     _maybe_received_error,
     partner_env,
 )
+
+STATUS_PATH = f"/api/v1/galaxy/jobs/{JOB_ID}/status"
+DETAILS_PATH = f"/api/v1/galaxy/jobs/{JOB_ID}"
 
 
 def _levels(caplog, logger_name):
@@ -123,3 +132,144 @@ class TestAnonymousSubmit:
 
         assert raised.value.status_code == status
         assert _levels(caplog, logan_jobs.logger.name) == [level]
+
+
+# What GalaxyService.get_job_status raises when usegalaxy.org stops answering.
+def _status_timeout():
+    return _wrapped(
+        requests.exceptions.ReadTimeout("read timed out"),
+        Exception("Failed to get job status using BioBLEND: read timed out"),
+    )
+
+
+def _status_refused():
+    return _wrapped(
+        _bioblend(429, "slow down"),
+        Exception("Failed to get job status using BioBLEND: 429"),
+    )
+
+
+class TestServiceStatusRead:
+    def _service(self):
+        with patch("app.services.galaxy_service.GalaxyInstance"):
+            svc = GalaxyService(
+                MagicMock(), credential=GalaxyCredential(kind="service", secret="k")
+            )
+        svc.cache.make_key = MagicMock(return_value="k")
+        svc.cache.get = AsyncMock(return_value=None)
+        return svc
+
+    @pytest.mark.parametrize(
+        "failure, level",
+        [
+            (requests.exceptions.ReadTimeout("read timed out"), logging.WARNING),
+            (requests.exceptions.ConnectTimeout("timed out"), logging.WARNING),
+            (_bioblend(429, "slow down"), logging.ERROR),
+        ],
+        ids=["read-timeout", "connect-timeout", "refused"],
+    )
+    @pytest.mark.asyncio
+    async def test_only_galaxy_not_answering_is_a_warning(self, caplog, failure, level):
+        svc = self._service()
+        svc.gi.jobs.show_job = MagicMock(side_effect=failure)
+
+        with caplog.at_level(logging.WARNING, logger="app.services.galaxy_service"):
+            with pytest.raises(Exception, match="Failed to get job status"):
+                await svc.get_job_status("0123456789abcdef")
+
+        assert _levels(caplog, "app.services.galaxy_service") == [level]
+
+
+class TestNativeStatusRoutes:
+    def _client(self, app_client, failure):  # noqa: F811
+        from app.api.v1.galaxy import get_galaxy_service
+
+        app, client = app_client
+        service = MagicMock()
+        service.for_job.return_value = service
+        service.is_available.return_value = True
+        service.get_job_status = AsyncMock(side_effect=failure)
+        app.dependency_overrides[get_galaxy_service] = lambda: service
+        return client
+
+    @pytest.mark.parametrize("path", [STATUS_PATH, DETAILS_PATH])
+    def test_galaxy_not_answering_is_a_503_to_retry(
+        self,
+        app_client,  # noqa: F811
+        caplog,
+        path,
+    ):
+        client = self._client(app_client, _status_timeout())
+
+        with caplog.at_level(logging.WARNING, logger=galaxy_routes.logger.name):
+            response = client.get(path)
+
+        assert response.status_code == 503
+        assert int(response.headers["Retry-After"]) > 0
+        assert "status can't be read" in response.json()["detail"]
+        assert _levels(caplog, galaxy_routes.logger.name) == [logging.WARNING]
+
+    @pytest.mark.parametrize("path", [STATUS_PATH, DETAILS_PATH])
+    def test_any_other_failure_is_still_an_error(
+        self,
+        app_client,  # noqa: F811
+        caplog,
+        path,
+    ):
+        client = self._client(app_client, _status_refused())
+
+        with caplog.at_level(logging.WARNING, logger=galaxy_routes.logger.name):
+            response = client.get(path)
+
+        assert response.status_code == 500
+        assert _levels(caplog, galaxy_routes.logger.name) == [logging.ERROR]
+
+
+class TestQueuedRequestPoll:
+    def test_galaxy_not_answering_is_a_503_to_retry(
+        self,
+        galaxy,  # noqa: F811
+        caplog,
+    ):
+        service, client = galaxy
+        service.check_tool_request.side_effect = _wrapped(
+            requests.exceptions.ConnectTimeout("timed out"), Exception("no answer")
+        )
+
+        with caplog.at_level(logging.WARNING, logger=galaxy_routes.logger.name):
+            response = client.get("/api/v1/galaxy/kmindex/requests/aaaaaaaaaaaaaaaa")
+
+        assert response.status_code == 503
+        assert int(response.headers["Retry-After"]) > 0
+        assert _levels(caplog, galaxy_routes.logger.name) == [logging.WARNING]
+
+
+class TestPartnerStatus:
+    def test_galaxy_not_answering_is_a_503_to_retry(
+        self,
+        partner_env,  # noqa: F811
+        caplog,
+    ):
+        client, galaxy, _ = partner_env
+        galaxy.get_job_status = AsyncMock(side_effect=_status_timeout())
+
+        with caplog.at_level(logging.WARNING):
+            response = client.get(f"{BASE}/jobs/{JOB_ID}", headers=HEADERS)
+
+        assert response.status_code == 503
+        assert int(response.headers["Retry-After"]) > 0
+        assert "status can't be read" in response.json()["detail"]
+        # Logged by the shared helper in the native router.
+        assert _levels(caplog, galaxy_routes.logger.name) == [logging.WARNING]
+        assert _levels(caplog, partner_module.logger.name) == []
+
+    def test_any_other_failure_is_still_a_502(
+        self,
+        partner_env,  # noqa: F811
+    ):
+        client, galaxy, _ = partner_env
+        galaxy.get_job_status = AsyncMock(side_effect=_status_refused())
+
+        response = client.get(f"{BASE}/jobs/{JOB_ID}", headers=HEADERS)
+
+        assert response.status_code == 502

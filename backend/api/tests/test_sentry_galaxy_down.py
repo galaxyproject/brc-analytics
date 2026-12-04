@@ -94,3 +94,10 @@ def test_the_native_submit_outage_503_is_marked():
 
     assert isinstance(down, GalaxyDownHTTPException)
     assert down.status_code == 503
+
+
+def test_the_status_outage_503_is_marked():
+    down = galaxy_routes.status_unreadable("0123456789abcdef", Exception("timed out"))
+
+    assert isinstance(down, GalaxyDownHTTPException)
+    assert down.status_code == 503

@@ -3753,13 +3753,13 @@ class GalaxyService:
 
             return status
 
-        except BioblendConnectionError as e:
-            if is_missing_job_error(e):
-                raise job_not_found(job_id, e) from e
-            logger.error("BioBLEND error getting job status for %s: %s", job_id, e)
-            raise Exception(f"Failed to get job status using BioBLEND: {str(e)}") from e
         except Exception as e:
-            logger.error("BioBLEND error getting job status for %s: %s", job_id, e)
+            if isinstance(e, BioblendConnectionError) and is_missing_job_error(e):
+                raise job_not_found(job_id, e) from e
+            # Every open search polls this, so an outage would otherwise be a
+            # Sentry event per poll; the routes answer it with a 503.
+            log = logger.warning if _read_not_answered(e) else logger.error
+            log("BioBLEND error getting job status for %s: %s", job_id, e)
             raise Exception(f"Failed to get job status using BioBLEND: {str(e)}") from e
 
     async def _report_paused_job(self, job_id: str, job_data: dict) -> None:

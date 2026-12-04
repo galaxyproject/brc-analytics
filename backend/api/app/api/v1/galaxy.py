@@ -64,6 +64,7 @@ from app.services.galaxy_service import (
     ShardFetchError,
     ToolRequestNotFound,
     ToolRequestPending,
+    _read_not_answered,
     galaxy_never_got_it,
     is_galaxy_outage,
     is_unlinked_account_error,
@@ -374,6 +375,19 @@ def _queue_unreadable(e: Exception) -> HTTPException:
     return GalaxyDownHTTPException(
         status_code=503,
         detail=kmindex_holds.QUEUE_DOWN_MESSAGE,
+        headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
+    )
+
+
+def status_unreadable(what: str, e: Exception) -> HTTPException:
+    """The 503 for a status read Galaxy didn't answer, logged as a warning:
+    every open search polls, so an outage isn't worth a Sentry event each."""
+    # The type only: str(e) can carry a proxy's whole error page.
+    cause = type(e.__cause__ or e).__name__
+    logger.warning(f"Galaxy isn't answering a status read for {what}: {cause}")
+    return GalaxyDownHTTPException(
+        status_code=503,
+        detail=kmindex_holds.STATUS_DOWN_MESSAGE,
         headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
     )
 
@@ -726,6 +740,8 @@ async def get_kmindex_tool_request(
             ),
         ) from e
     except Exception as e:
+        if _read_not_answered(e):
+            raise status_unreadable(tool_request_id, e) from e
         logger.warning(f"Could not read tool request {tool_request_id}: {e}")
         raise HTTPException(
             status_code=502, detail="Could not reach Galaxy to check the search"
@@ -1132,6 +1148,8 @@ async def get_job_status(
     except GalaxyJobNotFound as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except Exception as e:
+        if _read_not_answered(e):
+            raise status_unreadable(job_id, e) from e
         logger.error(f"Failed to get job status for {job_id}: {str(e)}")
         raise HTTPException(
             status_code=500, detail=error_detail("Failed to get job status", e)
@@ -1210,6 +1228,8 @@ async def get_job_details(
     except GalaxyJobNotFound as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except Exception as e:
+        if _read_not_answered(e):
+            raise status_unreadable(job_id, e) from e
         logger.error(f"Failed to get job details for {job_id}: {str(e)}")
         raise HTTPException(
             status_code=500, detail=error_detail("Failed to get job details", e)

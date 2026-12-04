@@ -27,6 +27,9 @@ HELD_MESSAGE = (
 DOWN_MESSAGE = "Galaxy isn't answering right now. Try the search again later."
 RETRY_AFTER_SECONDS = 300
 QUEUE_DOWN_MESSAGE = "Galaxy isn't answering right now, so the queue can't be read."
+STATUS_DOWN_MESSAGE = (
+    "Galaxy isn't answering right now, so the search's status can't be read."
+)
 
 
 def can_hold(credential: Optional[GalaxyCredential]) -> bool:
