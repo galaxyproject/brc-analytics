@@ -19,7 +19,7 @@ import {
 import { formatWait } from "@repo/shared/components/LoganSearch/LoganSearchStatus/queueNote";
 import { API_BASE_URL } from "@repo/shared/config/api";
 import { useKmindexQueue } from "@repo/shared/hooks/useKmindexQueue";
-import ky from "ky";
+import ky, { HTTPError } from "ky";
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 import {
   bucketHoursFor,
@@ -47,16 +47,27 @@ const HISTORY_FAILURE_TEXT: Record<NonNullable<HistoryFailure>, string> = {
     "Galaxy isn't answering right now, so the history can't be read. Searches sent without signing in are kept and start when it's back. This page will check again in a few minutes.",
 };
 
+// The backend's answer when Galaxy doesn't answer a queue read
+// (kmindex_holds.QUEUE_DOWN_MESSAGE). Any other 503 -- a proxy's when the API
+// itself is down, say -- means searches aren't being kept either.
+const QUEUE_DOWN_MESSAGE =
+  "Galaxy isn't answering right now, so the queue can't be read.";
+
 /**
  * Whether a failed read was the backend saying Galaxy isn't answering.
  * @param error - What the read rejected with.
- * @returns True for a 503.
+ * @returns True only for the backend's own outage 503.
  */
-function isGalaxyDown(error: unknown): boolean {
-  return (
-    (error as { response?: { status?: number } } | null)?.response?.status ===
-    503
-  );
+async function isGalaxyDown(error: unknown): Promise<boolean> {
+  if (!(error instanceof HTTPError) || error.response.status !== 503) {
+    return false;
+  }
+  try {
+    const body: { detail?: unknown } = await error.response.json();
+    return body.detail === QUEUE_DOWN_MESSAGE;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -92,10 +103,11 @@ function useQueueHistory(range: QueueRange | null): {
           if (controller.signal.aborted) return;
           setState({ failure: null, history: next, range });
         })
-        .catch((error: unknown) => {
+        .catch(async (error: unknown) => {
+          const down = await isGalaxyDown(error);
           if (controller.signal.aborted) return;
           setState((prev) => ({
-            failure: isGalaxyDown(error) ? "galaxy-down" : "error",
+            failure: down ? "galaxy-down" : "error",
             history: prev?.range === range ? prev.history : null,
             range,
           }));
