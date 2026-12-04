@@ -69,6 +69,23 @@ def load_manifest(path: Path) -> BundleManifest:
     return manifest
 
 
+def _named(directory: Path, prefix: str) -> List[Path]:
+    """The manifests in an assembly's directory whose names start with
+    prefix, sorted; none if there's no directory. One that can't be read
+    raises OSError, since what it holds is unknown (is_dir and glob would
+    take it for an empty one)."""
+    try:
+        with os.scandir(directory) as entries:
+            names = sorted(entry.name for entry in entries)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    return [
+        directory / name
+        for name in names
+        if name.startswith(prefix) and name.endswith(".json")
+    ]
+
+
 def manifests_for_recipe(
     bundles_dir: Path, producer_id: str, version: int, accession: str, recipe: str
 ) -> List[Path]:
@@ -77,14 +94,12 @@ def manifests_for_recipe(
 
     Matched by filename and then by the manifest's own recipe hash. A
     manifest with the right name that doesn't load is counted too: better
-    to refuse a publish than to miss that it's a duplicate.
+    to refuse a publish than to miss that it's a duplicate. A directory
+    that can't be read raises OSError, for the same reason.
     """
     prefix = recipe_id_prefix(producer_id, version, accession, recipe)
-    directory = bundles_dir / accession
-    if not directory.is_dir():
-        return []
     found = []
-    for path in sorted(directory.glob(f"{prefix}*.json")):
+    for path in _named(bundles_dir / accession, prefix):
         try:
             manifest = load_manifest(path)
         except (RegistryError, OSError):
@@ -114,19 +129,9 @@ def manifests_for_subject(
     directory that can't be read raises OSError.
     """
     prefix = assembly_id_prefix(producer_id, version, subject.assembly)
-    directory = bundles_dir / subject.assembly
-    try:
-        # Not is_dir and glob, which take a directory that can't be read
-        # for one with nothing in it.
-        with os.scandir(directory) as entries:
-            names = sorted(entry.name for entry in entries)
-    except (FileNotFoundError, NotADirectoryError):
-        return []
     found = []
-    for name in names:
-        if not (name.startswith(prefix) and name.endswith(".json")):
-            continue
-        manifest = load_manifest(directory / name)
+    for path in _named(bundles_dir / subject.assembly, prefix):
+        manifest = load_manifest(path)
         same = (
             manifest.producer.id,
             manifest.producer.version,

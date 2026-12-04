@@ -605,12 +605,22 @@ class AssetPublisher:
             )
         return dataset
 
+    def _published_for_recipe(
+        self, producer: Producer, accession: str, recipe: str
+    ) -> List[Path]:
+        try:
+            return manifests_for_recipe(
+                self.bundles_dir, producer.id, producer.version, accession, recipe
+            )
+        except OSError as exc:
+            raise PublishError(
+                f"can't tell whether {accession}'s recipe is already published: {exc}"
+            ) from exc
+
     def _refuse_published_recipe(
         self, producer: Producer, accession: str, recipe: str
     ) -> None:
-        existing = manifests_for_recipe(
-            self.bundles_dir, producer.id, producer.version, accession, recipe
-        )
+        existing = self._published_for_recipe(producer, accession, recipe)
         if existing:
             raise AlreadyPublished(existing[-1], same_run=False)
 
@@ -622,9 +632,7 @@ class AssetPublisher:
         another way (case, a default port) names the same invocation
         differently; invocation ids don't collide in practice. A manifest
         that won't load might be this run, so it refuses too."""
-        for path in manifests_for_recipe(
-            self.bundles_dir, producer.id, producer.version, accession, recipe
-        ):
+        for path in self._published_for_recipe(producer, accession, recipe):
             try:
                 manifest = load_manifest(path)
             except (RegistryError, OSError) as exc:

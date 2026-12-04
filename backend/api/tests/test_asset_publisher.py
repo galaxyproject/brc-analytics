@@ -1408,6 +1408,37 @@ def test_already_published_is_refused(galaxy, producer, inputs, bundles_dir):
     assert first.path.read_bytes() == before
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read anything")
+def test_run_stops_when_it_cant_tell_whether_the_recipe_is_published(
+    galaxy, producer, inputs, bundles_dir
+):
+    publisher = make_publisher(galaxy, bundles_dir)
+    first = run_and_publish(publisher, producer, inputs)
+    first.path.parent.chmod(0o300)
+    try:
+        with pytest.raises(PublishError, match="can't tell whether"):
+            publisher.run(producer, ACCESSION, inputs)
+    finally:
+        first.path.parent.chmod(0o755)
+    # Stopped before invoking anything, as for a recipe that is published.
+    assert len(galaxy.invoke_payloads) == 1
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read anything")
+def test_a_forced_publish_stops_when_it_cant_check_for_its_run(
+    galaxy, producer, inputs, bundles_dir
+):
+    publisher = make_publisher(galaxy, bundles_dir)
+    first = run_and_publish(publisher, producer, inputs)
+    started = publisher.run(producer, ACCESSION, inputs, force=True)
+    first.path.parent.chmod(0o300)
+    try:
+        with pytest.raises(PublishError, match="can't tell whether"):
+            publisher.publish(producer, ACCESSION, started.invocation_id, force=True)
+    finally:
+        first.path.parent.chmod(0o755)
+
+
 def test_publish_refuses_another_run_of_a_published_recipe(
     galaxy, producer, inputs, bundles_dir
 ):
