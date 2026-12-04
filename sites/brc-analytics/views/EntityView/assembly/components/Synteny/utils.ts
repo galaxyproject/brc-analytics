@@ -188,6 +188,8 @@ function pafSummarizer(side: Comparison["side"]): {
     // minimap2 also writes secondary alignments (tp:A:S), one for each other
     // place a repeat fits; their bases are already counted where it fits
     // best, so adding them again could match more bases than a sequence has.
+    // Their column is still checked, as a malformed line is malformed either
+    // way.
     const counted = count(9, "matching bases");
     const matching = columns.slice(12).includes("tp:A:S") ? 0 : counted;
     const [mine, theirs] =
@@ -222,8 +224,14 @@ function pafSummarizer(side: Comparison["side"]): {
 export function rankPartners(summary: PafSummary, self: string): Sequence[] {
   const matches = summary.matches.get(self);
   const matching = (name: string): number => matches?.get(name) ?? 0;
+  // A partner joined only by secondary alignments has no matching bases but
+  // still aligns, so it goes before one that doesn't.
+  const aligned = (name: string): number => (matches?.has(name) ? 1 : 0);
   return [...summary.other].sort(
-    (a, b) => matching(b.name) - matching(a.name) || b.length - a.length
+    (a, b) =>
+      matching(b.name) - matching(a.name) ||
+      aligned(b.name) - aligned(a.name) ||
+      b.length - a.length
   );
 }
 

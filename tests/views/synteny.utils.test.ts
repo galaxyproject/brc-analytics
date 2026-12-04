@@ -418,6 +418,31 @@ describe("defaultPair and rankPartners", () => {
     ]);
   });
 
+  it("puts a sequence aligned only by secondary alignments before unaligned ones", () => {
+    // t-long's one hit is a secondary of q-short's; q-long, longer, aligns
+    // only to t-short. t-long should still open on q-short.
+    const line = (
+      query: [string, number],
+      target: [string, number],
+      type: string
+    ): string =>
+      [
+        ...[query[0], query[1], 0, 1000, "+"],
+        ...[target[0], target[1], 0, 1000, 900, 1000, 60],
+        `tp:A:${type}`,
+      ].join("\t");
+    const text = [
+      line(["q-short", 5000], ["t-long", 100000], "S"),
+      line(["q-long", 90000], ["t-short", 50000], "P"),
+    ].join("\n");
+    const summary = summarizePaf(text, "assembly");
+    expect(defaultPair(summary)).toEqual({ other: "q-short", self: "t-long" });
+    expect(rankPartners(summary, "t-long").map((s) => s.name)).toEqual([
+      "q-short",
+      "q-long",
+    ]);
+  });
+
   it("has no pair for a PAF that aligns nothing", () => {
     expect(defaultPair(summarizePaf("", "assembly"))).toBeUndefined();
   });
