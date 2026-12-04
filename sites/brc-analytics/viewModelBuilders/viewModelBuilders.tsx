@@ -3,6 +3,7 @@ import { type BRCDataCatalogOrganism } from "@brc/apis/organism";
 import { type Outbreak } from "@brc/apis/outbreak";
 import type { OUTBREAK_PRIORITY } from "@brc/apis/schema-types";
 import { getGenomeOrganismId, getOrganismId } from "@brc/apis/utils";
+import { AppStatusChip } from "@brc/components/AppStatusChip/appStatusChip";
 import { SLUGIFY_OPTIONS } from "@brc/constants/slugify";
 import { ROUTES as SITE_ROUTES } from "@brc/routes/constants";
 import { type BRCOrganismDetail } from "@brc/services/staticGeneration/organism/types";
@@ -22,8 +23,6 @@ import { COLUMN_IDENTIFIER } from "@databiosphere/findable-ui/lib/components/Tab
 import { BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
 import { ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
 import { type NTagCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/NTagCell/nTagCell";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
-import { Chip } from "@mui/material";
 import type { OrganismContract } from "@repo/shared/apis/types";
 import { AppLink } from "@repo/shared/components/AppLink/appLink";
 import { FavoriteButton } from "@repo/shared/components/Favorites/components/FavoriteButton/favoriteButton";
@@ -224,7 +223,7 @@ export const buildOrganismDetails = (
   if (organism.priorityPathogenName) {
     details.keyValuePairs?.set(
       BRC_DATA_CATALOG_CATEGORY_LABEL.PRIORITY_PATHOGEN_NAME,
-      <Chip {...buildPriorityPathogen(organism)} />
+      <AppStatusChip {...buildPriorityPathogen(organism)} />
     );
   }
   return details;
@@ -304,12 +303,12 @@ export const buildPriority = (
  * @param entity - Source carrying priority pathogen fields.
  * @param entity.priority - Priority.
  * @param entity.priorityPathogenName - Priority pathogen name.
- * @returns Props to be used for the Chip component.
+ * @returns Props to be used for the AppStatusChip component.
  */
 export const buildPriorityPathogen = (entity: {
   priority?: OUTBREAK_PRIORITY | null;
   priorityPathogenName?: string | null;
-}): ComponentProps<typeof Chip> => {
+}): ComponentProps<typeof AppStatusChip> => {
   const { priority, priorityPathogenName } = entity;
   return {
     color: getPriorityColor(priority),
@@ -324,7 +323,6 @@ export const buildPriorityPathogen = (entity: {
           });
         }
       : undefined,
-    variant: CHIP_PROPS.VARIANT.STATUS,
   };
 };
 
@@ -383,7 +381,7 @@ export const buildPriorityPathogenDetails = (
   const keyValuePairs = new Map<Key, Value>();
   keyValuePairs.set(
     BRC_DATA_CATALOG_CATEGORY_LABEL.PRIORITY,
-    <Chip
+    <AppStatusChip
       color={getPriorityColor(priorityPathogen.priority)}
       label={getPriorityLabel(priorityPathogen.priority)}
       onClick={(): void => {
@@ -399,7 +397,6 @@ export const buildPriorityPathogenDetails = (
           },
         });
       }}
-      variant={CHIP_PROPS.VARIANT.STATUS}
     />
   );
   // Italics apply to genus- and species-rank taxon names only; taxonNameField

@@ -1,15 +1,9 @@
 import { useShowPangenome } from "@brc/views/OrganismView/hooks/UseShowPangenome/hook";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
+import { STATUS_CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/constants";
+import { StatusChip } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/statusChip";
 import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import {
-  Chip,
-  List,
-  ListItem,
-  Stack,
-  Toolbar,
-  Typography,
-} from "@mui/material";
+import { List, ListItem, Stack, Toolbar, Typography } from "@mui/material";
 import { Table } from "@repo/shared/components/Table/table";
 import { StyledSectionTitle } from "@repo/shared/views/OrganismView/components/Main/main.styles";
 import { useTable } from "@repo/shared/views/OrganismView/components/Main/table/hooks/UseTable/hook";
@@ -53,10 +47,9 @@ export const PangenomeSection = ({
         >
           Pangenome
         </StyledSectionTitle>
-        <Chip
+        <StatusChip
+          color={STATUS_CHIP_PROPS.COLOR.DEFAULT}
           label={`${pangenome.bundleId} · ${pangenome.version}`}
-          size={CHIP_PROPS.SIZE.SMALL}
-          variant={CHIP_PROPS.VARIANT.STATUS}
         />
       </Stack>
       <StyledFluidPaper elevation={0}>

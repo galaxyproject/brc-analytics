@@ -10,7 +10,7 @@ import { Link } from "@databiosphere/findable-ui/lib/components/Links/components
 import { type BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
 import { type ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
 import { type NTagCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/NTagCell/nTagCell";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
+import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/mui/Chip/constants";
 import { replaceParameters } from "@databiosphere/findable-ui/lib/utils/replaceParameters";
 import type {
   AssemblyContract,
@@ -289,9 +289,8 @@ export const buildIsRef = (
           ? CHIP_PROPS.COLOR.SUCCESS
           : CHIP_PROPS.COLOR.DEFAULT,
       label: entity.isRef,
-      variant: CHIP_PROPS.VARIANT.STATUS,
     }),
-  } as ComponentProps<typeof ChipCell>;
+  };
 };
 
 /**

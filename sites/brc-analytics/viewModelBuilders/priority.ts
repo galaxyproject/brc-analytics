@@ -1,8 +1,6 @@
 import { OUTBREAK_PRIORITY } from "@brc/apis/schema-types";
-import { CHIP_PROPS as BRC_CHIP_PROPS } from "@brc/styles/mui/muiChip";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
-import { type ChipProps } from "@mui/material";
-import { CHIP_PROPS as SHARED_CHIP_PROPS } from "@repo/shared/styles/mui/muiChip";
+import { PRIORITY_CHIP_COLOR } from "@repo/shared/components/PriorityChip/constants";
+import type { PriorityChipColor } from "@repo/shared/components/PriorityChip/types";
 
 /**
  * Returns the color for the priority of the outbreak.
@@ -11,20 +9,20 @@ import { CHIP_PROPS as SHARED_CHIP_PROPS } from "@repo/shared/styles/mui/muiChip
  */
 export function getPriorityColor(
   priority?: OUTBREAK_PRIORITY | null
-): ChipProps["color"] {
+): PriorityChipColor {
   switch (priority) {
     case OUTBREAK_PRIORITY.CRITICAL:
-      return CHIP_PROPS.COLOR.WARNING;
+      return PRIORITY_CHIP_COLOR.WARNING;
     case OUTBREAK_PRIORITY.HIGH:
-      return BRC_CHIP_PROPS.COLOR.CAUTION;
+      return PRIORITY_CHIP_COLOR.CAUTION;
     case OUTBREAK_PRIORITY.HIGHEST:
-      return SHARED_CHIP_PROPS.COLOR.ALERT;
+      return PRIORITY_CHIP_COLOR.ALERT;
     case OUTBREAK_PRIORITY.MODERATE:
-      return CHIP_PROPS.COLOR.DEFAULT;
+      return PRIORITY_CHIP_COLOR.DEFAULT;
     case OUTBREAK_PRIORITY.MODERATE_HIGH:
-      return CHIP_PROPS.COLOR.DEFAULT;
+      return PRIORITY_CHIP_COLOR.DEFAULT;
     default:
-      return SHARED_CHIP_PROPS.COLOR.NONE;
+      return PRIORITY_CHIP_COLOR.NONE;
   }
 }
 

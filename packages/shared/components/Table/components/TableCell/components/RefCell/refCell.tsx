@@ -1,4 +1,4 @@
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
+import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/mui/Chip/constants";
 import { Chip } from "@mui/material";
 import { type CellContext } from "@tanstack/react-table";
 import { type JSX } from "react";
@@ -17,7 +17,6 @@ export const RefCell = <TData extends BaseRowData = BaseRowData>({
     <Chip
       color={isRef ? CHIP_PROPS.COLOR.SUCCESS : CHIP_PROPS.COLOR.DEFAULT}
       label={isRef ? "Yes" : "No"}
-      variant={CHIP_PROPS.VARIANT.STATUS}
     />
   );
 };
