@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@repo/shared/config/api";
+import { type AssemblyAssetsResponse } from "@repo/shared/services/assets/types";
 import { waitForBrowserId } from "@repo/shared/services/assistant-api-client";
 import {
   type BionymClaims,
@@ -61,6 +62,19 @@ export const apiClient = {
 
   deleteSavedAnalysis: async (id: string): Promise<void> => {
     await httpClient.delete(`saved_analyses/${id}`);
+  },
+
+  getAssemblyAssets: async (
+    accession: string,
+    signal?: AbortSignal
+  ): Promise<AssemblyAssetsResponse> => {
+    // ky doesn't retry; useAssemblyAssets's query does.
+    return httpClient
+      .get(`assets/assemblies/${encodeURIComponent(accession)}`, {
+        retry: 0,
+        signal,
+      })
+      .json();
   },
 
   getFavorites: async (entity_type?: string): Promise<FavoriteResponse[]> => {

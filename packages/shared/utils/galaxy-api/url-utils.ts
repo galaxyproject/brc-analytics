@@ -8,12 +8,23 @@ const ASCP_HOST = "fasp.sra.ebi.ac.uk";
  * @returns The FASTA's address.
  */
 export function buildFastaUrl(identifier: string): string {
+  return buildHubFileUrl(identifier, "fa.gz");
+}
+
+/**
+ * Builds the address of one of an assembly's files on UCSC's GenArk hub, e.g.
+ * ".../hubs/GCF/000/002/765/GCF_000002765.6/GCF_000002765.6.2bit".
+ * @param identifier - Assembly accession.
+ * @param extension - The file's extension after the accession, e.g. "2bit".
+ * @returns The file's address.
+ */
+export function buildHubFileUrl(identifier: string, extension: string): string {
   const baseUrl = "https://hgdownload.soe.ucsc.edu/hubs/";
   const parts = identifier.split("_");
   const formattedPath = `${parts[0]}/${parts[1].slice(0, 3)}/${parts[1].slice(
     3,
     6
-  )}/${parts[1].slice(6, 9)}/${identifier}/${identifier}.fa.gz`;
+  )}/${parts[1].slice(6, 9)}/${identifier}/${identifier}.${extension}`;
   return `${baseUrl}${formattedPath}`;
 }
 
