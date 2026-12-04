@@ -47,6 +47,7 @@ from pydantic import TypeAdapter, ValidationError
 from app.models.assets import Accession, GalaxyId
 from app.services.asset_batch import (
     FAILED,
+    INTERRUPTED,
     WOULD_RUN,
     BatchError,
     load_batch,
@@ -345,6 +346,7 @@ def batch(args: argparse.Namespace) -> int:
     for outcome in outcomes:
         print(outcome.line())
     print(summary_line(outcomes))
+    status = EXIT_FAILED if any(o.status == FAILED for o in outcomes) else 0
     if args.summary is not None:
         report = summary_report(loaded, outcomes, dry_run=args.dry_run)
         try:
@@ -354,8 +356,12 @@ def batch(args: argparse.Namespace) -> int:
         except OSError as exc:
             # The items' lines are printed by now; only the JSON is lost.
             print(f"error: can't write the summary: {exc}", file=sys.stderr)
-            return EXIT_FAILED
-    return EXIT_FAILED if any(o.status == FAILED for o in outcomes) else 0
+            status = EXIT_FAILED
+    if any(o.error == INTERRUPTED for o in outcomes):
+        # Reported, so now die of it: a shell loop over batch files stops
+        # only for a process killed by SIGINT, not one that exits 1.
+        raise KeyboardInterrupt
+    return status
 
 
 def main(argv: Optional[List[str]] = None) -> int:

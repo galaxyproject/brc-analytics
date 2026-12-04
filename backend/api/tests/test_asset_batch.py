@@ -947,6 +947,29 @@ def test_cli_batch_dry_run_touches_nothing(
     assert report["items"][1]["inputs"] == {"reads": str(reads["good"])}
 
 
+def test_cli_batch_reports_an_interrupt_then_still_dies_of_it(
+    cli_galaxy, reads, bundles_dir, tmp_path, capsys
+):
+    # A shell loop over batch files only stops if the batch dies of SIGINT,
+    # which an uncaught KeyboardInterrupt still does once it's reported.
+    def interrupt(request):
+        if request.method == "GET" and request.url.path.startswith("/api/invocations/"):
+            raise KeyboardInterrupt
+
+    cli_galaxy.before = interrupt
+    path = cli_batch(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    summary = tmp_path / "summary.json"
+    argv = ["batch", str(path), "--bundles-dir", str(bundles_dir)]
+    argv += ["--poll-interval", "0", "--summary", str(summary)]
+    with pytest.raises(KeyboardInterrupt):
+        publish_assets.main(argv)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines[-1] == "2 items: 0 published, 0 skipped, 2 failed"
+    assert all("failed: interrupted" in line for line in lines[:-1])
+    report = json.loads(summary.read_text())
+    assert [i["invocation_id"] for i in report["items"]] == list(cli_galaxy.invocations)
+
+
 def test_cli_batch_reports_a_summary_it_cant_write(
     cli_galaxy, reads, bundles_dir, tmp_path, capsys
 ):
