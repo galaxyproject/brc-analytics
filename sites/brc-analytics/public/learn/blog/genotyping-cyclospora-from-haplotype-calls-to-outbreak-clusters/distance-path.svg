@@ -137,8 +137,8 @@
 <text x="686" y="452" font-size="9" fill="#5b6470" font-weight="normal" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-style="normal">8</text>
 <text x="662" y="490.0" font-size="9.4" fill="#5b6470" font-weight="normal" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-style="normal">w</text>
 <text x="900.0" y="548" font-size="9.2" fill="#5b6470" font-weight="normal" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-style="normal">p, the fraction of typed specimens carrying that haplotype</text>
-<text x="650" y="570" font-size="9.6" fill="#1a1c1f" font-weight="normal" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-style="normal">A haplotype in 5% of specimens counts 2.3x one in 50%. A column that is rare</text>
-<text x="650" y="584" font-size="9.6" fill="#c0392b" font-weight="normal" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-style="normal">because its locus keeps failing gets exactly the same promotion.</text>
+<text x="650" y="570" font-size="9.6" fill="#1a1c1f" font-weight="normal" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-style="normal">Frequency counts only specimens where the locus was typed, so a failing</text>
+<text x="650" y="584" font-size="9.6" fill="#1a1c1f" font-weight="normal" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-style="normal">locus does not inflate the weight. A haplotype in 5% counts 2.3x one in 50%.</text>
 <rect x="634" y="610" width="536" height="200" rx="5" fill="#f5f6f7" stroke="#d8dde3" stroke-width="1.4"/>
 <text x="650" y="634" font-size="12" fill="#1a1c1f" font-weight="600" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-style="normal">Why the eigenvalues get clipped</text>
 <text x="650" y="651" font-size="9.6" fill="#5b6470" font-weight="normal" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-style="normal">Positive semi-definite means the distances can be drawn as points on a map.</text>

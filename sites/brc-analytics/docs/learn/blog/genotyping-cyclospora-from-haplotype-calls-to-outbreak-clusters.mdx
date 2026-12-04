@@ -214,12 +214,16 @@ the codebase. So `m[j]` is always 1, `jj` is always **2**, the share-something c
 tunable — plausibly expected copy number — but ships as a constant, and every "4" below is that
 constant showing through.
 
-Then the weights. This locus has entropy `H = 1.51` bits, carrying four alleles at frequencies 0.50,
-0.31, 0.19 and 0.004. The rarity factor asks how special the shared allele is: `Hap4` is carried by
-138 of the 145 specimens with data, so `P = (138/145)² = 0.91` — sharing it is barely evidence of
-anything, and the weight says so. The locus contributes
+Then the weights. Before any distances are calculated, the importer expands each nuclear locus
+into allele slots; when a specimen carries exactly one allele at a nuclear locus, that allele is
+written into two slots, so entropy at this locus is calculated from somewhat more allele entries
+than the 276 raw allele observations. The pairwise counts above still use distinct alleles because
+the heuristic applies `unique()` before calculating `x` and `n`. The rarity factor instead counts
+carrying specimens, not allele entries: `Hap4` is carried by 138 of the 145 specimens with data,
+so `P = (138/145)² ≈ 0.906` — sharing it is barely evidence of anything, and the weight says so.
+The locus contributes
 
-> δ = H × `δ_raw` × P = 1.51 × 2 × 0.906 = **2.74**
+> δ = H × `δ_raw` × P ≈ **2.7**
 
 One locus, one pair. The same runs at every locus, and the scores are averaged.
 
@@ -431,6 +435,7 @@ Other less critical issues are:
 
 Everything above this point has been about CDC's released R code.
 The rest of the post is about **PyEuk** [10] — the proposed replacement.
+This walkthrough documents PyEuk at commit `2aa6e74`; the [PyEuk preprint](https://www.biorxiv.org/content/10.64898/2026.09.10.750732v1) describes a later version with revised clustering and weighting rules.
 
 It starts where a haplotype sheet already exists; read processing is a separate problem. The path is
 multi-locus completeness filtering, binary encoding, frequency weighting, pairwise distance estimation,
@@ -549,8 +554,8 @@ PyEuk guarantees positive semi-definiteness (PSD) through double-centring and ei
 <Alert icon={false} severity="info">
   **Geometric verification:** Prior to this repair, the empirical distance
   matrix had `λ_min = -1.9453` with 152 of 153 eigenvalues negative (measured at
-  the pre-fix commit `8c208ca`, before the completeness filter was simplified;
-  see Methods). The eigenvalue clipping step ensures `λ_min ≥ 0.0`, strictly
+  the pre-fix commit `8c208ca`, before the Euclidean repair was added; see
+  Methods). The eigenvalue clipping step ensures `λ_min ≥ 0.0`, strictly
   satisfying the mathematical prerequisites of Ward's variance minimization [14,
   15].
 </Alert>
@@ -630,7 +635,7 @@ When epidemiological gold-standard reference pairs are available (`2018_gold_clu
 Threshold = Median_gold + 3 × 1.4826 × MAD_gold
 ```
 
-The tree is cut at the smallest `k ∈ {max(2, k_min), ..., 50}` where at least 95% of within-cluster pairwise distances fall below this calibrated threshold. If no k in that range qualifies, [describe fallback].
+With the default settings used here, the tree is cut at the smallest `k` in the inclusive range 2 through `min(50, N)` where at least 95% of within-cluster pairwise distances fall at or below this calibrated threshold. If no `k` in that range qualifies, the tree is cut at `min(50, N)`, the top of the range.
 
 <Alert icon={false} severity="info">
   **Why cluster-tightness measures were not used.** The obvious label-free
@@ -652,7 +657,7 @@ The tree is cut at the smallest `k ∈ {max(2, k_min), ..., 50}` where at least 
 
 ### Summary of surveillance outputs
 
-PyEuk outputs a tabular report mapping each specimen to a numeric cluster assignment (`Assigned_cluster`), with `-1` marking specimens excluded by the completeness filter:
+PyEuk outputs a tabular report mapping each specimen to a numeric cluster assignment (`Assigned_cluster`), with `-1` marking specimens excluded by the completeness filter. The illustrative rows below show how those numeric assignments are interpreted downstream; they are not verbatim rows from the benchmark output:
 
 | `Seq_ID`         | `Assigned_cluster` | Epidemiological Interpretation  |
 | :--------------- | :----------------- | :------------------------------ |
