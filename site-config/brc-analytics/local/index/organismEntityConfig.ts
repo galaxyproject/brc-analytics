@@ -1,5 +1,6 @@
 import { type BRCDataCatalogOrganism } from "@brc/apis/organism";
 import { getOrganismId } from "@brc/apis/utils";
+import { AppStatusChip } from "@brc/components/AppStatusChip/appStatusChip";
 import * as V from "@brc/viewModelBuilders/viewModelBuilders";
 import { Link } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
 import { BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
@@ -10,7 +11,6 @@ import {
   SORT_DIRECTION,
 } from "@databiosphere/findable-ui/lib/config/entities";
 import { EXPLORE_MODE } from "@databiosphere/findable-ui/lib/hooks/useExploreMode/types";
-import { Chip } from "@mui/material";
 import { FavoriteCell } from "@repo/shared/components/Favorites/components/FavoriteCell/favoriteCell";
 import { Tooltip } from "@repo/shared/components/Tooltip/tooltip";
 import { type AppEntityConfig } from "@repo/shared/config/types";
@@ -282,9 +282,9 @@ export const organismEntityConfig: AppEntityConfig<BRCDataCatalogOrganism> = {
         componentConfig: {
           children: [
             {
-              component: Chip,
+              component: AppStatusChip,
               viewBuilder: V.buildPriorityPathogen,
-            } as ComponentConfig<typeof Chip, BRCDataCatalogOrganism>,
+            } as ComponentConfig<typeof AppStatusChip, BRCDataCatalogOrganism>,
           ],
           component: Tooltip,
           viewBuilder: V.buildPriorityPathogenTooltip,

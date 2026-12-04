@@ -1,5 +1,6 @@
 import { type BRCDataCatalogGenome } from "@brc/apis/assembly";
 import { getGenomeId, getGenomeTitle } from "@brc/apis/utils";
+import { AppStatusChip } from "@brc/components/AppStatusChip/appStatusChip";
 import * as V from "@brc/viewModelBuilders/viewModelBuilders";
 import { BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
 import { ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
@@ -10,7 +11,6 @@ import {
   SORT_DIRECTION,
 } from "@databiosphere/findable-ui/lib/config/entities";
 import { EXPLORE_MODE } from "@databiosphere/findable-ui/lib/hooks/useExploreMode/types";
-import { Chip } from "@mui/material";
 import { FavoriteCell } from "@repo/shared/components/Favorites/components/FavoriteCell/favoriteCell";
 import { AnalyzeGenome } from "@repo/shared/components/Table/components/TableCell/components/AnalyzeGenome/analyzeGenome";
 import { LevelCell } from "@repo/shared/components/Table/components/TableCell/components/LevelCell/levelCell";
@@ -371,9 +371,9 @@ export const genomeEntityConfig: AppEntityConfig<BRCDataCatalogGenome> = {
         componentConfig: {
           children: [
             {
-              component: Chip,
+              component: AppStatusChip,
               viewBuilder: V.buildPriorityPathogen,
-            } as ComponentConfig<typeof Chip, BRCDataCatalogGenome>,
+            } as ComponentConfig<typeof AppStatusChip, BRCDataCatalogGenome>,
           ],
           component: Tooltip,
           viewBuilder: V.buildPriorityPathogenTooltip,
