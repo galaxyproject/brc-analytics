@@ -78,6 +78,7 @@ function row(
 ): QueueHistoryRow {
   return {
     cached: false,
+    query_bases: 1000,
     run_minutes: 1.5,
     state: "ok",
     still_waiting: false,
@@ -98,6 +99,7 @@ const HISTORY: QueueHistory = {
   as_of: "2026-10-15T14:54:29+00:00",
   cache_hits: 1,
   hours: 24,
+  query_bases_total: 4000,
   rows: ROWS,
   run_p50_minutes: 0.9,
   searches: 4,
