@@ -118,3 +118,21 @@ def test_assembly_url_format(client):
         assert expected_url_accession in path, (
             f"Path {path} should contain {expected_url_accession}"
         )
+
+
+def test_asset_catalog_is_served(client):
+    """The asset routes are wired into the image's app, and it loaded its
+    producer registry rather than failing at startup."""
+    response = client.get("/api/v1/assets/assemblies/GCF_009858895.2")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["accession"] == "GCF_009858895.2"
+    assert isinstance(data["producers"], list)
+
+
+def test_asset_resolver_404s_an_unknown_bundle(client):
+    response = client.get(
+        "/api/v1/assets/files/bundles/no-such-bundle/coverage.bw",
+        follow_redirects=False,
+    )
+    assert response.status_code == 404

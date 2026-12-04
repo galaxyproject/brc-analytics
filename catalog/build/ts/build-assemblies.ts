@@ -1,13 +1,11 @@
-import { BRCDataCatalogGenome } from "../../../sites/brc-analytics/apis/assembly";
-import { Outbreak } from "../../../sites/brc-analytics/apis/outbreak";
+import { type BRCDataCatalogGenome } from "../../../sites/brc-analytics/apis/assembly";
+import { type Outbreak } from "../../../sites/brc-analytics/apis/outbreak";
 import { getGenomeId } from "../../../sites/brc-analytics/apis/utils";
 import { SOURCE_GENOME_KEYS } from "./constants";
-import { SourceGenome } from "./entities";
+import { type SourceGenome } from "./entities";
 import {
   defaultStringToNone,
   getOutbreakMatchingLineage,
-  getPloidyForAssembly,
-  getSourceOrganismsByTaxonomyId,
   getSpeciesStrainName,
   parseBoolean,
   parseJsonList,
@@ -15,13 +13,13 @@ import {
   parseListOrNull,
   parseNumber,
   parseNumberOrNull,
+  parsePloidyForAssembly,
   parseStringOrNull,
   readValuesFile,
   verifyUniqueIds,
 } from "./utils";
 
 const SOURCE_PATH_GENOMES = "catalog/build/intermediate/genomes-from-ncbi.tsv";
-const SOURCE_PATH_ORGANISMS = "catalog/source/organisms.yml";
 
 export async function buildAssemblies(
   outbreaksByTaxonomyId: Map<number, Outbreak>
@@ -31,17 +29,9 @@ export async function buildAssemblies(
     undefined,
     SOURCE_GENOME_KEYS
   );
-  const sourceOrganismsByTaxonomyId = await getSourceOrganismsByTaxonomyId(
-    SOURCE_PATH_ORGANISMS
-  );
   const mappedRows: BRCDataCatalogGenome[] = [];
   for (const row of sourceRows) {
-    const ploidy = getPloidyForAssembly(
-      sourceOrganismsByTaxonomyId,
-      row.speciesTaxonomyId,
-      true,
-      row.accession
-    );
+    const ploidy = parsePloidyForAssembly(row);
     if (ploidy === null) continue;
     const lineageTaxonomyIds = parseList(row.lineageTaxonomyIds);
     const outbreak = getOutbreakMatchingLineage(
@@ -52,7 +42,6 @@ export async function buildAssemblies(
       accession: row.accession,
       annotationStatus: parseStringOrNull(row.annotationStatus),
       chromosomes: parseNumberOrNull(row.chromosomeCount),
-      commonNames: parseJsonList(row.commonNames),
       coverage: parseStringOrNull(row.coverage),
       galaxyDatacacheUrl: parseStringOrNull(row.galaxyDatacacheUrl),
       gcPercent: parseNumberOrNull(row.gcPercent),
@@ -62,6 +51,7 @@ export async function buildAssemblies(
       level: row.level,
       lineageTaxonomyIds,
       ncbiTaxonomyId: row.taxonomyId,
+      otherNames: parseJsonList(row.otherNames),
       otherTaxa: parseListOrNull(row.otherTaxa),
       ploidy,
       priority: outbreak?.priority ?? null,

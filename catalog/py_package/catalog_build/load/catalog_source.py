@@ -1,80 +1,134 @@
 from pathlib import Path
 
 import dlt
-import pandas as pd
+import yaml
 
-from ..utils import get_db_path_string
-
-
-@dlt.resource(name="outbreak_taxa", write_disposition="replace")
-def outbreak_taxa(df: pd.DataFrame):
-    yield df
+from ..generated_schema import schema
+from .common import LoadDestinationParams
 
 
-@dlt.resource(name="organism_taxa", write_disposition="replace")
-def organism_taxa(df: pd.DataFrame):
-    yield df
+def read_entity_list_from_yaml(yaml_path: Path, list_key: str):
+    """
+    Reads a YAML file and extracts a list of entities provided therein.
+
+    Args:
+        yaml_path: Path of the YAML file to read.
+        list_key: Key of the root object in which the list of entities is held.
+
+    Returns:
+        entities: List of entities.
+    """
+    with yaml_path.open() as f:
+        yaml_data = yaml.safe_load(f)
+    entities = yaml_data[list_key]
+    if not entities:
+        raise Exception(f'No entities found under "{list_key}" in {yaml_path.name}')
+    return entities
 
 
-@dlt.resource(name="assembly_taxa", write_disposition="replace")
-def assembly_taxa(df: pd.DataFrame):
-    yield df
+def read_assemblies(assemblies_path: Path):
+    return read_entity_list_from_yaml(assemblies_path, "assemblies")
+
+
+def read_organisms(organisms_path: Path):
+    return read_entity_list_from_yaml(organisms_path, "organisms")
+
+
+def read_curated_taxa(curated_taxa_path: Path):
+    return read_entity_list_from_yaml(curated_taxa_path, "taxa")
+
+
+def read_outbreaks(outbreaks_path: Path):
+    return read_entity_list_from_yaml(outbreaks_path, "outbreaks")
+
+
+def read_workflows(workflows_path: Path):
+    return read_entity_list_from_yaml(workflows_path, "workflows")
+
+
+@dlt.resource(name="workflows", write_disposition="replace", columns=schema.Workflow)
+def workflows_source(workflows_path: Path):
+    yield read_workflows(workflows_path)
+
+
+@dlt.resource(name="outbreaks", write_disposition="replace", columns=schema.Outbreak)
+def outbreaks_source(outbreaks_path: Path):
+    yield read_outbreaks(outbreaks_path)
+
+
+@dlt.resource(name="curated_taxa", write_disposition="replace", columns=schema.Taxon)
+def curated_taxa_source(curated_taxa_path: Path):
+    yield read_curated_taxa(curated_taxa_path)
+
+
+@dlt.resource(name="organisms", write_disposition="replace", columns=schema.Organism)
+def organisms_source(organisms_path: Path):
+    yield read_organisms(organisms_path)
+
+
+@dlt.resource(name="assemblies", write_disposition="replace", columns=schema.Assembly)
+def assemblies_source(assemblies_path: Path):
+    yield read_assemblies(assemblies_path)
 
 
 @dlt.source
-def catalog_taxa(
+def catalog_source(
     *,
-    assembly_taxa_df: pd.DataFrame,
-    organism_taxa_df: pd.DataFrame,
-    outbreak_taxa_df: pd.DataFrame | None,
+    assemblies_path: Path,
+    organisms_path: Path,
+    workflows_path: Path | None,
+    curated_taxa_path: Path | None,
+    outbreaks_path: Path | None,
 ):
     resources = [
-        assembly_taxa(assembly_taxa_df),
-        organism_taxa(organism_taxa_df),
+        assemblies_source(assemblies_path),
+        organisms_source(organisms_path),
     ]
-    # Only load outbreak taxa for catalogs that have outbreaks; when absent, the
-    # shared dbt models skip the outbreak_taxa source entirely (see has_outbreaks var)
-    if outbreak_taxa_df is not None:
-        resources.append(outbreak_taxa(outbreak_taxa_df))
+    # Optional entity types that may not be used or built by a catalog; when absent,
+    # the shared dbt models skip the omitted sources entirely based on variables passed
+    # to dbt (has_curated_taxa, has_outbreaks, has_workflows)
+    if curated_taxa_path is not None:
+        resources.append(curated_taxa_source(curated_taxa_path))
+    if outbreaks_path is not None:
+        resources.append(outbreaks_source(outbreaks_path))
+    if workflows_path is not None:
+        resources.append(workflows_source(workflows_path))
     return resources
 
 
 def load_catalog_source_data(
+    dest: LoadDestinationParams,
     *,
-    temp_folder_path: Path,
-    dlt_pipeline_prefix: str,
-    assemblies_df: pd.DataFrame,
-    organisms_df: pd.DataFrame,
-    outbreaks_df: pd.DataFrame | None,
+    assemblies_path: Path,
+    organisms_path: Path,
+    workflows_path: Path | None,
+    curated_taxa_path: Path | None,
+    outbreaks_path: Path | None,
 ):
     """
-    Load unique taxonomy IDs for the catalog's assemblies, organisms, and outbreaks into DuckDB.
+    Load source data for the catalog's assemblies, organisms, and outbreaks into
+    DuckDB, along with the curated information provided for individual taxa.
 
     Args:
       temp_folder_path: Path of the temporary folder holding the DuckDB database
       dlt_pipeline_prefix: Catalog-specific prefix applied to the dlt pipeline name
-      assemblies_df: DataFrame of source assemblies (must include a `taxonomy_id` column)
-      organisms_df: DataFrame of source organisms (must include a `taxonomy_id` column)
-      outbreaks_df: DataFrame of source outbreaks (must include a `taxonomy_id` column), or None for catalogs without outbreaks
+      assemblies_path: Path of source assemblies YAML
+      organisms_path: Path of source organisms YAML
+      workflows_path: Path of source workflows YAML, or None for catalogs that don't build workflows
+      curated_taxa_path: Path of source curated taxa YAML, or None for catalogs without curated taxa
+      outbreaks_path: Path of source outbreaks YAML, or None for catalogs without outbreaks
     """
-    # Get dataframes with just unique taxonomy IDs as ints
-    assembly_taxa_df = assemblies_df[["taxonomy_id"]].astype("Int64").drop_duplicates()
-    organism_taxa_df = organisms_df[["taxonomy_id"]].astype("Int64").drop_duplicates()
-    outbreak_taxa_df = (
-        outbreaks_df[["taxonomy_id"]].astype("Int64").drop_duplicates()
-        if outbreaks_df is not None
-        else None
-    )
-
     pipeline = dlt.pipeline(
-        pipeline_name=dlt_pipeline_prefix + "catalog_source",
-        destination=dlt.destinations.duckdb(get_db_path_string(temp_folder_path)),
+        pipeline_name=dest.get_dlt_pipeline_name("catalog_source"),
+        destination=dlt.destinations.duckdb(dest.get_db_path_string()),
         dataset_name="catalog_source",
     )
     pipeline.run(
-        catalog_taxa(
-            assembly_taxa_df=assembly_taxa_df,
-            organism_taxa_df=organism_taxa_df,
-            outbreak_taxa_df=outbreak_taxa_df,
+        catalog_source(
+            assemblies_path=assemblies_path,
+            organisms_path=organisms_path,
+            workflows_path=workflows_path,
+            curated_taxa_path=curated_taxa_path,
+            outbreaks_path=outbreaks_path,
         )
     )

@@ -46,6 +46,12 @@ async def test_clear_caches_drops_cached_responses_and_keeps_live_state():
             "ena:study:PRJEB1234": "cached",
             "v1:assemblies:links": "cached",
             "v1:organisms:links:5833": "cached",
+            # A claim that a process is merging this job's shards. The process
+            # it was claimed by is the one that just went away.
+            "galaxy:kmindex_aggregating:v1:job1": "claimed",
+            # The aggregate that marker guarded costs thousands of downloads to
+            # rebuild and carries its own version, so it rides the restart out.
+            "galaxy:kmindex_agg:v4:job1:6:cohort+geography": "expensive",
             "assistant:session:abc123": "live conversation",
             "auth:session:def456": "logged-in user",
             "auth:pkce:state789": "in-flight login",
@@ -55,11 +61,12 @@ async def test_clear_caches_drops_cached_responses_and_keeps_live_state():
 
     cleared = await service.clear_caches()
 
-    assert cleared == 4
+    assert cleared == 5
     assert sorted(service.redis.values) == [
         "assistant:session:abc123",
         "auth:pkce:state789",
         "auth:session:def456",
+        "galaxy:kmindex_agg:v4:job1:6:cohort+geography",
         "ratelimit:203.0.113.5",
     ]
 
@@ -100,3 +107,29 @@ def test_startup_clears_caches_rather_than_flushing_the_database():
     assert "clear_caches()" in source
     assert "flushdb" not in source
     assert "flush_all" not in source
+
+
+@pytest.mark.asyncio
+async def test_keys_matching_stops_at_limit():
+    service = _service({f"kmindex:pending:request:r{n}": "{}" for n in range(5)})
+    service.redis.values["other:key"] = "{}"
+
+    keys = await service.keys_matching("kmindex:pending:request:*", limit=3)
+
+    assert len(keys) == 3
+    assert all(key.startswith("kmindex:pending:request:") for key in keys)
+
+
+@pytest.mark.asyncio
+async def test_keys_matching_redis_error_is_empty():
+    import redis.asyncio as redis
+
+    service = _service({"a": "1"})
+
+    async def broken(match, count=None):
+        raise redis.RedisError("down")
+        yield  # pragma: no cover -- makes this an async generator
+
+    service.redis.scan_iter = broken
+
+    assert await service.keys_matching("*", limit=10) == []

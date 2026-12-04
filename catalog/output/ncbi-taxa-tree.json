@@ -1,8 +1,8 @@
 {
-    "assembly_count": 5506,
+    "assembly_count": 5505,
     "children": [
         {
-            "assembly_count": 398,
+            "assembly_count": 397,
             "children": [
                 {
                     "assembly_count": 65,
@@ -1220,7 +1220,7 @@
                     "rank": "kingdom"
                 },
                 {
-                    "assembly_count": 331,
+                    "assembly_count": 330,
                     "children": [
                         {
                             "assembly_count": 10,
@@ -1485,7 +1485,7 @@
                             "rank": "phylum"
                         },
                         {
-                            "assembly_count": 228,
+                            "assembly_count": 227,
                             "children": [
                                 {
                                     "assembly_count": 93,
@@ -2584,7 +2584,7 @@
                                     "rank": "class"
                                 },
                                 {
-                                    "assembly_count": 88,
+                                    "assembly_count": 87,
                                     "children": [
                                         {
                                             "assembly_count": 28,
@@ -2887,13 +2887,13 @@
                                             "rank": "order"
                                         },
                                         {
-                                            "assembly_count": 60,
+                                            "assembly_count": 59,
                                             "children": [
                                                 {
-                                                    "assembly_count": 44,
+                                                    "assembly_count": 43,
                                                     "children": [
                                                         {
-                                                            "assembly_count": 43,
+                                                            "assembly_count": 42,
                                                             "children": [
                                                                 {
                                                                     "assembly_count": 1,
@@ -3271,13 +3271,6 @@
                                                                     "children": [],
                                                                     "name": "Rickettsia endosymbiont of Pantilius tunicatus",
                                                                     "ncbi_tax_id": "3066267",
-                                                                    "rank": "species"
-                                                                },
-                                                                {
-                                                                    "assembly_count": 1,
-                                                                    "children": [],
-                                                                    "name": "Rickettsia endosymbiont of Nabis limbatus",
-                                                                    "ncbi_tax_id": "3066268",
                                                                     "rank": "species"
                                                                 },
                                                                 {
@@ -7725,37 +7718,14 @@
                                                             "children": [
                                                                 {
                                                                     "assembly_count": 2,
-                                                                    "children": [
-                                                                        {
-                                                                            "assembly_count": 1,
-                                                                            "children": [],
-                                                                            "name": "Paracoccidioides brasiliensis Pb03",
-                                                                            "ncbi_tax_id": "482561",
-                                                                            "rank": "strain"
-                                                                        },
-                                                                        {
-                                                                            "assembly_count": 1,
-                                                                            "children": [],
-                                                                            "name": "Paracoccidioides brasiliensis Pb18",
-                                                                            "ncbi_tax_id": "502780",
-                                                                            "rank": "strain"
-                                                                        }
-                                                                    ],
+                                                                    "children": [],
                                                                     "name": "Paracoccidioides brasiliensis",
                                                                     "ncbi_tax_id": "121759",
                                                                     "rank": "species"
                                                                 },
                                                                 {
                                                                     "assembly_count": 1,
-                                                                    "children": [
-                                                                        {
-                                                                            "assembly_count": 1,
-                                                                            "children": [],
-                                                                            "name": "Paracoccidioides lutzii Pb01",
-                                                                            "ncbi_tax_id": "502779",
-                                                                            "rank": "strain"
-                                                                        }
-                                                                    ],
+                                                                    "children": [],
                                                                     "name": "Paracoccidioides lutzii",
                                                                     "ncbi_tax_id": "1048829",
                                                                     "rank": "species"
@@ -12963,7 +12933,7 @@
                                                                 {
                                                                     "assembly_count": 1,
                                                                     "children": [],
-                                                                    "name": "Cryptococcus gattii VGV",
+                                                                    "name": "Cryptococcus hyracis",
                                                                     "ncbi_tax_id": "2268382",
                                                                     "rank": "species"
                                                                 }
@@ -19109,55 +19079,6 @@
                                                                 {
                                                                     "assembly_count": 1,
                                                                     "children": [],
-                                                                    "name": "Caenorhabditis sp. 38 MB-2015",
-                                                                    "ncbi_tax_id": "1729975",
-                                                                    "rank": "species"
-                                                                },
-                                                                {
-                                                                    "assembly_count": 1,
-                                                                    "children": [],
-                                                                    "name": "Caenorhabditis sp. 21 LS-2015",
-                                                                    "ncbi_tax_id": "1737332",
-                                                                    "rank": "species"
-                                                                },
-                                                                {
-                                                                    "assembly_count": 1,
-                                                                    "children": [],
-                                                                    "name": "Caenorhabditis sp. 26 LS-2015",
-                                                                    "ncbi_tax_id": "1737333",
-                                                                    "rank": "species"
-                                                                },
-                                                                {
-                                                                    "assembly_count": 1,
-                                                                    "children": [],
-                                                                    "name": "Caenorhabditis sp. 31 LS-2015",
-                                                                    "ncbi_tax_id": "1737334",
-                                                                    "rank": "species"
-                                                                },
-                                                                {
-                                                                    "assembly_count": 1,
-                                                                    "children": [],
-                                                                    "name": "Caenorhabditis sp. 32 LS-2015",
-                                                                    "ncbi_tax_id": "1737335",
-                                                                    "rank": "species"
-                                                                },
-                                                                {
-                                                                    "assembly_count": 1,
-                                                                    "children": [],
-                                                                    "name": "Caenorhabditis sp. 39 LS-2015",
-                                                                    "ncbi_tax_id": "1737336",
-                                                                    "rank": "species"
-                                                                },
-                                                                {
-                                                                    "assembly_count": 1,
-                                                                    "children": [],
-                                                                    "name": "Caenorhabditis sp. 40 LS-2015",
-                                                                    "ncbi_tax_id": "1737337",
-                                                                    "rank": "species"
-                                                                },
-                                                                {
-                                                                    "assembly_count": 1,
-                                                                    "children": [],
                                                                     "name": "Caenorhabditis panamensis",
                                                                     "ncbi_tax_id": "2301259",
                                                                     "rank": "species"
@@ -19167,6 +19088,55 @@
                                                                     "children": [],
                                                                     "name": "Caenorhabditis becei",
                                                                     "ncbi_tax_id": "2301260",
+                                                                    "rank": "species"
+                                                                },
+                                                                {
+                                                                    "assembly_count": 1,
+                                                                    "children": [],
+                                                                    "name": "Caenorhabditis parvicauda",
+                                                                    "ncbi_tax_id": "2305859",
+                                                                    "rank": "species"
+                                                                },
+                                                                {
+                                                                    "assembly_count": 1,
+                                                                    "children": [],
+                                                                    "name": "Caenorhabditis uteleia",
+                                                                    "ncbi_tax_id": "2305860",
+                                                                    "rank": "species"
+                                                                },
+                                                                {
+                                                                    "assembly_count": 1,
+                                                                    "children": [],
+                                                                    "name": "Caenorhabditis quiockensis",
+                                                                    "ncbi_tax_id": "2305861",
+                                                                    "rank": "species"
+                                                                },
+                                                                {
+                                                                    "assembly_count": 1,
+                                                                    "children": [],
+                                                                    "name": "Caenorhabditis sulstoni",
+                                                                    "ncbi_tax_id": "2305862",
+                                                                    "rank": "species"
+                                                                },
+                                                                {
+                                                                    "assembly_count": 1,
+                                                                    "children": [],
+                                                                    "name": "Caenorhabditis waitukubuli",
+                                                                    "ncbi_tax_id": "2305864",
+                                                                    "rank": "species"
+                                                                },
+                                                                {
+                                                                    "assembly_count": 1,
+                                                                    "children": [],
+                                                                    "name": "Caenorhabditis tribulationis",
+                                                                    "ncbi_tax_id": "2306311",
+                                                                    "rank": "species"
+                                                                },
+                                                                {
+                                                                    "assembly_count": 1,
+                                                                    "children": [],
+                                                                    "name": "Caenorhabditis zanzibari",
+                                                                    "ncbi_tax_id": "2306312",
                                                                     "rank": "species"
                                                                 },
                                                                 {

@@ -21,11 +21,6 @@ export const BRC_PAGE_META = {
       "Browse genome assemblies available for analysis on BRC Analytics.",
     pageTitle: "Assemblies",
   },
-  ASSEMBLY_DETAIL: {
-    pageDescription:
-      "Select and configure workflows for genome analysis on BRC Analytics.",
-    pageTitle: "Analyze",
-  },
   ASSISTANT: {
     pageDescription:
       "Get AI-assisted help with genomic analysis on BRC Analytics.",
@@ -39,6 +34,15 @@ export const BRC_PAGE_META = {
     pageDescription:
       "Configure a custom workflow for genome analysis on BRC Analytics.",
     pageTitle: "Custom Workflow",
+  },
+  GENES: {
+    pageDescription:
+      "Search for genes across catalog assemblies on BRC Analytics.",
+    pageTitle: "Genes",
+  },
+  GENE_DETAIL: {
+    pageDescription: "View gene details on BRC Analytics.",
+    pageTitle: "Gene",
   },
   HOME: {
     pageDescription: BRC_DEFAULT_DESCRIPTION,

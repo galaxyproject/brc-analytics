@@ -2,7 +2,7 @@
 
 ## Assemblies not found on NCBI
 
-None
+- GCF_965196655.1
 
 ## Assemblies not found in UCSC list
 
@@ -22,7 +22,6 @@ None
 - GCA_051144965.1
 - GCF_000008445.1
 - GCF_000017685.1
-- GCF_000018225.1
 - GCF_000018225.1
 
 ## Species and strain combinations with multiple taxonomy IDs
@@ -52,8 +51,8 @@ None
 - Enterovirus alphacoxsackie: 150846, 156647
 - Enterovirus betarhino: 12131, 44130
 - Fusarium fujikuroi strain B14: 5127, 1215603
-- Fusarium oxysporum: 5507, 61366, 61374, 224912, 299031, 330941, 396575, 654392, 1229664, 1940294
 - Fusarium oxysporum strain Fo5176: 5507, 100902
+- Fusarium oxysporum: 5507, 61366, 61374, 224912, 299031, 330941, 396575, 654392, 1229664, 1940294
 - Fusarium vanettenii: 660122, 2747968
 - Fusarium verticillioides strain 7600: 117187, 334819
 - Gammapapillomavirus 11: 1070409, 1070413, 1195796
@@ -283,7 +282,6 @@ None
 - 126728: Bonamia ostreae
 - 138297: Plasmodium vinckei lentum
 - 138298: Plasmodium vinckei petteri
-- 178876: Cryptococcus neoformans
 - 180454: Anopheles gambiae str. PEST
 - 185431: Trypanosoma brucei brucei TREU927
 - 194440: Primate T-lymphotropic virus 1
@@ -322,7 +320,6 @@ None
 - 508771: Toxoplasma gondii ME49
 - 544711: Histoplasma capsulatum var. duboisii H88
 - 544712: Histoplasma capsulatum H143
-- 572307: Neospora caninum
 - 578460: Vairimorpha ceranae BRL01
 - 598745: Giardia duodenalis ATCC 50581
 - 658858: Giardia lamblia P15
@@ -389,6 +386,7 @@ None
 - 2956251: Orthopicobirnavirus equi
 - 2971765: Langya virus
 - 3048399: Betatorquevirus homini32
+- 3066268: Rickettsia endosymbiont of Nabis limbatus
 - 3429217: Hepatovirus fejalco
 - 3703201: 3703201
 - 3703354: 3703354
@@ -396,9 +394,11 @@ None
 ## Outdated assembly accessions
 
 - GCA_000855695.1 (current: GCA_000855695.2)
+- GCA_003336725.1 (current: GCA_003336725.2)
 - GCA_022627015.2 (current: GCA_022627015.3)
 - GCA_029168785.1 (current: GCA_029168785.2)
 - GCA_029168835.1 (current: GCA_029168835.2)
+- GCA_051549955.1 (current: GCA_051549955.2)
 - GCA_051943415.1 (current: GCA_051943415.2)
 - GCA_051943445.1 (current: GCA_051943445.2)
 - GCA_051943485.1 (current: GCA_051943485.2)
@@ -430,7 +430,10 @@ None
 - GCA_051996105.1 (current: GCA_051996105.2)
 - GCA_051996125.1 (current: GCA_051996125.2)
 - GCA_052058435.1 (current: GCA_052058435.2)
+- GCA_053754955.1 (current: GCA_053754955.2)
+- GCA_053754965.1 (current: GCA_053754965.2)
 - GCA_904845305.1 (current: GCA_904845305.2)
+- GCF_902374465.1 (current: GCF_902374465.2)
 - GCF_943734665.1 (current: GCF_943734665.2)
 
 ## Suppressed or retired genomes
@@ -470,7 +473,6 @@ None
 - GCF_001015335.1 (status: suppressed)
 - GCF_001021295.1 (status: suppressed)
 - GCF_001189475.1 (status: suppressed)
-- GCF_001552035.1 (status: suppressed)
 - GCF_001629985.1 (status: suppressed)
 - GCF_001876365.2 (status: suppressed)
 - GCF_001983325.1 (status: suppressed)
@@ -503,6 +505,7 @@ None
 ## GenBank assemblies with paired RefSeq accessions
 
 - GCA_002759435.3 (paired RefSeq: GCF_002759435.1)
+- GCA_031319335.1 (paired RefSeq: GCF_031319335.1)
 - GCA_050947815.1 (paired RefSeq: GCF_050947815.1)
 - GCA_943734665.2 (paired RefSeq: GCF_943734665.2)
 
@@ -517,6 +520,35 @@ List of taxa with assembly count 0: None
 List of taxonomic levels specified in parameters but absent in tree: None
 
 ## Unsuccessful dbt tests
+
+### `catalog_assemblies_unique_accessions` — status `warn`, 56 failing rows
+
+Got 56 results, configured to warn if != 0
+
+| unique_field | n_records |
+| --- | --- |
+| GCA_004786555.1 | 2 |
+| GCA_023969395.1 | 2 |
+| GCA_031116565.1 | 2 |
+| GCA_900537975.2 | 2 |
+| GCA_964014045.1 | 2 |
+| GCF_000002765.6 | 2 |
+| GCF_000003225.4 | 2 |
+| GCF_000007025.1 | 2 |
+| GCF_000007765.2 | 2 |
+| GCF_000008045.1 | 2 |
+| GCF_000012565.1 | 2 |
+| GCF_000013145.1 | 2 |
+| GCF_000013165.1 | 2 |
+| GCF_000018205.1 | 2 |
+| GCF_000018225.1 | 2 |
+| GCF_000026005.1 | 2 |
+| GCF_000165365.1 | 2 |
+| GCF_000165395.2 | 2 |
+| GCF_000166935.1 | 2 |
+| GCF_000237845.1 | 2 |
+
+_Showing 20 of 56 failing rows._
 
 ### `catalog_organism_taxa_in_organism_taxonomy` — status `warn`, 2 failing rows
 

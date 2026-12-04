@@ -1,24 +1,15 @@
 import datetime
-import gzip
-import io
 import json
 import logging
 import os
-import time
 import urllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-import bs4
 import duckdb
 import pandas as pd
-import requests
-from bs4 import BeautifulSoup
-from linkml_runtime.loaders import YAMLLoader
-from requests.exceptions import ConnectTimeout
 
-from .generated_schema import schema
-from .load import do_dlt_load
+from .load import LoadParams, do_dlt_load
 from .qc_utils import (
     format_list_section,
     format_markdown_table,
@@ -33,209 +24,9 @@ MAX_NCBI_URL_LENGTH = 2000  # The actual limit seems to be a bit over 4000
 log = logging.getLogger(__name__)
 
 
-def rate_limit_handler(request_call, max_retries=5):
-    response = request_call()
-    for attempt in range(max_retries):
-        if response.status_code != 429:
-            break
-        # Use Retry-After if provided, otherwise use exponential backoff
-        retry_after = max(
-            int(response.headers.get("Retry-After", 0)), 2 ** (attempt + 1)
-        )
-        print(f"Rate limited, waiting {retry_after} seconds")
-        time.sleep(retry_after)
-        response = request_call()
-    response.raise_for_status()
-    return response
-
-
-def post_ncbi_request(url, json_data, batch_size=1000, min_batch_size=50):
-    """
-    Makes a POST request to the NCBI API with error handling and rate limiting.
-    Handles pagination if the response contains next_page_token and processes requests in batches.
-    Adaptively reduces batch size if requests fail.
-
-    Args:
-      url: The API endpoint URL
-      json_data: The data to send in the request body
-      batch_size: Initial maximum number of items to process in a single request
-      min_batch_size: Minimum batch size to try before giving up
-
-    Returns:
-      List of all reports from paginated responses
-
-    Raises:
-      Exception: If the request fails or contains errors even with minimum batch size
-    """
-    all_reports = []
-    processed_count = 0
-
-    # Get the list of IDs to process (assuming they're in a list in the json_data)
-    id_key = next((k for k in json_data if isinstance(json_data[k], list)), None)
-    if not id_key:
-        raise ValueError("No list of IDs found in json_data")
-
-    ids = json_data[id_key]
-    total_ids = len(ids)
-    current_batch_size = batch_size
-
-    while processed_count < total_ids:
-        # Create a batch of IDs
-        batch = ids[processed_count : processed_count + current_batch_size]
-        batch_num = processed_count // current_batch_size + 1
-        print(
-            f"Processing batch {batch_num} (size: {len(batch)}, {processed_count}/{total_ids})"
-        )
-
-        # Create a new json_data with just the current batch
-        batch_data = {**json_data}
-        batch_data[id_key] = batch
-
-        # Add page_size parameter if not present
-        if "page_size" not in batch_data:
-            batch_data["page_size"] = 100
-
-        success = False
-        retry_count = 0
-
-        # Try with progressively smaller batch sizes until success or minimum reached
-        while not success and current_batch_size >= min_batch_size:
-            try:
-                batch_reports = []
-                inner_page = 1
-
-                # Remove any page token from previous attempts
-                if "page_token" in batch_data:
-                    del batch_data["page_token"]
-                if "next_page_token" in batch_data:
-                    del batch_data["next_page_token"]
-
-                while True:
-                    print(f"Requesting page {inner_page} (batch size: {len(batch)})")
-
-                    # Add page token to request if it exists
-                    if "next_page_token" in batch_data:
-                        batch_data["page_token"] = batch_data.pop("next_page_token")
-
-                    # Use rate_limit_handler to make the request with proper retry logic
-                    response = rate_limit_handler(
-                        lambda data=batch_data: requests.post(url, json=data)
-                    )
-
-                    if response.status_code != 200:
-                        raise Exception(
-                            f"Failed to fetch data: {response.status_code} {response.text}"
-                        )
-
-                    data = response.json()
-
-                    if "reports" not in data:
-                        if "total_count" in data:
-                            # API returned total_count but no reports, likely too many results
-                            total = data["total_count"]
-                            print(f"API returned total_count of {total} but no reports")
-                            raise ValueError(
-                                "Too many results, need to reduce batch size"
-                            )
-                        else:
-                            # Some other issue with the response
-                            raise Exception(f"Unexpected response format: {data}")
-                    else:
-                        invalid = [r for r in data["reports"] if r.get("errors")]
-                        if invalid:
-                            for r in invalid:
-                                print(
-                                    f"Warning: Skipping unrecognized taxonomy ID(s): {r.get('query', [])}"
-                                )
-                            data["reports"] = [
-                                r for r in data["reports"] if not r.get("errors")
-                            ]
-
-                    batch_reports.extend(data["reports"])
-
-                    next_page_token = data.get("next_page_token")
-                    if not next_page_token:
-                        break
-
-                    batch_data["next_page_token"] = next_page_token
-                    inner_page += 1
-
-                # If we get here, the batch was processed successfully
-                all_reports.extend(batch_reports)
-                processed_count += len(batch)
-                success = True
-
-            except ValueError as e:
-                # Specific error for batch size issues
-                if "reduce batch size" in str(e):
-                    retry_count += 1
-                    current_batch_size = max(current_batch_size // 2, min_batch_size)
-                    print(f"Reducing batch size to {current_batch_size}")
-
-                    # If we're at the minimum batch size, try with an even smaller page_size
-                    if (
-                        current_batch_size == min_batch_size
-                        and batch_data["page_size"] > 10
-                    ):
-                        batch_data["page_size"] = batch_data["page_size"] // 2
-                        new_page_size = batch_data["page_size"]
-                        print(f"Also reducing page_size to {new_page_size}")
-                else:
-                    # Not a batch size issue, re-raise
-                    raise
-            except Exception as e:
-                # For other exceptions, also try reducing batch size
-                retry_count += 1
-                if retry_count <= 3:  # Limit retries
-                    current_batch_size = max(current_batch_size // 2, min_batch_size)
-                    print(
-                        f"Request failed. Reducing batch size to {current_batch_size}"
-                    )
-                else:
-                    # Too many retries, give up
-                    msg = f"Failed after {retry_count} retries with size {current_batch_size}"
-                    raise Exception(msg) from e
-
-        # If we couldn't process even with minimum batch size, raise exception
-        if not success:
-            msg = f"Failed to process batch even with minimum size of {min_batch_size}"
-            raise Exception(msg)
-
-        # Reset for next batch
-
-    return all_reports
-
-
-def read_dataframe_from_yaml(yaml_path, schema_model, list_key):
-    """
-    Reads a YAML file using a given Pydantic model, and creates a dataframe from a list of entities provided by the data.
-
-    Args:
-        yaml_path: Path of the YAML file to read.
-        schema_model: Pydantic model representing the root schema class for the YAML file.
-        list_key: Key of the root object in which the list of entities is held.
-
-    Returns:
-        df: Dataframe representing the list of entities.
-    """
-    yaml_data = YAMLLoader().load(source=yaml_path, target_class=schema_model)
-    return pd.DataFrame(row.model_dump() for row in getattr(yaml_data, list_key))
-
-
-def read_assemblies(assemblies_path):
-    return read_dataframe_from_yaml(assemblies_path, schema.Assemblies, "assemblies")
-
-
-def read_organisms(organisms_path):
-    return read_dataframe_from_yaml(
-        organisms_path, schema.Organisms, "organisms"
-    ).astype({"taxonomy_id": "string"})
-
-
-def read_outbreaks(outbreaks_path):
-    if outbreaks_path is None:
-        return None
-    return read_dataframe_from_yaml(outbreaks_path, schema.Outbreaks, "outbreaks")
+def save_json_file(path: str | Path, obj, **json_opts):
+    with open(path, "w", encoding="utf-8") as file:
+        json.dump(obj, file, **json_opts)
 
 
 def match_taxonomic_group(tax_id, lineage, taxonomic_groups):
@@ -323,10 +114,9 @@ def get_species_df(assembly_taxonomy_df, taxonomic_group_sets, taxonomic_levels)
             "lineageTaxonomyIds": assembly_taxonomy_df["lineage_taxonomy_ids"].map(
                 lambda ids: ",".join([str(id) for id in ids])
             ),
-            # All available common names, genbank common name first (ordering set
-            # in the taxonomy_lineages_with_names dbt model). Serialized as JSON
-            # because names may contain arbitrary characters (including commas).
-            "commonNames": assembly_taxonomy_df["common_names"].map(
+            # Miscellaneous names for the taxon (including ancestors up to species level);
+            # serialized as JSON because names may contain arbitrary characters (including commas).
+            "otherNames": assembly_taxonomy_df["other_names"].map(
                 lambda names: json.dumps(list(names))
             ),
             **taxonomic_group_columns,
@@ -347,9 +137,18 @@ def get_species_tree(assemblies_df, taxonomic_levels):
     Returns:
       A nested tree structure of species
     """
-    # Generate the tree, filling NA in the assemblies dataframe to enable grouping for absent values
+    # Generate the tree, filling NA in the assemblies dataframe (limited to taxon columns) to enable grouping for absent values
+    all_taxonomic_level_column_names = [
+        get_key(level)
+        for level in taxonomic_levels
+        for get_key in (get_taxonomic_level_key, get_taxonomic_level_id_key)
+    ]
     return get_species_subtree(
-        "root", "1", "NA", assemblies_df.fillna(""), taxonomic_levels
+        "root",
+        "1",
+        "NA",
+        assemblies_df[all_taxonomic_level_column_names].fillna(""),
+        taxonomic_levels,
     )
 
 
@@ -403,169 +202,132 @@ def get_species_subtree(
     }
 
 
-def get_genome_row(genome_info):
-    refseq_category = genome_info["assembly_info"].get("refseq_category")
+def get_genome_row(genome_info: pd.Series):
+    # Some values may be None; see NcbiGenome definition in ncbi_api.py
+    infraspecific_names = genome_info["organism"]["infraspecific_names"]
+    current_accession = genome_info["current_accession"]
+    refseq_category = genome_info["assembly_info"]["refseq_category"]
+    assembly_status = genome_info["assembly_info"]["assembly_status"]
+    annotation_info = genome_info["annotation_info"]
     return {
-        "strain": genome_info["organism"]
-        .get("infraspecific_names", {})
-        .get("strain", ""),
+        "strain": None
+        if infraspecific_names is None
+        # infraspecific_names is a mapping of arbitrary strings, so the "strain" entry is not assumed to exist
+        else infraspecific_names.get("strain"),
         "taxonomyId": str(genome_info["organism"]["tax_id"]),
         "releaseDate": genome_info["assembly_info"]["release_date"],
         "accession": genome_info["accession"],
-        "currentAccession": genome_info.get(
-            "current_accession", genome_info["accession"]
-        ),
+        "currentAccession": genome_info["accession"]
+        if current_accession is None
+        else current_accession,
         "isRef": refseq_category == "reference genome",
         "level": genome_info["assembly_info"]["assembly_level"],
-        "assemblyStatus": genome_info["assembly_info"].get(
-            "assembly_status", "ASSEMBLY_STATUS_UNKNOWN"
-        ),
-        "chromosomeCount": genome_info["assembly_stats"].get(
-            "total_number_of_chromosomes"
-        ),
+        "assemblyStatus": "ASSEMBLY_STATUS_UNKNOWN"
+        if assembly_status is None
+        else assembly_status,
+        "chromosomeCount": genome_info["assembly_stats"]["total_number_of_chromosomes"],
         "length": genome_info["assembly_stats"]["total_sequence_length"],
-        "scaffoldCount": genome_info["assembly_stats"].get("number_of_scaffolds"),
-        "scaffoldN50": genome_info["assembly_stats"].get("scaffold_n50"),
-        "scaffoldL50": genome_info["assembly_stats"].get("scaffold_l50"),
-        "coverage": genome_info["assembly_stats"].get("genome_coverage"),
-        "gcPercent": genome_info["assembly_stats"].get("gc_percent"),
-        "annotationStatus": genome_info.get("annotation_info", {}).get("status"),
-        "pairedAccession": genome_info.get("paired_accession"),
+        "scaffoldCount": genome_info["assembly_stats"]["number_of_scaffolds"],
+        "scaffoldN50": genome_info["assembly_stats"]["scaffold_n50"],
+        "scaffoldL50": genome_info["assembly_stats"]["scaffold_l50"],
+        "coverage": genome_info["assembly_stats"]["genome_coverage"],
+        "gcPercent": genome_info["assembly_stats"]["gc_percent"],
+        "annotationStatus": None
+        if annotation_info is None
+        else annotation_info["status"],
+        "pairedAccession": genome_info["paired_accession"],
     }
 
 
-def get_biosample_data(genome_info):
-    return {
-        "accession": genome_info["accession"],
-        "biosample": genome_info["assembly_info"]["biosample"]["accession"],
-        "sample_ids": ",".join(
-            [
-                f"{sample['db']}:{sample['value']}"
-                for sample in genome_info["assembly_info"]["biosample"].get(
-                    "sample_ids", ""
-                )
-                if "db" in sample
-            ]
-        ),
-    }
-
-
-def get_genomes_and_primarydata_df(accessions):
+def get_genomes_df(source_ncbi_genomes_df: pd.DataFrame) -> pd.DataFrame:
     """
-    Fetches genome information and creates DataFrames for genomes and biosample data.
+    Takes loaded NCBI genomes and creates a DataFrame for genomes data.
 
     Args:
-      accessions: List of genome accessions to fetch information for
+      source_ncbi_genomes_df: Dataframe of genome metadata loaded via dlt
 
     Returns:
-      Tuple of (genomes_df, biosample_df)
+      Genomes DataFrame
     """
-    # Convert pandas Series to list if necessary
-    if isinstance(accessions, pd.Series):
-        accessions = accessions.tolist()
-
-    url = "https://api.ncbi.nlm.nih.gov/datasets/v2/genome/dataset_report"
-
-    # Use post_ncbi_request with adaptive batch sizing
-    reports = post_ncbi_request(
-        url,
-        {
-            "accessions": accessions,
-            "filters": {
-                "assembly_version": "all_assemblies"  # Include old or suppressed assemblies
-            },
-            "page_size": 500,  # Initial page size for pagination
-        },
+    json_column_names = [
+        "annotation_info",
+        "assembly_info",
+        "assembly_stats",
+        "organism",
+    ]
+    parsed_json_columns = source_ncbi_genomes_df[json_column_names].map(
+        lambda v: None if v is None else json.loads(v)
     )
-
-    return (
-        pd.DataFrame(data=[get_genome_row(info) for info in reports]),
-        pd.DataFrame(
-            data=[
-                get_biosample_data(info)
-                for info in reports
-                if "biosample" in info["assembly_info"]
-            ]
-        ),
-    )
+    ncbi_genomes_df = source_ncbi_genomes_df.assign(**parsed_json_columns)
+    return ncbi_genomes_df.apply(get_genome_row, axis="columns", result_type="expand")
 
 
-def _get_gene_model_urls_from_genark_list():
-    """Download and parse the genArkFileList.txt.gz file to extract GTF URLs.
+def _get_gene_model_urls_from_genark_list(gen_ark_file_list: pd.DataFrame):
+    """Extract GTF URLs from loaded file list.
 
     Returns:
         dict: A dictionary mapping genome assembly IDs to their GTF file URLs
     """
 
-    print("Downloading genArkFileList.txt.gz...")
-    genark_url = "https://hgdownload.soe.ucsc.edu/hubs/genArkFileList.txt.gz"
     download_base_url = "https://hgdownload.soe.ucsc.edu/hubs"
-    response = requests.get(genark_url)
-    response.raise_for_status()
 
     # Dictionary to store the best GTF URL for each assembly ID
     gene_model_urls = {}
 
     # Process the gzipped file content
-    with gzip.GzipFile(fileobj=io.BytesIO(response.content)) as f:
-        for line in f:
-            line = line.decode("utf-8").strip()
-            # Filter for GTF files
-            if line.endswith(".gtf.gz"):
-                # Extract assembly ID from the path
-                # Format: GCF/001/559/675/GCF_001559675.1/genes/GCF_001559675.1.ncbiGene.gtf.gz
-                parts = line.split("/")
+    for line in gen_ark_file_list["path"]:
+        # Filter for GTF files
+        if line.endswith(".gtf.gz"):
+            # Extract assembly ID from the path
+            # Format: GCF/001/559/675/GCF_001559675.1/genes/GCF_001559675.1.ncbiGene.gtf.gz
+            parts = line.split("/")
 
-                # We need at least 7 parts to have a valid path with genes directory
-                if len(parts) >= 7:
-                    # Check if the 6th part (index 5) is 'genes'
-                    if parts[5] == "genes":
-                        # The assembly ID is in the 5th position (index 4)
-                        asm_id = parts[4]
+            # We need at least 7 parts to have a valid path with genes directory
+            if len(parts) >= 7:
+                # Check if the 6th part (index 5) is 'genes'
+                if parts[5] == "genes":
+                    # The assembly ID is in the 5th position (index 4)
+                    asm_id = parts[4]
 
-                        if asm_id:
-                            # Apply the same priority logic as before
-                            url = urllib.parse.urljoin(f"{download_base_url}/", line)
+                    if asm_id:
+                        # Apply the same priority logic as before
+                        url = urllib.parse.urljoin(f"{download_base_url}/", line)
 
-                            # If we haven't seen this assembly yet, add it
-                            if asm_id not in gene_model_urls:
+                        # If we haven't seen this assembly yet, add it
+                        if asm_id not in gene_model_urls:
+                            gene_model_urls[asm_id] = url
+                        else:
+                            # Apply priority logic: ncbiRefSeq > ncbiGene > augustus
+                            current_url = gene_model_urls[asm_id]
+
+                            # Replace with higher priority URL if found
+                            if "ncbiRefSeq" in url and "ncbiRefSeq" not in current_url:
                                 gene_model_urls[asm_id] = url
-                            else:
-                                # Apply priority logic: ncbiRefSeq > ncbiGene > augustus
-                                current_url = gene_model_urls[asm_id]
-
-                                # Replace with higher priority URL if found
-                                if (
-                                    "ncbiRefSeq" in url
-                                    and "ncbiRefSeq" not in current_url
-                                ):
-                                    gene_model_urls[asm_id] = url
-                                elif "ncbiGene" in url and not any(
-                                    x in current_url for x in ["ncbiRefSeq"]
-                                ):
-                                    gene_model_urls[asm_id] = url
-                                elif "augustus" in url and not any(
-                                    x in current_url for x in ["ncbiRefSeq", "ncbiGene"]
-                                ):
-                                    gene_model_urls[asm_id] = url
+                            elif "ncbiGene" in url and not any(
+                                x in current_url for x in ["ncbiRefSeq"]
+                            ):
+                                gene_model_urls[asm_id] = url
+                            elif "augustus" in url and not any(
+                                x in current_url for x in ["ncbiRefSeq", "ncbiGene"]
+                            ):
+                                gene_model_urls[asm_id] = url
 
     print(f"Found GTF URLs for {len(gene_model_urls)} assemblies")
     return gene_model_urls
 
 
-def add_gene_model_url(genomes_df: pd.DataFrame):
+def add_gene_model_url(genomes_df: pd.DataFrame, gen_ark_file_list: pd.DataFrame):
     """Add gene model URLs to the genomes DataFrame using the genArkFileList.txt.gz file.
 
     Args:
         genomes_df: DataFrame containing genome information with 'accession' column
+        gen_ark_file_list: DataFrame containing file paths loaded from genArkFileList.txt.gz.
 
     Returns:
         DataFrame with added 'geneModelUrl' column
     """
-    print("Fetching gene model URLs from genArkFileList.txt.gz")
-
     # Get all gene model URLs at once
-    gene_model_urls = _get_gene_model_urls_from_genark_list()
+    gene_model_urls = _get_gene_model_urls_from_genark_list(gen_ark_file_list)
 
     # Map accessions to URLs
     gene_model_url_series = genomes_df["accession"].map(gene_model_urls)
@@ -610,16 +372,20 @@ def report_missing_values(
     return missing_values
 
 
-def report_inconsistent_taxonomy_ids(df):
+def report_inconsistent_taxonomy_ids(df: pd.DataFrame):
     inconsistent_ids_series = (
-        df.groupby(["species", "strain"])
+        # Rows with missing species can't be reported on meaningfully
+        df.dropna(subset="species")
+        # Get species/strain combinations with multiple taxonomy IDs
+        .groupby(["species", "strain"], dropna=False)
         .filter(lambda g: g["taxonomyId"].nunique() > 1)
-        .groupby(["species", "strain"])["taxonomyId"]
+        # Get taxonomy IDs for each group
+        .groupby(["species", "strain"], dropna=False)["taxonomyId"]
         .apply(set)
     )
     inconsistent_ids_strings = [
         (
-            f"{species} strain {strain}" if strain else species,
+            f"{species} strain {strain}" if pd.notna(strain) else species,
             # Sort the IDs, since set iteration order isn't consistent between runs
             ", ".join([str(id) for id in sorted(ids, key=int)]),
         )
@@ -681,263 +447,18 @@ def do_taxonomy_tree_checks(tree, taxonomic_levels, assembly_count):
     }
 
 
-def fetch_sra_metadata(srs_ids, batch_size=20):
-    """
-    Fetches metadata for a list of SRS IDs from the SRA database.
-
-    This function retrieves metadata for a given list of SRS (SRA Sample) IDs by querying the NCBI and EBI databases.
-    It fetches the metadata in batches and handles retries and waiting mechanisms for failed requests. The metadata includes
-    information about the experiment, platform, instrument, library, and associated files.
-
-    Args:
-      srs_ids (list): A list of SRS IDs to fetch metadata for.
-      batch_size (int, optional): The number of SRS IDs to process in each batch. Defaults to 20.
-
-    Returns:
-      dict: A dictionary containing the fetched metadata, organized by sample accession and run accession.
-
-    Raises:
-      Exception: If the data could not be fetched after the specified number of retries or if duplicate entries are found.
-    """
-
-    def fetch_url_data(url, counter=0, counter_limit=2, wait_time=2, num_retry=3):
-        """
-        Fetches data from a given URL with retry and wait mechanisms.
-        Args:
-          url (str): The URL to fetch data from.
-          counter (int, optional): The current retry counter. Defaults to 0.
-          counter_limit (int, optional): The maximum number of retries before waiting. Defaults to 3.
-          wait_time (int, optional): The time to wait before retrying in seconds. Defaults to 5.
-          num_retry (int, optional): The number of retry attempts. Defaults to 3.
-        Returns:
-          tuple: A tuple containing the JSON response and the updated counter.
-        Raises:
-          Exception: If the data could not be fetched after the specified number of retries.
-        """
-        if counter > counter_limit:
-            time.sleep(wait_time)
-            counter = 0
-
-        response = requests.get(url)
-        while num_retry > 0 and response.status_code != 200:
-            time.sleep(wait_time)
-            log.debug(
-                f"Failed to fetch, status: {response.status_code}, url: {url}. Retrying..."
-            )
-            response = requests.get(url)
-            num_retry -= 1
-
-        if num_retry <= 0:
-            raise Exception(
-                f"Failed to fetch, status: {response.status_code}, url: {url} "
-            )
-        log.debug(f"Fetching data from {url}")
-        return response, counter + 1
-
-    if srs_ids is None:
-        return None
-
-    data = {}
-    counter = 0
-    samples_processed = 0
-    for i in range(0, len(srs_ids), batch_size):
-        print(
-            f"Processing metadata for samples: {samples_processed} of {len(srs_ids)}",
-            end="\r",
-        )
-        batch_srs_id = srs_ids[i : i + batch_size]
-        samples_processed += len(batch_srs_id)
-        search_data, counter = fetch_url_data(
-            f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=sra&term={'+OR+'.join(batch_srs_id)}&retmode=json&retmax=1000",
-            counter,
-        )
-        search_data = search_data.json()
-
-        if int(search_data.get("esearchresult", {}).get("count", 0)) == 0:
-            log.debug(f"No SRR IDs found for SRS {batch_srs_id}")
-            return None
-
-        # Extract SRR IDs
-        srr_ids = search_data.get("esearchresult", {}).get("idlist", [])
-        if srr_ids:
-            for i in range(0, len(srr_ids), batch_size):
-                batch_srr_id = srr_ids[i : i + batch_size]
-                summary_data, counter = fetch_url_data(
-                    f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=sra&id={','.join(batch_srr_id)}&retmode=json&retmax=1000",
-                    counter,
-                )
-                summary_data = summary_data.json()
-                if "result" in summary_data:
-                    for result in summary_data["result"]["uids"]:
-                        exp_soup = BeautifulSoup(
-                            f"<Root>{summary_data['result'][result]['expxml']}</Root>",
-                            "xml",
-                        )
-                        run_soup = BeautifulSoup(
-                            f"<Root>{summary_data['result'][result]['runs']}</Root>",
-                            "xml",
-                        )
-
-                        library_layout = exp_soup.find("LIBRARY_LAYOUT").find().name
-                        title = exp_soup.find("Title").text
-                        platform = exp_soup.find("Platform").text
-                        instrument = exp_soup.find("Platform")["instrument_model"]
-                        organism_name = exp_soup.find("Organism").get(
-                            "ScientificName", ""
-                        )
-                        total_spots = exp_soup.find("Statistics")["total_spots"]
-                        total_bases = exp_soup.find("Statistics")["total_bases"]
-
-                        sra_experiment_acc = exp_soup.find("Experiment")["acc"]
-                        sra_sample_acc = exp_soup.find("Sample")["acc"]
-                        sra_study_acc = exp_soup.find("Study")["acc"]
-                        sra_submitter_acc = exp_soup.find("Submitter")["acc"]
-
-                        library_name = (
-                            exp_soup.find("LIBRARY_NAME").text
-                            if exp_soup.find("LIBRARY_NAME")
-                            else ""
-                        )
-                        library_strategy = (
-                            exp_soup.find("LIBRARY_STRATEGY").text
-                            if exp_soup.find("LIBRARY_STRATEGY")
-                            else ""
-                        )
-                        library_source = (
-                            exp_soup.find("LIBRARY_SOURCE").text
-                            if exp_soup.find("LIBRARY_SOURCE")
-                            else ""
-                        )
-                        library_selection = (
-                            exp_soup.find("LIBRARY_SELECTION").text
-                            if exp_soup.find("LIBRARY_SELECTION")
-                            else ""
-                        )
-                        bioproject_elem = exp_soup.find("Bioproject")
-                        bioproject = bioproject_elem.text if bioproject_elem else ""
-
-                        for run in run_soup.find_all("Run"):
-                            sra_run_acc = run["acc"]
-                            run_total_bases = run["total_bases"]
-                            run_total_spots = run["total_spots"]
-
-                            d = {
-                                "title": title,
-                                "platform": platform,
-                                "instrument": instrument,
-                                "total_spots": total_spots,
-                                "total_bases": total_bases,
-                                "bioproject": bioproject,
-                                "organism_name": organism_name,
-                                "library_name": library_name,
-                                "library_layout": library_layout,
-                                "library_strategy": library_strategy,
-                                "library_source": library_source,
-                                "library_selection": library_selection,
-                                "sra_experiment_acc": sra_experiment_acc,
-                                "sra_run_acc": sra_run_acc,
-                                "sra_sample_acc": sra_sample_acc,
-                                "sra_study_acc": sra_study_acc,
-                                "sra_submitter_acc": sra_submitter_acc,
-                                "run_total_bases": run_total_bases,
-                                "run_total_spots": run_total_spots,
-                            }
-
-                            if sra_sample_acc in data:
-                                if sra_run_acc in data[sra_sample_acc]:
-                                    raise Exception(
-                                        f"Duplicate biosample run_acc {sra_run_acc} found {sra_sample_acc}"
-                                    )
-                                else:
-                                    data[sra_sample_acc][sra_run_acc] = d
-                            else:
-                                data[sra_sample_acc] = {sra_run_acc: d}
-    print(
-        f"Processing metadata for samples: {samples_processed} of {len(srs_ids)}",
-        end="\n",
-    )
-    samples_processed = 0
-    for sample_acc in data:
-        print(f"Adding file urls to : {samples_processed} of {len(data)}", end="\r")
-        samples_processed += 1
-        # Fetch url, file size and md5 for raw/primary data files
-        file_list_data, counter = fetch_url_data(
-            f"https://www.ebi.ac.uk/ena/portal/api/filereport?accession={sample_acc}&result=read_run&format=json&retmax=1000",
-            counter,
-        )
-        file_list_data = file_list_data.json()
-        for result in file_list_data:
-            if result["run_accession"] not in data[sample_acc]:
-                raise Exception(
-                    f"Not metadata found for {result['run_accession']} {sample_acc}"
-                )
-            if "fastq_ftp" in data[sample_acc][result["run_accession"]]:
-                raise Exception(
-                    f"Duplicate file list entry for {result['run_accession']}  {sample_acc}"
-                )
-
-            data[sample_acc][result["run_accession"]]["file_urls"] = result["fastq_ftp"]
-            data[sample_acc][result["run_accession"]]["file_size"] = result[
-                "fastq_bytes"
-            ]
-            data[sample_acc][result["run_accession"]]["file_md5"] = result["fastq_md5"]
-
-            data[sample_acc][result["run_accession"]]["file_urls"] = result["fastq_ftp"]
-            data[sample_acc][result["run_accession"]]["file_size"] = result[
-                "fastq_bytes"
-            ]
-            data[sample_acc][result["run_accession"]]["file_md5"] = result["fastq_md5"]
-
-            if not len(data[sample_acc][result["run_accession"]]["file_urls"]):
-                # Some raw or primary data has been uploaded but not properly processed by SRA.
-                # These files will lack https/ftp URLs and statistics, looks like these are
-                # BAM files that are labeled as FASTQ.
-                # For these, we can retrieve S3 links instead.
-                file_list_data, counter = fetch_url_data(
-                    "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=sra&id=SRR25741043&retmode=xml",
-                    counter,
-                )
-                srafile_soup = BeautifulSoup(file_list_data.text, "xml")
-                for file in srafile_soup.findAll("SRAFile"):
-                    if file["supertype"] == "Original":
-                        alternatives = file.find("Alternatives")
-                        data[sample_acc][result["run_accession"]]["file_urls"] = (
-                            alternatives["url"]
-                        )
-                        data[sample_acc][result["run_accession"]]["file_size"] = file[
-                            "size"
-                        ]
-                        data[sample_acc][result["run_accession"]]["file_md5"] = file[
-                            "md5"
-                        ]
-    print(f"Adding file urls to : {samples_processed} of {len(data)}", end="\n")
-    return data
-
-
-def report_missing_ploidy_info(genomes_df, organisms_df):
+def report_missing_ploidy_info(genomes_df: pd.DataFrame):
     """
     Reports assemblies that are missing ploidy information.
 
     Args:
-        genomes_df: DataFrame containing genome information
-        organisms_df: DataFrame containing organism information, including ploidy information
+        genomes_df: DataFrame containing genome information and ploidy information
 
     Returns:
         A list of tuples containing (accession, speciesTaxonomyId) for assemblies without ploidy information
     """
-    # Create a mapping from taxonomy_id to ploidy
-    ploidy_map = organisms_df.set_index("taxonomy_id")["ploidy"].to_dict()
-
-    # Create a DataFrame with just the relevant columns for the check
-    check_df = genomes_df[["accession", "speciesTaxonomyId", "species"]].copy()
-
-    # Check which species tax IDs we have ploidy information for
-    check_df["has_ploidy"] = check_df["speciesTaxonomyId"].apply(
-        lambda tax_id: tax_id in ploidy_map
-    )
-
     # Find assemblies where we have no ploidy information
-    missing_ploidy = check_df[~check_df["has_ploidy"]]
+    missing_ploidy = genomes_df[genomes_df["ploidy"].isna()]
     missing_count = len(missing_ploidy)
 
     if missing_count > 0:
@@ -946,7 +467,13 @@ def report_missing_ploidy_info(genomes_df, organisms_df):
         for _, row in missing_ploidy.iterrows():
             print(f"  {row['accession']}: {row['speciesTaxonomyId']}")
 
-    return list(zip(missing_ploidy["accession"], missing_ploidy["speciesTaxonomyId"]))
+    return list(
+        zip(
+            missing_ploidy["accession"],
+            missing_ploidy["speciesTaxonomyId"],
+            strict=True,
+        )
+    )
 
 
 def check_missing_outbreak_descendants(outbreak_taxonomy_ids, all_taxonomy_ids):
@@ -1357,8 +884,8 @@ def build_taxon_maps(taxonomy_df):
         Tuple of (name_map, rank_map) dicts keyed by taxonomy ID string
     """
     taxon_id_strings = taxonomy_df["taxonomy_id"].astype("string")
-    name_map = dict(zip(taxon_id_strings, taxonomy_df["taxon_name"]))
-    rank_map = dict(zip(taxon_id_strings, taxonomy_df["rank"]))
+    name_map = dict(zip(taxon_id_strings, taxonomy_df["taxon_name"], strict=True))
+    rank_map = dict(zip(taxon_id_strings, taxonomy_df["rank"], strict=True))
     return name_map, rank_map
 
 
@@ -1402,73 +929,80 @@ def get_outbreak_taxonomy_ids(
     )
 
 
-def save_taxonomy_mapping(taxonomy_ids, taxon_name_map, taxon_rank_map, output_path):
+def save_taxonomy_mapping(
+    source_outbreaks_df: pd.DataFrame | None,
+    taxon_name_map: dict[str, str],
+    taxon_rank_map: dict[str, str],
+    output_path: str,
+):
     """
     Create and save a TSV file with taxonomy ID to name and rank mapping.
 
     Args:
-        taxonomy_ids: List of taxonomy IDs to include in the mapping
+        source_outbreaks_df: Outbreak definitions containing resolved taxonomy IDs
+        taxon_name_map: Mapping of taxonomy ID (as string) to name
+        taxon_rank_map: Mapping of taxonomy ID (as string) to rank
         output_path: Path to save the TSV file
     """
-    if not taxonomy_ids:
+    if source_outbreaks_df is None:
         return
 
-    # Create DataFrame with taxonomy ID, name, and rank
-    rows = []
-    for tax_id in taxonomy_ids:
-        if str(tax_id) in taxon_name_map:
-            rows.append(
-                {
-                    "taxonomy_id": tax_id,
-                    "name": taxon_name_map.get(str(tax_id), ""),
-                    "rank": taxon_rank_map.get(str(tax_id), ""),
-                }
-            )
+    taxonomy_mapping_df = source_outbreaks_df[
+        ["source_taxonomy_id", "taxonomy_id", "highlight_descendant_taxonomy_ids"]
+    ]
+    taxonomy_id_strings = taxonomy_mapping_df["taxonomy_id"].astype("string")
+    taxonomy_mapping_df = taxonomy_mapping_df.assign(
+        highlight_descendant_taxonomy_ids=taxonomy_mapping_df[
+            "highlight_descendant_taxonomy_ids"
+        ].map(lambda ids: ",".join([str(id) for id in ids]), na_action="ignore"),
+        name=taxonomy_id_strings.map(taxon_name_map, na_action="ignore"),
+        rank=taxonomy_id_strings.map(taxon_rank_map, na_action="ignore"),
+    )
 
     # Save to TSV file
-    if rows:
-        pd.DataFrame(rows).to_csv(output_path, index=False, sep="\t")
-        print(f"Wrote taxonomy mapping to {output_path}")
+    taxonomy_mapping_df.to_csv(output_path, index=False, sep="\t")
+    print(f"Wrote taxonomy mapping to {output_path}")
 
 
-def add_galaxy_datacache_url(genomes_df, base_url, timeout=30):
+def save_workflow_taxonomy_mapping(source_workflows_df: pd.DataFrame, output_path: str):
+    """
+    Save a TSV file of workflows' resolved taxonomy IDs, for the TS build to read.
+
+    Args:
+        source_workflows_df: Workflow definitions containing resolved taxonomy IDs
+        output_path: Path to save the TSV file
+    """
+    source_workflows_df[["source_taxonomy_id", "taxonomy_id"]].dropna().to_csv(
+        output_path, index=False, sep="\t"
+    )
+    print(f"Wrote workflow taxonomy mapping to {output_path}")
+
+
+def add_galaxy_datacache_url(
+    genomes_df, normalized_base_url, directory_listing: pd.DataFrame
+):
     """
     Add Galaxy Datacache URLs to genomes dataframe after validating they exist.
 
-    Fetches the parent directory listing once and checks accession membership
-    against it, rather than issuing a request per accession.
-
     Args:
         genomes_df: DataFrame containing genome information with 'accession' column
-        base_url: Base URL used to construct the datacache link per accession
-        timeout: Timeout in seconds for the listing request (default: 30)
+        normalized_base_url: Base URL used to construct the datacache link per accession. Must end in a slash.
+        directory_listing: DataFrame containing link URLs from the datacache directory listing.
 
     Returns:
         tuple: (updated genomes_df with galaxyDatacacheUrl column, list of missing accessions)
     """
     genomes_df = genomes_df.copy()
 
-    if not base_url:
-        genomes_df["galaxyDatacacheUrl"] = ""
-        return genomes_df, []
-
-    normalized_base_url = base_url if base_url.endswith("/") else f"{base_url}/"
-
     print("Validating Galaxy Datacache URLs...")
 
-    response = requests.get(normalized_base_url, timeout=timeout)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "html.parser")
     available = {
         href[:-1]
-        for link in soup.find_all("a")
-        if isinstance(link, bs4.element.Tag)
-        and isinstance(href := link.get("href"), str)
-        and href.endswith("/")
-        and not href.startswith(("/", ".", "?", "http"))
+        for href in directory_listing["url"]
+        if href.endswith("/") and not href.startswith(("/", ".", "?", "http"))
     }
 
-    # If the response's contents are not as expected, we'd otherwise
+    # If the listing's contents are not as expected, we'd otherwise
     # silently mark every accession as missing. Fail loudly instead.
     if not available:
         raise RuntimeError(
@@ -1481,7 +1015,9 @@ def add_galaxy_datacache_url(genomes_df, base_url, timeout=30):
         f"{normalized_base_url}{accession}/" if accession in available else ""
         for accession in accessions
     ]
-    missing_accessions = [a for a, url in zip(accessions, datacache_urls) if not url]
+    missing_accessions = [
+        a for a, url in zip(accessions, datacache_urls, strict=True) if not url
+    ]
 
     print(
         f"Validated {len(accessions)} datacache URLs against {len(available)}-entry listing, "
@@ -1501,29 +1037,39 @@ class BuildMetadata:
 
 
 def save_build_metadata(path: str, meta: BuildMetadata):
-    meta_dict = asdict(meta)
-    with open(path, mode="w", encoding="utf-8") as fh:
-        json.dump(meta_dict, fh, indent=2)
+    save_json_file(path, asdict(meta), indent=2)
+
+
+@dataclass
+class LoadAndTransformParams(LoadParams):
+    """
+    LoadParams necessary to load catalog data, extended with parameters needed to transform the loaded data.
+
+    Attributes:
+      taxonomic_levels: Taxonomic levels to build columns for during transformation
+    """
+
+    taxonomic_levels: list[str]
 
 
 @dataclass
 class LoadAndTransformResult:
+    assemblies_source: pd.DataFrame
+    organisms_source: pd.DataFrame
+    workflows_source: pd.DataFrame | None
+    outbreaks_source: pd.DataFrame | None
+    ncbi_genomes: pd.DataFrame
+    ucsc_assemblies: pd.DataFrame
+    gen_ark_file_list: pd.DataFrame
+    galaxy_datacache_listing: pd.DataFrame
     taxonomy_assemblies: pd.DataFrame
     taxonomy_organisms: pd.DataFrame
-    taxonomy_outbreaks: pd.DataFrame
+    taxonomy_outbreaks: pd.DataFrame | None
     ncbi_taxdump_md5: str
     dbt_test_results: list[DBTTestResult]
 
 
-def load_and_transform(
-    *,
-    temp_folder_path_string: str,
-    dlt_pipeline_prefix: str,
-    taxonomic_levels: list[str],
-    assemblies_df: pd.DataFrame,
-    organisms_df: pd.DataFrame,
-    outbreaks_df: pd.DataFrame | None,
-):
+def load_and_transform(params: LoadAndTransformParams):
     """
     Load source data and NCBI taxonomy via dlt, transform it via dbt, and return the results.
 
@@ -1531,18 +1077,13 @@ def load_and_transform(
     so that runs are consistent.
 
     Args:
-      temp_folder_path_string: Path of the temporary folder to hold downloads and the DuckDB database
-      dlt_pipeline_prefix: Catalog-specific prefix applied to dlt pipeline names
-      taxonomic_levels: Taxonomic levels to build columns for during transformation
-      assemblies_df: DataFrame of source assemblies (must include a `taxonomy_id` column)
-      organisms_df: DataFrame of source organisms (must include a `taxonomy_id` column)
-      outbreaks_df: DataFrame of source outbreaks (must include a `taxonomy_id` column), or None for catalogs without outbreaks
+      params: LoadAndTransformParams instance
 
     Returns:
-      A LoadAndTransformResult with the transformed taxonomy DataFrames, the NCBI taxdump
-      MD5, and the dbt test results
+      A LoadAndTransformResult containing the loaded and transformed data (as dataframes), the NCBI
+      taxdump MD5, and the dbt test results
     """
-    temp_folder_path = Path(temp_folder_path_string).resolve()
+    temp_folder_path = params.temp_folder_path
 
     print("Loading and transforming data via dlt + dbt")
 
@@ -1553,27 +1094,52 @@ def load_and_transform(
     get_db_path(temp_folder_path).unlink(missing_ok=True)
 
     # Load data via dlt
-    load_result = do_dlt_load(
-        temp_folder_path=temp_folder_path,
-        dlt_pipeline_prefix=dlt_pipeline_prefix,
-        assemblies_df=assemblies_df,
-        organisms_df=organisms_df,
-        outbreaks_df=outbreaks_df,
-    )
+    load_result = do_dlt_load(params)
+
+    # Determine presence of optional entity types
+    has_curated_taxa = params.taxa_path is not None
+    has_outbreaks = params.outbreaks_path is not None
+    has_workflows = params.workflows_path is not None
 
     # Transform loaded data via dbt
     transform_result = do_dbt_transformations(
         temp_folder_path,
-        taxonomic_levels=taxonomic_levels,
-        has_outbreaks=outbreaks_df is not None,
+        taxonomic_levels=params.taxonomic_levels,
+        has_curated_taxa=has_curated_taxa,
+        has_outbreaks=has_outbreaks,
+        has_workflows=has_workflows,
     )
 
     # Get transformed data and return along with metadata
     with duckdb.connect(get_db_path(temp_folder_path)) as con:
         return LoadAndTransformResult(
+            assemblies_source=con.query("select * from catalog_source.assemblies").df(),
+            organisms_source=con.query("select * from catalog_input_organisms").df(),
+            workflows_source=(
+                con.query("select * from catalog_input_workflows").df()
+                if has_workflows
+                else None
+            ),
+            outbreaks_source=(
+                con.query("select * from catalog_input_outbreaks").df()
+                if has_outbreaks
+                else None
+            ),
+            ncbi_genomes=con.query("select * from ncbi_api.genomes").df(),
+            ucsc_assemblies=con.query("select * from ucsc.assembly_list").df(),
+            gen_ark_file_list=con.query(
+                "select * from ucsc.gen_ark_file_list order by path"
+            ).df(),
+            galaxy_datacache_listing=con.query(
+                "select * from galaxy.datacache_directory_listing"
+            ).df(),
             taxonomy_assemblies=con.query("select * from taxonomy_assemblies").df(),
             taxonomy_organisms=con.query("select * from taxonomy_organisms").df(),
-            taxonomy_outbreaks=con.query("select * from taxonomy_outbreaks").df(),
+            taxonomy_outbreaks=(
+                con.query("select * from taxonomy_outbreaks").df()
+                if has_outbreaks
+                else None
+            ),
             ncbi_taxdump_md5=load_result.ncbi_taxdump_md5,
             dbt_test_results=transform_result.dbt_test_results,
         )
@@ -1589,17 +1155,17 @@ def build_files(
     temp_folder_path,
     dlt_pipeline_prefix,
     build_meta_output_path,
+    datacache_base_url,
     taxonomic_group_sets=None,
-    do_gene_model_urls=True,
-    extract_primary_data=False,
-    primary_output_path=None,
     qc_report_path=None,
     organisms_path,
+    taxa_path=None,
     outbreaks_path=None,
     outbreak_taxonomy_mapping_path=None,
+    workflows_path=None,
+    workflow_taxonomy_mapping_path=None,
     organism_image_path=None,
     organism_image_source_information_path=None,
-    datacache_base_url=None,
 ):
     """
     Build catalog-related data files based on specified input data and data from services such as the NCBI API.
@@ -1611,57 +1177,70 @@ def build_files(
       tree_output_path: Path to save tree of cataloged taxa to
       taxonomic_levels_for_tree: List of lowercase taxonomic ranks, as identified by NCBI, to build tree from; listed from highest to lowest level (with order being insignificant for categories that are at the same level as each other)
       taxonomic_group_sets: Dict describing taxa or groups of taxa to be given specified names in the "taxonomic group" field
-      do_gene_model_urls: Boolean specifying whether to fetch gene model URLs (if False, the `geneModelUrl` column is filled with empty string)
-      extract_primary_data: Boolean specifying whether to fetch and save metadata from SRA
-      primary_output_path: Path to save SRA metadata at
       qc_report_path: Path to save QC report to (if omitted, no report is generated)
       organisms_path: Path of input organisms YAML, used to perform checks
+      taxa_path: Path of input curated taxa YAML
       outbreaks_path: Path of input outbreaks YAML
       outbreak_taxonomy_mapping_path: Path to save taxonomic information for outbreaks at
+      workflows_path: Path of input workflows YAML
+      workflow_taxonomy_mapping_path: Path to save taxonomic information for workflows at
       organism_image_path: path to folder containing organism images
       organism_image_source_information_path: path to json file with information about the image source
     """
     if taxonomic_group_sets is None:
         taxonomic_group_sets = {}
+
+    if not datacache_base_url.endswith("/"):
+        datacache_base_url = f"{datacache_base_url}/"
+
     print("Building files")
 
     start_time = datetime.datetime.now(datetime.UTC).isoformat()
 
     qc_report_params = {}
 
-    # We'll get the taxa names after we've built the species info to reuse the taxon maps
-
-    source_list_df = read_assemblies(assemblies_path)
-
-    base_genomes_df, primarydata_df = get_genomes_and_primarydata_df(
-        source_list_df["accession"]
-    )
-
-    primarydata_df["sra_sample_acc"] = primarydata_df["sample_ids"].str.split(",")
-    primarydata_df = primarydata_df.explode("sra_sample_acc")
-    primarydata_df = primarydata_df[
-        ~primarydata_df["sra_sample_acc"].isnull()
-        & primarydata_df["sra_sample_acc"].str.startswith("SRA")
-    ]
-    primarydata_df["sra_sample_acc"] = primarydata_df["sra_sample_acc"].str.replace(
-        "SRA:", ""
-    )
-    if extract_primary_data:
-        sra_ids_list = primarydata_df["sra_sample_acc"].dropna().unique().tolist()
-        sra_metadata = fetch_sra_metadata(sra_ids_list)
-        sra_metadata_df = pd.DataFrame(
-            [
-                sra_metadata[sra][srr]
-                for sra in sra_metadata
-                for srr in sra_metadata[sra]
-            ]
+    # Do database-based loading and transformation
+    load_and_transform_result = load_and_transform(
+        LoadAndTransformParams(
+            temp_folder_path=Path(temp_folder_path).resolve(),
+            dlt_pipeline_prefix=dlt_pipeline_prefix,
+            taxonomic_levels=taxonomic_levels_for_tree,
+            assemblies_path=Path(assemblies_path),
+            organisms_path=Path(organisms_path),
+            workflows_path=None if workflows_path is None else Path(workflows_path),
+            taxa_path=None if taxa_path is None else Path(taxa_path),
+            outbreaks_path=None if outbreaks_path is None else Path(outbreaks_path),
+            ucsc_assemblies_url=ucsc_assemblies_url,
+            galaxy_datacache_directory_url=datacache_base_url,
         )
-        primarydata_df = primarydata_df.merge(
-            sra_metadata_df,
-            how="left",
-            left_on="sra_sample_acc",
-            right_on="sra_sample_acc",
+    )
+    source_list_df = load_and_transform_result.assemblies_source
+    source_organisms_df = load_and_transform_result.organisms_source.sort_values(
+        by="taxonomy_id"
+    ).astype({"taxonomy_id": "string"})
+    # Outbreaks and workflows are optional (only some catalogs use them), so the corresponding dataframes below are None when no path is given
+    source_outbreaks_df = load_and_transform_result.outbreaks_source
+    if source_outbreaks_df is not None:
+        source_outbreaks_df = source_outbreaks_df.sort_values(by="taxonomy_id")
+    source_workflows_df = load_and_transform_result.workflows_source
+    ucsc_assemblies_df = load_and_transform_result.ucsc_assemblies.rename(
+        columns={
+            "ucsc_browser": "ucscBrowser",
+            "gen_bank": "genBank",
+            "ref_seq": "refSeq",
+        }
+    )
+    assembly_taxonomy_df = load_and_transform_result.taxonomy_assemblies
+    organism_taxonomy_df = load_and_transform_result.taxonomy_organisms
+    outbreak_taxonomy_df = load_and_transform_result.taxonomy_outbreaks
+    qc_report_params["dbt_test_results"] = load_and_transform_result.dbt_test_results
+
+    if workflow_taxonomy_mapping_path is not None and source_workflows_df is not None:
+        save_workflow_taxonomy_mapping(
+            source_workflows_df, workflow_taxonomy_mapping_path
         )
+
+    base_genomes_df = get_genomes_df(load_and_transform_result.ncbi_genomes)
 
     qc_report_params["missing_ncbi_assemblies"] = report_missing_values_from(
         "accessions",
@@ -1669,25 +1248,6 @@ def build_files(
         source_list_df["accession"],
         base_genomes_df["accession"],
     )
-
-    # Load source organisms and outbreaks; outbreaks are optional (only some
-    # catalogs use them), so source_outbreaks_df is None when no path is given
-    source_organisms_df = read_organisms(organisms_path)
-    source_outbreaks_df = read_outbreaks(outbreaks_path)
-
-    # Do database-based loading and transformation
-    load_and_transform_result = load_and_transform(
-        temp_folder_path_string=temp_folder_path,
-        dlt_pipeline_prefix=dlt_pipeline_prefix,
-        taxonomic_levels=taxonomic_levels_for_tree,
-        assemblies_df=base_genomes_df.rename(columns={"taxonomyId": "taxonomy_id"}),
-        organisms_df=source_organisms_df,
-        outbreaks_df=source_outbreaks_df,
-    )
-    assembly_taxonomy_df = load_and_transform_result.taxonomy_assemblies
-    organism_taxonomy_df = load_and_transform_result.taxonomy_organisms
-    outbreak_taxonomy_df = load_and_transform_result.taxonomy_outbreaks
-    qc_report_params["dbt_test_results"] = load_and_transform_result.dbt_test_results
 
     # Create species DataFrame using the assemblies' taxonomy
     species_df = get_species_df(
@@ -1763,18 +1323,14 @@ def build_files(
         genomes_with_species_df
     )
 
-    assemblies_df = pd.DataFrame(requests.get(ucsc_assemblies_url).json()["data"])[
-        ["ucscBrowser", "genBank", "refSeq"]
-    ]
-
     # Create a mapping of both GenBank and RefSeq accessions to UCSC browser IDs
     ucsc_mapping = (
         pd.concat(
             [
-                assemblies_df[["ucscBrowser", "genBank"]].rename(
+                ucsc_assemblies_df[["ucscBrowser", "genBank"]].rename(
                     columns={"genBank": "accession"}
                 ),
-                assemblies_df[["ucscBrowser", "refSeq"]].rename(
+                ucsc_assemblies_df[["ucscBrowser", "refSeq"]].rename(
                     columns={"refSeq": "accession"}
                 ),
             ]
@@ -1793,32 +1349,37 @@ def build_files(
         "accessions",
         "matched in assembly list",
         genomes_with_species_df["accession"],
-        assemblies_df["genBank"],
-        assemblies_df["refSeq"],
+        ucsc_assemblies_df["genBank"],
+        ucsc_assemblies_df["refSeq"],
     )
 
-    if do_gene_model_urls:
-        genomes_df = add_gene_model_url(genomes_df)
-        qc_report_params["missing_gene_model_urls"] = report_missing_values(
-            "accessions",
-            "matched with gene model URLs",
-            genomes_df["accession"],
-            genomes_df["geneModelUrl"].notna(),
-        )
-    else:
-        genomes_df["geneModelUrl"] = ""
+    genomes_df = genomes_df.merge(
+        source_organisms_df[["taxonomy_id", "ploidy"]].set_index("taxonomy_id"),
+        how="left",
+        left_on="taxonomicLevelSpeciesId",
+        right_index=True,
+    )
+    qc_report_params["missing_ploidy_assemblies"] = report_missing_ploidy_info(
+        genomes_df
+    )
+    print(f"Checked ploidy for {len(genomes_df)} assemblies")
 
-    if datacache_base_url:
-        genomes_df, missing_datacache_urls = add_galaxy_datacache_url(
-            genomes_df, datacache_base_url
-        )
-        qc_report_params["missing_datacache_urls"] = missing_datacache_urls
-    else:
-        print(
-            "No Galaxy Datacache base URL provided; skipping datacache link generation."
-        )
-        genomes_df["galaxyDatacacheUrl"] = ""
-        qc_report_params["missing_datacache_urls"] = []
+    genomes_df = add_gene_model_url(
+        genomes_df, load_and_transform_result.gen_ark_file_list
+    )
+    qc_report_params["missing_gene_model_urls"] = report_missing_values(
+        "accessions",
+        "matched with gene model URLs",
+        genomes_df["accession"],
+        genomes_df["geneModelUrl"].notna(),
+    )
+
+    genomes_df, missing_datacache_urls = add_galaxy_datacache_url(
+        genomes_df,
+        datacache_base_url,
+        load_and_transform_result.galaxy_datacache_listing,
+    )
+    qc_report_params["missing_datacache_urls"] = missing_datacache_urls
 
     # Find outdated accessions (where accession != currentAccession)
     if qc_report_path:
@@ -1881,56 +1442,19 @@ def build_files(
             species_image_source_link
         )
 
-        if extract_primary_data and primarydata_df is not None:
-            if "organism_name" in primarydata_df.columns:
-                # Map the image paths back to the organism_name
-                primarydata_df["organismImageUrl"] = primarydata_df[
-                    "organism_name"
-                ].map(species_image_paths)
-                primarydata_df["organismThumbnailUrl"] = primarydata_df[
-                    "organism_name"
-                ].map(species_thumbnail_paths)
-                primarydata_df["organismImageCredit"] = primarydata_df[
-                    "organism_name"
-                ].map(species_image_credit)
-                primarydata_df["organismImageLicense"] = primarydata_df[
-                    "organism_name"
-                ].map(species_image_license)
-                primarydata_df["organismImageSourceName"] = primarydata_df[
-                    "organism_name"
-                ].map(species_image_source)
-                primarydata_df["organismImageSourceUrl"] = primarydata_df[
-                    "organism_name"
-                ].map(species_image_source_link)
-            else:
-                print(
-                    "Primary data frame missing 'organism_name' column; skipping image metadata enrichment."
-                )
-
     genomes_df.to_csv(genomes_output_path, index=False, sep="\t")
 
     print(f"Wrote to {genomes_output_path}")
 
-    if extract_primary_data:
-        primarydata_df = primarydata_df.sort_values("accession", kind="stable")
-        primarydata_df.to_csv(primary_output_path, index=False, sep="\t")
-        print(f"Wrote to {primary_output_path}")
-
     if len(taxonomic_levels_for_tree) > 0:
         # Use the assemblies info from genomes_df to build the species tree
         species_tree = get_species_tree(genomes_df, taxonomic_levels_for_tree)
-        with open(tree_output_path, "w") as outfile:
-            # Dump with sorted keys and consistent indentation
-            json.dump(species_tree, outfile, indent=4, sort_keys=True)
+        # Dump with sorted keys and consistent indentation
+        save_json_file(tree_output_path, species_tree, indent=4, sort_keys=True)
         print(f"Wrote to {tree_output_path}")
         qc_report_params["tree_checks"] = do_taxonomy_tree_checks(
             species_tree, taxonomic_levels_for_tree, genomes_df.shape[0]
         )
-
-    qc_report_params["missing_ploidy_assemblies"] = report_missing_ploidy_info(
-        genomes_df, source_organisms_df
-    )
-    print(f"Checked ploidy for {len(genomes_df)} assemblies")
 
     organism_taxon_name_map, organism_taxon_rank_map = build_taxon_maps(
         organism_taxonomy_df
@@ -1958,7 +1482,7 @@ def build_files(
     if outbreak_taxonomy_mapping_path is not None and outbreak_taxonomy_ids:
         print(f"Saving taxonomy mapping to {outbreak_taxonomy_mapping_path}")
         save_taxonomy_mapping(
-            outbreak_taxonomy_ids,
+            source_outbreaks_df,
             outbreak_taxon_name_map,
             outbreak_taxon_rank_map,
             outbreak_taxonomy_mapping_path,

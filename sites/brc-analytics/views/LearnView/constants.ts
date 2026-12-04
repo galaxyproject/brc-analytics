@@ -1,15 +1,18 @@
+import { ROUTES } from "@brc/routes/constants";
+import { InventoryIcon } from "@databiosphere/findable-ui/lib/components/common/CustomIcon/components/InventoryIcon/inventoryIcon";
 import { SearchIcon } from "@databiosphere/findable-ui/lib/components/common/CustomIcon/components/SearchIcon/searchIcon";
 import { ArticleIcon } from "@repo/shared/components/CustomIcon/components/ArticleIcon/articleIcon";
 import { BookmarkStarIcon } from "@repo/shared/components/CustomIcon/components/BookmarkStarIcon/bookmarkStarIcon";
 import { GalaxyIcon } from "@repo/shared/components/CustomIcon/components/GalaxyIcon/galaxyIcon";
 import { LiveHelpIcon } from "@repo/shared/components/CustomIcon/components/LiveHelpIcon/liveHelpIcon";
 import { RocketLaunchIcon } from "@repo/shared/components/CustomIcon/components/RocketLaunchIcon/rocketLaunchIcon";
+import { SlidesIcon } from "@repo/shared/components/CustomIcon/components/SlidesIcon/slidesIcon";
 import { SmartToyIcon } from "@repo/shared/components/CustomIcon/components/SmartToyIcon/smartToyIcon";
+import { SparkleIcon } from "@repo/shared/components/CustomIcon/components/SparkleIcon/sparkleIcon";
 import { YouTubeIcon } from "@repo/shared/components/CustomIcon/components/YouTubeIcon/youTubeIcon";
-import { type SectionContentCard } from "@repo/shared/views/docs/components/SectionContentCard/sectionContentCard";
-import type { ComponentProps } from "react";
+import type { LearnCard } from "./types";
 
-export const CARDS: ComponentProps<typeof SectionContentCard>[] = [
+export const CARDS: LearnCard[] = [
   {
     StartIcon: RocketLaunchIcon,
     href: "/learn/getting-started",
@@ -46,6 +49,13 @@ export const CARDS: ComponentProps<typeof SectionContentCard>[] = [
     title: "Blog",
   },
   {
+    StartIcon: SlidesIcon,
+    href: "/learn/presentations",
+    secondaryText:
+      "Browse slide decks from webinars, symposia, and conference talks.",
+    title: "Presentations",
+  },
+  {
     StartIcon: LiveHelpIcon,
     href: "/learn/faq",
     secondaryText:
@@ -62,9 +72,18 @@ export const CARDS: ComponentProps<typeof SectionContentCard>[] = [
   {
     StartIcon: SearchIcon,
     href: "/learn/sequence-search-workflows",
+    isDemoGated: true,
     secondaryText:
       "Search SRA by genetic content using kmindex and LexicMap workflows.",
     title: "Sequence Search Workflows",
+  },
+  {
+    StartIcon: SearchIcon,
+    href: ROUTES.LOGAN_SEARCH_LEARN,
+    isLoganSearchGated: true,
+    secondaryText:
+      "Find the SRA runs a DNA sequence occurs in, with Logan's assembled contigs: inputs, limits, scores and results.",
+    title: "Logan Search",
   },
   {
     StartIcon: SmartToyIcon,
@@ -72,5 +91,19 @@ export const CARDS: ComponentProps<typeof SectionContentCard>[] = [
     secondaryText:
       "Connect AI assistants like Claude to the BRC catalog and ENA search via the Model Context Protocol.",
     title: "MCP Server",
+  },
+  {
+    StartIcon: SparkleIcon,
+    href: "/learn/primaeon",
+    secondaryText:
+      "Run selection analysis in your browser with PrimAeon, and learn when to use HyphAeon, ChronAeon, or HyPhy.",
+    title: "PrimAeon",
+  },
+  {
+    StartIcon: InventoryIcon,
+    href: ROUTES.ASSOCIATED_TOOLS_LEARN,
+    secondaryText:
+      "Sequence search, selection analysis, recombination scanning, transmission surveillance, dating and phylodynamics, and phylogenetic inference tools supported by BRC Analytics.",
+    title: "Associated Tools",
   },
 ];

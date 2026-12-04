@@ -22,6 +22,19 @@ uv run uvicorn app.main:create_app --factory --reload
 
 API documentation: http://localhost:8000/api/docs
 
+### Gene data (local)
+
+The gene endpoints read a gene snapshot, a DuckDB file. The servers download the one pinned in `app/data/genes/snapshot-pin.json`, but its bucket only accepts the servers, so on a laptop you build a snapshot from NCBI's public files and point the API at it. From `catalog/py_package`, with `catalog/build/py/requirements.txt` installed on Python 3.12:
+
+```bash
+python -m catalog_build.genes.build_gene_snapshot \
+  --assembly GCF_000002765.6 \
+  --gff3 https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/002/765/GCF_000002765.6_GCA_000002765/GCF_000002765.6_GCA_000002765_genomic.gff.gz \
+  --out ~/genes-3d7.duckdb
+```
+
+Then set `GENE_SNAPSHOT_PATH` to the file's absolute path in `backend/api/.env` and start the API as above. `GET /api/v1/health` shows `"genes": {"status": "ready", "source": "local", …}`. Without it, gene requests return 503 "Gene data is unavailable". See [the gene snapshot release design](../../catalog/docs/gene-catalog/gene-snapshot-release-design.md) for how the servers get theirs.
+
 ### Production (Docker)
 
 Docker Compose orchestration is managed from the parent `/backend` directory.
@@ -67,27 +80,110 @@ Services:
 - `GET /api/v1/cache/health` - Redis cache connectivity check
 - `GET /api/v1/version` - API version and environment information
 
+### Genes
+
+Read from the gene snapshot (see [Gene data (local)](#gene-data-local)); 503 while it is unavailable.
+
+- `GET /api/v1/genes/search?q=&assembly=&limit=` - Genes found by the start of their locus tag, name, symbol, old locus tag, NCBI Gene ID, transcript ID or protein accession (accessions with or without their version), or of a word of their transcripts' products. Case-insensitive, and surrounding punctuation is ignored; with several words, each must match, the last as a prefix, except stop words and words of 1 or 2 characters, which are left out. Best match first, each gene once, with what it matched on; `limit` is 10 by default and at most 50, and `truncated` says there were more.
+- `GET /api/v1/genes/{gene_uid}` - One gene
+- `GET /api/v1/genes/{gene_uid}/bionym` - The claims in a gene's BioNym graph
+
+### Assets
+
+Bundles of files Galaxy workflows made for an assembly, read from the manifests in `app/data/assets/bundles/`. See [the Galaxy asset catalog](docs/galaxy-asset-catalog.md).
+
+- `GET /api/v1/assets/assemblies/{accession}` - The assembly's bundles, by producer, latest first; an empty list if it has none
+- `GET /api/v1/assets/bundles/{bundle_id}` - One bundle's manifest, with a stable URL for each file
+- `GET /api/v1/assets/files/bundles/{bundle_id}/{filename}` - 302 to a file, index or RO-Crate of one bundle; cached for a day
+- `GET /api/v1/assets/files/{accession}/{producer}/v{version}/{filename}` - 302 to a file of that producer version's newest bundle; cached for an hour
+- `GET /api/v1/assets/files/{accession}/{producer}/latest/{filename}` - 302 to a file of the producer's latest bundle; cached for 5 minutes
+
+The three file routes answer HEAD too.
+
 ### Documentation
 
 - `GET /api/docs` - Interactive Swagger UI
 - `GET /api/redoc` - ReDoc API documentation
 
+### Logan search downloads
+
+- `GET /api/v1/galaxy/kmindex/jobs/{job_id}/export?format=tsv|parquet` - every
+  run a search matched, joined to its SRA metadata. Written when the results
+  are first merged, and only when `KMINDEX_EXPORT_DIR` is set and the SRA
+  mirror is available.
+- `GET /api/v1/galaxy/kmindex/jobs/{job_id}/query.fasta` - the FASTA the search
+  ran, exactly as it went to Galaxy, as `logan-<job_id>-query.fasta`. Read back
+  off the Galaxy job's input dataset and cached in Redis for 30 days; it never
+  needs the export and never starts a merge. A job-cache copy answers with its
+  original's query. The same FASTA is written into the parquet export's footer
+  (below), so the query is kept for as long as the export is. Anyone with the
+  job id can fetch it, the same as the job's results.
+
+The parquet export also carries the search's provenance in its footer
+key-value metadata, so the columns and the TSV are unaffected:
+
+| Key                      | Value                                                    |
+| ------------------------ | -------------------------------------------------------- |
+| `logan.metadata_version` | `1`                                                      |
+| `logan.query_fasta`      | The query FASTA, header and sequence, as Galaxy holds it |
+| `logan.indexes`          | The indexes searched, as a JSON array                    |
+| `logan.threshold`        | Minimum shared k-mer fraction                            |
+| `logan.zvalue`           | kmindex z-value                                          |
+| `logan.kmer_size`        | k-mer size (31)                                          |
+| `logan.tool_id`          | The kmindex_query tool id                                |
+| `logan.tool_version`     | Its version                                              |
+| `logan.galaxy_url`       | The Galaxy the search ran on                             |
+| `logan.search_date`      | When Galaxy created the job, ISO 8601 UTC                |
+
+A value Galaxy didn't report is left out rather than written empty. The job
+id is deliberately not there: it's in the filename already, and it opens the
+search's results page. Exports written before this shipped have no footer and
+keep serving as they are; they pick one up the next time the job is merged.
+`query.fasta` covers them in the meantime.
+
 ## MCP Server
 
-The API embeds a Model Context Protocol server at `/api/v1/mcp`, giving AI
-clients (Claude Desktop, the Galaxy MCP integration) direct access to the BRC
-catalog and sequencing-data search.
+The API embeds a Model Context Protocol server at `/api/v1/mcp/`, giving AI
+clients (Claude Desktop, Claude Code, Cursor, Galaxy MCP) direct access to the
+BRC catalog, sequencing-data search, context resources, and guided prompts.
 
-**Catalog tools** -- organisms, assemblies, workflows, and compatibility checks
-(in-memory, always available).
+**Catalog tools** (`search_organisms`, `get_organism`, `get_assemblies`,
+`get_assembly_details`, `list_workflow_categories`, `get_workflows_in_category`,
+`get_compatible_workflows`, `get_workflow_details`, `check_compatibility`,
+`resolve_workflow_inputs`) -- organisms, assemblies, workflows, and
+compatibility checks (in-memory, always available).
 
 **ENA tools** (`search_ena`, `search_ena_keywords`) -- live sequencing-run
 search against the European Nucleotide Archive.
 
 **SRA mirror tools** (`search_sra`, `sra_data_summary`, `get_sra_study_runs`) --
-fast structured search over a local SRA metadata mirror scoped to BRC-relevant
-organisms. Opt-in: registered only when `SRA_MIRROR_PATH` points at a built
-mirror file; a default deploy exposes only the catalog and ENA tools.
+fast structured search over a local mirror of SRA run metadata covering every
+public run as of its build. Opt-in: registered only when `SRA_MIRROR_PATH`
+points at a built mirror file; a default deploy exposes only the catalog and
+ENA tools.
+
+**Logan search tools** (`logan_submit`, `logan_list_indexes`, `logan_queue`,
+`logan_job_status`, `logan_cohort`, `logan_hits`) -- start Logan/kmindex
+sequence searches and read their results. Opt-in: registered only when
+`GALAXY_API_KEY` is set. `logan_submit` runs keyless callers as anonymous
+searches (per-IP submit pool, `BRC Logan MCP` history, recorded as source
+`mcp`) and callers sending a valid partner `X-API-Key` header through the
+partner submit path (`app/services/logan_jobs.py`). On a cache miss for a
+finished job, `logan_cohort` and `logan_hits` start the merge in the background
+and answer `building` -- partner lane for key holders, native lane without
+queueing for everyone else. That native lane is the web's single merge slot,
+so an anonymous MCP merge still makes a web user's cold merge wait behind it.
+The assistant's copies of the read tools stay cache-only.
+
+Every MCP request is charged to a rate limit (`app/core/mcp_rate_limit.py`): a
+valid partner key spends that partner's budget, anything else the shared
+per-IP pool.
+
+**Catalog resources** (`brc://catalog/summary`, `brc://catalog/categories`,
+`brc://catalog/workflows`, `brc://catalog/organisms/{taxonomy_id}`) -- read-only
+structured context documents for models.
+
+**Prompts** (`plan_pathogen_analysis`) -- guided workflow templates.
 
 ## Configuration
 
@@ -102,6 +198,45 @@ CORS_ORIGINS=http://localhost:3000,http://localhost
 LOG_LEVEL=INFO
 ```
 
+### Galaxy
+
+`GALAXY_API_URL` and `GALAXY_API_KEY` name the Galaxy that kmindex/Logan
+searches are submitted to and the service-account key BRC holds there. Leaving
+the key empty turns the Galaxy endpoints (and the Logan MCP tools) off.
+
+`GALAXY_LEGACY_API_URL` and `GALAXY_LEGACY_API_KEY` are optional and only
+matter after `GALAXY_API_URL` has been moved to a different server: they name
+the Galaxy jobs used to be submitted to, so the job ids handed out back then
+keep answering. With them set, any request about an existing job whose id is
+16 characters -- status, results, summary, export, the partner API, the MCP
+and assistant Logan tools -- is read from the legacy Galaxy with the legacy
+service key. Everything else goes to the primary: every submit, the index list
+and queue, and every 32-character id. A signed-in user's bearer is never sent
+to the legacy Galaxy.
+
+Because legacy reads use the service key, they cover the searches that ran on
+the service account there: anonymous, partner and MCP ones. A search a
+signed-in user ran on the old Galaxy under their own account belongs to that
+user there, and the service key can't see it. Prod had login off while it was
+on Galaxy Test, so it has none of those.
+
+The rule is the length of the encoded id. Galaxy encodes ids as Blowfish
+blocks, so a database id of up to seven digits comes out as 16 hex characters
+and anything larger as 32. Galaxy Test's job ids are all 16 characters and
+usegalaxy.org's are all 32, so length says which server holds a job without
+trying one and falling back to the other. That only holds while the legacy
+server's ids are shorter than the primary's; don't point the legacy settings
+at a Galaxy that hands out 32-character ids. Setting the URL without the key
+refuses to start.
+
+```bash
+GALAXY_API_URL=https://usegalaxy.org/api
+GALAXY_API_KEY=...
+# Optional: keep Galaxy Test job ids readable after the move
+GALAXY_LEGACY_API_URL=https://test.galaxyproject.org/api
+GALAXY_LEGACY_API_KEY=...
+```
+
 ## Assistant conversation logging
 
 Assistant sessions live in Redis with a 2 hour TTL, so without a durable sink
@@ -109,7 +244,9 @@ there is no record of what users asked or how the assistant answered. When
 `DATABASE_URL` is set, each turn is also written to the `assistant_turn_log`
 table: the user's message, the reply, this turn's tool calls and their returns,
 the analysis-tracker snapshot, token counts, latency, and the model that
-produced it.
+produced it. A turn in a session opened from a Logan search also records that
+search's Galaxy job id in `logan_job_id` (indexed; NULL otherwise), so every
+turn about one search can be found without reading transcripts.
 
 Failed turns are recorded too, with `outcome='error'` and the exception class
 in `error_kind` -- otherwise the corpus would only contain the requests that
@@ -164,7 +301,12 @@ the table is treated as user data: it lives in the app database under the same
 access controls as `saved_analyses`, is not exposed through any API endpoint,
 and is readable only by maintainers with direct database access. Authenticated
 turns carry a `user_id`; anonymous turns are grouped by `session_id` only, with
-no IP or other network identifier stored. Deleting a user nulls the `user_id`
+no IP or other network identifier stored. `logan_job_id` is the same id as
+`kmindex_submissions.galaxy_job_id`, so an anonymous turn about a search can be
+joined to that submission and, when the search was submitted signed in, to the
+submitter's `user_id`. Anyone holding a search's results link can open an
+assistant session about it, so turns that share a job id may come from
+different people, and need not be the submitter's. Deleting a user nulls the `user_id`
 rather than deleting the rows, matching `workflow_runs`. Users are told
 conversations are logged during the beta on the assistant page and in
 `/learn/assistant`.
@@ -183,6 +325,12 @@ LIMIT 50;
 SELECT created_at, outcome, user_message, assistant_reply
 FROM assistant_turn_log
 WHERE session_id = :session_id
+ORDER BY created_at;
+
+-- Every turn about one Logan search
+SELECT created_at, session_id, user_message, assistant_reply
+FROM assistant_turn_log
+WHERE logan_job_id = :job_id
 ORDER BY created_at;
 
 -- What's breaking, and on which prompts

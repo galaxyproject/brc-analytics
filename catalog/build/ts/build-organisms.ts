@@ -1,5 +1,5 @@
-import { BRCDataCatalogGenome } from "../../../sites/brc-analytics/apis/assembly";
-import { BRCDataCatalogOrganism } from "../../../sites/brc-analytics/apis/organism";
+import { type BRCDataCatalogGenome } from "../../../sites/brc-analytics/apis/assembly";
+import { type BRCDataCatalogOrganism } from "../../../sites/brc-analytics/apis/organism";
 import { getOrganismId } from "../../../sites/brc-analytics/apis/utils";
 import {
   accumulateArrayOrNullValues,
@@ -35,12 +35,12 @@ function buildOrganism(
       organism?.assemblyTaxonomyIds,
       genome.ncbiTaxonomyId
     ),
-    commonNames: accumulateArrayValue(
-      organism?.commonNames,
-      ...genome.commonNames
-    ),
     genomes: accumulateArrayValue(organism?.genomes, genome),
     ncbiTaxonomyId: genome.speciesTaxonomyId,
+    otherNames: accumulateArrayValue(
+      organism?.otherNames,
+      ...genome.otherNames
+    ),
     otherTaxa: accumulateArrayOrNullValues(
       organism?.otherTaxa,
       genome.otherTaxa

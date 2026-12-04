@@ -4,4 +4,5 @@ import type { CardActionAreaProps } from "@mui/material";
 export interface Props
   extends BaseComponentProps, Pick<CardActionAreaProps, "children"> {
   href?: string;
+  target?: string;
 }

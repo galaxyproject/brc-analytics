@@ -11,6 +11,8 @@ from typing import Callable
 from evals.datasets import (
     assistant_multiturn,
     catalog_query,
+    logan_assistant,
+    logan_narrowing,
     sra_assistant_multiturn,
     sra_tool_selection,
     structured_channel,
@@ -24,4 +26,7 @@ SPECS: dict[str, Callable] = {
     "structured_channel": structured_channel.build,
     "sra_tool_selection": sra_tool_selection.build,
     "sra_assistant_multiturn": sra_assistant_multiturn.build,
+    "logan_grounding": logan_assistant.build_grounding,
+    "logan_multiturn": logan_assistant.build_multiturn,
+    "logan_narrowing": logan_narrowing.build,
 }

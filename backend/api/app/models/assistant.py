@@ -1,8 +1,10 @@
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from app.models.logan import LoganContext
 
 
 class FieldStatus(str, Enum):
@@ -65,6 +67,9 @@ class AnalysisSchema(BaseModel):
 class MessageRole(str, Enum):
     USER = "user"
     ASSISTANT = "assistant"
+    # A note from the app itself, e.g. a field cleared from the setup panel.
+    # Transcript only: the model's history is kept separately.
+    SYSTEM = "system"
 
 
 class ChatMessage(BaseModel):
@@ -114,8 +119,15 @@ class AnalysisStateUpdate(BaseModel):
     workflow: Optional[str] = Field(
         None,
         description=(
-            "Specific Galaxy workflow. Include the IWC ID, e.g. "
-            "'Haploid variant calling (varcall-haploid)'."
+            "Specific Galaxy workflow, as a display label, e.g. "
+            "'Haploid variant calling'."
+        ),
+    )
+    workflow_iwc_id: Optional[str] = Field(
+        None,
+        description=(
+            "IWC id of the chosen workflow, exactly as the workflows looked up "
+            "this session list it, e.g. 'varcall-haploid'."
         ),
     )
     data_source: Optional[str] = Field(
@@ -127,13 +139,38 @@ class AnalysisStateUpdate(BaseModel):
     )
 
 
+# The fields a user chooses in conversation, and so can clear from the setup
+# panel. The rest are derived from the workflow and assembly and recomputed on
+# every apply, so a clear of one would not stick.
+ClearableField = Literal[
+    "organism", "assembly", "analysis_type", "workflow", "data_source"
+]
+
+
 class ChatRequest(BaseModel):
     """Request body for POST /api/v1/assistant/chat."""
 
-    message: str = Field(..., min_length=1, max_length=4000)
+    message: Optional[str] = Field(None, min_length=1, max_length=4000)
     session_id: Optional[str] = Field(
         None, description="Existing session to continue; omit to start fresh"
     )
+    clear_fields: List[ClearableField] = Field(
+        default_factory=list,
+        max_length=5,
+        description=(
+            "Setup-panel fields to clear before this turn, applied directly "
+            "rather than through the model. A turn may be a clear on its own."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _message_or_clear(self) -> "ChatRequest":
+        if not self.message and not self.clear_fields:
+            raise ValueError("Send a message, a field to clear, or both")
+        if not self.message and not self.session_id:
+            # A new session has nothing to clear.
+            raise ValueError("A clear on its own needs an existing session")
+        return self
 
 
 class TokenUsage(BaseModel):
@@ -151,6 +188,13 @@ class ChatResponse(BaseModel):
 
     session_id: str
     reply: str
+    note: Optional[str] = Field(
+        None,
+        description=(
+            "The app's own transcript line for this turn, placed before the "
+            "user's message, e.g. 'Organism cleared.' after a setup-panel clear"
+        ),
+    )
     schema_state: AnalysisSchema
     suggestions: List[SuggestionChip] = Field(default_factory=list)
     is_complete: bool = Field(
@@ -161,6 +205,31 @@ class ChatResponse(BaseModel):
         description="URL to the workflow stepper, set when is_complete is True",
     )
     token_usage: Optional[TokenUsage] = None
+    logan: Optional[LoganContext] = Field(
+        default=None,
+        description="Set when the session was opened from a Logan search",
+    )
+    saved: bool = Field(
+        False,
+        description=(
+            "True when this turn was persisted to the user's saved analyses. "
+            "Always False for anonymous conversations."
+        ),
+    )
+    saved_analysis_id: Optional[str] = Field(
+        None,
+        description=(
+            "The saved analysis this conversation belongs to, once one exists. "
+            "Unlike the session id it never changes, so the client can tell "
+            "which saved analysis is on screen."
+        ),
+    )
+
+
+class SessionSaveResponse(BaseModel):
+    """Response from explicitly saving a session to the user's account."""
+
+    saved_analysis_id: str
 
 
 class TurnOutcome(str, Enum):
@@ -197,6 +266,8 @@ class TurnTelemetry(BaseModel):
     latency_ms: int = 0
     model: Optional[str] = None
     provider: Optional[str] = None
+    # The Logan search a Logan-bound session was opened from; None otherwise.
+    logan_job_id: Optional[str] = None
 
     @classmethod
     def for_error(cls, exc: Exception, **fields: Any) -> "TurnTelemetry":
@@ -209,6 +280,10 @@ class SessionState(BaseModel):
 
     session_id: str
     owner_keycloak_sub: Optional[str] = None
+    # The SavedAnalysis this conversation belongs to, once one exists. The
+    # session id is a mutable pointer -- reopening an analysis can move it --
+    # so auto-save keys on this instead wherever the session knows it.
+    saved_analysis_id: Optional[str] = None
     schema_state: AnalysisSchema = Field(default_factory=AnalysisSchema)
     messages: List[ChatMessage] = Field(default_factory=list)
     suggestions: List[SuggestionChip] = Field(default_factory=list)
@@ -227,6 +302,17 @@ class SessionRestoreResponse(BaseModel):
     suggestions: List[SuggestionChip] = Field(default_factory=list)
     is_complete: bool = False
     handoff_url: Optional[str] = None
+    logan: Optional[LoganContext] = Field(
+        default=None,
+        description="Set when the session was opened from a Logan search",
+    )
+    # Whether this conversation is already on disk. Without it the client can
+    # only infer saved-ness from being signed in, which is not the same
+    # question and costs a redundant save on every mount.
+    saved: bool = False
+    # The saved analysis this conversation belongs to, whoever is asking. The
+    # session id can change when the analysis is reopened; this never does.
+    saved_analysis_id: Optional[str] = None
 
 
 class AssistantInfoResponse(BaseModel):

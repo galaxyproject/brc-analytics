@@ -10,8 +10,7 @@ import {
 } from "@repo/shared/utils/galaxy-api/galaxy-api";
 import { CUSTOM_WORKFLOW } from "@repo/shared/workflow/custom";
 import { DIFFERENTIAL_EXPRESSION_ANALYSIS } from "@repo/shared/workflow/differentialExpressionAnalysis";
-import { LEXICMAP } from "@repo/shared/workflow/lexicmap";
-import { LOGAN_SEARCH } from "@repo/shared/workflow/loganSearch";
+import { isLmlsWorkflow } from "@repo/shared/workflow/lmls";
 import { useRouter } from "next/router";
 import { useCallback } from "react";
 import {
@@ -24,6 +23,7 @@ import {
 import {
   buildWorkflowRunPayload,
   getConfiguredValues,
+  getWorkflowLandingValues,
   launchGalaxy,
 } from "./utils";
 
@@ -54,10 +54,7 @@ async function getLandingUrlForWorkflow(
     );
   }
 
-  if (
-    workflow.trsId === LOGAN_SEARCH.trsId ||
-    workflow.trsId === LEXICMAP.trsId
-  ) {
+  if (isLmlsWorkflow(workflow.trsId)) {
     if (!workflow.workflowId) {
       throw new Error("Missing workflow ID for LMLS workflow");
     }
@@ -100,19 +97,17 @@ async function getLandingUrlForWorkflow(
     );
   }
 
+  const { fastaCollection, geneModelUrl, referenceAssembly } =
+    getWorkflowLandingValues(configuredValue);
   return getWorkflowLandingUrl(
     workflow.trsId,
-    isAssemblyConfiguredValue(configuredValue)
-      ? configuredValue.referenceAssembly
-      : "",
-    isAssemblyConfiguredValue(configuredValue)
-      ? configuredValue.geneModelUrl
-      : null,
+    referenceAssembly,
+    geneModelUrl,
     configuredValue.readRunSingleFile,
     configuredValue.readRunsSingle,
     configuredValue.readRunPairedFile,
     configuredValue.readRunsPaired,
-    null,
+    fastaCollection,
     workflow.parameters,
     origin
   );

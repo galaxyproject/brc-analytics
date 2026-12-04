@@ -15,11 +15,13 @@ venv
 .venv
 .pytest_cache
 .ruff_cache
+.mypy_cache
 
 # releases
 /CHANGELOG.md
 
 #catalog
+/catalog/build/intermediate
 /catalog/output
 /catalog/ga2/output
 /catalog/schema/generated
@@ -30,3 +32,14 @@ venv
 
 # playwright mcp debug output
 .playwright-mcp
+
+# vendored boundary geometry -- must stay byte-identical to world-atlas 2.0.2
+/sites/brc-analytics/public/geo/countries-110m.json
+/sites/logan-search/public/geo/countries-110m.json
+
+# ASTMH 2026 slide decks -- vendored from d-callan/astmh-2026 as presented at the meeting
+# (unreferenced assets dropped, two oversized screenshots downscaled; deck HTML untouched)
+/sites/brc-analytics/public/learn/astmh-2026/
+
+# Cyclospora webinar deck -- vendored verbatim; authored markup the repo does not maintain
+/sites/brc-analytics/public/learn/presentations/

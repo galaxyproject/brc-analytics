@@ -11,18 +11,20 @@ dependencies = [
     "aiosqlite>=0.21.0",
     "alembic>=1.13.2",
     "asyncpg>=0.29.0",
-    "duckdb>=1.5.0",
+    "bioblend>=1.6.0",
+    "duckdb>=1.5.6,<2",
     "fastapi>=0.116.1",
     "fastmcp>=3.0.0",
     "httpx>=0.28.1",
     "pydantic>=2.11.7",
-    "pydantic-ai==1.68.0",
+    "pydantic-ai==1.107.7",
     "python-dotenv>=1.1.1",
+    "pyyaml>=6.0",
     "redis>=6.4.0",
     "sqlalchemy[asyncio]>=2.0.36",
     "tenacity>=8.2.0",
     "pyjwt>=2.9.0",
-    "sentry-sdk[fastapi]==2.55.0",
+    "sentry-sdk[fastapi]==2.56.0",
     "uvicorn>=0.35.0",
 ]
 
@@ -32,7 +34,6 @@ dev = [
     "pytest-asyncio>=1.1.0",
     "ruff>=0.13.0",
     "pydantic-evals>=1.0.0",
-    "pyyaml>=6.0",
     "hypothesis>=6.0",
 ]
 

@@ -1,0 +1,79 @@
+import { latestBundle } from "@brc/views/EntityView/assembly/components/assets/utils";
+import { uri } from "@brc/views/EntityView/assembly/components/jbrowse/utils";
+import { type createViewState } from "@jbrowse/react-linear-genome-view2";
+import {
+  type AssemblyAssetsResponse,
+  type AssetBundle,
+  type AssetFile,
+} from "@repo/shared/services/assets/types";
+import { type JBrowseTrack } from "./types";
+
+/**
+ * Each producer's latest bundle about this assembly alone. A comparison of
+ * two assemblies belongs in a synteny view, not on a linear genome view.
+ * @param assets - The assembly's published bundles.
+ * @returns The bundle each such producer names as its latest.
+ */
+export function latestBundles(assets: AssemblyAssetsResponse): AssetBundle[] {
+  return assets.producers
+    .filter(({ compared_to }) => !compared_to)
+    .flatMap((entry) => latestBundle(entry) ?? []);
+}
+
+/**
+ * The JBrowse track for a published file, read from its direct Galaxy URL so
+ * range requests skip the resolver's redirect.
+ * @param bundle - The bundle that published the file.
+ * @param file - The file.
+ * @returns The track, or undefined for a file JBrowse can't show: any
+ * datatype but BigWig or an indexed BAM.
+ */
+export function buildTrack(
+  bundle: AssetBundle,
+  file: AssetFile
+): JBrowseTrack | undefined {
+  const common = {
+    assemblyNames: [bundle.subject.assembly],
+    name: `${file.role} (${bundle.producer.id})`,
+    trackId: `${bundle.bundle_id}-${file.role}`,
+  };
+  if (file.datatype === "bigwig")
+    return {
+      ...common,
+      adapter: { bigWigLocation: uri(file.url), type: "BigWigAdapter" },
+      type: "QuantitativeTrack",
+    };
+  if (file.datatype === "bam" && file.index)
+    return {
+      ...common,
+      adapter: {
+        bamLocation: uri(file.url),
+        index: { indexType: "BAI", location: uri(file.index.url) },
+        type: "BamAdapter",
+      },
+      type: "AlignmentsTrack",
+    };
+  return undefined;
+}
+
+/**
+ * Show the assembly's first sequence in full, as the view's own "Open" button
+ * would, rather than leaving the reader at JBrowse's location form: the site
+ * doesn't know a sequence's name until JBrowse has read the 2bit.
+ * @param state - The view state.
+ * @param assemblyName - The assembly's name.
+ */
+export async function openFirstSequence(
+  state: ReturnType<typeof createViewState>,
+  assemblyName: string
+): Promise<void> {
+  try {
+    const assembly =
+      await state.session.assemblyManager.waitForAssembly(assemblyName);
+    const first = assembly?.regions?.[0];
+    if (first)
+      await state.session.view.navToLocString(first.refName, assemblyName);
+  } catch (error) {
+    console.warn(`Couldn't open ${assemblyName} in the genome browser`, error);
+  }
+}

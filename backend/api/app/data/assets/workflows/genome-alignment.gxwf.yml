@@ -1,0 +1,33 @@
+class: GalaxyWorkflow
+label: Genome alignment (BRC asset)
+doc: |
+  Align the compared assembly's genome (the query) to the assembly's genome
+  (the target) with minimap2's asm5 assembly-to-assembly preset, as PAF, for
+  synteny views.
+inputs:
+  target:
+    type: data
+    format: fasta
+    doc: The assembly's genome FASTA, aligned to
+  query:
+    type: data
+    format: fasta
+    doc: The compared assembly's genome FASTA, aligned
+outputs:
+  alignment:
+    outputSource: minimap2/alignment_output
+steps:
+  minimap2:
+    tool_id: toolshed.g2.bx.psu.edu/repos/iuc/minimap2/minimap2/2.31+galaxy1
+    tool_version: 2.31+galaxy1
+    in:
+      reference_source|ref_file: target
+      fastq_input|fastq_input1: query
+    tool_state:
+      reference_source:
+        reference_source_selector: history
+      fastq_input:
+        fastq_input_selector: single
+        analysis_type_selector: asm5
+      io_options:
+        output_format: paf
