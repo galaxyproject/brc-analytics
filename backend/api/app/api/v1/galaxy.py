@@ -68,6 +68,7 @@ from app.services.galaxy_service import (
     galaxy_never_got_it,
     is_galaxy_outage,
     is_unlinked_account_error,
+    outage_cause,
     usable_export_file,
 )
 from app.services.kmindex_booking import book_kmindex_job, resolve_queued_request
@@ -371,7 +372,7 @@ def get_queue_galaxy_service(
 
 def _queue_unreadable(e: Exception) -> HTTPException:
     # An outage isn't our bug, so a warning rather than a Sentry event per poll.
-    logger.warning(f"Galaxy isn't answering a queue read: {type(e).__name__}")
+    logger.warning(f"Galaxy isn't answering a queue read: {outage_cause(e)}")
     return GalaxyDownHTTPException(
         status_code=503,
         detail=kmindex_holds.QUEUE_DOWN_MESSAGE,
@@ -382,9 +383,9 @@ def _queue_unreadable(e: Exception) -> HTTPException:
 def status_unreadable(what: str, e: Exception) -> HTTPException:
     """The 503 for a status read Galaxy didn't answer, logged as a warning:
     every open search polls, so an outage isn't worth a Sentry event each."""
-    # The type only: str(e) can carry a proxy's whole error page.
-    cause = type(e.__cause__ or e).__name__
-    logger.warning(f"Galaxy isn't answering a status read for {what}: {cause}")
+    logger.warning(
+        f"Galaxy isn't answering a status read for {what}: {outage_cause(e)}"
+    )
     return GalaxyDownHTTPException(
         status_code=503,
         detail=kmindex_holds.STATUS_DOWN_MESSAGE,

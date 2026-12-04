@@ -291,6 +291,21 @@ def is_galaxy_outage(e: BaseException) -> bool:
     return unconfirmed
 
 
+def outage_cause(e: BaseException) -> str:
+    """A one-line name for an outage, for its warning."""
+    # Not str(e): a proxy's maintenance page comes through as the error's
+    # body, and an outage logs a warning per poll.
+    cause = e
+    seen = {id(e)}
+    # The innermost cause is what failed; the wrappers only restate it.
+    while cause.__cause__ is not None and id(cause.__cause__) not in seen:
+        cause = cause.__cause__
+        seen.add(id(cause))
+    status = getattr(cause, "status_code", None)
+    name = type(cause).__name__
+    return f"{name} (HTTP {status})" if status else name
+
+
 def _read_not_answered(e: BaseException) -> bool:
     # Unlike a submit, where a timeout may still have landed a job, a read that
     # times out has simply gone unanswered.
@@ -1517,8 +1532,10 @@ class GalaxyService:
                     raise GalaxyAccountNotLinkedError(self.galaxy_login_url()) from e
             # Galaxy not answering is expected; the callers decide what to
             # tell the user, and an error here is a Sentry event per attempt.
-            log = logger.warning if is_galaxy_outage(e) else logger.error
-            log(f"Failed to submit kmindex query: {str(e)}")
+            if is_galaxy_outage(e):
+                logger.warning(f"Failed to submit kmindex query: {outage_cause(e)}")
+            else:
+                logger.error(f"Failed to submit kmindex query: {str(e)}")
             if isinstance(e, GalaxySubmitNotStarted):
                 raise
             # A request Galaxy answered with an error queued nothing; one whose
@@ -3339,7 +3356,9 @@ class GalaxyService:
                 except Exception as e:
                     if _read_not_answered(e):
                         failure = "outage"
-                        logger.warning(f"kmindex queue read unanswered: {e!r}")
+                        logger.warning(
+                            f"kmindex queue read unanswered: {outage_cause(e)}"
+                        )
                     else:
                         failure = "error"
                         logger.error(f"kmindex queue read failed: {e}")
@@ -3758,8 +3777,14 @@ class GalaxyService:
                 raise job_not_found(job_id, e) from e
             # Every open search polls this, so an outage would otherwise be a
             # Sentry event per poll; the routes answer it with a 503.
-            log = logger.warning if _read_not_answered(e) else logger.error
-            log("BioBLEND error getting job status for %s: %s", job_id, e)
+            if _read_not_answered(e):
+                logger.warning(
+                    "Galaxy isn't answering a job status read for %s: %s",
+                    job_id,
+                    outage_cause(e),
+                )
+            else:
+                logger.error("BioBLEND error getting job status for %s: %s", job_id, e)
             raise Exception(f"Failed to get job status using BioBLEND: {str(e)}") from e
 
     async def _report_paused_job(self, job_id: str, job_data: dict) -> None:

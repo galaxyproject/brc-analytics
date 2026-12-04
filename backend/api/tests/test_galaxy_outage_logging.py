@@ -15,7 +15,11 @@ from app.api.v1 import partner as partner_module
 from app.core import dependencies
 from app.core.galaxy_credential import GalaxyCredential
 from app.services import logan_jobs
-from app.services.galaxy_service import GalaxyService, GalaxySubmitNotStarted
+from app.services.galaxy_service import (
+    GalaxyService,
+    GalaxySubmitNotStarted,
+    outage_cause,
+)
 from tests.test_galaxy_credential import _known_indexes, _submission  # noqa: F401
 from tests.test_galaxy_outage import _bioblend, _wrapped
 from tests.test_galaxy_submit_ownership import app_client  # noqa: F401
@@ -273,3 +277,74 @@ class TestPartnerStatus:
         response = client.get(f"{BASE}/jobs/{JOB_ID}", headers=HEADERS)
 
         assert response.status_code == 502
+
+
+# What a proxy in front of a down Galaxy answers with; it reaches the error as
+# its body, and an outage logs a warning on every poll.
+PROXY_PAGE = "<html><body>usegalaxy.org is down for maintenance</body></html>"
+
+
+def _proxy_502():
+    return _bioblend(502, PROXY_PAGE)
+
+
+def _warnings(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+class TestOutageWarningsNameTheCauseOnly:
+    def test_the_innermost_cause_and_its_status(self):
+        wrapped = _wrapped(_proxy_502(), Exception(f"wrapper: {PROXY_PAGE}"))
+
+        assert outage_cause(wrapped) == "ConnectionError (HTTP 502)"
+        assert outage_cause(_down()) == "ConnectTimeout"
+
+    @pytest.mark.asyncio
+    async def test_service_submit(self, caplog):
+        svc = TestServiceSubmit()._service()
+        svc._get_or_create_shared_history = AsyncMock(side_effect=_proxy_502())
+
+        with caplog.at_level(logging.WARNING, logger="app.services.galaxy_service"):
+            with pytest.raises(GalaxySubmitNotStarted):
+                await svc.submit_kmindex_query(_submission())
+
+        assert _warnings(caplog)
+        assert not any("maintenance" in m for m in _warnings(caplog))
+
+    @pytest.mark.asyncio
+    async def test_service_status_read(self, caplog):
+        svc = TestServiceStatusRead()._service()
+        svc.gi.jobs.show_job = MagicMock(side_effect=_proxy_502())
+
+        with caplog.at_level(logging.WARNING, logger="app.services.galaxy_service"):
+            with pytest.raises(Exception, match="Failed to get job status"):
+                await svc.get_job_status("0123456789abcdef")
+
+        assert _warnings(caplog)
+        assert not any("maintenance" in m for m in _warnings(caplog))
+
+    def test_status_route(self, app_client, caplog):  # noqa: F811
+        failure = _wrapped(
+            _proxy_502(),
+            Exception(f"Failed to get job status using BioBLEND: {PROXY_PAGE}"),
+        )
+        client = TestNativeStatusRoutes()._client(app_client, failure)
+
+        with caplog.at_level(logging.WARNING, logger=galaxy_routes.logger.name):
+            assert client.get(STATUS_PATH).status_code == 503
+
+        assert _warnings(caplog)
+        assert not any("maintenance" in m for m in _warnings(caplog))
+
+    def test_partner_submit(self, partner_env, caplog):  # noqa: F811
+        client, galaxy, _ = partner_env
+        galaxy.submit_kmindex_query.side_effect = _wrapped(
+            _proxy_502(), GalaxySubmitNotStarted(f"history lookup: {PROXY_PAGE}")
+        )
+
+        with caplog.at_level(logging.WARNING, logger=logan_jobs.logger.name):
+            response = client.post(f"{BASE}/jobs", json=PAYLOAD, headers=HEADERS)
+
+        assert response.status_code == 503
+        assert _warnings(caplog)
+        assert not any("maintenance" in m for m in _warnings(caplog))
