@@ -103,6 +103,9 @@ successfully or not.
 searches take anywhere from a couple of minutes to more than half an hour when
 Galaxy is busy. When a job fails, `error` carries the end of the tool's stderr.
 
+If Galaxy isn't answering, status returns `503` with `Retry-After`. The search
+hasn't failed; wait that long and ask again.
+
 A search that is still `queued` hasn't failed: it's waiting for a node on
 TACC's Vista cluster, and on a busy day that can take well over an hour. Keep
 polling, and use `/queue` to tell people what they're waiting on.

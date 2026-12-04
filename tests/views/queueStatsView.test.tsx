@@ -355,6 +355,18 @@ describe("QueueStatsView", () => {
     expect(screen.queryByText("2 h 18 min")).not.toBeInTheDocument();
   });
 
+  test("Galaxy not answering says so instead of a bare failure", async () => {
+    mockKy.get.mockReturnValue({
+      json: () => Promise.reject({ response: { status: 503 } }),
+    });
+    renderPage();
+
+    expect(await screen.findByText(/Galaxy isn't answering/)).toBeTruthy();
+    expect(
+      screen.queryByText(/The history could not be loaded/)
+    ).not.toBeInTheDocument();
+  });
+
   test("a failed refresh keeps the figures already shown", async () => {
     jest.useFakeTimers();
     try {

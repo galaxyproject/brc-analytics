@@ -7,7 +7,7 @@ from typing import Any, Optional
 from fastmcp.exceptions import FastMCPError
 from pydantic import ValidationError
 
-from app.core.errors import CallerInputError
+from app.core.errors import CallerInputError, GalaxyDownHTTPException
 
 _APP_DIR = str(Path(__file__).resolve().parent.parent) + os.sep
 
@@ -125,6 +125,8 @@ def before_send(event: dict, hint: dict) -> Optional[dict]:
     exc_info: Any = hint.get("exc_info")
     if exc_info and exc_info[1] is not None:
         exc = _unwrap(exc_info[1])
-        if isinstance(exc, CallerInputError) or _is_mcp_argument_error(exc, event):
+        if isinstance(
+            exc, (CallerInputError, GalaxyDownHTTPException)
+        ) or _is_mcp_argument_error(exc, event):
             return None
     return event
