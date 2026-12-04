@@ -661,6 +661,19 @@ def test_manifests_for_recipe(tmp_path, manifest):
     )
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read anything")
+def test_manifests_for_recipe_refuses_a_directory_it_cant_read(tmp_path, manifest):
+    # A duplicate may be in there, so it isn't taken for an empty directory.
+    bundles_dir = tmp_path / "bundles"
+    path = write_manifest(manifest, manifest_path(bundles_dir, manifest))
+    path.parent.chmod(0o300)
+    try:
+        with pytest.raises(PermissionError):
+            manifests_for_recipe(bundles_dir, *_recipe_args(manifest))
+    finally:
+        path.parent.chmod(0o755)
+
+
 def test_manifests_for_recipe_counts_one_that_wont_load(tmp_path, manifest):
     bundles_dir = tmp_path / "bundles"
     path = manifest_path(bundles_dir, manifest)

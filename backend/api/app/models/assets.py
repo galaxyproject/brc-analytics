@@ -301,7 +301,13 @@ def recipe_id_prefix(
 ) -> str:
     """What every bundle id of one recipe starts with: all of bundle_id but
     the run hash."""
-    return f"{producer_id}-v{version}-{accession}-{recipe[:12]}-"
+    return assembly_id_prefix(producer_id, version, accession) + f"{recipe[:12]}-"
+
+
+def assembly_id_prefix(producer_id: str, version: int, accession: str) -> str:
+    """What every bundle id of one producer version for one assembly starts
+    with."""
+    return f"{producer_id}-v{version}-{accession}-"
 
 
 class ManifestProducer(_Record):

@@ -1,0 +1,10 @@
+# An example batch for scripts/publish_assets.py batch, not a curated list:
+# P. vivax PvP01 compared with two other P. vivax assemblies. See "Batches"
+# in docs/galaxy-asset-catalog.md.
+producer: genome-alignment
+version: 1
+items:
+  - assembly: GCA_900093555.2 # PvP01
+    compare_to: GCF_000002415.2 # Sal-I
+  - assembly: GCA_900093555.2
+    compare_to: GCA_914969965.1 # PvW1

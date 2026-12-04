@@ -21,7 +21,7 @@ The catalog borrows the release model for now: manifests live in the repo and ar
 - **Run hash:** the sha256 identifying the Galaxy invocation a bundle came from. It is part of the bundle id too, so no two publications ever share an id.
 - **Resolver:** the API routes that redirect stable file URLs to the files' Galaxy URLs.
 
-Code: models in `app/models/assets.py`; the registry in `app/services/asset_registry.py` and the bundles dir's layout and manifest I/O in `asset_store.py`; the catalog in `asset_catalog.py`, the publisher in `asset_publisher.py` with its Galaxy client in `asset_galaxy.py`, and the check in `asset_check.py` beside it; routes in `app/api/v1/assets.py`; the CLI in `scripts/publish_assets.py`. Data is under `app/data/assets/`.
+Code: models in `app/models/assets.py`; the registry in `app/services/asset_registry.py` and the bundles dir's layout and manifest I/O in `asset_store.py`; the catalog in `asset_catalog.py`, the publisher in `asset_publisher.py` with its Galaxy client in `asset_galaxy.py`, batches in `asset_batch.py` and the check in `asset_check.py` beside it; routes in `app/api/v1/assets.py`; the CLI in `scripts/publish_assets.py`. Data is under `app/data/assets/`.
 
 ## Producers and the registry
 
@@ -115,6 +115,46 @@ Publishing checks, in order:
 Only then is the manifest written, atomically and never over another. A failure at any step writes nothing. A failure in steps 1 to 6 leaves every dataset as it was; a failure of the anonymous probes in step 7 leaves the datasets public, since they were opened just before. The publisher doesn't try to restore their permissions: on the servers it targets new datasets are public by default (Galaxy's own default), so a failed publish rarely exposes anything that wasn't already public. Once the cause is fixed, `publish` on the same invocation runs every step again. Then commit the manifest in a pull request.
 
 Both commands write to `app/data/assets/bundles/` unless `--bundles-dir` names another directory. The already-published check looks in the same directory.
+
+### Batches
+
+The first bundles will be curated: we pick producer and assembly sets worth having and run them ourselves. `run` does one subject at a time, so `batch` runs a list of them, can be run again after a failure without redoing what finished, and says what happened to each.
+
+A batch file names one producer version and its items. Each item is an `assembly`, a `compare_to` for a producer that compares two, and any `inputs` the operator gives, by label, as for `run`'s `--input` (a relative path is taken from the batch file's directory). An example is `app/data/assets/batches/example-genome-alignment.yml`:
+
+```yaml
+producer: genome-alignment
+version: 1
+items:
+  - assembly: GCA_900093555.2 # PvP01
+    compare_to: GCF_000002415.2 # Sal-I
+  - assembly: GCA_900093555.2
+    compare_to: GCA_914969965.1 # PvW1
+```
+
+```bash
+uv run python -m scripts.publish_assets batch batch.yml --bundles-dir /tmp/brc-bundles \
+  [--rerun] [--dry-run] [--summary summary.json]
+```
+
+Every item is checked first, with the same function `run` uses: the producer must be registered, the accessions in the BRC catalog, `compare_to` given exactly when the producer compares, no input given for a label bound to an assembly, every other input given and either a file or a recordable URL. Two items with the same subject are refused too. Any bad item refuses the whole file, listing every problem, before Galaxy is asked anything.
+
+An item is skipped when its subject (`assembly`, and `compare_to`) already has a bundle from this producer version in the bundles dir, whatever inputs that bundle came from. Checking the full recipe instead would mean uploading every item's inputs to Galaxy to hash them, which is the work a re-run after a failure is meant to avoid, so a fully published batch run again makes no request to Galaxy at all. The cost is that, for a producer with operator inputs like `read-coverage`, a batch can't hold two read sets for one assembly, and a new read set for an assembly that already has a bundle needs `--rerun` or a `run`. A manifest named for the producer version and assembly that doesn't load fails its item rather than guessing whether it's the same subject. `--rerun` runs every item anyway, with `--force`, so each publishes a new bundle beside any old one.
+
+The rest go through the same `run` and `publish` as the commands of those names, on one Galaxy client and one thread. The producer's workflow is found or imported once before any item starts, so a workflow Galaxy can't take fails every item before any inputs are uploaded. Then every item's inputs are uploaded and its workflow invoked, so Galaxy runs the invocations side by side, and only then is each waited on and published in turn. Items have different subjects, so different recipes, and never contend for a recipe lock. One item's failure, expected or not, at either step, never stops another. An item whose recipe turns out to be published already (by another batch since the plan was made, say) is reported as skipped once its inputs are hashed, before anything is invoked; one published while its own run ran is skipped at publish, with its invocation id kept.
+
+The batch's own log lines name the item they're about, and the publisher's lines for an item follow its. At the end, one line per item says whether it was published (with its bundle id), skipped (with the existing bundle's id) or failed (with the error, and the invocation id if the workflow was invoked, to finish it with `publish --invocation` once the cause is fixed), then a count. `--summary` writes the same as JSON, `--dry-run` included. The exit status is 1 if any item failed. A batch interrupted with Ctrl-C stops there and still reports: an item not yet published has failed as `interrupted`, with its invocation id if Galaxy had answered its invoke, so it can be finished the same way rather than run again (one interrupted while its invoke was in flight may have been invoked anyway; its id is in the `Invoked ... as invocation ...` log line if that was printed). Once it has reported, an interrupted batch still ends as interrupted rather than exiting 1, so a shell loop over batch files stops there too. `--dry-run` reads the batch file and the bundles dir and prints what would run and what would be skipped, without Galaxy. Galaxy's settings are only needed when something runs.
+
+A real batch against the local Galaxy, three _P. vivax_ comparisons with one already in the bundles dir and a stale recipe lock planted for another:
+
+```
+item 1  GCA_900093555.2 vs GCF_000002415.2  skipped: already published as genome-alignment-v1-GCA_900093555.2-df573e0ac21c-5bd5133f
+item 2  GCF_000002415.2 vs GCA_914969965.1  published: genome-alignment-v1-GCF_000002415.2-7d72cfceda31-6f677b6c
+item 3  GCA_900093555.2 vs GCA_914969965.1  failed: .../.genome-alignment-v1-a9be7809....lock was taken 48 hours ago, so the publish that took it most likely died; if no publish of this recipe is running, remove it and try again (invocation 0c5ffef6d88a1e97; once fixed, finish it with publish --invocation 0c5ffef6d88a1e97)
+3 items: 1 published, 1 skipped, 1 failed
+```
+
+With the lock removed and item 3 finished by `publish --invocation 0c5ffef6d88a1e97`, the same batch again reported all three skipped and made no request to Galaxy.
 
 ## Serving
 
