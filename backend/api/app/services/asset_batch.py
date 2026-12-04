@@ -368,8 +368,9 @@ def run_batch(
 
     Every item is invoked before any is waited on, so Galaxy runs them side
     by side, then each is waited on and published in turn. Interrupted
-    (Ctrl-C), it stops there and still returns every outcome: an item not
-    yet published has failed, with its invocation if it was invoked.
+    (Ctrl-C), even while finding the workflow, it stops there and still
+    returns every outcome: an item not yet published has failed, with its
+    invocation if Galaxy's answer to the invoke had come back.
 
     force is passed to the publisher, so an item whose recipe is already
     published still publishes a new bundle beside it (what --rerun wants).
@@ -377,51 +378,41 @@ def run_batch(
     """
     if not any(o.status == WOULD_RUN for o in planned):
         return planned
+    outcomes = list(planned)
     try:
-        # Found or imported once up front, so a workflow Galaxy can't take
-        # fails every item before any item's inputs are uploaded.
-        publisher.workflow(batch.producer)
-    except Exception as exc:
-        error = f"couldn't get the workflow: {_describe_error(exc)}"
+        try:
+            # Found or imported once up front, so a workflow Galaxy can't
+            # take fails every item before any item's inputs are uploaded.
+            publisher.workflow(batch.producer)
+        except Exception as exc:
+            error = f"couldn't get the workflow: {_describe_error(exc)}"
+            return [
+                replace(o, status=FAILED, error=error) if o.status == WOULD_RUN else o
+                for o in outcomes
+            ]
+        for number, outcome in enumerate(outcomes):
+            if outcome.status == WOULD_RUN:
+                outcomes[number] = _invoke_item(
+                    publisher,
+                    batch.producer,
+                    outcome,
+                    force,
+                    intermediate_object_store_id,
+                    outputs_object_store_id,
+                )
+        # An item still to run now has its invocation id.
+        for number, outcome in enumerate(outcomes):
+            if outcome.status == WOULD_RUN:
+                outcomes[number] = _publish_item(
+                    publisher, batch.producer, outcome, force
+                )
+    except KeyboardInterrupt:
+        # Nothing more is invoked or waited on, but every item invoked still
+        # reports its invocation, to finish it from.
         return [
-            replace(o, status=FAILED, error=error) if o.status == WOULD_RUN else o
-            for o in planned
+            replace(o, status=FAILED, error=INTERRUPTED) if o.status == WOULD_RUN else o
+            for o in outcomes
         ]
-
-    invoked = []
-    interrupted = False
-    for outcome in planned:
-        if outcome.status == WOULD_RUN:
-            if not interrupted:
-                try:
-                    outcome = _invoke_item(
-                        publisher,
-                        batch.producer,
-                        outcome,
-                        force,
-                        intermediate_object_store_id,
-                        outputs_object_store_id,
-                    )
-                except KeyboardInterrupt:
-                    interrupted = True
-            if interrupted:
-                outcome = replace(outcome, status=FAILED, error=INTERRUPTED)
-        invoked.append(outcome)
-
-    # An item still to run now has its invocation id.
-    outcomes = []
-    for outcome in invoked:
-        if outcome.status == WOULD_RUN:
-            # Once interrupted, nothing more is waited on, but every item
-            # invoked still reports its invocation, to finish it from.
-            if not interrupted:
-                try:
-                    outcome = _publish_item(publisher, batch.producer, outcome, force)
-                except KeyboardInterrupt:
-                    interrupted = True
-            if interrupted:
-                outcome = replace(outcome, status=FAILED, error=INTERRUPTED)
-        outcomes.append(outcome)
     return outcomes
 
 

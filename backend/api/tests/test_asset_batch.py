@@ -641,6 +641,23 @@ def test_a_batch_interrupted_while_invoking_invokes_nothing_more(
     assert not bundles_dir.exists() or not list(bundles_dir.rglob("*.json"))
 
 
+def test_a_batch_interrupted_while_finding_its_workflow_still_reports(
+    galaxy, reads, bundles_dir, tmp_path
+):
+    def interrupt(request):
+        if request.method == "GET" and request.url.path == "/api/workflows":
+            raise KeyboardInterrupt
+
+    galaxy.before = interrupt
+    batch = batch_of(tmp_path, reads, (ACCESSION, "good"), (OTHER_ACCESSION, "good"))
+    outcomes = run_batch(
+        make_publisher(galaxy, bundles_dir), batch, plan_batch(batch, bundles_dir)
+    )
+    assert by_status(outcomes) == [FAILED, FAILED]
+    assert all(o.error == "interrupted" for o in outcomes)
+    assert galaxy.invoke_payloads == []
+
+
 def test_every_item_is_invoked_before_any_is_waited_on(
     galaxy, reads, bundles_dir, tmp_path
 ):
