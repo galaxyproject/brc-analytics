@@ -3,8 +3,8 @@ import { getGenomeId, getGenomeTitle } from "@brc/apis/utils";
 import { AppStatusChip } from "@brc/components/AppStatusChip/appStatusChip";
 import * as V from "@brc/viewModelBuilders/viewModelBuilders";
 import { BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
-import { ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
 import { NTagCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/NTagCell/nTagCell";
+import { StatusChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/StatusChipCell/statusChipCell";
 import {
   type ComponentConfig,
   type ListConfig,
@@ -384,9 +384,9 @@ export const genomeEntityConfig: AppEntityConfig<BRCDataCatalogGenome> = {
       },
       {
         componentConfig: {
-          component: ChipCell,
+          component: StatusChipCell,
           viewBuilder: buildIsRef,
-        } as ComponentConfig<typeof ChipCell, BRCDataCatalogGenome>,
+        } as ComponentConfig<typeof StatusChipCell, BRCDataCatalogGenome>,
         header: BRC_DATA_CATALOG_CATEGORY_LABEL.IS_REF,
         id: BRC_DATA_CATALOG_CATEGORY_KEY.IS_REF,
         width: { max: "0.5fr", min: "100px" },

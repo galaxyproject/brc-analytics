@@ -21,8 +21,8 @@ import { type BackPageHero } from "@databiosphere/findable-ui/lib/components/Lay
 import { type Link } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
 import { COLUMN_IDENTIFIER } from "@databiosphere/findable-ui/lib/components/Table/common/columnIdentifier";
 import { BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
-import { ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
 import { type NTagCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/NTagCell/nTagCell";
+import { StatusChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/StatusChipCell/statusChipCell";
 import type { OrganismContract } from "@repo/shared/apis/types";
 import { AppLink } from "@repo/shared/components/AppLink/appLink";
 import { FavoriteButton } from "@repo/shared/components/Favorites/components/FavoriteButton/favoriteButton";
@@ -632,7 +632,7 @@ function buildOrganismGenomesTableColumns(): ColumnDef<BRCDataCatalogGenome>[] {
     },
     {
       accessorKey: BRC_DATA_CATALOG_CATEGORY_KEY.IS_REF,
-      cell: ({ row }) => <ChipCell {...buildIsRef(row.original)} />,
+      cell: ({ row }) => <StatusChipCell {...buildIsRef(row.original)} />,
       header: BRC_DATA_CATALOG_CATEGORY_LABEL.IS_REF,
       meta: {
         header: BRC_DATA_CATALOG_CATEGORY_LABEL.IS_REF,
