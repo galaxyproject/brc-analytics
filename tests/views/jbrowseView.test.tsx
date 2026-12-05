@@ -130,13 +130,34 @@ describe("JBrowseView", () => {
 });
 
 describe("openFirstSequence", () => {
-  it("opens the assembly's first sequence in full", async () => {
-    const state = fakeState([{ refName: "chr1" }, { refName: "chr2" }]);
+  it("opens a short first sequence in full", async () => {
+    const state = fakeState([
+      { end: 30_000, refName: "chr1", start: 0 },
+      { end: 20_000, refName: "chr2", start: 0 },
+    ]);
     await openFirstSequence(asViewState(state), ACCESSION);
     expect(state.session.assemblyManager.waitForAssembly).toHaveBeenCalledWith(
       ACCESSION
     );
     expect(state.session.view.navToLocString).toHaveBeenCalledTimes(1);
+    expect(state.session.view.navToLocString).toHaveBeenCalledWith(
+      "chr1",
+      ACCESSION
+    );
+  });
+
+  it("caps the initial window at 250 kb on long sequences so feature tracks render immediately", async () => {
+    const state = fakeState([{ end: 2_267_781, refName: "chr1", start: 0 }]);
+    await openFirstSequence(asViewState(state), ACCESSION);
+    expect(state.session.view.navToLocString).toHaveBeenCalledWith(
+      "chr1:1..250000",
+      ACCESSION
+    );
+  });
+
+  it("opens the full sequence name when the region omits coordinates", async () => {
+    const state = fakeState([{ refName: "chr1" }]);
+    await openFirstSequence(asViewState(state), ACCESSION);
     expect(state.session.view.navToLocString).toHaveBeenCalledWith(
       "chr1",
       ACCESSION

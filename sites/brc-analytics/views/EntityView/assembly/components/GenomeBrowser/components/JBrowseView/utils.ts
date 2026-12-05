@@ -62,10 +62,15 @@ export function buildTrack(
   return undefined;
 }
 
+// Cap the opening view so gene and feature tracks render immediately on
+// multi-megabase chromosomes instead of hitting JBrowse's density cutoff.
+const MAX_INITIAL_WINDOW_BP = 250_000;
+
 /**
- * Show the assembly's first sequence in full, as the view's own "Open" button
- * would, rather than leaving the reader at JBrowse's location form: the site
- * doesn't know a sequence's name until JBrowse has read the 2bit.
+ * Show the assembly's first sequence rather than leaving the reader at
+ * JBrowse's location form: the site doesn't know a sequence's name until
+ * JBrowse has read the 2bit. Longer sequences open on their first 250 kb so
+ * feature tracks render right away without asking the user to zoom in.
  * @param state - The view state.
  * @param assemblyName - The assembly's name.
  */
@@ -77,8 +82,14 @@ export async function openFirstSequence(
     const assembly =
       await state.session.assemblyManager.waitForAssembly(assemblyName);
     const first = assembly?.regions?.[0];
-    if (first)
-      await state.session.view.navToLocString(first.refName, assemblyName);
+    if (!first) return;
+    const length =
+      typeof first.end === "number" ? first.end - (first.start ?? 0) : null;
+    const loc =
+      length !== null && length > MAX_INITIAL_WINDOW_BP
+        ? `${first.refName}:1..${MAX_INITIAL_WINDOW_BP}`
+        : first.refName;
+    await state.session.view.navToLocString(loc, assemblyName);
   } catch (error) {
     console.warn(`Couldn't open ${assemblyName} in the genome browser`, error);
   }
