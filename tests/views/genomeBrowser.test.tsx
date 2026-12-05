@@ -1,9 +1,10 @@
 import { createBrcTheme } from "@brc/theme/theme";
+import { type Props as JBrowseViewProps } from "@brc/views/EntityView/assembly/components/GenomeBrowser/components/JBrowseView/types";
 import { GenomeBrowser } from "@brc/views/EntityView/assembly/components/GenomeBrowser/genomeBrowser";
 import { ThemeProvider } from "@mui/material";
 import { type AssemblyAssetsResponse } from "@repo/shared/services/assets/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type JSX } from "react";
 
 const mockGet = jest.fn();
@@ -24,12 +25,15 @@ jest.mock(
   () => ({ useFeatureFlag: (): boolean => mockUseFeatureFlag() })
 );
 
+const mockViewerConfigs: JBrowseViewProps["config"][] = [];
+
 // JBrowse ships as ESM, which Jest won't load; the section's own logic is
 // what's under test, so the lazily loaded viewer is a stub.
 jest.mock("next/dynamic", () => ({
   __esModule: true,
-  default: (): (() => JSX.Element) =>
-    function StubViewer(): JSX.Element {
+  default: (): ((props: JBrowseViewProps) => JSX.Element) =>
+    function StubViewer({ config }: JBrowseViewProps): JSX.Element {
+      mockViewerConfigs.push(config);
       return <div data-testid="jbrowse" />;
     },
 }));
@@ -114,23 +118,46 @@ const COMPARISON_ONLY: AssemblyAssetsResponse = {
   ],
 };
 
+const GENARK_TRACK_DB = `
+track ncbiGene
+bigDataUrl bbi/${ACCESSION}_ASM985889v3.ncbiGene.bb
+
+track gc5Base
+bigDataUrl bbi/${ACCESSION}_ASM985889v3.gc5Base.bw
+`;
+
+const originalFetch = global.fetch;
+const mockFetch = jest.fn();
+
 /**
  * Render the section under the site theme, with a query client that
  * doesn't retry.
- * @returns The render result's container and the query client.
+ * @param accession - Assembly accession to render.
+ * @returns The render result and query client.
  */
-function renderSection(): { container: HTMLElement; queryClient: QueryClient } {
+function renderSection(accession: string = ACCESSION): {
+  container: HTMLElement;
+  queryClient: QueryClient;
+  rerender: (nextAccession: string) => void;
+} {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const { container } = render(
+  const wrap = (acc: string): JSX.Element => (
     <ThemeProvider theme={createBrcTheme()}>
       <QueryClientProvider client={queryClient}>
-        <GenomeBrowser accession={ACCESSION} />
+        <GenomeBrowser accession={acc} />
       </QueryClientProvider>
     </ThemeProvider>
   );
-  return { container, queryClient };
+  const result = render(wrap(accession));
+  return {
+    container: result.container,
+    queryClient,
+    rerender: (nextAccession: string): void => {
+      result.rerender(wrap(nextAccession));
+    },
+  };
 }
 
 /**
@@ -145,9 +172,29 @@ function respond(body: unknown): { json: () => Promise<unknown> } {
   };
 }
 
+/**
+ * Stub UCSC trackDb.txt fetch responses.
+ * @param text - trackDb.txt body, or undefined for an empty trackDb.
+ */
+function mockGenArkResponse(text: string = ""): void {
+  mockFetch.mockResolvedValue({
+    ok: true,
+    status: 200,
+    text: () => Promise.resolve(text),
+  });
+}
+
 beforeEach(() => {
   mockGet.mockReset();
+  mockFetch.mockReset();
+  mockViewerConfigs.length = 0;
   mockUseFeatureFlag.mockReturnValue(true);
+  mockGenArkResponse("");
+  global.fetch = mockFetch as unknown as typeof fetch;
+});
+
+afterAll(() => {
+  global.fetch = originalFetch;
 });
 
 describe("GenomeBrowser", () => {
@@ -199,6 +246,81 @@ describe("GenomeBrowser", () => {
     const { container } = renderSection();
     expect(container.innerHTML).toBe("");
     expect(mockGet).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("renders a collapsed prompt for GenArk-only assemblies and opens JBrowse on click", async () => {
+    mockGet.mockReturnValue(respond({ accession: ACCESSION, producers: [] }));
+    mockGenArkResponse(GENARK_TRACK_DB);
+    const { rerender } = renderSection();
+
+    expect(
+      await screen.findByText(
+        "2 UCSC GenArk tracks available (NCBI GenBank genes shown by default)."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByTestId("jbrowse")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open genome browser" })
+    );
+    expect(await screen.findByTestId("jbrowse")).toBeTruthy();
+    expect(mockViewerConfigs.at(-1)?.tracks.map((t) => t.trackId)).toEqual([
+      `genark-${ACCESSION}-ncbiGene`,
+      `genark-${ACCESSION}-gc5Base`,
+    ]);
+    expect(mockViewerConfigs.at(-1)?.defaultTrackIds).toEqual([
+      `genark-${ACCESSION}-ncbiGene`,
+    ]);
+
+    // Switching to another assembly resets the collapsed state.
+    rerender("GCF_000002765.6");
+    expect(
+      await screen.findByRole("button", { name: "Open genome browser" })
+    ).toBeTruthy();
+    expect(screen.queryByTestId("jbrowse")).toBeNull();
+  });
+
+  it("merges GenArk tracks with published asset tracks and opens automatically", async () => {
+    mockGet.mockReturnValue(respond(PUBLISHED));
+    mockGenArkResponse(GENARK_TRACK_DB);
+    renderSection();
+
+    expect(await screen.findByTestId("jbrowse")).toBeTruthy();
+    expect(mockViewerConfigs.at(-1)?.tracks.map((t) => t.trackId)).toEqual([
+      `${BUNDLE_ID}-coverage`,
+      `genark-${ACCESSION}-ncbiGene`,
+      `genark-${ACCESSION}-gc5Base`,
+    ]);
+    expect(mockViewerConfigs.at(-1)?.defaultTrackIds).toEqual([
+      `${BUNDLE_ID}-coverage`,
+      `genark-${ACCESSION}-ncbiGene`,
+    ]);
+  });
+
+  it("falls back to published asset tracks when UCSC GenArk is unreachable", async () => {
+    mockGet.mockReturnValue(respond(PUBLISHED));
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 503,
+      text: () => Promise.resolve("Unavailable"),
+    });
+    const consoleWarn = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      renderSection();
+      expect(await screen.findByTestId("jbrowse")).toBeTruthy();
+      expect(mockViewerConfigs.at(-1)?.tracks.map((t) => t.trackId)).toEqual([
+        `${BUNDLE_ID}-coverage`,
+      ]);
+      expect(consoleWarn).toHaveBeenCalledWith(
+        `Couldn't load UCSC GenArk tracks for ${ACCESSION}`,
+        expect.any(Error)
+      );
+    } finally {
+      consoleWarn.mockRestore();
+    }
   });
 
   it("renders nothing when nothing is published", async () => {

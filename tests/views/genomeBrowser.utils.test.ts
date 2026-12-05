@@ -1,4 +1,7 @@
-import { partitionLatest } from "@brc/views/EntityView/assembly/components/GenomeBrowser/utils";
+import {
+  mergeBrowserConfig,
+  partitionLatest,
+} from "@brc/views/EntityView/assembly/components/GenomeBrowser/utils";
 import {
   type AssemblyAssetsResponse,
   type AssetBundle,
@@ -253,6 +256,77 @@ describe("partitionLatest's config", () => {
         type: "FeatureTrack",
       },
     ]);
+  });
+});
+
+describe("mergeBrowserConfig", () => {
+  const genark = {
+    defaultTrackIds: [`genark-${ACCESSION}-ncbiGene`],
+    tracks: [
+      {
+        adapter: {
+          bigBedLocation: {
+            locationType: "UriLocation" as const,
+            uri: `${HUB}.ncbiGene.bb`,
+          },
+          type: "BigBedAdapter" as const,
+        },
+        assemblyNames: [ACCESSION],
+        category: ["Genes"],
+        name: "NCBI GenBank genes",
+        trackId: `genark-${ACCESSION}-ncbiGene`,
+        type: "FeatureTrack" as const,
+      },
+      {
+        adapter: {
+          bigWigLocation: {
+            locationType: "UriLocation" as const,
+            uri: `${HUB}.gc5Base.bw`,
+          },
+          type: "BigWigAdapter" as const,
+        },
+        assemblyNames: [ACCESSION],
+        category: ["Sequence"],
+        name: "GC percent (5 bp)",
+        trackId: `genark-${ACCESSION}-gc5Base`,
+        type: "QuantitativeTrack" as const,
+      },
+    ],
+  };
+
+  it("combines asset tracks and GenArk tracks, opening all asset tracks plus the default GenArk gene track", () => {
+    const assetConfig = partitionLatest(ASSETS).config;
+    const merged = mergeBrowserConfig(ACCESSION, assetConfig, genark);
+    expect(merged?.tracks.map((t) => t.trackId)).toEqual([
+      "rc-new-alignments",
+      "rc-new-coverage",
+      `genark-${ACCESSION}-ncbiGene`,
+      `genark-${ACCESSION}-gc5Base`,
+    ]);
+    expect(merged?.defaultTrackIds).toEqual([
+      "rc-new-alignments",
+      "rc-new-coverage",
+      `genark-${ACCESSION}-ncbiGene`,
+    ]);
+  });
+
+  it("builds a config from GenArk tracks alone when no asset tracks exist", () => {
+    const merged = mergeBrowserConfig(ACCESSION, undefined, genark);
+    expect(merged?.assembly.name).toBe(ACCESSION);
+    expect(merged?.tracks.map((t) => t.trackId)).toEqual([
+      `genark-${ACCESSION}-ncbiGene`,
+      `genark-${ACCESSION}-gc5Base`,
+    ]);
+    expect(merged?.defaultTrackIds).toEqual([`genark-${ACCESSION}-ncbiGene`]);
+  });
+
+  it("returns undefined when neither assets nor GenArk have tracks", () => {
+    expect(
+      mergeBrowserConfig(ACCESSION, undefined, {
+        defaultTrackIds: [],
+        tracks: [],
+      })
+    ).toBeUndefined();
   });
 });
 

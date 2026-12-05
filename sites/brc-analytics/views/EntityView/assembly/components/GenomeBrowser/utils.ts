@@ -4,6 +4,7 @@ import { buildAssembly } from "@brc/views/EntityView/assembly/components/jbrowse
 import { type AssemblyAssetsResponse } from "@repo/shared/services/assets/types";
 import { type JBrowseConfig } from "./components/JBrowseView/types";
 import { buildTrack, latestBundles } from "./components/JBrowseView/utils";
+import { type GenArkTracks } from "./genarkTracks";
 
 /**
  * Each producer's latest bundle, split into what the genome browser shows
@@ -35,4 +36,33 @@ export function partitionLatest(assets: AssemblyAssetsResponse): {
       ? { assembly: buildAssembly(assets.accession), tracks }
       : undefined;
   return { config, downloads };
+}
+
+/**
+ * Merge published Galaxy asset tracks with UCSC GenArk hub tracks into a
+ * single JBrowse config. Published asset tracks always open by default; at
+ * most one GenArk gene track opens alongside them, with the remaining GenArk
+ * tracks available in JBrowse's track selector.
+ * @param accession - The assembly's accession.
+ * @param assetConfig - Config built from published Galaxy assets, if any.
+ * @param genark - Curated UCSC GenArk tracks for the assembly.
+ * @returns The combined JBrowse config, or undefined when there are no tracks.
+ */
+export function mergeBrowserConfig(
+  accession: string,
+  assetConfig: JBrowseConfig | undefined,
+  genark: GenArkTracks
+): JBrowseConfig | undefined {
+  const assetTracks = assetConfig?.tracks ?? [];
+  const tracks = [...assetTracks, ...genark.tracks];
+  if (tracks.length === 0) return undefined;
+  const defaultTrackIds = [
+    ...assetTracks.map(({ trackId }) => trackId),
+    ...genark.defaultTrackIds,
+  ];
+  return {
+    assembly: assetConfig?.assembly ?? buildAssembly(accession),
+    defaultTrackIds,
+    tracks,
+  };
 }

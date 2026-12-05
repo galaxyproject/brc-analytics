@@ -124,14 +124,31 @@ async function fulfillRange(route: Route, body: Buffer): Promise<void> {
   });
 }
 
+const TRACK_DB = `
+track ncbiRefSeq
+shortLabel RefSeq All
+type bigGenePred
+bigDataUrl bbi/GCF_000002765.6_GCA_000002765.ncbiRefSeq.bb
+
+track gc5Base
+shortLabel GC Percent
+type bigWig 0 100
+bigDataUrl bbi/GCF_000002765.6_GCA_000002765.gc5Base.bw
+`;
+
 /**
  * Stands in for the backend's asset catalog, UCSC's hub and Galaxy, none of
- * which this suite runs: the catalog publishes one bundle, the hub serves a
- * one-sequence reference, and Galaxy has none of the bundle's files.
+ * which this suite runs: the catalog publishes one bundle (or none), the hub
+ * serves a one-sequence reference and trackDb.txt, and Galaxy has none of the
+ * bundle's files.
  * @param page - The Playwright page.
+ * @param assets - Response for the asset catalog API.
  */
-async function mockServices(page: Page): Promise<void> {
-  await page.route(ASSETS_ROUTE, (route) => route.fulfill({ json: PUBLISHED }));
+async function mockServices(
+  page: Page,
+  assets: AssemblyAssetsResponse = PUBLISHED
+): Promise<void> {
+  await page.route(ASSETS_ROUTE, (route) => route.fulfill({ json: assets }));
   await page.route("https://hgdownload.soe.ucsc.edu/**/*.2bit", (route) =>
     fulfillRange(route, twoBit())
   );
@@ -143,11 +160,23 @@ async function mockServices(page: Page): Promise<void> {
         headers: { "Access-Control-Allow-Origin": "*" },
       })
   );
+  await page.route("https://hgdownload.soe.ucsc.edu/**/trackDb.txt", (route) =>
+    route.fulfill({
+      body: TRACK_DB,
+      headers: { "Access-Control-Allow-Origin": "*" },
+    })
+  );
+  await page.route("https://hgdownload.soe.ucsc.edu/**/*.bb", (route) =>
+    route.fulfill({ status: 404 })
+  );
+  await page.route("https://hgdownload.soe.ucsc.edu/**/*.bw", (route) =>
+    route.fulfill({ status: 404 })
+  );
   await page.route(`${GALAXY}/**`, (route) => route.fulfill({ status: 404 }));
 }
 
 test.describe("BRC Analytics - Genome browser", () => {
-  test("an assembly page shows a published bundle's tracks and downloads", async ({
+  test("an assembly page shows a published bundle's tracks and downloads alongside GenArk genes", async ({
     page,
   }) => {
     const pageErrors: Error[] = [];
@@ -160,9 +189,10 @@ test.describe("BRC Analytics - Genome browser", () => {
       page.getByRole("heading", { name: "Genome browser" })
     ).toBeVisible();
     // JBrowse accepted the config, read the reference, and opened its first
-    // sequence with both tracks shown.
+    // sequence with the published tracks plus the default GenArk gene track.
     await expect(page.getByText("alignments (read-coverage)")).toBeVisible();
     await expect(page.getByText("coverage (read-coverage)")).toBeVisible();
+    await expect(page.getByText("NCBI RefSeq genes")).toBeVisible();
     await expect(page.getByText(SEQUENCE.name).first()).toBeVisible();
     await expect(
       page.getByRole("link", { name: "mapping-stats.tsv" })
@@ -173,7 +203,38 @@ test.describe("BRC Analytics - Genome browser", () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test("an assembly page asks for no assets without the demo flag", async ({
+  test("a GenArk-only assembly stays collapsed until the user opens the browser", async ({
+    page,
+  }) => {
+    const pageErrors: Error[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error));
+    await mockServices(page, { accession: ACCESSION, producers: [] });
+
+    await page.goto(`${ASSEMBLY_URL}?demo=true`);
+
+    await expect(
+      page.getByRole("heading", { name: "Genome browser" })
+    ).toBeVisible();
+    const openButton = page.getByRole("button", {
+      name: "Open genome browser",
+    });
+    await expect(openButton).toBeVisible();
+    await expect(
+      page.getByText(
+        "2 UCSC GenArk tracks available (NCBI RefSeq genes shown by default)."
+      )
+    ).toBeVisible();
+    await expect(page.getByText(SEQUENCE.name)).toHaveCount(0);
+
+    await openButton.click();
+    await expect(
+      page.getByText("NCBI RefSeq genes", { exact: true })
+    ).toBeVisible();
+    await expect(page.getByText(SEQUENCE.name).first()).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("an assembly page asks for no assets or GenArk tracks without the demo flag", async ({
     page,
   }) => {
     let requests = 0;
@@ -181,6 +242,13 @@ test.describe("BRC Analytics - Genome browser", () => {
       requests += 1;
       return route.fulfill({ json: PUBLISHED });
     });
+    await page.route(
+      "https://hgdownload.soe.ucsc.edu/**/trackDb.txt",
+      (route) => {
+        requests += 1;
+        return route.fulfill({ body: TRACK_DB });
+      }
+    );
 
     await page.goto(ASSEMBLY_URL);
 
