@@ -8,9 +8,9 @@ import { type KeyValuePairs } from "@databiosphere/findable-ui/lib/components/co
 import { Stack } from "@databiosphere/findable-ui/lib/components/common/Stack/stack";
 import { Link } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
 import { type BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
-import { type ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
 import { type NTagCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/NTagCell/nTagCell";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
+import { type StatusChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/StatusChipCell/statusChipCell";
+import { STATUS_CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/constants";
 import { replaceParameters } from "@databiosphere/findable-ui/lib/utils/replaceParameters";
 import type {
   AssemblyContract,
@@ -277,21 +277,20 @@ export function buildGroupTag(taxonomicGroup: string[]): SpeciesTag | null {
 /**
  * Build props for the "is ref" cell.
  * @param entity - Entity with an isRef property.
- * @returns Props for the ChipCell component.
+ * @returns Props for the StatusChipCell component.
  */
 export const buildIsRef = (
   entity: AssemblyContract
-): ComponentProps<typeof ChipCell> => {
+): ComponentProps<typeof StatusChipCell> => {
   return {
     getValue: () => ({
       color:
         entity.isRef.toLowerCase() === "yes"
-          ? CHIP_PROPS.COLOR.SUCCESS
-          : CHIP_PROPS.COLOR.DEFAULT,
+          ? STATUS_CHIP_PROPS.COLOR.SUCCESS
+          : STATUS_CHIP_PROPS.COLOR.DEFAULT,
       label: entity.isRef,
-      variant: CHIP_PROPS.VARIANT.STATUS,
     }),
-  } as ComponentProps<typeof ChipCell>;
+  };
 };
 
 /**

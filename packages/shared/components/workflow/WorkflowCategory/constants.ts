@@ -1,16 +1,12 @@
-import { CHIP_PROPS as MUI_CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
+import { STATUS_CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/constants";
+import type { StatusChipProps } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/types";
 import { SVG_ICON_PROPS as MUI_SVG_ICON_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/svgIcon";
 import { TYPOGRAPHY_PROPS as MUI_TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import {
-  type ChipProps,
-  type SvgIconProps,
-  type TypographyProps,
-} from "@mui/material";
+import { type SvgIconProps, type TypographyProps } from "@mui/material";
 
-export const CHIP_PROPS: Partial<ChipProps> = {
-  color: MUI_CHIP_PROPS.COLOR.DEFAULT,
+export const CHIP_PROPS: StatusChipProps = {
+  color: STATUS_CHIP_PROPS.COLOR.DEFAULT,
   label: "Coming Soon",
-  variant: MUI_CHIP_PROPS.VARIANT.STATUS,
 };
 
 export const SVG_ICON_PROPS: Partial<SvgIconProps> = {
