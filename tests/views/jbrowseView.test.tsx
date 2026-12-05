@@ -110,6 +110,23 @@ describe("JBrowseView", () => {
     const shown = mockShown.at(-1) as FakeState;
     expect(shown.session.view.showTrack).toHaveBeenCalledTimes(2);
   });
+
+  it("shows only defaultTrackIds when specified, while registering every track", () => {
+    const state = fakeState();
+    mockCreateViewState.mockReturnValue(state);
+    const configWithDefaults = {
+      ...CONFIG,
+      defaultTrackIds: ["rc-new-alignments"],
+    };
+    render(<JBrowseView config={configWithDefaults} />);
+    expect(mockCreateViewState).toHaveBeenCalledWith({
+      assembly: configWithDefaults.assembly,
+      tracks: configWithDefaults.tracks,
+    });
+    expect(state.session.view.showTrack.mock.calls).toEqual([
+      ["rc-new-alignments"],
+    ]);
+  });
 });
 
 describe("openFirstSequence", () => {

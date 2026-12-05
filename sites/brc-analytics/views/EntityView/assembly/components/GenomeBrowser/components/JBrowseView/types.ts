@@ -14,18 +14,25 @@ export type JBrowseAdapter =
       index: { indexType: "BAI"; location: UriLocation };
       type: "BamAdapter";
     }
+  | {
+      bigBedLocation: UriLocation;
+      disableGeneHeuristic?: boolean;
+      type: "BigBedAdapter";
+    }
   | { bigWigLocation: UriLocation; type: "BigWigAdapter" };
 
 export interface JBrowseTrack {
   adapter: JBrowseAdapter;
   assemblyNames: string[];
+  category?: string[];
   name: string;
   trackId: string;
-  type: "AlignmentsTrack" | "QuantitativeTrack";
+  type: "AlignmentsTrack" | "FeatureTrack" | "QuantitativeTrack";
 }
 
 export interface JBrowseConfig {
   assembly: JBrowseAssembly;
+  defaultTrackIds?: string[];
   tracks: JBrowseTrack[];
 }
 

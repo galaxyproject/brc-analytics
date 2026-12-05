@@ -226,6 +226,34 @@ describe("partitionLatest's config", () => {
       partitionLatest({ accession: ACCESSION, producers: [] }).config
     ).toBeUndefined();
   });
+
+  it("shows a BigBed file as a FeatureTrack with BigBedAdapter", () => {
+    const bundle = {
+      ...LATEST,
+      files: [
+        file("annotations", "annotations.bb", "bigbed", LATEST.bundle_id),
+      ],
+    };
+    const assets = {
+      ...ASSETS,
+      producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
+    };
+    expect(partitionLatest(assets).config?.tracks).toEqual([
+      {
+        adapter: {
+          bigBedLocation: {
+            locationType: "UriLocation",
+            uri: `${GALAXY}/annotations/display?to_ext=bigbed`,
+          },
+          type: "BigBedAdapter",
+        },
+        assemblyNames: [ACCESSION],
+        name: "annotations (read-coverage)",
+        trackId: "rc-new-annotations",
+        type: "FeatureTrack",
+      },
+    ]);
+  });
 });
 
 describe("partitionLatest's downloads", () => {

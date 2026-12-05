@@ -26,7 +26,7 @@ export function latestBundles(assets: AssemblyAssetsResponse): AssetBundle[] {
  * @param bundle - The bundle that published the file.
  * @param file - The file.
  * @returns The track, or undefined for a file JBrowse can't show: any
- * datatype but BigWig or an indexed BAM.
+ * datatype but BigBed, BigWig or an indexed BAM.
  */
 export function buildTrack(
   bundle: AssetBundle,
@@ -37,6 +37,12 @@ export function buildTrack(
     name: `${file.role} (${bundle.producer.id})`,
     trackId: `${bundle.bundle_id}-${file.role}`,
   };
+  if (file.datatype === "bigbed")
+    return {
+      ...common,
+      adapter: { bigBedLocation: uri(file.url), type: "BigBedAdapter" },
+      type: "FeatureTrack",
+    };
   if (file.datatype === "bigwig")
     return {
       ...common,
