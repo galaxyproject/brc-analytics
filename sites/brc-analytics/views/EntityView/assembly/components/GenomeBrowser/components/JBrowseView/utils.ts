@@ -83,11 +83,11 @@ export async function openFirstSequence(
       await state.session.assemblyManager.waitForAssembly(assemblyName);
     const first = assembly?.regions?.[0];
     if (!first) return;
-    const length =
-      typeof first.end === "number" ? first.end - (first.start ?? 0) : null;
+    const start = first.start ?? 0;
+    const length = typeof first.end === "number" ? first.end - start : null;
     const loc =
       length !== null && length > MAX_INITIAL_WINDOW_BP
-        ? `${first.refName}:1..${MAX_INITIAL_WINDOW_BP}`
+        ? `${first.refName}:${start + 1}..${start + MAX_INITIAL_WINDOW_BP}`
         : first.refName;
     await state.session.view.navToLocString(loc, assemblyName);
   } catch (error) {

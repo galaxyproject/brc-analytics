@@ -298,6 +298,43 @@ describe("GenomeBrowser", () => {
     ]);
   });
 
+  it("does not flash the collapsed prompt or remount when GenArk settles before published assets", async () => {
+    let resolveAssets!: (value: AssemblyAssetsResponse) => void;
+    const pendingAssets = new Promise<AssemblyAssetsResponse>((resolve) => {
+      resolveAssets = resolve;
+    });
+    mockGet.mockReturnValue({ json: () => pendingAssets });
+    mockGenArkResponse(GENARK_TRACK_DB);
+
+    const { container, queryClient } = renderSection();
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(["genark-tracks", ACCESSION])?.status
+      ).toBe("success")
+    );
+    // GenArk is ready, but assets are still in flight: no prompt flash, no premature viewer.
+    expect(
+      screen.queryByRole("button", { name: "Open genome browser" })
+    ).toBeNull();
+    expect(screen.queryByTestId("jbrowse")).toBeNull();
+    expect(container.innerHTML).toBe("");
+
+    resolveAssets(PUBLISHED);
+    expect(await screen.findByTestId("jbrowse")).toBeTruthy();
+    expect(mockViewerConfigs.length).toBeGreaterThan(0);
+    for (const cfg of mockViewerConfigs) {
+      expect(cfg.tracks.map((t) => t.trackId)).toEqual([
+        `${BUNDLE_ID}-coverage`,
+        `genark-${ACCESSION}-ncbiGene`,
+        `genark-${ACCESSION}-gc5Base`,
+      ]);
+      expect(cfg.defaultTrackIds).toEqual([
+        `${BUNDLE_ID}-coverage`,
+        `genark-${ACCESSION}-ncbiGene`,
+      ]);
+    }
+  });
+
   it("falls back to published asset tracks when UCSC GenArk is unreachable", async () => {
     mockGet.mockReturnValue(respond(PUBLISHED));
     mockFetch.mockResolvedValue({
@@ -314,6 +351,9 @@ describe("GenomeBrowser", () => {
       expect(mockViewerConfigs.at(-1)?.tracks.map((t) => t.trackId)).toEqual([
         `${BUNDLE_ID}-coverage`,
       ]);
+      expect(mockViewerConfigs.at(-1)?.defaultTrackIds).toEqual([
+        `${BUNDLE_ID}-coverage`,
+      ]);
       expect(consoleWarn).toHaveBeenCalledWith(
         `Couldn't load UCSC GenArk tracks for ${ACCESSION}`,
         expect.any(Error)
@@ -323,25 +363,57 @@ describe("GenomeBrowser", () => {
     }
   });
 
+  it("renders nothing when UCSC GenArk fails and nothing is published", async () => {
+    mockGet.mockReturnValue(respond({ accession: ACCESSION, producers: [] }));
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 503,
+      text: () => Promise.resolve("Unavailable"),
+    });
+    const consoleWarn = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      const { container, queryClient } = renderSection();
+      await waitFor(() => {
+        expect(
+          queryClient.getQueryState(["assembly-assets", ACCESSION])?.status
+        ).toBe("success");
+        expect(
+          queryClient.getQueryState(["genark-tracks", ACCESSION])?.status
+        ).toBe("error");
+      });
+      expect(container.innerHTML).toBe("");
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+
   it("renders nothing when nothing is published", async () => {
     mockGet.mockReturnValue(respond({ accession: ACCESSION, producers: [] }));
     const { container, queryClient } = renderSection();
-    await waitFor(() =>
+    await waitFor(() => {
       expect(
         queryClient.getQueryState(["assembly-assets", ACCESSION])?.status
-      ).toBe("success")
-    );
+      ).toBe("success");
+      expect(
+        queryClient.getQueryState(["genark-tracks", ACCESSION])?.status
+      ).toBe("success");
+    });
     expect(container.innerHTML).toBe("");
   });
 
   it("renders nothing for an assembly with only comparisons", async () => {
     mockGet.mockReturnValue(respond(COMPARISON_ONLY));
     const { container, queryClient } = renderSection();
-    await waitFor(() =>
+    await waitFor(() => {
       expect(
         queryClient.getQueryState(["assembly-assets", ACCESSION])?.status
-      ).toBe("success")
-    );
+      ).toBe("success");
+      expect(
+        queryClient.getQueryState(["genark-tracks", ACCESSION])?.status
+      ).toBe("success");
+    });
     expect(container.innerHTML).toBe("");
   });
 
@@ -352,13 +424,16 @@ describe("GenomeBrowser", () => {
       .spyOn(console, "warn")
       .mockImplementation(() => undefined);
     try {
-      const { container } = renderSection();
-      await waitFor(() =>
+      const { container, queryClient } = renderSection();
+      await waitFor(() => {
         expect(consoleWarn).toHaveBeenCalledWith(
           `Couldn't load published assets for ${ACCESSION}`,
           error
-        )
-      );
+        );
+        expect(
+          queryClient.getQueryState(["genark-tracks", ACCESSION])?.status
+        ).toBe("success");
+      });
       expect(container.innerHTML).toBe("");
     } finally {
       consoleWarn.mockRestore();

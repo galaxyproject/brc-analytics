@@ -22,9 +22,8 @@ export const JBrowseView = ({ config }: Props): JSX.Element => {
       assembly: config.assembly,
       tracks: config.tracks,
     });
-    const shownIds =
-      config.defaultTrackIds ?? config.tracks.map(({ trackId }) => trackId);
-    for (const trackId of shownIds) state.session.view.showTrack(trackId);
+    for (const trackId of config.defaultTrackIds)
+      state.session.view.showTrack(trackId);
     void openFirstSequence(state, config.assembly.name);
     return state;
   });

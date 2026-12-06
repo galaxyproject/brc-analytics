@@ -32,7 +32,7 @@ export interface JBrowseTrack {
 
 export interface JBrowseConfig {
   assembly: JBrowseAssembly;
-  defaultTrackIds?: string[];
+  defaultTrackIds: string[];
   tracks: JBrowseTrack[];
 }
 

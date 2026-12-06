@@ -143,15 +143,22 @@ bigDataUrl bbi/GCF_000002765.6_GCA_000002765.gc5Base.bw
  * bundle's files.
  * @param page - The Playwright page.
  * @param assets - Response for the asset catalog API.
+ * @returns Recorded track and 2bit request lists.
  */
 async function mockServices(
   page: Page,
   assets: AssemblyAssetsResponse = PUBLISHED
-): Promise<void> {
+): Promise<{
+  requestedTrackUrls: string[];
+  twoBitRequests: number[];
+}> {
+  const requestedTrackUrls: string[] = [];
+  const twoBitRequests: number[] = [];
   await page.route(ASSETS_ROUTE, (route) => route.fulfill({ json: assets }));
-  await page.route("https://hgdownload.soe.ucsc.edu/**/*.2bit", (route) =>
-    fulfillRange(route, twoBit())
-  );
+  await page.route("https://hgdownload.soe.ucsc.edu/**/*.2bit", (route) => {
+    twoBitRequests.push(Date.now());
+    return fulfillRange(route, twoBit());
+  });
   await page.route(
     "https://hgdownload.soe.ucsc.edu/**/*.chromAlias.txt",
     (route) =>
@@ -166,13 +173,16 @@ async function mockServices(
       headers: { "Access-Control-Allow-Origin": "*" },
     })
   );
-  await page.route("https://hgdownload.soe.ucsc.edu/**/*.bb", (route) =>
-    route.fulfill({ status: 404 })
-  );
-  await page.route("https://hgdownload.soe.ucsc.edu/**/*.bw", (route) =>
-    route.fulfill({ status: 404 })
-  );
+  await page.route("https://hgdownload.soe.ucsc.edu/**/*.bb", (route) => {
+    requestedTrackUrls.push(route.request().url());
+    return route.fulfill({ status: 404 });
+  });
+  await page.route("https://hgdownload.soe.ucsc.edu/**/*.bw", (route) => {
+    requestedTrackUrls.push(route.request().url());
+    return route.fulfill({ status: 404 });
+  });
   await page.route(`${GALAXY}/**`, (route) => route.fulfill({ status: 404 }));
+  return { requestedTrackUrls, twoBitRequests };
 }
 
 test.describe("BRC Analytics - Genome browser", () => {
@@ -181,7 +191,10 @@ test.describe("BRC Analytics - Genome browser", () => {
   }) => {
     const pageErrors: Error[] = [];
     page.on("pageerror", (error) => pageErrors.push(error));
-    await mockServices(page);
+    const { requestedTrackUrls } = await mockServices(page);
+    const expectedRefSeqUrl =
+      "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/765/GCF_000002765.6/bbi/GCF_000002765.6_GCA_000002765.ncbiRefSeq.bb";
+    const refSeqRequest = page.waitForRequest(expectedRefSeqUrl);
 
     await page.goto(`${ASSEMBLY_URL}?demo=true`);
 
@@ -194,6 +207,10 @@ test.describe("BRC Analytics - Genome browser", () => {
     await expect(page.getByText("coverage (read-coverage)")).toBeVisible();
     await expect(page.getByText("NCBI RefSeq genes")).toBeVisible();
     await expect(page.getByText(SEQUENCE.name).first()).toBeVisible();
+    await refSeqRequest;
+    expect(requestedTrackUrls.some((url) => url.endsWith(".gc5Base.bw"))).toBe(
+      false
+    );
     await expect(
       page.getByRole("link", { name: "mapping-stats.tsv" })
     ).toHaveAttribute("href", new RegExp(`${STABLE}/mapping-stats.tsv$`));
@@ -208,7 +225,10 @@ test.describe("BRC Analytics - Genome browser", () => {
   }) => {
     const pageErrors: Error[] = [];
     page.on("pageerror", (error) => pageErrors.push(error));
-    await mockServices(page, { accession: ACCESSION, producers: [] });
+    const { requestedTrackUrls, twoBitRequests } = await mockServices(page, {
+      accession: ACCESSION,
+      producers: [],
+    });
 
     await page.goto(`${ASSEMBLY_URL}?demo=true`);
 
@@ -225,12 +245,22 @@ test.describe("BRC Analytics - Genome browser", () => {
       )
     ).toBeVisible();
     await expect(page.getByText(SEQUENCE.name)).toHaveCount(0);
+    // JBrowse has not loaded the reference or any track file while collapsed.
+    expect(twoBitRequests).toHaveLength(0);
+    expect(requestedTrackUrls).toHaveLength(0);
 
+    const expectedRefSeqUrl =
+      "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/765/GCF_000002765.6/bbi/GCF_000002765.6_GCA_000002765.ncbiRefSeq.bb";
+    const refSeqRequest = page.waitForRequest(expectedRefSeqUrl);
     await openButton.click();
     await expect(
       page.getByText("NCBI RefSeq genes", { exact: true })
     ).toBeVisible();
     await expect(page.getByText(SEQUENCE.name).first()).toBeVisible();
+    await refSeqRequest;
+    expect(requestedTrackUrls.some((url) => url.endsWith(".gc5Base.bw"))).toBe(
+      false
+    );
     expect(pageErrors).toEqual([]);
   });
 

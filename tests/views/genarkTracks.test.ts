@@ -2,6 +2,7 @@ import {
   buildGenArkTracks,
   fetchGenArkTracks,
   parseTrackDb,
+  TRACK_DB_TIMEOUT_MS,
 } from "@brc/views/EntityView/assembly/components/GenomeBrowser/genarkTracks";
 
 const REFSEQ_ACCESSION = "GCF_014117465.1";
@@ -92,6 +93,16 @@ describe("parseTrackDb", () => {
     expect(stanza.fields.longLabel).toBe("GC Percent in 5-Base Windows");
     expect(stanza.fields.bigDataUrl).toBe("bbi/test.gc5Base.bw");
   });
+
+  it("flushes back-to-back stanzas without a blank-line separator", () => {
+    const text =
+      "track ncbiRefSeq\nbigDataUrl bbi/a.bb\ntrack gc5Base\nbigDataUrl bbi/b.bw\n";
+    const stanzas = parseTrackDb(text);
+    expect(stanzas.map((s) => [s.track, s.fields.bigDataUrl])).toEqual([
+      ["ncbiRefSeq", "bbi/a.bb"],
+      ["gc5Base", "bbi/b.bw"],
+    ]);
+  });
 });
 
 describe("buildGenArkTracks", () => {
@@ -106,9 +117,9 @@ describe("buildGenArkTracks", () => {
       `genark-${REFSEQ_ACCESSION}-simpleRepeat`,
       `genark-${REFSEQ_ACCESSION}-allGaps`,
     ]);
-    expect(result.defaultTrackIds).toEqual([
-      `genark-${REFSEQ_ACCESSION}-ncbiRefSeq`,
-    ]);
+    expect(result.defaultTrack?.trackId).toBe(
+      `genark-${REFSEQ_ACCESSION}-ncbiRefSeq`
+    );
 
     const refSeq = result.tracks[0];
     expect(refSeq).toEqual({
@@ -168,9 +179,9 @@ track veupathGenes
 bigDataUrl bbi/test.veupathGenes.bb
 `;
     const result = buildGenArkTracks("GCA_900093555.2", text);
-    expect(result.defaultTrackIds).toEqual([
-      "genark-GCA_900093555.2-veupathGenes",
-    ]);
+    expect(result.defaultTrack?.trackId).toBe(
+      "genark-GCA_900093555.2-veupathGenes"
+    );
   });
 
   it("falls back to ncbiGene and then augustus when higher-priority genes are absent", () => {
@@ -178,32 +189,52 @@ bigDataUrl bbi/test.veupathGenes.bb
       "GCA_900093555.2",
       "track augustus\nbigDataUrl bbi/a.augustus.bb\n\ntrack ncbiGene\nbigDataUrl bbi/a.ncbiGene.bb\n"
     );
-    expect(withNcbiGene.defaultTrackIds).toEqual([
-      "genark-GCA_900093555.2-ncbiGene",
-    ]);
+    expect(withNcbiGene.defaultTrack?.trackId).toBe(
+      "genark-GCA_900093555.2-ncbiGene"
+    );
 
     const augustusOnly = buildGenArkTracks(
       "GCA_002864195.1",
       "track augustus\nbigDataUrl bbi/a.augustus.bb\n\ntrack xenoRefGene\nbigDataUrl bbi/a.xenoRefGene.bb\n"
     );
-    expect(augustusOnly.defaultTrackIds).toEqual([
-      "genark-GCA_002864195.1-augustus",
-    ]);
+    expect(augustusOnly.defaultTrack?.trackId).toBe(
+      "genark-GCA_002864195.1-augustus"
+    );
   });
 
-  it("leaves defaultTrackIds empty when only non-gene tracks exist", () => {
+  it("leaves defaultTrack undefined when only non-gene tracks exist", () => {
     const result = buildGenArkTracks(
       "GCF_009858895.2",
       "track gc5Base\nbigDataUrl bbi/a.gc5Base.bw\n"
     );
     expect(result.tracks).toHaveLength(1);
-    expect(result.defaultTrackIds).toEqual([]);
+    expect(result.defaultTrack).toBeUndefined();
   });
 
-  it("rejects off-origin URLs and mismatched file extensions", () => {
+  it("keeps the first stanza when a track name appears twice", () => {
+    const text =
+      "track ncbiRefSeq\nbigDataUrl bbi/first.bb\n\ntrack ncbiRefSeq\nbigDataUrl bbi/second.bb\n";
+    const result = buildGenArkTracks(REFSEQ_ACCESSION, text);
+    expect(result.tracks).toHaveLength(1);
+    expect(result.tracks[0].adapter).toEqual({
+      bigBedLocation: {
+        locationType: "UriLocation",
+        uri: `${REFSEQ_HUB}/bbi/first.bb`,
+      },
+      type: "BigBedAdapter",
+    });
+  });
+
+  it("rejects off-origin, protocol-relative, http-downgrade, and mismatched-extension URLs", () => {
     const text = `
 track ncbiRefSeq
 bigDataUrl https://evil.example/a.ncbiRefSeq.bb
+
+track ncbiGene
+bigDataUrl //evil.example/a.ncbiGene.bb
+
+track veupathGenes
+bigDataUrl http://hgdownload.soe.ucsc.edu/hubs/GCF/014/117/465/GCF_014117465.1/bbi/a.bb
 
 track augustus
 bigDataUrl bbi/a.augustus.gtf.gz
@@ -213,7 +244,7 @@ bigDataUrl bbi/a.gc5Base.bb
 `;
     const result = buildGenArkTracks(REFSEQ_ACCESSION, text);
     expect(result.tracks).toEqual([]);
-    expect(result.defaultTrackIds).toEqual([]);
+    expect(result.defaultTrack).toBeUndefined();
   });
 });
 
@@ -221,6 +252,7 @@ describe("fetchGenArkTracks", () => {
   const originalFetch = global.fetch;
 
   afterEach(() => {
+    jest.useRealTimers();
     global.fetch = originalFetch;
   });
 
@@ -237,9 +269,9 @@ describe("fetchGenArkTracks", () => {
       `${REFSEQ_HUB}/trackDb.txt`,
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
-    expect(result.defaultTrackIds).toEqual([
-      `genark-${REFSEQ_ACCESSION}-ncbiRefSeq`,
-    ]);
+    expect(result.defaultTrack?.trackId).toBe(
+      `genark-${REFSEQ_ACCESSION}-ncbiRefSeq`
+    );
   });
 
   it("throws when UCSC returns a non-OK status", async () => {
@@ -252,5 +284,48 @@ describe("fetchGenArkTracks", () => {
     await expect(fetchGenArkTracks(REFSEQ_ACCESSION)).rejects.toThrow(
       `UCSC GenArk trackDb.txt returned 404 for ${REFSEQ_ACCESSION}`
     );
+  });
+
+  it("aborts a hung trackDb.txt request after TRACK_DB_TIMEOUT_MS", async () => {
+    jest.useFakeTimers();
+    global.fetch = jest.fn((_url: string, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    const promise = fetchGenArkTracks(REFSEQ_ACCESSION);
+    jest.advanceTimersByTime(TRACK_DB_TIMEOUT_MS);
+    await expect(promise).rejects.toThrow("Aborted");
+  });
+
+  it("propagates both an in-flight external abort and an already-aborted signal", async () => {
+    let seenSignal: AbortSignal | undefined;
+    global.fetch = jest.fn((_url: string, init?: RequestInit) => {
+      seenSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        if (init?.signal?.aborted) {
+          reject(new DOMException("Already aborted", "AbortError"));
+          return;
+        }
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("External abort", "AbortError"));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    const inFlight = new AbortController();
+    const first = fetchGenArkTracks(REFSEQ_ACCESSION, inFlight.signal);
+    inFlight.abort();
+    await expect(first).rejects.toThrow("External abort");
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      fetchGenArkTracks(REFSEQ_ACCESSION, preAborted.signal)
+    ).rejects.toThrow("Already aborted");
+    expect(seenSignal?.aborted).toBe(true);
   });
 });

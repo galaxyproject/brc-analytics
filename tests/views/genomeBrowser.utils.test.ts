@@ -1,4 +1,6 @@
+import { EMPTY_GENARK_TRACKS } from "@brc/views/EntityView/assembly/components/GenomeBrowser/genarkTracks";
 import {
+  configKey,
   mergeBrowserConfig,
   partitionLatest,
 } from "@brc/views/EntityView/assembly/components/GenomeBrowser/utils";
@@ -118,32 +120,9 @@ const WITH_COMPARISON: AssemblyAssetsResponse = {
   ],
 };
 
-describe("partitionLatest's config", () => {
-  it("reads the reference from the assembly's UCSC hub", () => {
-    expect(partitionLatest(ASSETS).config?.assembly).toEqual({
-      name: ACCESSION,
-      refNameAliases: {
-        adapter: {
-          location: {
-            locationType: "UriLocation",
-            uri: `${HUB}.chromAlias.txt`,
-          },
-          type: "RefNameAliasAdapter",
-        },
-      },
-      sequence: {
-        adapter: {
-          twoBitLocation: { locationType: "UriLocation", uri: `${HUB}.2bit` },
-          type: "TwoBitAdapter",
-        },
-        trackId: `${ACCESSION}-reference`,
-        type: "ReferenceSequenceTrack",
-      },
-    });
-  });
-
+describe("partitionLatest's tracks", () => {
   it("shows the latest bundle's BAM and BigWig at their direct Galaxy URLs", () => {
-    expect(partitionLatest(ASSETS).config?.tracks).toEqual([
+    expect(partitionLatest(ASSETS).tracks).toEqual([
       {
         adapter: {
           bamLocation: {
@@ -185,9 +164,7 @@ describe("partitionLatest's config", () => {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], bundles: [OLDER, LATEST] }],
     };
-    const trackIds = partitionLatest(assets).config?.tracks.map(
-      (t) => t.trackId
-    );
+    const trackIds = partitionLatest(assets).tracks.map((t) => t.trackId);
     expect(trackIds).toEqual(["rc-new-alignments", "rc-new-coverage"]);
   });
 
@@ -200,34 +177,32 @@ describe("partitionLatest's config", () => {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
     };
-    const trackIds = partitionLatest(assets).config?.tracks.map(
-      (t) => t.trackId
-    );
+    const trackIds = partitionLatest(assets).tracks.map((t) => t.trackId);
     expect(trackIds).toEqual(["rc-new-coverage"]);
   });
 
   it("leaves out comparisons with other assemblies", () => {
-    expect(partitionLatest(WITH_COMPARISON).config).toEqual(
-      partitionLatest(ASSETS).config
+    expect(partitionLatest(WITH_COMPARISON).tracks).toEqual(
+      partitionLatest(ASSETS).tracks
     );
     expect(
       partitionLatest({
         ...WITH_COMPARISON,
         producers: [WITH_COMPARISON.producers[1]],
-      }).config
-    ).toBeUndefined();
+      }).tracks
+    ).toEqual([]);
   });
 
-  it("is undefined when nothing published can be shown", () => {
+  it("returns no tracks when nothing published can be shown", () => {
     const bundle = { ...LATEST, files: [LATEST.files[2]] };
     const assets = {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
     };
-    expect(partitionLatest(assets).config).toBeUndefined();
+    expect(partitionLatest(assets).tracks).toEqual([]);
     expect(
-      partitionLatest({ accession: ACCESSION, producers: [] }).config
-    ).toBeUndefined();
+      partitionLatest({ accession: ACCESSION, producers: [] }).tracks
+    ).toEqual([]);
   });
 
   it("shows a BigBed file as a FeatureTrack with BigBedAdapter", () => {
@@ -241,7 +216,7 @@ describe("partitionLatest's config", () => {
       ...ASSETS,
       producers: [{ ...ASSETS.producers[0], bundles: [bundle] }],
     };
-    expect(partitionLatest(assets).config?.tracks).toEqual([
+    expect(partitionLatest(assets).tracks).toEqual([
       {
         adapter: {
           bigBedLocation: {
@@ -260,43 +235,70 @@ describe("partitionLatest's config", () => {
 });
 
 describe("mergeBrowserConfig", () => {
+  const geneTrack = {
+    adapter: {
+      bigBedLocation: {
+        locationType: "UriLocation" as const,
+        uri: `${HUB}.ncbiGene.bb`,
+      },
+      type: "BigBedAdapter" as const,
+    },
+    assemblyNames: [ACCESSION],
+    category: ["Genes"],
+    name: "NCBI GenBank genes",
+    trackId: `genark-${ACCESSION}-ncbiGene`,
+    type: "FeatureTrack" as const,
+  };
+  const gcTrack = {
+    adapter: {
+      bigWigLocation: {
+        locationType: "UriLocation" as const,
+        uri: `${HUB}.gc5Base.bw`,
+      },
+      type: "BigWigAdapter" as const,
+    },
+    assemblyNames: [ACCESSION],
+    category: ["Sequence"],
+    name: "GC percent (5 bp)",
+    trackId: `genark-${ACCESSION}-gc5Base`,
+    type: "QuantitativeTrack" as const,
+  };
   const genark = {
-    defaultTrackIds: [`genark-${ACCESSION}-ncbiGene`],
-    tracks: [
-      {
-        adapter: {
-          bigBedLocation: {
-            locationType: "UriLocation" as const,
-            uri: `${HUB}.ncbiGene.bb`,
-          },
-          type: "BigBedAdapter" as const,
-        },
-        assemblyNames: [ACCESSION],
-        category: ["Genes"],
-        name: "NCBI GenBank genes",
-        trackId: `genark-${ACCESSION}-ncbiGene`,
-        type: "FeatureTrack" as const,
-      },
-      {
-        adapter: {
-          bigWigLocation: {
-            locationType: "UriLocation" as const,
-            uri: `${HUB}.gc5Base.bw`,
-          },
-          type: "BigWigAdapter" as const,
-        },
-        assemblyNames: [ACCESSION],
-        category: ["Sequence"],
-        name: "GC percent (5 bp)",
-        trackId: `genark-${ACCESSION}-gc5Base`,
-        type: "QuantitativeTrack" as const,
-      },
-    ],
+    defaultTrack: geneTrack,
+    tracks: [geneTrack, gcTrack],
   };
 
+  it("reads the reference from the assembly's UCSC hub", () => {
+    const merged = mergeBrowserConfig(
+      ACCESSION,
+      partitionLatest(ASSETS).tracks,
+      EMPTY_GENARK_TRACKS
+    );
+    expect(merged?.assembly).toEqual({
+      name: ACCESSION,
+      refNameAliases: {
+        adapter: {
+          location: {
+            locationType: "UriLocation",
+            uri: `${HUB}.chromAlias.txt`,
+          },
+          type: "RefNameAliasAdapter",
+        },
+      },
+      sequence: {
+        adapter: {
+          twoBitLocation: { locationType: "UriLocation", uri: `${HUB}.2bit` },
+          type: "TwoBitAdapter",
+        },
+        trackId: `${ACCESSION}-reference`,
+        type: "ReferenceSequenceTrack",
+      },
+    });
+  });
+
   it("combines asset tracks and GenArk tracks, opening all asset tracks plus the default GenArk gene track", () => {
-    const assetConfig = partitionLatest(ASSETS).config;
-    const merged = mergeBrowserConfig(ACCESSION, assetConfig, genark);
+    const assetTracks = partitionLatest(ASSETS).tracks;
+    const merged = mergeBrowserConfig(ACCESSION, assetTracks, genark);
     expect(merged?.tracks.map((t) => t.trackId)).toEqual([
       "rc-new-alignments",
       "rc-new-coverage",
@@ -308,10 +310,29 @@ describe("mergeBrowserConfig", () => {
       "rc-new-coverage",
       `genark-${ACCESSION}-ncbiGene`,
     ]);
+    expect(merged && configKey(merged)).toBe(
+      `${ACCESSION}::rc-new-alignments,rc-new-coverage,genark-${ACCESSION}-ncbiGene,genark-${ACCESSION}-gc5Base::rc-new-alignments,rc-new-coverage,genark-${ACCESSION}-ncbiGene`
+    );
+  });
+
+  it("opens every published asset track by default when GenArk tracks are empty", () => {
+    const merged = mergeBrowserConfig(
+      ACCESSION,
+      partitionLatest(ASSETS).tracks,
+      EMPTY_GENARK_TRACKS
+    );
+    expect(merged?.tracks.map((t) => t.trackId)).toEqual([
+      "rc-new-alignments",
+      "rc-new-coverage",
+    ]);
+    expect(merged?.defaultTrackIds).toEqual([
+      "rc-new-alignments",
+      "rc-new-coverage",
+    ]);
   });
 
   it("builds a config from GenArk tracks alone when no asset tracks exist", () => {
-    const merged = mergeBrowserConfig(ACCESSION, undefined, genark);
+    const merged = mergeBrowserConfig(ACCESSION, [], genark);
     expect(merged?.assembly.name).toBe(ACCESSION);
     expect(merged?.tracks.map((t) => t.trackId)).toEqual([
       `genark-${ACCESSION}-ncbiGene`,
@@ -322,10 +343,7 @@ describe("mergeBrowserConfig", () => {
 
   it("returns undefined when neither assets nor GenArk have tracks", () => {
     expect(
-      mergeBrowserConfig(ACCESSION, undefined, {
-        defaultTrackIds: [],
-        tracks: [],
-      })
+      mergeBrowserConfig(ACCESSION, [], EMPTY_GENARK_TRACKS)
     ).toBeUndefined();
   });
 });
@@ -381,8 +399,8 @@ describe("partitionLatest's downloads", () => {
       producers: [{ ...ASSETS.producers[0], latest: "rc-gone" }],
     };
     expect(partitionLatest(assets)).toEqual({
-      config: undefined,
       downloads: [],
+      tracks: [],
     });
   });
 

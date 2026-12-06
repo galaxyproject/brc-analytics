@@ -40,6 +40,7 @@ const ACCESSION = "GCF_009858895.2";
 
 const CONFIG = {
   assembly: { name: ACCESSION },
+  defaultTrackIds: ["rc-new-alignments", "rc-new-coverage"],
   tracks: [{ trackId: "rc-new-alignments" }, { trackId: "rc-new-coverage" }],
 } as unknown as JBrowseConfig;
 
@@ -127,6 +128,13 @@ describe("JBrowseView", () => {
       ["rc-new-alignments"],
     ]);
   });
+
+  it("shows no tracks when defaultTrackIds is empty", () => {
+    const state = fakeState();
+    mockCreateViewState.mockReturnValue(state);
+    render(<JBrowseView config={{ ...CONFIG, defaultTrackIds: [] }} />);
+    expect(state.session.view.showTrack).not.toHaveBeenCalled();
+  });
 });
 
 describe("openFirstSequence", () => {
@@ -146,11 +154,31 @@ describe("openFirstSequence", () => {
     );
   });
 
-  it("caps the initial window at 250 kb on long sequences so feature tracks render immediately", async () => {
-    const state = fakeState([{ end: 2_267_781, refName: "chr1", start: 0 }]);
-    await openFirstSequence(asViewState(state), ACCESSION);
-    expect(state.session.view.navToLocString).toHaveBeenCalledWith(
+  it("caps the initial window at 250 kb on long sequences and opens exact-250 kb sequences in full", async () => {
+    const longState = fakeState([
+      { end: 2_267_781, refName: "chr1", start: 0 },
+    ]);
+    await openFirstSequence(asViewState(longState), ACCESSION);
+    expect(longState.session.view.navToLocString).toHaveBeenCalledWith(
       "chr1:1..250000",
+      ACCESSION
+    );
+
+    const boundaryState = fakeState([
+      { end: 250_000, refName: "chr1", start: 0 },
+    ]);
+    await openFirstSequence(asViewState(boundaryState), ACCESSION);
+    expect(boundaryState.session.view.navToLocString).toHaveBeenCalledWith(
+      "chr1",
+      ACCESSION
+    );
+
+    const offsetState = fakeState([
+      { end: 500_000, refName: "chr1", start: 1_000 },
+    ]);
+    await openFirstSequence(asViewState(offsetState), ACCESSION);
+    expect(offsetState.session.view.navToLocString).toHaveBeenCalledWith(
+      "chr1:1001..251000",
       ACCESSION
     );
   });

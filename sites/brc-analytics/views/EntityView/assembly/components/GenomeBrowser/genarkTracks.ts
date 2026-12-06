@@ -2,20 +2,17 @@ import { uri } from "@brc/views/EntityView/assembly/components/jbrowse/utils";
 import { buildHubBaseUrl } from "@repo/shared/utils/galaxy-api/url-utils";
 import { type JBrowseTrack } from "./components/JBrowseView/types";
 
-const UCSC_HUB_ORIGIN = "https://hgdownload.soe.ucsc.edu";
-
 export interface TrackDbStanza {
   fields: Record<string, string>;
   track: string;
 }
 
 export interface GenArkTracks {
-  defaultTrackIds: string[];
+  defaultTrack?: JBrowseTrack;
   tracks: JBrowseTrack[];
 }
 
 export const EMPTY_GENARK_TRACKS: GenArkTracks = {
-  defaultTrackIds: [],
   tracks: [],
 };
 
@@ -110,13 +107,15 @@ function resolveTrackUrl(
   bigDataUrl: string,
   kind: CuratedTrackSpec["kind"]
 ): string | undefined {
+  let allowedOrigin: string;
   let resolved: URL;
   try {
+    allowedOrigin = new URL(hubBaseUrl).origin;
     resolved = new URL(bigDataUrl, `${hubBaseUrl}/`);
   } catch {
     return undefined;
   }
-  if (resolved.origin !== UCSC_HUB_ORIGIN) return undefined;
+  if (resolved.origin !== allowedOrigin) return undefined;
   const pattern = kind === "bigwig" ? BIGWIG_EXTENSION : BIGBED_EXTENSION;
   if (!pattern.test(resolved.pathname)) return undefined;
   return resolved.toString();
@@ -243,7 +242,7 @@ export function buildGenArkTracks(
   }
 
   const tracks: JBrowseTrack[] = [];
-  const defaultTrackIds: string[] = [];
+  let defaultTrack: JBrowseTrack | undefined;
 
   for (const spec of CURATED_TRACKS) {
     const rawUrl = byTrack.get(spec.key)?.fields.bigDataUrl;
@@ -253,15 +252,15 @@ export function buildGenArkTracks(
 
     const track = toJBrowseTrack(accession, spec, url);
     tracks.push(track);
-    if (spec.defaultGene && defaultTrackIds.length === 0) {
-      defaultTrackIds.push(track.trackId);
+    if (spec.defaultGene && !defaultTrack) {
+      defaultTrack = track;
     }
   }
 
-  return { defaultTrackIds, tracks };
+  return { defaultTrack, tracks };
 }
 
-const TRACK_DB_TIMEOUT_MS = 5000;
+export const TRACK_DB_TIMEOUT_MS = 5000;
 
 /**
  * Fetch and parse the curated UCSC GenArk tracks for an assembly.
@@ -269,17 +268,23 @@ const TRACK_DB_TIMEOUT_MS = 5000;
  * genome browser for published Galaxy tracks.
  * @param accession - The assembly's accession.
  * @param signal - Optional abort signal.
+ * @param timeoutMs - Timeout in milliseconds before aborting the request.
  * @returns The curated tracks for the assembly.
  */
 export async function fetchGenArkTracks(
   accession: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMs: number = TRACK_DB_TIMEOUT_MS
 ): Promise<GenArkTracks> {
   const url = `${buildHubBaseUrl(accession)}/trackDb.txt`;
   const controller = new AbortController();
   const onAbort = (): void => controller.abort();
-  signal?.addEventListener("abort", onAbort, { once: true });
-  const timeoutId = setTimeout(() => controller.abort(), TRACK_DB_TIMEOUT_MS);
+  if (signal?.aborted) {
+    controller.abort();
+  } else {
+    signal?.addEventListener("abort", onAbort, { once: true });
+  }
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) {

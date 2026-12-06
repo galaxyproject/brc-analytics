@@ -4,14 +4,14 @@ import { useFeatureFlag } from "@databiosphere/findable-ui/lib/hooks/useFeatureF
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { Button, Typography } from "@mui/material";
 import { FEATURE_FLAGS } from "@repo/shared/config/featureFlags";
-import { useAssemblyAssets } from "@repo/shared/hooks/useAssemblyAssets";
+import { useAssemblyAssetsState } from "@repo/shared/hooks/useAssemblyAssets";
 import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sectionTitle";
 import dynamic from "next/dynamic";
 import { type JSX, useMemo, useState } from "react";
 import { CollapsedPrompt } from "./genomeBrowser.styles";
 import { useGenArkTracks } from "./hooks/useGenArkTracks";
 import { type Props } from "./types";
-import { mergeBrowserConfig, partitionLatest } from "./utils";
+import { configKey, mergeBrowserConfig, partitionLatest } from "./utils";
 
 // JBrowse is large and browser-only, so it loads only once there are tracks
 // to show (and, when only GenArk tracks exist, after the user opens it).
@@ -35,51 +35,47 @@ const JBrowseView = dynamic(
  */
 export const GenomeBrowser = ({ accession }: Props): JSX.Element | null => {
   const enabled = useFeatureFlag(FEATURE_FLAGS.DEMO);
-  const assets = useAssemblyAssets(enabled ? accession : undefined);
+  const { assets, isSettled: assetsSettled } = useAssemblyAssetsState(
+    enabled ? accession : undefined
+  );
   const { genark, isSettled: genarkSettled } = useGenArkTracks(
     enabled ? accession : undefined
   );
   const [openedAccession, setOpenedAccession] = useState<string>();
-  const { config: assetConfig, downloads } = useMemo(
-    () => (assets ? partitionLatest(assets) : { downloads: [] }),
+  const { downloads, tracks: assetTracks } = useMemo(
+    () => (assets ? partitionLatest(assets) : { downloads: [], tracks: [] }),
     [assets]
   );
   const config = useMemo(
-    () => mergeBrowserConfig(accession, assetConfig, genark),
-    [accession, assetConfig, genark]
+    () => mergeBrowserConfig(accession, assetTracks, genark),
+    [accession, assetTracks, genark]
   );
 
-  const hasAssetTracks = Boolean(assetConfig);
+  const hasAssetTracks = assetTracks.length > 0;
   const hasGenArkTracks = genark.tracks.length > 0;
+  const bothSettled = assetsSettled && genarkSettled;
   if (!enabled || (!config && downloads.length === 0)) return null;
-  // Wait for GenArk track discovery to settle before mounting JBrowse (or
-  // showing an empty section header) so we don't mount twice when GenArk arrives.
-  if (!genarkSettled && downloads.length === 0) return null;
+  // Wait for both asset and GenArk queries to settle before mounting JBrowse or
+  // showing the GenArk-only prompt, preventing a prompt flash or remount.
+  if (!bothSettled && downloads.length === 0) return null;
 
   const viewerOpen =
     Boolean(config) &&
-    genarkSettled &&
+    bothSettled &&
     (hasAssetTracks || openedAccession === accession);
 
-  const defaultGenArkTrack = genark.tracks.find(({ trackId }) =>
-    genark.defaultTrackIds.includes(trackId)
-  );
   const trackNoun = genark.tracks.length === 1 ? "track" : "tracks";
-  const summaryText = defaultGenArkTrack
-    ? `${genark.tracks.length} UCSC GenArk ${trackNoun} available (${defaultGenArkTrack.name} shown by default).`
+  const summaryText = genark.defaultTrack
+    ? `${genark.tracks.length} UCSC GenArk ${trackNoun} available (${genark.defaultTrack.name} shown by default).`
     : `${genark.tracks.length} UCSC GenArk ${trackNoun} available.`;
 
   return (
     <SectionPaper>
       <SectionTitle component="h2">Genome browser</SectionTitle>
       {viewerOpen && config && (
-        <JBrowseView
-          config={config}
-          // New tracks or assembly need a fresh view state.
-          key={`${accession}::${config.tracks.map(({ trackId }) => trackId).join(",")}::${(config.defaultTrackIds ?? []).join(",")}`}
-        />
+        <JBrowseView config={config} key={configKey(config)} />
       )}
-      {!viewerOpen && !hasAssetTracks && hasGenArkTracks && (
+      {!viewerOpen && bothSettled && !hasAssetTracks && hasGenArkTracks && (
         <CollapsedPrompt>
           <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
             {summaryText}
