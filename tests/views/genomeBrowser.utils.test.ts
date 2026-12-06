@@ -346,6 +346,91 @@ describe("mergeBrowserConfig", () => {
       mergeBrowserConfig(ACCESSION, [], EMPTY_GENARK_TRACKS)
     ).toBeUndefined();
   });
+
+  it("shows a tabix-indexed GFF3 liftover bundle on the target side with donor provenance, and skips it on the donor side", () => {
+    const liftoverBundle: AssetBundle = {
+      bundle_id: "al-v1",
+      files: [
+        file(
+          "annotations",
+          "projected-annotations.gff3.gz",
+          "gff_tabix.gz",
+          "al-v1",
+          "projected-annotations.gff3.gz.tbi"
+        ),
+        file("unmapped", "unmapped-genes.txt", "txt", "al-v1"),
+      ],
+      producer: { id: "annotation-liftover", version: 1 },
+      properties: {
+        donor_genes_total: 100,
+        flags: [],
+        genes_partial: 2,
+        genes_transferred: 95,
+        genes_unmapped: 5,
+        median_coverage: 0.99,
+        median_sequence_identity: 0.98,
+        outcome: "ok",
+        pct_genes_transferred: 95.0,
+      },
+      published_at: "2026-12-05T12:00:00Z",
+      ro_crate: file("ro-crate", "ro-crate.zip", "zip", "al-v1"),
+      subject: { assembly: ACCESSION, compared_to: OTHER },
+    };
+    const onTarget: AssemblyAssetsResponse = {
+      accession: ACCESSION,
+      producers: [
+        {
+          assembly: ACCESSION,
+          bundles: [liftoverBundle],
+          compared_to: OTHER,
+          latest: "al-v1",
+          producer: "annotation-liftover",
+          side: "assembly",
+        },
+      ],
+    };
+    const targetPartition = partitionLatest(onTarget);
+    expect(targetPartition.tracks).toEqual([
+      {
+        adapter: {
+          gffGzLocation: {
+            locationType: "UriLocation",
+            uri: `${GALAXY}/annotations/display?to_ext=gff_tabix.gz`,
+          },
+          index: {
+            indexType: "TBI",
+            location: {
+              locationType: "UriLocation",
+              uri: `${GALAXY}/annotations/metadata_file?metadata_file=bam_index`,
+            },
+          },
+          type: "Gff3TabixAdapter",
+        },
+        assemblyNames: [ACCESSION],
+        name: `annotations from ${OTHER} (annotation-liftover)`,
+        trackId: "al-v1-annotations",
+        type: "FeatureTrack",
+      },
+    ]);
+    expect(targetPartition.downloads.map((d) => d.filename)).toEqual([
+      "unmapped-genes.txt",
+      "ro-crate.zip",
+    ]);
+
+    const onDonor: AssemblyAssetsResponse = {
+      accession: OTHER,
+      producers: [
+        {
+          ...onTarget.producers[0],
+          side: "compared_to",
+        },
+      ],
+    };
+    expect(partitionLatest(onDonor)).toEqual({
+      downloads: [],
+      tracks: [],
+    });
+  });
 });
 
 describe("partitionLatest's downloads", () => {
