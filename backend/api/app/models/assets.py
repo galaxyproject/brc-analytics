@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import re
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import (
     Annotated,
@@ -121,22 +122,39 @@ OPERATOR_SOURCE = "operator"
 ASSEMBLY_FASTA_SOURCE = "assembly_fasta"
 COMPARED_ASSEMBLY_FASTA_SOURCE = "compared_assembly_fasta"
 COMPARED_GENE_MODEL_GTF_SOURCE = "compared_gene_model_gtf"
-GENOME_SOURCES = frozenset({ASSEMBLY_FASTA_SOURCE, COMPARED_ASSEMBLY_FASTA_SOURCE})
-COMPARED_SOURCES = frozenset(
-    {COMPARED_ASSEMBLY_FASTA_SOURCE, COMPARED_GENE_MODEL_GTF_SOURCE}
-)
-BOUND_SOURCES = frozenset(
-    {
-        ASSEMBLY_FASTA_SOURCE,
-        COMPARED_ASSEMBLY_FASTA_SOURCE,
-        COMPARED_GENE_MODEL_GTF_SOURCE,
-    }
-)
 # What a bound genome or gene-model input is stored as. The hub serves gzip;
 # the publisher has Galaxy decompress it, since tools take plain FASTA/GTF and
 # an implicit conversion would run a job the workflow doesn't pin.
 ASSEMBLY_FASTA_DATATYPE = "fasta"
 GENE_MODEL_GTF_DATATYPE = "gtf"
+
+
+@dataclass(frozen=True)
+class BoundSourceSpec:
+    """Properties of one catalog-bound producer input source."""
+
+    compares: bool
+    datatype: str
+    noun: str
+
+
+BOUND_SOURCES: Dict[str, BoundSourceSpec] = {
+    ASSEMBLY_FASTA_SOURCE: BoundSourceSpec(
+        compares=False,
+        datatype=ASSEMBLY_FASTA_DATATYPE,
+        noun="genome",
+    ),
+    COMPARED_ASSEMBLY_FASTA_SOURCE: BoundSourceSpec(
+        compares=True,
+        datatype=ASSEMBLY_FASTA_DATATYPE,
+        noun="genome, the assembly compared with",
+    ),
+    COMPARED_GENE_MODEL_GTF_SOURCE: BoundSourceSpec(
+        compares=True,
+        datatype=GENE_MODEL_GTF_DATATYPE,
+        noun="donor gene model",
+    ),
+}
 
 # Structured scalar properties carried on a bundle manifest and mirrored as
 # Schema.org PropertyValue entities in its Workflow Run RO-Crate.
@@ -148,6 +166,7 @@ MAX_BUNDLE_PROPERTIES = 32
 MAX_BUNDLE_PROPERTIES_BYTES = 4096
 MAX_PROPERTY_LIST_ITEMS = 32
 MAX_PROPERTY_STRING_LEN = 256
+_HTML_FORBIDDEN = frozenset({"<", ">", "&"})
 
 
 def _check_clean_string(value: str, where: str) -> None:
@@ -155,6 +174,8 @@ def _check_clean_string(value: str, where: str) -> None:
         raise ValueError(f"{where} exceeds {MAX_PROPERTY_STRING_LEN} characters")
     if any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise ValueError(f"{where} contains control characters")
+    if any(c in _HTML_FORBIDDEN for c in value):
+        raise ValueError(f"{where} may not contain HTML characters (<, >, &)")
 
 
 def validate_property_value(
@@ -204,6 +225,27 @@ def validate_property_value(
                 raise ValueError(f"{where} values {invalid!r} aren't in {spec.enum}")
 
 
+def check_properties(
+    properties: Optional[Mapping[str, PropertyValue]],
+    producer: "Producer",
+) -> None:
+    """Check a bundle's properties match its producer's declared schema."""
+    if not producer.properties:
+        if properties is not None:
+            raise ValueError("has properties, but the producer declares none")
+        return
+    if properties is None:
+        raise ValueError("is missing properties declared by the producer")
+    specs = {p.name: p for p in producer.properties}
+    if set(properties) != set(specs):
+        raise ValueError(
+            f"its properties are {sorted(properties)}, "
+            f"but the producer's are {sorted(specs)}"
+        )
+    for name, spec in specs.items():
+        validate_property_value(name, properties[name], spec)
+
+
 class ProducerProperty(_Record):
     """One scalar metric a producer records on its bundles and RO-Crates."""
 
@@ -247,19 +289,12 @@ class ProducerInput(_Record):
 
     @model_validator(mode="after")
     def _bound_datatype(self) -> "ProducerInput":
-        if self.source in GENOME_SOURCES and self.datatype != ASSEMBLY_FASTA_DATATYPE:
-            article = "an" if self.source == ASSEMBLY_FASTA_SOURCE else "a"
+        spec = BOUND_SOURCES.get(self.source)
+        if spec is not None and self.datatype != spec.datatype:
+            article = "an" if self.source[0] in "aeiou" else "a"
             raise ValueError(
                 f"input {self.label}: {article} {self.source} input is "
-                f"{ASSEMBLY_FASTA_DATATYPE}, not {self.datatype}"
-            )
-        if (
-            self.source == COMPARED_GENE_MODEL_GTF_SOURCE
-            and self.datatype != GENE_MODEL_GTF_DATATYPE
-        ):
-            raise ValueError(
-                f"input {self.label}: a {self.source} input is "
-                f"{GENE_MODEL_GTF_DATATYPE}, not {self.datatype}"
+                f"{spec.datatype}, not {self.datatype}"
             )
         return self
 
@@ -325,7 +360,11 @@ class Producer(_Record):
     def compares(self) -> bool:
         """Whether the producer compares or pairs its assembly with another:
         it has an input bound to the compared assembly."""
-        return any(i.source in COMPARED_SOURCES for i in self.inputs)
+        return any(
+            spec.compares
+            for i in self.inputs
+            if (spec := BOUND_SOURCES.get(i.source)) is not None
+        )
 
 
 def _output_filenames(outputs: Iterable[ProducerOutput]) -> Iterable[str]:

@@ -11,7 +11,7 @@ this module and nothing that reads or publishes them.
 import os
 import tempfile
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List
 
 from pydantic import ValidationError
 
@@ -156,7 +156,7 @@ def write_manifest(manifest: BundleManifest, path: Path) -> Path:
     # compared_to and properties are left out, not null, when absent, so a
     # manifest without them is written identically to earlier schema_version 1
     # manifests.
-    exclude: dict = {}
+    exclude: Dict[str, Any] = {}
     if manifest.subject.compared_to is None:
         exclude["subject"] = {"compared_to"}
     if manifest.properties is None:

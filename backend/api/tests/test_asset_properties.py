@@ -38,27 +38,33 @@ from app.models.assets import (
     run_hash,
 )
 from app.services.asset_catalog import AssetCatalog
+from app.services.asset_crate import (
+    CrateError,
+    inject_crate_properties,
+    property_value_entities,
+    strip_crate,
+)
 from app.services.asset_galaxy import GalaxyClient
 from app.services.asset_properties import (
     PropertyExtractionError,
     extract_liftoff_stats,
+    liftoff_stats,
 )
 from app.services.asset_publisher import (
     AssetPublisher,
-    DatasetError,
     InputError,
     OutputMismatch,
-    _inject_crate_properties,
-    _strip_crate,
     check_run_request,
     workflow_tag,
 )
 from app.services.asset_registry import (
+    ASSETS_DIR,
     ProducerRegistry,
     RegistryError,
     bound_inputs,
     check_bundle,
     is_valid_donor_gene_model_url,
+    load_producer,
 )
 from app.services.asset_store import load_manifest, write_manifest
 from app.services.catalog_data import assembly_fasta_url
@@ -154,7 +160,7 @@ def _liftover_manifest(properties: Dict[str, Any] | None = None) -> BundleManife
         ),
         files=[
             BundleFile(
-                role="annotations",
+                role="projected-annotations",
                 filename="projected-annotations.gff3.gz",
                 datatype="gff_tabix.gz",
                 dataset_id="aaaa1111bbbb2222",
@@ -255,9 +261,13 @@ def test_producer_rejects_properties_without_extractor():
         )
 
 
-def test_manifest_rejects_non_finite_and_oversized_properties():
+def test_manifest_rejects_non_finite_html_and_oversized_properties():
     with pytest.raises(ValidationError, match="finite number"):
         _liftover_manifest(properties={"score": float("nan")})
+
+    for bad in ("<b>ok</b>", "a < b", "a > b", "a & b"):
+        with pytest.raises(ValidationError, match="HTML characters"):
+            _liftover_manifest(properties={"outcome": bad})
 
     oversized = {f"k_{i}": "x" * 200 for i in range(25)}
     with pytest.raises(ValidationError, match="exceeds 4096 bytes"):
@@ -292,6 +302,171 @@ def test_check_bundle_validates_properties_and_donor_gtf():
     with pytest.raises(RegistryError, match="isn't in"):
         check_bundle(_liftover_manifest(properties=bad_enum), producer)
 
+    # Extra or missing property key fails.
+    extra_key = {**_valid_liftover_properties(), "unexpected": 1}
+    with pytest.raises(RegistryError, match="its properties are"):
+        check_bundle(_liftover_manifest(properties=extra_key), producer)
+
+    # Non-curated donor GTF fails check_bundle even if recipe hash matches.
+    bad_donor_gtf = (
+        "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/655/"
+        "GCF_000002655.1/genes/GCF_000002655.1_ASM265v1.xenoRefGene.gtf.gz"
+    )
+    bad_manifest = _liftover_manifest(properties=_valid_liftover_properties())
+    bad_inputs = {
+        **bad_manifest.recipe.inputs,
+        "donor_annotation": RecipeInput(sha256="3" * 64, size=50, source=bad_donor_gtf),
+    }
+    bad_rec = recipe_hash(producer.id, producer.version, bad_inputs)
+    bad_bid = bundle_id(
+        producer.id,
+        producer.version,
+        TARGET,
+        bad_rec,
+        run_hash(bad_manifest.galaxy.base_url, bad_manifest.galaxy.invocation_id),
+    )
+    bad_manifest = bad_manifest.model_copy(
+        update={
+            "bundle_id": bad_bid,
+            "recipe": Recipe(inputs=bad_inputs, recipe_hash=bad_rec),
+        }
+    )
+    with pytest.raises(RegistryError, match="curated NCBI"):
+        check_bundle(bad_manifest, producer)
+
+    # Unexpected properties on a producer declaring none fail check_bundle.
+    rc = ProducerRegistry.load().get("read-coverage", 1)
+    rc_inputs = {
+        "genome": RecipeInput(
+            sha256="1" * 64, size=100, source=assembly_fasta_url(TARGET)
+        ),
+        "reads": RecipeInput(sha256="2" * 64, size=50, source="reads.fq"),
+    }
+    rc_rec = recipe_hash(rc.id, rc.version, rc_inputs)
+    rc_bid = bundle_id(
+        rc.id,
+        rc.version,
+        TARGET,
+        rc_rec,
+        run_hash("https://usegalaxy.org", "0123456789abcdef"),
+    )
+    rc_manifest = BundleManifest(
+        schema_version=1,
+        bundle_id=rc_bid,
+        published_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
+        producer=ManifestProducer(id=rc.id, version=rc.version),
+        subject=Subject(assembly=TARGET),
+        recipe=Recipe(inputs=rc_inputs, recipe_hash=rc_rec),
+        galaxy=GalaxyRun(
+            base_url="https://usegalaxy.org",
+            invocation_id="0123456789abcdef",
+            history_id="fedcba9876543210",
+            workflow_id="1111222233334444",
+        ),
+        files=[
+            BundleFile(
+                role="alignments",
+                filename="alignments.bam",
+                datatype="bam",
+                dataset_id="aaaa1111bbbb2222",
+                url="https://usegalaxy.org/api/datasets/aaaa1111bbbb2222/display?to_ext=bam",
+                size=10,
+                sha256=SHA,
+                index=BundleIndexFile(
+                    filename="alignments.bam.bai",
+                    url="https://usegalaxy.org/api/datasets/aaaa1111bbbb2222/metadata_file?metadata_file=bam_index",
+                    size=5,
+                    sha256=SHA,
+                ),
+            ),
+            BundleFile(
+                role="coverage",
+                filename="coverage.bw",
+                datatype="bigwig",
+                dataset_id="bbbb2222cccc3333",
+                url="https://usegalaxy.org/api/datasets/bbbb2222cccc3333/display?to_ext=bigwig",
+                size=10,
+                sha256=SHA,
+            ),
+            BundleFile(
+                role="mapping-stats",
+                filename="mapping-stats.tsv",
+                datatype="tabular",
+                dataset_id="cccc3333dddd4444",
+                url="https://usegalaxy.org/api/datasets/cccc3333dddd4444/display?to_ext=tabular",
+                size=10,
+                sha256=SHA,
+            ),
+        ],
+        ro_crate=BundleFile(
+            role="ro-crate",
+            filename="ro-crate.zip",
+            datatype="zip",
+            dataset_id="eeee5555ffff6666",
+            url="https://usegalaxy.org/api/datasets/eeee5555ffff6666/display?to_ext=zip",
+            size=99,
+            sha256=SHA,
+        ),
+        properties={"unexpected": 1},
+    )
+    with pytest.raises(RegistryError, match="declares none"):
+        check_bundle(rc_manifest, rc)
+
+
+def test_load_producer_validates_extractor_roles_and_workflow_out_keys(tmp_path):
+    wf_dir = tmp_path / "workflows"
+    prod_dir = tmp_path / "producers"
+    wf_dir.mkdir()
+    prod_dir.mkdir()
+
+    def write_pair(wf_yaml: str, prod_yaml: str) -> Path:
+        (wf_dir / "demo.gxwf.yml").write_text(wf_yaml, encoding="utf-8")
+        p = prod_dir / "demo-v1.yml"
+        p.write_text(prod_yaml, encoding="utf-8")
+        return p
+
+    base_wf = (
+        "class: GalaxyWorkflow\n"
+        "inputs:\n"
+        "  g: {type: data, format: fasta}\n"
+        "outputs:\n"
+        "  o: {outputSource: s/out}\n"
+        "steps:\n"
+        "  s:\n"
+        "    tool_id: t\n"
+        "    out:\n"
+        "      out:\n"
+        "        change_datatype: txt\n"
+    )
+    bad_ext_prod = (
+        "id: demo\n"
+        "version: 1\n"
+        "title: Demo\n"
+        "workflow: {file: workflows/demo.gxwf.yml}\n"
+        "inputs: [{label: g, datatype: fasta, source: assembly_fasta}]\n"
+        "outputs: [{label: o, role: out, filename: out.txt, datatype: txt}]\n"
+        "property_extractor: does-not-exist\n"
+        "properties: [{name: outcome, type: string, description: Outcome}]\n"
+    )
+    with pytest.raises(RegistryError, match="unknown property_extractor"):
+        load_producer(write_pair(base_wf, bad_ext_prod), tmp_path)
+
+    missing_roles_prod = bad_ext_prod.replace("does-not-exist", "liftoff-stats")
+    with pytest.raises(RegistryError, match="requires output roles"):
+        load_producer(write_pair(base_wf, missing_roles_prod), tmp_path)
+
+    bad_out_wf = base_wf.replace("change_datatype:", "filetype:")
+    ok_prod = (
+        "id: demo\n"
+        "version: 1\n"
+        "title: Demo\n"
+        "workflow: {file: workflows/demo.gxwf.yml}\n"
+        "inputs: [{label: g, datatype: fasta, source: assembly_fasta}]\n"
+        "outputs: [{label: o, role: out, filename: out.txt, datatype: txt}]\n"
+    )
+    with pytest.raises(RegistryError, match="unknown gxformat2 action key"):
+        load_producer(write_pair(bad_out_wf, ok_prod), tmp_path)
+
 
 # ---------------------------------------------------------------------------
 # Donor GTF binding
@@ -299,9 +474,24 @@ def test_check_bundle_validates_properties_and_donor_gtf():
 
 
 def test_is_valid_donor_gene_model_url():
+    ncbi_gene = (
+        "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/655/"
+        "GCF_000002655.1/genes/GCF_000002655.1_ASM265v1.ncbiGene.gtf.gz"
+    )
+    xeno = (
+        "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/655/"
+        "GCF_000002655.1/genes/GCF_000002655.1_ASM265v1.xenoRefGene.gtf.gz"
+    )
+    unknown = (
+        "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/655/"
+        "GCF_000002655.1/genes/GCF_000002655.1_ASM265v1.other.gtf.gz"
+    )
     assert is_valid_donor_gene_model_url(DONOR, DONOR_GTF)
+    assert is_valid_donor_gene_model_url(DONOR, ncbi_gene)
     assert not is_valid_donor_gene_model_url(TARGET, DONOR_GTF)
     assert not is_valid_donor_gene_model_url(TARGET, AUGUSTUS_GTF)
+    assert not is_valid_donor_gene_model_url(DONOR, xeno)
+    assert not is_valid_donor_gene_model_url(DONOR, unknown)
     assert not is_valid_donor_gene_model_url(DONOR, f"{DONOR_GTF}?token=secret")
     assert not is_valid_donor_gene_model_url(
         DONOR,
@@ -324,10 +514,10 @@ def test_bound_inputs_refuses_augustus_or_missing_donor_gtf():
         "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/655/"
         "GCF_000002655.1/genes/GCF_000002655.1_ASM265v1.augustus.gtf.gz"
     )
-    with pytest.raises(RegistryError, match="non-AUGUSTUS"):
+    with pytest.raises(RegistryError, match="curated NCBI"):
         bound_inputs(producer, subject, gene_models={DONOR: augustus_donor})
 
-    with pytest.raises(InputError, match="non-AUGUSTUS"):
+    with pytest.raises(InputError, match="curated NCBI"):
         check_run_request(
             producer,
             {TARGET, DONOR},
@@ -343,14 +533,33 @@ def test_bound_inputs_refuses_augustus_or_missing_donor_gtf():
 # ---------------------------------------------------------------------------
 
 
+def _gene_row(
+    gene_id: str,
+    coverage: float = 1.0,
+    seq_id: float = 0.99,
+    extra_copy: int = 0,
+    partial: bool = False,
+) -> str:
+    attrs = (
+        f"ID={gene_id};coverage={coverage};sequence_ID={seq_id};"
+        f"extra_copy_number={extra_copy}"
+    )
+    if partial:
+        attrs += ";partial_mapping=True"
+    return f"chr1\tLiftoff\tgene\t100\t900\t.\t+\t.\t{attrs}\n"
+
+
 def test_extract_liftoff_stats_reads_bgzip_and_ignores_extra_copies(tmp_path):
     gff_gz = tmp_path / "projected-annotations.gff3.gz"
     with gzip.open(gff_gz, "wt", encoding="utf-8") as fh:
         fh.write(SAMPLE_GFF3)
-    unmapped = tmp_path / "unmapped-genes.txt"
-    unmapped.write_text(SAMPLE_UNMAPPED, encoding="utf-8")
+    unmapped_gz = tmp_path / "unmapped-genes.txt.gz"
+    with gzip.open(unmapped_gz, "wt", encoding="utf-8") as fh:
+        fh.write(SAMPLE_UNMAPPED)
 
-    props = extract_liftoff_stats({"annotations": gff_gz, "unmapped": unmapped})
+    props = extract_liftoff_stats(
+        {"projected-annotations": gff_gz, "unmapped": unmapped_gz}
+    )
     # 2 primary transferred genes (extra_copy_number=1 excluded) + 1 unmapped = 3
     assert props == {
         "outcome": "partial",
@@ -365,13 +574,50 @@ def test_extract_liftoff_stats_reads_bgzip_and_ignores_extra_copies(tmp_path):
     }
 
 
+def test_liftoff_stats_thresholds_and_outcomes():
+    # Exact boundary: 80% transferred (8/10) and 10% partial (1/10 -> 1/8 is 12.5%,
+    # so use 8 transferred + 2 unmapped with 0 partial for exact 80% transfer,
+    # and 10 transferred with 1 partial for exact 10% partial).
+    at_80_transfer = liftoff_stats(
+        [_gene_row(f"g{i}") for i in range(8)],
+        ["u1\n", "u2\n"],
+    )
+    assert at_80_transfer["outcome"] == "ok"
+    assert at_80_transfer["flags"] == []
+    assert at_80_transfer["pct_genes_transferred"] == 80.0
+
+    at_10_partial = liftoff_stats(
+        [_gene_row(f"g{i}", partial=(i == 0)) for i in range(10)],
+        [],
+    )
+    assert at_10_partial["outcome"] == "ok"
+    assert at_10_partial["flags"] == []
+
+    # High partial rate alone downgrades outcome to "partial" even at 100% transfer.
+    high_partial_only = liftoff_stats(
+        [_gene_row(f"g{i}", partial=(i < 2)) for i in range(10)],
+        [],
+    )
+    assert high_partial_only["pct_genes_transferred"] == 100.0
+    assert high_partial_only["flags"] == ["high_partial_rate"]
+    assert high_partial_only["outcome"] == "partial"
+
+    # Just below 80% transfer triggers low_transfer_rate and partial outcome.
+    below_80 = liftoff_stats(
+        [_gene_row(f"g{i}") for i in range(7)],
+        ["u1\n", "u2\n", "u3\n"],
+    )
+    assert below_80["flags"] == ["low_transfer_rate"]
+    assert below_80["outcome"] == "partial"
+
+
 def test_extract_liftoff_stats_empty_and_malformed(tmp_path):
     gff = tmp_path / "empty.gff3"
     gff.write_text("##gff-version 3\n", encoding="utf-8")
     unmapped = tmp_path / "unmapped.txt"
     unmapped.write_text("g1\ng2\n", encoding="utf-8")
 
-    props = extract_liftoff_stats({"annotations": gff, "unmapped": unmapped})
+    props = extract_liftoff_stats({"projected-annotations": gff, "unmapped": unmapped})
     assert props["outcome"] == "empty"
     assert props["genes_transferred"] == 0
     assert props["genes_unmapped"] == 2
@@ -380,7 +626,48 @@ def test_extract_liftoff_stats_empty_and_malformed(tmp_path):
     bad = tmp_path / "bad.gff3"
     bad.write_text("not-enough-columns\n", encoding="utf-8")
     with pytest.raises(PropertyExtractionError, match="expected 9"):
-        extract_liftoff_stats({"annotations": bad, "unmapped": unmapped})
+        extract_liftoff_stats({"projected-annotations": bad, "unmapped": unmapped})
+
+    # GTF-syntax Liftoff output must fail closed rather than silently returning 0.0.
+    gtf_line = (
+        "chr1\tLiftoff\tgene\t100\t900\t.\t+\t.\t"
+        'gene_id "g1"; coverage "1.0"; sequence_ID "0.99"; extra_copy_number "0";\n'
+    )
+    with pytest.raises(
+        PropertyExtractionError, match="missing required GFF3 attribute ID"
+    ):
+        liftoff_stats([gtf_line], [])
+
+    # Missing required Liftoff attributes or out-of-range values fail closed.
+    for bad_attrs, match in [
+        (
+            "ID=g1;coverage=1.0;sequence_ID=0.99",
+            "missing required GFF3 attribute extra_copy_number",
+        ),
+        (
+            "ID=g1;extra_copy_number=0;sequence_ID=0.99",
+            "missing required GFF3 attribute coverage",
+        ),
+        (
+            "ID=g1;extra_copy_number=0;coverage=1.0",
+            "missing required GFF3 attribute sequence_ID",
+        ),
+        (
+            "ID=g1;extra_copy_number=0;coverage=1.5;sequence_ID=0.9",
+            r"must be in \[0, 1\]",
+        ),
+        (
+            "ID=g1;extra_copy_number=0;coverage=0.9;sequence_ID=-0.1",
+            r"must be in \[0, 1\]",
+        ),
+        (
+            "ID=g1;extra_copy_number=nope;coverage=0.9;sequence_ID=0.9",
+            "extra_copy_number isn't a non-negative integer",
+        ),
+    ]:
+        line = f"chr1\tLiftoff\tgene\t1\t10\t.\t+\t.\t{bad_attrs}\n"
+        with pytest.raises(PropertyExtractionError, match=match):
+            liftoff_stats([line], [])
 
 
 # ---------------------------------------------------------------------------
@@ -410,7 +697,11 @@ def test_strip_crate_injects_schema_org_property_values(tmp_path):
     ]
     props = {"pct_genes_transferred": 95.5, "outcome": "ok"}
 
-    _strip_crate(exported, stripped, properties=props, property_specs=specs)
+    strip_crate(
+        exported,
+        stripped,
+        extra_entities=property_value_entities(props, specs),
+    )
 
     with zipfile.ZipFile(stripped) as zf:
         jobs = json.loads(zf.read("jobs_attrs.txt"))
@@ -441,11 +732,58 @@ def test_strip_crate_injects_schema_org_property_values(tmp_path):
     }
 
 
+def test_strip_crate_ignores_nested_metadata_and_picks_main_entity_action(tmp_path):
+    exported = tmp_path / "exported.zip"
+    stripped = tmp_path / "ro-crate.zip"
+    graph = [
+        {
+            "@id": "ro-crate-metadata.json",
+            "@type": "CreativeWork",
+            "about": {"@id": "./"},
+        },
+        {
+            "@id": "./",
+            "@type": "Dataset",
+            "mainEntity": {"@id": "workflows/main.gxwf.yml"},
+        },
+        {
+            "@id": "#step-action",
+            "@type": "CreateAction",
+            "instrument": {"@id": "#some-tool"},
+        },
+        {
+            "@id": "#workflow-action",
+            "@type": "CreateAction",
+            "instrument": {"@id": "workflows/main.gxwf.yml"},
+        },
+    ]
+    _make_ro_crate_zip(exported, graph=graph)
+    nested_payload = b'{"nested": true}'
+    with zipfile.ZipFile(exported, "a") as zf:
+        zf.writestr("datasets/ro-crate-metadata.json", nested_payload)
+
+    spec = ProducerProperty(name="outcome", type="string", description="Outcome")
+    strip_crate(
+        exported,
+        stripped,
+        extra_entities=property_value_entities({"outcome": "ok"}, [spec]),
+    )
+
+    with zipfile.ZipFile(stripped) as zf:
+        assert zf.read("datasets/ro-crate-metadata.json") == nested_payload
+        crate = json.loads(zf.read("ro-crate-metadata.json"))
+    by_id = {node["@id"]: node for node in crate["@graph"]}
+    assert "additionalProperty" not in by_id["#step-action"]
+    assert by_id["#workflow-action"]["additionalProperty"] == [
+        {"@id": "#brc-property-outcome"}
+    ]
+
+
 def test_inject_crate_properties_requires_create_action():
     raw = json.dumps({"@graph": [{"@id": "./", "@type": "Dataset"}]}).encode()
     spec = ProducerProperty(name="outcome", type="string", description="Outcome")
-    with pytest.raises(DatasetError, match="no CreateAction"):
-        _inject_crate_properties(raw, {"outcome": "ok"}, [spec])
+    with pytest.raises(CrateError, match="no CreateAction"):
+        inject_crate_properties(raw, property_value_entities({"outcome": "ok"}, [spec]))
 
 
 # ---------------------------------------------------------------------------
@@ -453,10 +791,10 @@ def test_inject_crate_properties_requires_create_action():
 # ---------------------------------------------------------------------------
 
 
-def test_publish_annotation_liftover_writes_manifest_and_crate_properties(tmp_path):
+def test_run_and_publish_annotation_liftover_end_to_end(tmp_path):
     producer = ProducerRegistry.load().get("annotation-liftover", 1)
     gff_bytes = gzip.compress(SAMPLE_GFF3.encode("utf-8"))
-    tbi_bytes = gzip.compress(b"fake-tbi-index")
+    tbi_bytes = gzip.compress(b"TBI\x01fake-tabix-body")
     unmapped_bytes = SAMPLE_UNMAPPED.encode("utf-8")
 
     exported_crate = tmp_path / "exported.zip"
@@ -472,6 +810,13 @@ def test_publish_annotation_liftover_writes_manifest_and_crate_properties(tmp_pa
     ds_gff = "0000000000000004"
     ds_unmapped = "0000000000000005"
     ds_crate = "0000000000000006"
+
+    url_to_ds = {
+        assembly_fasta_url(TARGET): ds_target,
+        assembly_fasta_url(DONOR): ds_donor,
+        DONOR_GTF: ds_gtf,
+    }
+    fetched_elements: list[dict[str, Any]] = []
 
     datasets: Dict[str, Dict[str, Any]] = {
         ds_target: {
@@ -534,6 +879,22 @@ def test_publish_annotation_liftover_writes_manifest_and_crate_properties(tmp_pa
         path = request.url.path
         if path == "/api/users/current":
             return httpx.Response(200, json={"username": "brc-bot"})
+        if path == "/api/histories" and request.method == "POST":
+            return httpx.Response(200, json={"id": hist_id})
+        if path == "/api/workflows" and request.method == "GET":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": wf_id,
+                        "owner": "brc-bot",
+                        "tags": [workflow_tag(producer)],
+                        "deleted": False,
+                    }
+                ],
+            )
+        if path == f"/api/workflows/{wf_id}/invocations" and request.method == "POST":
+            return httpx.Response(200, json={"id": inv_id})
         if path == f"/api/invocations/{inv_id}":
             return httpx.Response(
                 200,
@@ -576,6 +937,14 @@ def test_publish_annotation_liftover_writes_manifest_and_crate_properties(tmp_pa
         if path == "/api/short_term_storage/store-1":
             return httpx.Response(200, content=exported_bytes)
         if path == "/api/tools/fetch":
+            content_type = request.headers.get("content-type", "")
+            if content_type.startswith("application/json"):
+                body = json.loads(request.read())
+                elem = body["targets"][0]["elements"][0]
+                fetched_elements.append(elem)
+                return httpx.Response(
+                    200, json={"outputs": [{"id": url_to_ds[elem["url"]]}]}
+                )
             # Extract the uploaded ro-crate.zip bytes from multipart form data.
             raw_body = request.read()
             start = raw_body.index(b"PK\x03\x04")
@@ -630,8 +999,13 @@ def test_publish_annotation_liftover_writes_manifest_and_crate_properties(tmp_pa
             gene_models={DONOR: DONOR_GTF},
             poll_interval=0.0,
         )
-        result = publisher.publish(producer, TARGET, inv_id, compared_to=DONOR)
+        result = publisher.run_and_publish(producer, TARGET, {}, compared_to=DONOR)
 
+    assert [(e["url"], e["ext"], e["auto_decompress"]) for e in fetched_elements] == [
+        (assembly_fasta_url(TARGET), "fasta", True),
+        (assembly_fasta_url(DONOR), "fasta", True),
+        (DONOR_GTF, "gtf", True),
+    ]
     assert result.manifest.properties is not None
     assert result.manifest.properties["genes_transferred"] == 2
     assert result.manifest.properties["genes_unmapped"] == 1
@@ -663,13 +1037,18 @@ def test_publish_annotation_liftover_writes_manifest_and_crate_properties(tmp_pa
     )
 
 
-def test_tbi_magic_is_checked_on_index_file(tmp_path):
-    producer = ProducerRegistry.load().get("annotation-liftover", 1)
-
-    # Minimal mock returning non-gzip bytes for tabix_index.
+@pytest.mark.parametrize(
+    "payload, match",
+    [
+        (b"not-gzip-at-all", "valid gzipped tabix"),
+        (gzip.compress(b"CSI\x01csi-index"), "TBI tabix index"),
+        (gzip.compress(b"plain-gzip-text"), "TBI tabix index"),
+    ],
+)
+def test_tbi_magic_rejects_non_tbi_payloads(payload, match):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/metadata_file"):
-            return httpx.Response(200, content=b"not-a-tbi")
+            return httpx.Response(200, content=payload)
         raise AssertionError(request.url)
 
     transport = httpx.MockTransport(handler)
@@ -677,10 +1056,36 @@ def test_tbi_magic_is_checked_on_index_file(tmp_path):
         "https://galaxy.test", "secret-key", transport=transport
     ) as client:
         publisher = AssetPublisher(client, assemblies={TARGET, DONOR})
-        with pytest.raises(OutputMismatch, match="BGZF/TBI"):
+        with pytest.raises(OutputMismatch, match=match):
             publisher._index_file(
                 "aaaa1111bbbb2222",
                 "tabix_index",
                 "projected-annotations.gff3.gz.tbi",
             )
-    assert producer.id == "annotation-liftover"
+
+
+def test_tbi_magic_accepts_valid_tabix_index():
+    payload = gzip.compress(b"TBI\x01index-bytes")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/metadata_file"):
+            return httpx.Response(200, content=payload)
+        raise AssertionError(request.url)
+
+    transport = httpx.MockTransport(handler)
+    with GalaxyClient(
+        "https://galaxy.test", "secret-key", transport=transport
+    ) as client:
+        publisher = AssetPublisher(client, assemblies={TARGET, DONOR})
+        idx = publisher._index_file(
+            "aaaa1111bbbb2222",
+            "tabix_index",
+            "projected-annotations.gff3.gz.tbi",
+        )
+    assert idx.filename == "projected-annotations.gff3.gz.tbi"
+    assert idx.size == len(payload)
+
+
+def test_shipped_workflows_pass_gxformat2_out_validation():
+    registry = ProducerRegistry.load(ASSETS_DIR)
+    assert registry.get("annotation-liftover", 1).id == "annotation-liftover"

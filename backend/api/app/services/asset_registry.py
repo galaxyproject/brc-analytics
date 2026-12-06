@@ -14,8 +14,8 @@ import yaml
 from pydantic import ValidationError
 
 from app.models.assets import (
-    ASSEMBLY_FASTA_SOURCE,
-    COMPARED_ASSEMBLY_FASTA_SOURCE,
+    ASSEMBLY_FASTA_DATATYPE,
+    BOUND_SOURCES,
     COMPARED_GENE_MODEL_GTF_SOURCE,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
@@ -23,12 +23,30 @@ from app.models.assets import (
     BundleManifest,
     Producer,
     Subject,
-    validate_property_value,
+    check_properties,
 )
 from app.services.asset_properties import EXTRACTORS
 from app.services.catalog_data import assembly_fasta_url, assembly_hub_url
 
 ASSETS_DIR = Path(__file__).resolve().parents[1] / "data" / "assets"
+# Curated NCBI gene-model GTF filenames on UCSC GenArk hubs. Anything else
+# (.augustus.gtf.gz, .xenoRefGene.gtf.gz, unknown suffixes) is refused as a
+# liftover donor.
+DONOR_GENE_MODEL_SUFFIXES = (".ncbiRefSeq.gtf.gz", ".ncbiGene.gtf.gz")
+# Post-job action keys gxformat2 accepts on a step's `out:` mapping entries.
+# Unknown keys (e.g. `filetype:` instead of `change_datatype:`) are silently
+# ignored by gxformat2 on import, so we reject them when loading workflows.
+GXFORMAT2_STEP_OUT_KEYS = frozenset(
+    {
+        "add_tags",
+        "change_datatype",
+        "delete_intermediate_datasets",
+        "hide",
+        "remove_tags",
+        "rename",
+        "set_columns",
+    }
+)
 
 
 class RegistryError(ValueError):
@@ -79,19 +97,43 @@ def _labels(section: Any, path: Path, name: str) -> Set[str]:
     raise RegistryError(f"{path}: {name} is neither a mapping nor a list")
 
 
-def _check_inline_subworkflows(document: Dict[str, Any], path: Path) -> None:
+def _check_steps(document: Dict[str, Any], path: Path) -> None:
     # Only this file's bytes are imported into Galaxy and hashed into the
     # workflow's tag, so a subworkflow in another file would be lost.
+    # Also check step `out:` post-job action keys, which gxformat2 ignores on
+    # typo instead of failing import.
     steps = document.get("steps") or {}
-    for step in steps.values() if isinstance(steps, dict) else steps:
-        run = step.get("run") if isinstance(step, dict) else None
+    step_iter = steps.values() if isinstance(steps, dict) else steps
+    for step in step_iter:
+        if not isinstance(step, dict):
+            continue
+        out = step.get("out")
+        if isinstance(out, dict):
+            for out_name, actions in out.items():
+                if isinstance(actions, dict):
+                    unknown = sorted(set(actions) - GXFORMAT2_STEP_OUT_KEYS)
+                    if unknown:
+                        raise RegistryError(
+                            f"{path}: step output {out_name!r} has unknown "
+                            f"gxformat2 action key(s) {', '.join(unknown)}"
+                        )
+        elif isinstance(out, list):
+            for entry in out:
+                if isinstance(entry, dict):
+                    unknown = sorted(set(entry) - GXFORMAT2_STEP_OUT_KEYS - {"id"})
+                    if unknown:
+                        raise RegistryError(
+                            f"{path}: step output {entry.get('id')!r} has unknown "
+                            f"gxformat2 action key(s) {', '.join(unknown)}"
+                        )
+        run = step.get("run")
         if run is None:
             continue
         if not isinstance(run, dict):
             raise RegistryError(
                 f"{path}: subworkflows must be written inline, not as run: {run!r}"
             )
-        _check_inline_subworkflows(run, path)
+        _check_steps(run, path)
 
 
 def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:
@@ -105,7 +147,7 @@ def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:
     document = _read_yaml(path)
     if not isinstance(document, dict) or document.get("class") != "GalaxyWorkflow":
         raise RegistryError(f"{path}: not a gxformat2 workflow")
-    _check_inline_subworkflows(document, path)
+    _check_steps(document, path)
     return (
         _labels(document.get("inputs"), path, "inputs"),
         _labels(document.get("outputs"), path, "outputs"),
@@ -193,10 +235,11 @@ class ProducerRegistry:
 
 
 def is_valid_donor_gene_model_url(accession: str, url: str) -> bool:
-    """Whether url is a non-AUGUSTUS UCSC GenArk GTF for accession.
+    """Whether url is a curated NCBI UCSC GenArk GTF for accession.
 
-    Donor annotations must belong to the compared assembly's own hub genes/
-    directory and must not be ab initio AUGUSTUS predictions.
+    Donor annotations must live in the compared assembly's own hub genes/
+    directory and match one of DONOR_GENE_MODEL_SUFFIXES (.ncbiRefSeq.gtf.gz
+    or .ncbiGene.gtf.gz), rejecting ab initio AUGUSTUS and xenoRefGene tracks.
     """
     prefix = f"{assembly_hub_url(accession)}/genes/"
     if not url.startswith(prefix):
@@ -206,10 +249,27 @@ def is_valid_donor_gene_model_url(accession: str, url: str) -> bool:
         return False
     if PurePosixPath(remainder).name != remainder:
         return False
-    lower = remainder.lower()
-    if not lower.endswith(".gtf.gz"):
-        return False
-    return ".augustus." not in lower
+    return remainder.endswith(DONOR_GENE_MODEL_SUFFIXES)
+
+
+def _check_subject_compares(producer: Producer, subject: Subject) -> None:
+    name = f"{producer.id} v{producer.version}"
+    if producer.compares and subject.compared_to is None:
+        raise RegistryError(
+            f"{name} compares the assembly with another; name the other assembly"
+        )
+    if not producer.compares and subject.compared_to is not None:
+        raise RegistryError(
+            f"{name} doesn't compare assemblies, but the subject is compared_to "
+            f"{subject.compared_to}"
+        )
+
+
+def _bound_accession(source: str, subject: Subject) -> Optional[str]:
+    spec = BOUND_SOURCES.get(source)
+    if spec is None:
+        return None
+    return subject.compared_to if spec.compares else subject.assembly
 
 
 def genome_inputs(producer: Producer, subject: Subject) -> Dict[str, Tuple[str, str]]:
@@ -221,23 +281,13 @@ def genome_inputs(producer: Producer, subject: Subject) -> Dict[str, Tuple[str, 
     Raises RegistryError unless the subject has a compared_to exactly when
     the producer compares two assemblies.
     """
-    name = f"{producer.id} v{producer.version}"
-    if producer.compares and subject.compared_to is None:
-        raise RegistryError(
-            f"{name} compares the assembly with another; name the other assembly"
-        )
-    if not producer.compares and subject.compared_to is not None:
-        raise RegistryError(
-            f"{name} doesn't compare assemblies, but the subject is compared_to "
-            f"{subject.compared_to}"
-        )
-    genome_of = {
-        ASSEMBLY_FASTA_SOURCE: subject.assembly,
-        COMPARED_ASSEMBLY_FASTA_SOURCE: subject.compared_to,
-    }
-    genomes = {}
+    _check_subject_compares(producer, subject)
+    genomes: Dict[str, Tuple[str, str]] = {}
     for spec in producer.inputs:
-        accession = genome_of.get(spec.source)
+        bound_spec = BOUND_SOURCES.get(spec.source)
+        if bound_spec is None or bound_spec.datatype != ASSEMBLY_FASTA_DATATYPE:
+            continue
+        accession = _bound_accession(spec.source, subject)
         if accession is not None:
             genomes[spec.label] = (accession, assembly_fasta_url(accession))
     return genomes
@@ -248,31 +298,40 @@ def bound_inputs(
     subject: Subject,
     gene_models: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Tuple[str, str]]:
-    """Every catalog-bound input of a producer: genomes (from genome_inputs)
-    plus any compared_gene_model_gtf input resolved from gene_models.
+    """Every catalog-bound input of a producer: genomes plus any
+    compared_gene_model_gtf input resolved from gene_models.
 
     When gene_models is None, a producer with a compared_gene_model_gtf input
     raises RegistryError because the donor GTF URL comes from the catalog.
     """
-    bound = genome_inputs(producer, subject)
+    _check_subject_compares(producer, subject)
+    bound: Dict[str, Tuple[str, str]] = {}
     for spec in producer.inputs:
-        if spec.source != COMPARED_GENE_MODEL_GTF_SOURCE:
+        if spec.source not in BOUND_SOURCES:
             continue
-        assert subject.compared_to is not None
-        donor = subject.compared_to
-        url = (gene_models or {}).get(donor)
-        if not url or url == "None":
+        accession = _bound_accession(spec.source, subject)
+        if accession is None:
             raise RegistryError(
-                f"{donor} has no geneModelUrl in the BRC catalog to use as "
-                f"donor annotation for input {spec.label}"
+                f"{producer.id} v{producer.version} has a {spec.source} input, "
+                "so the subject must name a compared_to assembly"
             )
-        if not is_valid_donor_gene_model_url(donor, url):
-            raise RegistryError(
-                f"{donor}'s geneModelUrl ({url}) can't be used as a donor "
-                f"annotation for input {spec.label}: must be a non-AUGUSTUS "
-                f"UCSC GenArk .gtf.gz under {donor}'s hub"
-            )
-        bound[spec.label] = (donor, url)
+        if spec.source == COMPARED_GENE_MODEL_GTF_SOURCE:
+            url = (gene_models or {}).get(accession)
+            if not url or url == "None":
+                raise RegistryError(
+                    f"{accession} has no geneModelUrl in the BRC catalog to use as "
+                    f"donor annotation for input {spec.label}"
+                )
+            if not is_valid_donor_gene_model_url(accession, url):
+                raise RegistryError(
+                    f"{accession}'s geneModelUrl ({url}) can't be used as a donor "
+                    f"annotation for input {spec.label}: must be a curated NCBI "
+                    f"UCSC GenArk GTF ({', '.join(DONOR_GENE_MODEL_SUFFIXES)}) "
+                    f"under {accession}'s hub"
+                )
+            bound[spec.label] = (accession, url)
+        else:
+            bound[spec.label] = (accession, assembly_fasta_url(accession))
     return bound
 
 
@@ -296,7 +355,7 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
     ):
         raise RegistryError(f"{where}: made by a different producer")
     try:
-        genomes = genome_inputs(producer, manifest.subject)
+        _check_subject_compares(producer, manifest.subject)
     except RegistryError as exc:
         raise RegistryError(f"{where}: {exc}") from None
     expected_inputs = {i.label for i in producer.inputs}
@@ -305,24 +364,28 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
             f"{where}: its inputs are {sorted(manifest.recipe.inputs)}, "
             f"but the producer's are {sorted(expected_inputs)}"
         )
-    for label, (accession, expected_source) in genomes.items():
-        source = manifest.recipe.inputs[label].source
-        if source != expected_source:
-            raise RegistryError(
-                f"{where}: input {label} is from {source}, but "
-                f"{accession}'s genome is {expected_source}"
-            )
     for spec in producer.inputs:
-        if spec.source != COMPARED_GENE_MODEL_GTF_SOURCE:
+        if spec.source not in BOUND_SOURCES:
             continue
-        assert manifest.subject.compared_to is not None
-        donor = manifest.subject.compared_to
-        source = manifest.recipe.inputs[spec.label].source
-        if not is_valid_donor_gene_model_url(donor, source):
+        accession = _bound_accession(spec.source, manifest.subject)
+        if accession is None:
             raise RegistryError(
-                f"{where}: input {spec.label} is from {source}, which isn't a "
-                f"non-AUGUSTUS UCSC GenArk GTF for {donor}"
+                f"{where}: input {spec.label} requires subject.compared_to"
             )
+        source = manifest.recipe.inputs[spec.label].source
+        if spec.source == COMPARED_GENE_MODEL_GTF_SOURCE:
+            if not is_valid_donor_gene_model_url(accession, source):
+                raise RegistryError(
+                    f"{where}: input {spec.label} is from {source}, which isn't a "
+                    f"curated NCBI UCSC GenArk GTF for {accession}"
+                )
+        else:
+            expected_source = assembly_fasta_url(accession)
+            if source != expected_source:
+                raise RegistryError(
+                    f"{where}: input {spec.label} is from {source}, but "
+                    f"{accession}'s genome is {expected_source}"
+                )
     files = {f.role: f for f in manifest.files}
     expected_roles = {o.role for o in producer.outputs}
     if set(files) != expected_roles:
@@ -344,27 +407,10 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                 f"{where}: {output.role}'s index is {index}, "
                 f"but the producer's is {expected_index}"
             )
-    if not producer.properties:
-        if manifest.properties is not None:
-            raise RegistryError(
-                f"{where}: has properties, but the producer declares none"
-            )
-    else:
-        if manifest.properties is None:
-            raise RegistryError(
-                f"{where}: is missing properties declared by the producer"
-            )
-        specs = {p.name: p for p in producer.properties}
-        if set(manifest.properties) != set(specs):
-            raise RegistryError(
-                f"{where}: its properties are {sorted(manifest.properties)}, "
-                f"but the producer's are {sorted(specs)}"
-            )
-        for name, spec in specs.items():
-            try:
-                validate_property_value(name, manifest.properties[name], spec)
-            except ValueError as exc:
-                raise RegistryError(f"{where}: {exc}") from None
+    try:
+        check_properties(manifest.properties, producer)
+    except ValueError as exc:
+        raise RegistryError(f"{where}: {exc}") from None
     crate = manifest.ro_crate
     expected_crate = (RO_CRATE_ROLE, RO_CRATE_FILENAME, RO_CRATE_DATATYPE)
     if (crate.role, crate.filename, crate.datatype) != expected_crate:

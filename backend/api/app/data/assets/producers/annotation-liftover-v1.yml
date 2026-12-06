@@ -15,7 +15,7 @@ inputs:
     source: compared_gene_model_gtf
 outputs:
   - label: lifted_gff3
-    role: annotations
+    role: projected-annotations
     filename: projected-annotations.gff3.gz
     datatype: gff_tabix.gz
     index:

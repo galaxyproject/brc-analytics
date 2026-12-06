@@ -305,13 +305,18 @@ def test_a_comparison_batch_is_checked_as_run_checks_it(tmp_path, comparison_pro
     assert "the same subject as item 1" in raised.value.problems[2]
 
 
-def test_the_example_batch_is_valid():
-    path = ASSETS_DIR / "batches" / "example-genome-alignment.yml"
-    batch = load_batch(
-        path, ProducerRegistry.load(), publish_assets.catalog_assemblies()
-    )
-    assert batch.producer.compares
-    assert len(batch.items) >= 2
+def test_all_shipped_example_batches_are_valid():
+    assemblies, gene_models = publish_assets.catalog_index()
+    registry = ProducerRegistry.load()
+    paths = sorted((ASSETS_DIR / "batches").glob("*.yml"))
+    assert {p.name for p in paths} >= {
+        "example-genome-alignment.yml",
+        "example-annotation-liftover.yml",
+    }
+    for path in paths:
+        batch = load_batch(path, registry, assemblies, gene_models=gene_models)
+        assert batch.producer.compares
+        assert len(batch.items) >= 2
 
 
 # Finding what's already published
