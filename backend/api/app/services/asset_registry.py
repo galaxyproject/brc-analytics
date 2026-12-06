@@ -7,8 +7,8 @@ inputs and outputs the producer relies on. Where manifests live, and reading
 and writing them, is asset_store's.
 """
 
-from pathlib import Path
-from typing import Any, Dict, Iterable, List, Set, Tuple
+from pathlib import Path, PurePosixPath
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 import yaml
 from pydantic import ValidationError
@@ -16,14 +16,17 @@ from pydantic import ValidationError
 from app.models.assets import (
     ASSEMBLY_FASTA_SOURCE,
     COMPARED_ASSEMBLY_FASTA_SOURCE,
+    COMPARED_GENE_MODEL_GTF_SOURCE,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
     BundleManifest,
     Producer,
     Subject,
+    validate_property_value,
 )
-from app.services.catalog_data import assembly_fasta_url
+from app.services.asset_properties import EXTRACTORS
+from app.services.catalog_data import assembly_fasta_url, assembly_hub_url
 
 ASSETS_DIR = Path(__file__).resolve().parents[1] / "data" / "assets"
 
@@ -142,6 +145,19 @@ def load_producer(path: Path, assets_dir: Path = ASSETS_DIR) -> Producer:
         raise RegistryError(
             f"{path}: the workflow has no output labelled {', '.join(missing_outputs)}"
         )
+    if producer.property_extractor is not None:
+        extractor = EXTRACTORS.get(producer.property_extractor)
+        if extractor is None:
+            raise RegistryError(
+                f"{path}: unknown property_extractor {producer.property_extractor!r}"
+            )
+        declared_roles = {o.role for o in producer.outputs}
+        missing_roles = sorted(extractor.roles - declared_roles)
+        if missing_roles:
+            raise RegistryError(
+                f"{path}: property_extractor {producer.property_extractor} requires "
+                f"output roles {', '.join(missing_roles)}"
+            )
     return producer
 
 
@@ -176,6 +192,26 @@ class ProducerRegistry:
         return [self._producers[key] for key in sorted(self._producers)]
 
 
+def is_valid_donor_gene_model_url(accession: str, url: str) -> bool:
+    """Whether url is a non-AUGUSTUS UCSC GenArk GTF for accession.
+
+    Donor annotations must belong to the compared assembly's own hub genes/
+    directory and must not be ab initio AUGUSTUS predictions.
+    """
+    prefix = f"{assembly_hub_url(accession)}/genes/"
+    if not url.startswith(prefix):
+        return False
+    remainder = url[len(prefix) :]
+    if not remainder or "/" in remainder or "?" in remainder or "#" in remainder:
+        return False
+    if PurePosixPath(remainder).name != remainder:
+        return False
+    lower = remainder.lower()
+    if not lower.endswith(".gtf.gz"):
+        return False
+    return ".augustus." not in lower
+
+
 def genome_inputs(producer: Producer, subject: Subject) -> Dict[str, Tuple[str, str]]:
     """The producer's inputs that are genomes, by label, each with the
     accession it's the genome of and the URL Galaxy fetches it from: the
@@ -207,6 +243,39 @@ def genome_inputs(producer: Producer, subject: Subject) -> Dict[str, Tuple[str, 
     return genomes
 
 
+def bound_inputs(
+    producer: Producer,
+    subject: Subject,
+    gene_models: Optional[Mapping[str, str]] = None,
+) -> Dict[str, Tuple[str, str]]:
+    """Every catalog-bound input of a producer: genomes (from genome_inputs)
+    plus any compared_gene_model_gtf input resolved from gene_models.
+
+    When gene_models is None, a producer with a compared_gene_model_gtf input
+    raises RegistryError because the donor GTF URL comes from the catalog.
+    """
+    bound = genome_inputs(producer, subject)
+    for spec in producer.inputs:
+        if spec.source != COMPARED_GENE_MODEL_GTF_SOURCE:
+            continue
+        assert subject.compared_to is not None
+        donor = subject.compared_to
+        url = (gene_models or {}).get(donor)
+        if not url or url == "None":
+            raise RegistryError(
+                f"{donor} has no geneModelUrl in the BRC catalog to use as "
+                f"donor annotation for input {spec.label}"
+            )
+        if not is_valid_donor_gene_model_url(donor, url):
+            raise RegistryError(
+                f"{donor}'s geneModelUrl ({url}) can't be used as a donor "
+                f"annotation for input {spec.label}: must be a non-AUGUSTUS "
+                f"UCSC GenArk .gtf.gz under {donor}'s hub"
+            )
+        bound[spec.label] = (donor, url)
+    return bound
+
+
 def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
     """Check a manifest publishes exactly what its producer declares.
 
@@ -214,9 +283,11 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
     checks it against the producer: the same inputs, and for every output
     the same role, filename, datatype and index, and a compared assembly
     exactly when the producer compares two. A genome input must be recorded
-    as fetched from the URL its accession names, so a subject edited to name
-    another assembly doesn't load. Its RO-Crate is published under the
-    reserved role and filename every bundle's crate has.
+    as fetched from the URL its accession names, and a donor GTF input from a
+    non-AUGUSTUS GTF on the compared assembly's UCSC hub, so a subject edited
+    to name another assembly doesn't load. Declared properties are checked
+    against the producer's property specs. Its RO-Crate is published under
+    the reserved role and filename every bundle's crate has.
     """
     where = f"bundle {manifest.bundle_id}"
     if (manifest.producer.id, manifest.producer.version) != (
@@ -241,6 +312,17 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                 f"{where}: input {label} is from {source}, but "
                 f"{accession}'s genome is {expected_source}"
             )
+    for spec in producer.inputs:
+        if spec.source != COMPARED_GENE_MODEL_GTF_SOURCE:
+            continue
+        assert manifest.subject.compared_to is not None
+        donor = manifest.subject.compared_to
+        source = manifest.recipe.inputs[spec.label].source
+        if not is_valid_donor_gene_model_url(donor, source):
+            raise RegistryError(
+                f"{where}: input {spec.label} is from {source}, which isn't a "
+                f"non-AUGUSTUS UCSC GenArk GTF for {donor}"
+            )
     files = {f.role: f for f in manifest.files}
     expected_roles = {o.role for o in producer.outputs}
     if set(files) != expected_roles:
@@ -262,6 +344,27 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                 f"{where}: {output.role}'s index is {index}, "
                 f"but the producer's is {expected_index}"
             )
+    if not producer.properties:
+        if manifest.properties is not None:
+            raise RegistryError(
+                f"{where}: has properties, but the producer declares none"
+            )
+    else:
+        if manifest.properties is None:
+            raise RegistryError(
+                f"{where}: is missing properties declared by the producer"
+            )
+        specs = {p.name: p for p in producer.properties}
+        if set(manifest.properties) != set(specs):
+            raise RegistryError(
+                f"{where}: its properties are {sorted(manifest.properties)}, "
+                f"but the producer's are {sorted(specs)}"
+            )
+        for name, spec in specs.items():
+            try:
+                validate_property_value(name, manifest.properties[name], spec)
+            except ValueError as exc:
+                raise RegistryError(f"{where}: {exc}") from None
     crate = manifest.ro_crate
     expected_crate = (RO_CRATE_ROLE, RO_CRATE_FILENAME, RO_CRATE_DATATYPE)
     if (crate.role, crate.filename, crate.datatype) != expected_crate:
