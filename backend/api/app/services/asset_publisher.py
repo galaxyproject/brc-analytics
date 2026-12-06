@@ -17,14 +17,13 @@ Three steps, each usable on its own:
   writing the manifest. A failure at any point leaves no manifest behind.
 """
 
+import gzip
 import hashlib
-import json
 import logging
 import os
 import socket
 import tempfile
 import time
-import zipfile
 import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -49,7 +48,7 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import (
-    COMPARED_GENE_MODEL_GTF_SOURCE,
+    BOUND_SOURCES,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
@@ -67,11 +66,12 @@ from app.models.assets import (
     RecipeInput,
     Subject,
     bundle_id,
+    check_properties,
     recipe_hash,
     run_hash,
-    validate_property_value,
 )
 from app.models.galaxy import TERMINAL_JOB_STATES
+from app.services.asset_crate import CrateError, property_value_entities, strip_crate
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
 from app.services.asset_properties import EXTRACTORS, PropertyExtractionError
 from app.services.asset_registry import (
@@ -97,32 +97,12 @@ T = TypeVar("T")
 # Dataset states that will never become ok.
 FAILED_DATASET_STATES = {"error", "failed_metadata", "discarded", "deleted", "paused"}
 JOBS_PAGE = 500
-# What every BAI index and BGZF/TBI index start with.
+# What every BAI index starts with, and what every BGZF-compressed tabix
+# index starts with once decompressed.
 BAI_MAGIC = b"BAI\x01"
-TBI_MAGIC = b"\x1f\x8b"
+TBI_MAGIC = b"TBI\x01"
 FAILED_INVOCATION_STATES = {"failed", "cancelled", "cancelling"}
 SCHEDULED_INVOCATION_STATES = {"scheduled", "completed"}
-# Where Galaxy's model-store export keeps its job, dataset and RO-Crate records.
-JOBS_ATTRS = "jobs_attrs.txt"
-DATASETS_ATTRS = ("datasets_attrs.txt", "datasets_attrs.txt.provenance")
-RO_CRATE_METADATA = "ro-crate-metadata.json"
-# A job record's command line, output streams (job_messages quote them),
-# traceback and object stores. The crate is public, and by default Galaxy
-# shows command lines and tracebacks only to admins. Galaxy's import reads
-# each with .get, so a crate without them still imports.
-JOB_INTERNALS = frozenset(
-    {
-        "command_line",
-        "job_messages",
-        "job_stderr",
-        "job_stdout",
-        "object_store_id",
-        "object_store_id_overrides",
-        "tool_stderr",
-        "tool_stdout",
-        "traceback",
-    }
-)
 
 
 class GalaxyTimeout(PublishError):
@@ -264,185 +244,6 @@ def _sha256_of(dataset: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
-def _records(content: bytes, name: str) -> List[Dict[str, Any]]:
-    try:
-        records = json.loads(content)
-    except ValueError:
-        records = None
-    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
-        raise DatasetError(f"the RO-Crate's {name} isn't a JSON list of objects")
-    return records
-
-
-def _strip_jobs(content: bytes) -> bytes:
-    """A crate's job records without JOB_INTERNALS; the bytes as they were
-    if no record has any."""
-    jobs = _records(content, JOBS_ATTRS)
-    if not any(JOB_INTERNALS & job.keys() for job in jobs):
-        return content
-    stripped = [
-        {key: value for key, value in job.items() if key not in JOB_INTERNALS}
-        for job in jobs
-    ]
-    return json.dumps(stripped).encode()
-
-
-def _blank_dataset_info(content: bytes, name: str) -> bytes:
-    """A crate's dataset records with each info blanked: Galaxy appends a
-    job's stdout and stderr to its outputs' info. Blanked rather than
-    dropped, since Galaxy's import reads it as dataset_attrs["info"]. The
-    bytes as they were if no info has anything in it."""
-    datasets = _records(content, name)
-    if not any(dataset.get("info") for dataset in datasets):
-        return content
-    blanked = [
-        {**dataset, "info": ""} if dataset.get("info") else dataset
-        for dataset in datasets
-    ]
-    return json.dumps(blanked).encode()
-
-
-def _is_create_action(entity: Mapping[str, Any]) -> bool:
-    entity_type = entity.get("@type")
-    if isinstance(entity_type, str):
-        return entity_type == "CreateAction"
-    if isinstance(entity_type, list):
-        return "CreateAction" in entity_type
-    return False
-
-
-def _ref_id(value: Any) -> Optional[str]:
-    if isinstance(value, dict) and isinstance(value.get("@id"), str):
-        return value["@id"]
-    return None
-
-
-def _inject_crate_properties(
-    content: bytes,
-    properties: Mapping[str, PropertyValue],
-    specs: Sequence[ProducerProperty],
-) -> bytes:
-    """Attach the bundle's scalar properties to the RO-Crate's workflow
-    CreateAction as Schema.org PropertyValue entities."""
-    try:
-        document = json.loads(content)
-    except ValueError as exc:
-        raise DatasetError(
-            f"the RO-Crate's {RO_CRATE_METADATA} isn't valid JSON: {exc}"
-        ) from exc
-    if not isinstance(document, dict) or not isinstance(document.get("@graph"), list):
-        raise DatasetError(f"the RO-Crate's {RO_CRATE_METADATA} has no @graph list")
-    graph = document["@graph"]
-    if not all(isinstance(node, dict) for node in graph):
-        raise DatasetError(
-            f"the RO-Crate's {RO_CRATE_METADATA} @graph entries must be objects"
-        )
-
-    main_entity_id: Optional[str] = None
-    existing_ids = set()
-    actions: List[Dict[str, Any]] = []
-    for node in graph:
-        node_id = node.get("@id")
-        if isinstance(node_id, str):
-            existing_ids.add(node_id)
-            if node_id == "./":
-                main_entity_id = _ref_id(node.get("mainEntity"))
-        if _is_create_action(node):
-            actions.append(node)
-
-    if not actions:
-        raise DatasetError(
-            f"the RO-Crate's {RO_CRATE_METADATA} has no CreateAction to attach "
-            "properties to"
-        )
-    target_action = next(
-        (
-            action
-            for action in actions
-            if main_entity_id is not None
-            and _ref_id(action.get("instrument")) == main_entity_id
-        ),
-        actions[0],
-    )
-
-    existing_props = target_action.get("additionalProperty")
-    if existing_props is None:
-        prop_refs: List[Any] = []
-    elif isinstance(existing_props, list):
-        prop_refs = list(existing_props)
-    else:
-        prop_refs = [existing_props]
-
-    for spec in specs:
-        node_id = f"#brc-property-{spec.name}"
-        if node_id in existing_ids:
-            raise DatasetError(
-                f"the RO-Crate's {RO_CRATE_METADATA} already has {node_id}"
-            )
-        entity: Dict[str, Any] = {
-            "@id": node_id,
-            "@type": "PropertyValue",
-            "name": spec.name,
-            "value": properties[spec.name],
-            "description": spec.description,
-        }
-        if spec.unit is not None:
-            entity["unitText"] = spec.unit
-        if spec.property_id is not None:
-            entity["propertyID"] = spec.property_id
-        graph.append(entity)
-        existing_ids.add(node_id)
-        prop_refs.append({"@id": node_id})
-
-    target_action["additionalProperty"] = prop_refs
-    return json.dumps(document, indent=2, allow_nan=False).encode("utf-8")
-
-
-def _strip_crate(
-    exported: Path,
-    stripped: Path,
-    properties: Optional[Mapping[str, PropertyValue]] = None,
-    property_specs: Sequence[ProducerProperty] = (),
-) -> None:
-    """Write Galaxy's RO-Crate export without its jobs' internals or the
-    job output in its datasets' info, and with any bundle properties added to
-    ro-crate-metadata.json as Schema.org PropertyValue entities. Every entry
-    keeps its place, name, timestamp, attributes and compression."""
-    saw_metadata = False
-    try:
-        with (
-            zipfile.ZipFile(exported) as source,
-            zipfile.ZipFile(stripped, "w") as target,
-        ):
-            for entry in source.infolist():
-                content = source.read(entry)
-                name = PurePosixPath(entry.filename).name
-                if name == JOBS_ATTRS:
-                    content = _strip_jobs(content)
-                elif name in DATASETS_ATTRS:
-                    content = _blank_dataset_info(content, name)
-                elif name == RO_CRATE_METADATA and properties is not None:
-                    saw_metadata = True
-                    content = _inject_crate_properties(
-                        content, properties, property_specs
-                    )
-                info = zipfile.ZipInfo(entry.filename, date_time=entry.date_time)
-                info.compress_type = entry.compress_type
-                info.external_attr = entry.external_attr
-                info.create_system = entry.create_system
-                info.comment = entry.comment
-                target.writestr(info, content)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
-        raise DatasetError(
-            f"the RO-Crate Galaxy exported isn't a zip that opens: {exc}"
-        ) from exc
-    if properties is not None and not saw_metadata:
-        raise DatasetError(
-            f"the RO-Crate Galaxy exported has no {RO_CRATE_METADATA} to "
-            "record bundle properties in"
-        )
-
-
 def _file_digest(path: Path) -> Tuple[str, int]:
     with path.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256")
@@ -503,13 +304,9 @@ def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
     return source
 
 
-def _bound_of(subject: Subject, accession: str, source: str) -> str:
+def _bound_of(accession: str, source: str) -> str:
     """What a catalog-bound input is, for messages."""
-    if source == COMPARED_GENE_MODEL_GTF_SOURCE:
-        return f"{accession}'s donor gene model"
-    if accession == subject.compared_to:
-        return f"{accession}'s genome, the assembly compared with"
-    return f"{accession}'s genome"
+    return f"{accession}'s {BOUND_SOURCES[source].noun}"
 
 
 def check_subject(
@@ -562,13 +359,14 @@ def check_run_request(
         bound = bound_inputs(producer, subject, gene_models=gene_models)
     except RegistryError as exc:
         raise InputError(str(exc)) from None
-    source_by_label = {spec.label: spec.source for spec in producer.inputs}
-    given_bound = sorted(set(inputs) & set(bound))
+    given_bound = [
+        spec for spec in producer.inputs if spec.label in bound and spec.label in inputs
+    ]
     if given_bound:
-        label = given_bound[0]
+        spec = sorted(given_bound, key=lambda s: s.label)[0]
         raise InputError(
-            f"input {label} of {producer.id} v{producer.version} is "
-            f"{_bound_of(subject, bound[label][0], source_by_label[label])}, "
+            f"input {spec.label} of {producer.id} v{producer.version} is "
+            f"{_bound_of(bound[spec.label][0], spec.source)}, "
             "fetched from the assembly; don't pass it"
         )
     expected = {i.label for i in producer.inputs} - set(bound)
@@ -1129,7 +927,7 @@ class AssetPublisher:
                     raise InputError(
                         f"input {spec.label} ({ref['id']}) of invocation "
                         f"{invocation['id']} should have been fetched from "
-                        f"{url}, {_bound_of(subject, bound_acc, spec.source)}, "
+                        f"{url}, {_bound_of(bound_acc, spec.source)}, "
                         "but Galaxy has it from "
                         f"{', '.join(map(_shown, sources)) or 'an uploaded file'}"
                     )
@@ -1226,22 +1024,35 @@ class AssetPublisher:
             sha256, size = self.client.download(
                 path, local, params={"metadata_file": metadata_file}
             )
-            with local.open("rb") as index:
-                magic = index.read(len(BAI_MAGIC))
-        # Galaxy indexes a BAM whose longest reference is over 2^29 - 1 bp
-        # as CSI, and stores that as its bam_index as well; viewers pick the
-        # parser by the .bai name and would fail on it.
-        if filename.endswith(".bai") and magic != BAI_MAGIC:
-            raise OutputMismatch(
-                f"dataset {dataset_id}'s {metadata_file} is published as "
-                f"{filename}, but {filename} isn't a BAI index (Galaxy makes a "
-                "CSI index for a reference longer than 2^29 - 1 bp)"
-            )
-        if filename.endswith(".tbi") and not magic.startswith(TBI_MAGIC):
-            raise OutputMismatch(
-                f"dataset {dataset_id}'s {metadata_file} is published as "
-                f"{filename}, but {filename} isn't a BGZF/TBI tabix index"
-            )
+            if filename.endswith(".bai"):
+                with local.open("rb") as index:
+                    magic = index.read(len(BAI_MAGIC))
+                # Galaxy indexes a BAM whose longest reference is over 2^29 - 1
+                # bp as CSI, and stores that as its bam_index as well; viewers
+                # pick the parser by the .bai name and would fail on it.
+                if magic != BAI_MAGIC:
+                    raise OutputMismatch(
+                        f"dataset {dataset_id}'s {metadata_file} is published as "
+                        f"{filename}, but {filename} isn't a BAI index (Galaxy "
+                        "makes a CSI index for a reference longer than 2^29 - 1 bp)"
+                    )
+            elif filename.endswith(".tbi"):
+                # Tabix (.tbi) is BGZF-compressed and decompresses to TBI\x01
+                # (unlike CSI\x01 or an arbitrary gzipped file).
+                try:
+                    with gzip.open(local, "rb") as index:
+                        magic = index.read(len(TBI_MAGIC))
+                except (OSError, EOFError, zlib.error, gzip.BadGzipFile) as exc:
+                    raise OutputMismatch(
+                        f"dataset {dataset_id}'s {metadata_file} is published as "
+                        f"{filename}, but {filename} isn't a valid gzipped tabix "
+                        f"index: {exc}"
+                    ) from exc
+                if magic != TBI_MAGIC:
+                    raise OutputMismatch(
+                        f"dataset {dataset_id}'s {metadata_file} is published as "
+                        f"{filename}, but {filename} isn't a TBI tabix index"
+                    )
         url = f"{self.client.base_url}{path}?metadata_file={metadata_file}"
         return BundleIndexFile(filename=filename, url=url, size=size, sha256=sha256)
 
@@ -1274,20 +1085,12 @@ class AssetPublisher:
                     f"{producer.property_extractor} failed: {exc}"
                 ) from exc
 
-        specs = {spec.name: spec for spec in producer.properties}
-        if set(extracted) != set(specs):
+        try:
+            check_properties(extracted, producer)
+        except ValueError as exc:
             raise OutputMismatch(
-                f"{producer.property_extractor} returned properties "
-                f"{sorted(extracted)}, but {producer.id} v{producer.version} "
-                f"declares {sorted(specs)}"
-            )
-        for name, spec in specs.items():
-            try:
-                validate_property_value(name, extracted[name], spec)
-            except ValueError as exc:
-                raise OutputMismatch(
-                    f"{producer.property_extractor} produced invalid {exc}"
-                ) from exc
+                f"{producer.property_extractor} produced invalid properties: {exc}"
+            ) from exc
         return extracted
 
     def _ro_crate(
@@ -1325,12 +1128,15 @@ class AssetPublisher:
             exported = Path(workdir) / "exported.zip"
             self.client.download(f"/api/short_term_storage/{storage_id}", exported)
             local = Path(workdir) / RO_CRATE_FILENAME
-            _strip_crate(
-                exported,
-                local,
-                properties=properties,
-                property_specs=property_specs,
+            entities = (
+                property_value_entities(properties, property_specs)
+                if properties is not None
+                else ()
             )
+            try:
+                strip_crate(exported, local, extra_entities=entities)
+            except CrateError as exc:
+                raise DatasetError(str(exc)) from exc
             sha256, size = _file_digest(local)
             dataset = self._upload(
                 invocation["history_id"],

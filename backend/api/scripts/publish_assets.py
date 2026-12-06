@@ -70,7 +70,7 @@ from app.services.asset_publisher import (
 )
 from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
 from app.services.asset_store import BUNDLES_DIR
-from app.services.catalog_data import CatalogData
+from app.services.catalog_data import CatalogData, gene_model_url
 
 logger = logging.getLogger("publish_assets")
 
@@ -98,13 +98,12 @@ def catalog_index() -> Tuple[FrozenSet[str], Dict[str, str]]:
             f"no assemblies in {directory}/assemblies.json; set CATALOG_PATH "
             "to the built catalog"
         )
-    gene_models = {
-        str(a["accession"]): str(a["geneModelUrl"])
-        for a in rows
-        if a.get("accession")
-        and a.get("geneModelUrl")
-        and str(a["geneModelUrl"]) != "None"
-    }
+    gene_models: Dict[str, str] = {}
+    for row in rows:
+        accession = row.get("accession")
+        url = gene_model_url(row)
+        if accession and url:
+            gene_models[str(accession)] = url
     return accessions, gene_models
 
 

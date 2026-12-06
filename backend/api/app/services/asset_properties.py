@@ -13,7 +13,7 @@ import math
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, List, Mapping
+from typing import Callable, Dict, FrozenSet, Iterable, List, Mapping, TextIO
 from urllib.parse import unquote
 
 from app.models.assets import PropertyValue
@@ -35,7 +35,7 @@ class PropertyExtractor:
     extract: Callable[[Mapping[str, Path]], Dict[str, PropertyValue]]
 
 
-def _open_text(path: Path):
+def _open_text(path: Path) -> TextIO:
     with path.open("rb") as fh:
         magic = fh.read(len(GZIP_MAGIC))
     if magic == GZIP_MAGIC:
@@ -54,80 +54,88 @@ def _parse_gff3_attributes(raw: str) -> Dict[str, str]:
     return attrs
 
 
-def _optional_float(attrs: Mapping[str, str], key: str) -> float | None:
+def _required_unit_float(attrs: Mapping[str, str], key: str, lineno: int) -> float:
     raw = attrs.get(key)
     if raw is None or raw == "":
-        return None
+        raise PropertyExtractionError(
+            f"projected-annotations line {lineno} is missing required GFF3 "
+            f"attribute {key}"
+        )
     try:
         value = float(raw)
     except ValueError as exc:
         raise PropertyExtractionError(
-            f"GFF3 attribute {key} isn't a number: {raw!r}"
+            f"projected-annotations line {lineno}: GFF3 attribute {key} isn't "
+            f"a number: {raw!r}"
         ) from exc
-    if not math.isfinite(value):
-        raise PropertyExtractionError(f"GFF3 attribute {key} isn't finite: {raw!r}")
+    if not math.isfinite(value) or not (0.0 <= value <= 1.0):
+        raise PropertyExtractionError(
+            f"projected-annotations line {lineno}: GFF3 attribute {key} must "
+            f"be in [0, 1], got {raw!r}"
+        )
     return value
 
 
-def extract_liftoff_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]:
-    """Compute scalar transfer metrics from a Liftoff run's lifted GFF3
-    (plain or bgzipped) and unmapped-features list.
+def liftoff_stats(
+    gff_lines: Iterable[str], unmapped_lines: Iterable[str]
+) -> Dict[str, PropertyValue]:
+    """Compute scalar transfer metrics from Liftoff GFF3 and unmapped lines.
 
-    Only primary mappings (extra_copy_number absent or "0") count toward the
-    donor-gene denominator so extra-copy paralogs never push the transfer rate
-    above 100%.
+    Requires Liftoff's GFF3 attributes (ID, coverage, sequence_ID,
+    extra_copy_number) on every gene row so GTF or malformed output fails
+    publish rather than silently producing zeroed metrics. Only primary
+    mappings (extra_copy_number == "0") count toward the donor-gene
+    denominator so extra-copy paralogs never push the transfer rate above 100%.
     """
-    annotations_path = files["annotations"]
-    unmapped_path = files["unmapped"]
-
     genes_transferred = 0
     genes_partial = 0
     coverages: List[float] = []
     identities: List[float] = []
 
-    try:
-        with _open_text(annotations_path) as handle:
-            for lineno, line in enumerate(handle, 1):
-                stripped = line.strip()
-                if not stripped or stripped.startswith("#"):
-                    continue
-                columns = stripped.split("\t")
-                if len(columns) < 9:
-                    raise PropertyExtractionError(
-                        f"annotations line {lineno} has {len(columns)} columns, "
-                        "expected 9"
-                    )
-                if columns[2] != "gene":
-                    continue
-                attrs = _parse_gff3_attributes(columns[8])
-                extra_copy = attrs.get("extra_copy_number", "0")
-                if extra_copy != "0":
-                    continue
-                genes_transferred += 1
-                if attrs.get("partial_mapping", "").lower() == "true":
-                    genes_partial += 1
-                cov = _optional_float(attrs, "coverage")
-                if cov is not None:
-                    coverages.append(cov)
-                seq_id = _optional_float(attrs, "sequence_ID")
-                if seq_id is not None:
-                    identities.append(seq_id)
-    except (OSError, UnicodeDecodeError, gzip.BadGzipFile) as exc:
-        raise PropertyExtractionError(
-            f"couldn't read annotations file {annotations_path.name}: {exc}"
-        ) from exc
+    for lineno, line in enumerate(gff_lines, 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        columns = stripped.split("\t")
+        if len(columns) < 9:
+            raise PropertyExtractionError(
+                f"projected-annotations line {lineno} has {len(columns)} "
+                "columns, expected 9"
+            )
+        if columns[2] != "gene":
+            continue
+        attrs = _parse_gff3_attributes(columns[8])
+        if not attrs.get("ID"):
+            raise PropertyExtractionError(
+                f"projected-annotations line {lineno} is missing required GFF3 "
+                "attribute ID (is the output GTF instead of GFF3?)"
+            )
+        extra_copy = attrs.get("extra_copy_number")
+        if extra_copy is None or extra_copy == "":
+            raise PropertyExtractionError(
+                f"projected-annotations line {lineno} is missing required GFF3 "
+                "attribute extra_copy_number"
+            )
+        if not extra_copy.isascii() or not extra_copy.isdigit():
+            raise PropertyExtractionError(
+                f"projected-annotations line {lineno}: GFF3 attribute "
+                f"extra_copy_number isn't a non-negative integer: {extra_copy!r}"
+            )
+        cov = _required_unit_float(attrs, "coverage", lineno)
+        seq_id = _required_unit_float(attrs, "sequence_ID", lineno)
+        if extra_copy != "0":
+            continue
+        genes_transferred += 1
+        if attrs.get("partial_mapping", "").lower() == "true":
+            genes_partial += 1
+        coverages.append(cov)
+        identities.append(seq_id)
 
     genes_unmapped = 0
-    try:
-        with unmapped_path.open("r", encoding="utf-8") as handle:
-            for line in handle:
-                stripped = line.strip()
-                if stripped and not stripped.startswith("#"):
-                    genes_unmapped += 1
-    except (OSError, UnicodeDecodeError) as exc:
-        raise PropertyExtractionError(
-            f"couldn't read unmapped file {unmapped_path.name}: {exc}"
-        ) from exc
+    for line in unmapped_lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            genes_unmapped += 1
 
     donor_genes_total = genes_transferred + genes_unmapped
     pct_genes_transferred = (
@@ -135,6 +143,8 @@ def extract_liftoff_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]
         if donor_genes_total > 0
         else 0.0
     )
+    # 0.0 when no genes transferred (empty outcome); every transferred gene is
+    # guaranteed to have valid coverage and sequence_ID above.
     median_coverage = round(statistics.median(coverages), 4) if coverages else 0.0
     median_sequence_identity = (
         round(statistics.median(identities), 4) if identities else 0.0
@@ -152,7 +162,7 @@ def extract_liftoff_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]
 
     if genes_transferred == 0:
         outcome = "empty"
-    elif "low_transfer_rate" in flags:
+    elif flags:
         outcome = "partial"
     else:
         outcome = "ok"
@@ -170,9 +180,29 @@ def extract_liftoff_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]
     }
 
 
+def extract_liftoff_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]:
+    """Read projected-annotations (plain or bgzipped GFF3) and unmapped files
+    and compute Liftoff transfer metrics."""
+    annotations_path = files["projected-annotations"]
+    unmapped_path = files["unmapped"]
+    try:
+        with _open_text(annotations_path) as ann_fh:
+            try:
+                with _open_text(unmapped_path) as unm_fh:
+                    return liftoff_stats(ann_fh, unm_fh)
+            except (OSError, UnicodeDecodeError, gzip.BadGzipFile) as exc:
+                raise PropertyExtractionError(
+                    f"couldn't read unmapped file {unmapped_path.name}: {exc}"
+                ) from exc
+    except (OSError, UnicodeDecodeError, gzip.BadGzipFile) as exc:
+        raise PropertyExtractionError(
+            f"couldn't read projected-annotations file {annotations_path.name}: {exc}"
+        ) from exc
+
+
 EXTRACTORS: Mapping[str, PropertyExtractor] = {
     "liftoff-stats": PropertyExtractor(
-        roles=frozenset({"annotations", "unmapped"}),
+        roles=frozenset({"projected-annotations", "unmapped"}),
         extract=extract_liftoff_stats,
     ),
 }

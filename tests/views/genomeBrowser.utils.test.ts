@@ -17,6 +17,7 @@ const GALAXY = "http://localhost:8080/api/datasets";
  * @param datatype - The file's Galaxy datatype.
  * @param bundleId - The bundle publishing it.
  * @param index - The index's filename, if it has one.
+ * @param metadataFile - Galaxy metadata_file query param for the index.
  * @returns The file.
  */
 function file(
@@ -24,7 +25,8 @@ function file(
   filename: string,
   datatype: string,
   bundleId: string,
-  index?: string
+  index?: string,
+  metadataFile = "bam_index"
 ): AssetFile {
   const stable = (name: string): string =>
     `/api/v1/assets/files/bundles/${bundleId}/${name}`;
@@ -35,7 +37,7 @@ function file(
       ? {
           filename: index,
           stable_url: stable(index),
-          url: `${GALAXY}/${role}/metadata_file?metadata_file=bam_index`,
+          url: `${GALAXY}/${role}/metadata_file?metadata_file=${metadataFile}`,
         }
       : null,
     role,
@@ -227,35 +229,26 @@ describe("partitionLatest's config", () => {
     ).toBeUndefined();
   });
 
-  it("shows a tabix-indexed GFF3 liftover bundle on the target side with donor provenance, and skips it on the donor side", () => {
-    const liftoverBundle: AssetBundle = {
-      bundle_id: "al-v1",
-      files: [
-        file(
-          "annotations",
-          "projected-annotations.gff3.gz",
-          "gff_tabix.gz",
-          "al-v1",
-          "projected-annotations.gff3.gz.tbi"
-        ),
-        file("unmapped", "unmapped-genes.txt", "txt", "al-v1"),
-      ],
-      producer: { id: "annotation-liftover", version: 1 },
-      properties: {
-        donor_genes_total: 100,
-        flags: [],
-        genes_partial: 2,
-        genes_transferred: 95,
-        genes_unmapped: 5,
-        median_coverage: 0.99,
-        median_sequence_identity: 0.98,
-        outcome: "ok",
-        pct_genes_transferred: 95.0,
-      },
-      published_at: "2026-12-05T12:00:00Z",
-      ro_crate: file("ro-crate", "ro-crate.zip", "zip", "al-v1"),
-      subject: { assembly: ACCESSION, compared_to: OTHER },
-    };
+  const liftoverBundle: AssetBundle = {
+    bundle_id: "al-v1",
+    files: [
+      file(
+        "projected-annotations",
+        "projected-annotations.gff3.gz",
+        "gff_tabix.gz",
+        "al-v1",
+        "projected-annotations.gff3.gz.tbi",
+        "tabix_index"
+      ),
+      file("unmapped", "unmapped-genes.txt", "txt", "al-v1"),
+    ],
+    producer: { id: "annotation-liftover", version: 1 },
+    published_at: "2026-12-05T12:00:00Z",
+    ro_crate: file("ro-crate", "ro-crate.zip", "zip", "al-v1"),
+    subject: { assembly: ACCESSION, compared_to: OTHER },
+  };
+
+  it("shows a tabix-indexed GFF3 liftover bundle on the target side with donor provenance", () => {
     const onTarget: AssemblyAssetsResponse = {
       accession: ACCESSION,
       producers: [
@@ -275,20 +268,20 @@ describe("partitionLatest's config", () => {
         adapter: {
           gffGzLocation: {
             locationType: "UriLocation",
-            uri: `${GALAXY}/annotations/display?to_ext=gff_tabix.gz`,
+            uri: `${GALAXY}/projected-annotations/display?to_ext=gff_tabix.gz`,
           },
           index: {
             indexType: "TBI",
             location: {
               locationType: "UriLocation",
-              uri: `${GALAXY}/annotations/metadata_file?metadata_file=bam_index`,
+              uri: `${GALAXY}/projected-annotations/metadata_file?metadata_file=tabix_index`,
             },
           },
           type: "Gff3TabixAdapter",
         },
         assemblyNames: [ACCESSION],
-        name: `annotations from ${OTHER} (annotation-liftover)`,
-        trackId: "al-v1-annotations",
+        name: `projected-annotations from ${OTHER} (annotation-liftover)`,
+        trackId: "al-v1-projected-annotations",
         type: "FeatureTrack",
       },
     ]);
@@ -296,12 +289,18 @@ describe("partitionLatest's config", () => {
       "unmapped-genes.txt",
       "ro-crate.zip",
     ]);
+  });
 
+  it("skips a tabix-indexed GFF3 liftover bundle on the donor side", () => {
     const onDonor: AssemblyAssetsResponse = {
       accession: OTHER,
       producers: [
         {
-          ...onTarget.producers[0],
+          assembly: ACCESSION,
+          bundles: [liftoverBundle],
+          compared_to: OTHER,
+          latest: "al-v1",
+          producer: "annotation-liftover",
           side: "compared_to",
         },
       ],

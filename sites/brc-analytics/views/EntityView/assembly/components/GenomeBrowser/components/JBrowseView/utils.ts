@@ -9,23 +9,18 @@ import {
 import { type JBrowseTrack } from "./types";
 
 /**
- * Each producer's latest bundle that belongs on this assembly's linear genome
- * view: any single-assembly producer, plus any two-assembly producer on its
- * target (`side === "assembly"`) page whose latest bundle carries a track
- * JBrowse's linear view can display (e.g. projected GFF3 annotations, not
- * PAF synteny comparisons).
+ * Each producer's latest bundle eligible for this assembly's linear genome
+ * view: every single-assembly producer, plus two-assembly producers on their
+ * target (`side === "assembly"`) page (which `partitionLatest` keeps only if
+ * they produce at least one track JBrowse's linear view can display).
  * @param assets - The assembly's published bundles.
  * @returns The bundle each such producer names as its latest.
  */
 export function latestBundles(assets: AssemblyAssetsResponse): AssetBundle[] {
   return assets.producers.flatMap((entry) => {
+    if (entry.compared_to && entry.side !== "assembly") return [];
     const bundle = latestBundle(entry);
-    if (!bundle) return [];
-    if (!entry.compared_to) return [bundle];
-    if (entry.side !== "assembly") return [];
-    return bundle.files.some((file) => buildTrack(bundle, file) !== undefined)
-      ? [bundle]
-      : [];
+    return bundle ? [bundle] : [];
   });
 }
 

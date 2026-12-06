@@ -1,11 +1,10 @@
 class: GalaxyWorkflow
 label: Projected gene annotations (BRC asset)
 doc: |
-  Project gene annotations from a same-species reference donor assembly onto
-  a target assembly using Liftoff, then sort, bgzip and tabix-index the
-  resulting GFF3 for JBrowse 2. infer_genes is enabled because UCSC GenArk
-  RefSeq/GenBank GTF files emit transcript/exon/CDS records without explicit
-  gene lines.
+  Convert the donor assembly's UCSC GenArk GTF to hierarchical GFF3 via AGAT,
+  project gene annotations onto the target assembly using Liftoff (so Liftoff
+  emits GFF3 rather than GTF), then sort, bgzip and tabix-index the lifted GFF3
+  as gff_tabix.gz for JBrowse 2.
 inputs:
   target_genome:
     type: data
@@ -18,20 +17,28 @@ inputs:
   donor_annotation:
     type: data
     format: gtf
-    doc: The donor assembly's non-AUGUSTUS UCSC GenArk GTF
+    doc: The donor assembly's curated UCSC GenArk GTF
 outputs:
   lifted_gff3:
     outputSource: index_gff3/output1
   unmapped_features:
     outputSource: liftoff/unmapped
 steps:
+  gtf_to_gff3:
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/agat/agat/1.7.0+galaxy2
+    tool_version: 1.7.0+galaxy2
+    in:
+      tool|gff: donor_annotation
+    tool_state:
+      tool:
+        selector: convert_GTF2GFF
   liftoff:
     tool_id: toolshed.g2.bx.psu.edu/repos/iuc/liftoff/liftoff/1.6.3+galaxy0
     tool_version: 1.6.3+galaxy0
     in:
       target_fasta: target_genome
       reference_fasta: donor_genome
-      annotation: donor_annotation
+      annotation: gtf_to_gff3/annotation_gff
     tool_state:
       alignment:
         min_feature_coverage: 0.5
@@ -40,7 +47,7 @@ steps:
         flank_fraction: 0.0
         exclude_partial: false
       annotation_structure:
-        infer_genes: true
+        infer_genes: false
         infer_transcripts: false
   index_gff3:
     tool_id: CONVERTER_interval_to_bgzip_0
@@ -49,4 +56,4 @@ steps:
       input1: liftoff/liftoff_gff
     out:
       output1:
-        filetype: gff_tabix.gz
+        change_datatype: gff_tabix.gz

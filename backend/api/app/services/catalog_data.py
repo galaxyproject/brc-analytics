@@ -2,7 +2,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Mapping, Optional, Set
 
 from app.core.errors import CallerInputError
 
@@ -46,6 +46,17 @@ def assembly_fasta_url(accession: str) -> str:
     drops every released bundle from the catalog; if the site's URL has to
     move, give the asset catalog its own copy of the old form first."""
     return f"{assembly_hub_url(accession)}/{accession}.fa.gz"
+
+
+def gene_model_url(assembly: Mapping[str, Any]) -> Optional[str]:
+    """An assembly's geneModelUrl from the BRC catalog, or None when absent.
+
+    The catalog JSON uses the literal string "None" (not null) for assemblies
+    without a gene model."""
+    url = assembly.get("geneModelUrl")
+    if not url or url == "None":
+        return None
+    return str(url)
 
 
 def _is_assembly_scope(wf: Dict[str, Any]) -> bool:
@@ -410,9 +421,8 @@ class CatalogData:
                 # not all assemblies may be hosted there
                 resolved[key] = assembly_fasta_url(accession)
             elif variable == "GENE_MODEL_URL":
-                # Catalog JSON uses the string "None" (not null) for missing gene models
-                gene_url = asm.get("geneModelUrl")
-                if gene_url and gene_url != "None":
+                gene_url = gene_model_url(asm)
+                if gene_url:
                     resolved[key] = gene_url
                 else:
                     unresolved.append(
