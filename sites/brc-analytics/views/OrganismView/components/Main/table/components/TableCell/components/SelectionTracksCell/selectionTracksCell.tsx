@@ -1,6 +1,6 @@
 import type { PangenomeMember } from "@brc/apis/pangenome";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
-import { Chip } from "@mui/material";
+import { STATUS_CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/constants";
+import { StatusChip } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/statusChip";
 import { type CellContext } from "@tanstack/react-table";
 import { type JSX } from "react";
 
@@ -18,12 +18,13 @@ export const SelectionTracksCell = ({
     original: { hasSelectionTracks },
   } = row;
   return (
-    <Chip
+    <StatusChip
       color={
-        hasSelectionTracks ? CHIP_PROPS.COLOR.SUCCESS : CHIP_PROPS.COLOR.DEFAULT
+        hasSelectionTracks
+          ? STATUS_CHIP_PROPS.COLOR.SUCCESS
+          : STATUS_CHIP_PROPS.COLOR.DEFAULT
       }
       label={hasSelectionTracks ? "Yes" : "No"}
-      variant={CHIP_PROPS.VARIANT.STATUS}
     />
   );
 };

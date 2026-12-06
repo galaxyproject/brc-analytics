@@ -9,9 +9,9 @@ import {
   Section,
   SectionContent,
 } from "@databiosphere/findable-ui/lib/components/common/Section/section.styles";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import { CardActionArea, Chip, Typography } from "@mui/material";
+import { CardActionArea, Typography } from "@mui/material";
+import { PriorityChip } from "@repo/shared/components/PriorityChip/priorityChip";
 import { MDXRemote } from "next-mdx-remote";
 import { useRouter } from "next/router";
 import { type JSX } from "react";
@@ -49,10 +49,9 @@ export const PriorityPathogens = ({
                     <MDXRemote {...priorityPathogen.description} />
                   </StyledSectionText>
                 </SectionContent>
-                <Chip
+                <PriorityChip
                   color={getPriorityColor(priorityPathogen.priority)}
                   label={getPriorityLabel(priorityPathogen.priority)}
-                  variant={CHIP_PROPS.VARIANT.STATUS}
                 />
               </Section>
             </CardActionArea>

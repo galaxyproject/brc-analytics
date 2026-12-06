@@ -1,6 +1,7 @@
-import { PALETTE } from "@brc/styles/constants/palette";
-import { CHIP_PROPS } from "@brc/styles/mui/muiChip";
-import { type Components } from "@mui/material";
+import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/mui/Chip/constants";
+import { CHIP_VARIANTS } from "@databiosphere/findable-ui/lib/contracts/mui/Chip/theme";
+import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
+import { type Components, type Theme } from "@mui/material";
 import {
   VARIANT_COLOR_ALERT,
   VARIANT_COLOR_DEFAULT,
@@ -11,17 +12,15 @@ import {
 const VARIANT_COLOR_CAUTION = {
   props: { color: CHIP_PROPS.COLOR.CAUTION },
   style: {
-    backgroundColor: PALETTE.CAUTION_LIGHT,
-    color: PALETTE.CAUTION_MAIN,
-    // eslint-disable-next-line sort-keys -- disabling key order for readability
     "&:hover": { backgroundColor: PALETTE.CAUTION_LIGHT },
   },
 };
 
-export const MuiChip: Components["MuiChip"] = {
+export const MuiChip: Components<Theme>["MuiChip"] = {
   styleOverrides: {
     root: {
       variants: [
+        ...CHIP_VARIANTS,
         VARIANT_COLOR_ALERT,
         VARIANT_COLOR_DEFAULT,
         VARIANT_COLOR_NONE,

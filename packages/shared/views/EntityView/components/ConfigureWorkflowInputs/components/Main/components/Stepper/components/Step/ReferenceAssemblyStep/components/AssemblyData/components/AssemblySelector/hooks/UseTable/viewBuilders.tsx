@@ -1,4 +1,4 @@
-import { ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
+import { StatusChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/StatusChipCell/statusChipCell";
 import {
   buildIsRef,
   formatNumber,
@@ -15,7 +15,7 @@ import { type Assembly } from "./types";
 export function renderIsRef(
   cellContext: CellContext<Assembly, unknown>
 ): JSX.Element {
-  return <ChipCell {...buildIsRef(cellContext.row.original)} />;
+  return <StatusChipCell {...buildIsRef(cellContext.row.original)} />;
 }
 
 /**
