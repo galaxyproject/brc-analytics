@@ -20,6 +20,21 @@ def trs_id_key(workflow_id: str) -> str:
     return key if key.startswith("#") else f"#{key}"
 
 
+def assembly_hub_url(accession: str) -> str:
+    """The base URL of an assembly's directory on UCSC's GenArk hub, without
+    a trailing slash."""
+    parts = accession.split("_", 1)
+    if len(parts) != 2 or len(parts[1]) < 9:
+        raise ValueError(f"Invalid accession format: '{accession}'")
+    prefix, suffix = parts
+    return (
+        "https://hgdownload.soe.ucsc.edu/hubs/"
+        f"{prefix}/"
+        f"{suffix[:3]}/{suffix[3:6]}/{suffix[6:9]}/"
+        f"{accession}"
+    )
+
+
 def assembly_fasta_url(accession: str) -> str:
     """The URL of an assembly's gzipped FASTA on UCSC's GenArk hub, as the
     site fills in ASSEMBLY_FASTA_URL. The asset publisher fetches genomes
@@ -30,16 +45,7 @@ def assembly_fasta_url(accession: str) -> str:
     (check_bundle in asset_registry.py). Changing the form here therefore
     drops every released bundle from the catalog; if the site's URL has to
     move, give the asset catalog its own copy of the old form first."""
-    parts = accession.split("_", 1)
-    if len(parts) != 2 or len(parts[1]) < 9:
-        raise ValueError(f"Invalid accession format: '{accession}'")
-    prefix, suffix = parts
-    return (
-        "https://hgdownload.soe.ucsc.edu/hubs/"
-        f"{prefix}/"
-        f"{suffix[:3]}/{suffix[3:6]}/{suffix[6:9]}/"
-        f"{accession}/{accession}.fa.gz"
-    )
+    return f"{assembly_hub_url(accession)}/{accession}.fa.gz"
 
 
 def _is_assembly_scope(wf: Dict[str, Any]) -> bool:

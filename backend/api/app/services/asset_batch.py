@@ -24,7 +24,7 @@ item's failure never stops another's.
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated, Any, Collection, Dict, List, Optional, Tuple
+from typing import Annotated, Any, Collection, Dict, List, Mapping, Optional, Tuple
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -134,7 +134,10 @@ def _resolve(label: str, source: str, base: Path) -> str:
 
 
 def load_batch(
-    path: Path, registry: ProducerRegistry, assemblies: Collection[str]
+    path: Path,
+    registry: ProducerRegistry,
+    assemblies: Collection[str],
+    gene_models: Optional[Mapping[str, str]] = None,
 ) -> Batch:
     """Read a batch file and check every item as run would, without Galaxy.
 
@@ -183,7 +186,12 @@ def load_batch(
         earlier = first.setdefault((item.assembly, item.compare_to), number)
         try:
             check_run_request(
-                producer, assemblies, item.assembly, item.inputs, item.compare_to
+                producer,
+                assemblies,
+                item.assembly,
+                item.inputs,
+                item.compare_to,
+                gene_models=gene_models,
             )
         except PublishError as exc:
             problems.append(f"item {number} ({item.describe()}): {exc}")
