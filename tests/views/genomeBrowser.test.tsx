@@ -130,6 +130,15 @@ track gc5Base
 bigDataUrl bbi/${ACCESSION}_ASM985889v3.gc5Base.bw
 `;
 
+// A hub with tracks, none of them curated: GenArk loads fine but adds nothing,
+// so tests about published assets aren't shaped by GenArk.
+const NO_CURATED_TRACK_DB = `
+track cytoBandIdeo
+shortLabel Chromosome Band (Ideogram)
+`;
+
+const GENARK_FAILED = "UCSC GenArk tracks couldn't be loaded.";
+
 const originalFetch = global.fetch;
 const mockFetch = jest.fn();
 
@@ -180,9 +189,9 @@ function respond(body: unknown): { json: () => Promise<unknown> } {
 
 /**
  * Stub UCSC trackDb.txt fetch responses.
- * @param text - trackDb.txt body, or undefined for an empty trackDb.
+ * @param text - trackDb.txt body.
  */
-function mockGenArkResponse(text: string = ""): void {
+function mockGenArkResponse(text: string): void {
   mockFetch.mockResolvedValue({
     ok: true,
     status: 200,
@@ -195,7 +204,7 @@ beforeEach(() => {
   mockFetch.mockReset();
   mockViewerConfigs.length = 0;
   mockUseFeatureFlag.mockReturnValue(true);
-  mockGenArkResponse("");
+  mockGenArkResponse(NO_CURATED_TRACK_DB);
   global.fetch = mockFetch as unknown as typeof fetch;
 });
 
@@ -459,6 +468,7 @@ bigDataUrl bbi/${ACCESSION}_ASM985889v3.simpleRepeat.bb
       expect(mockViewerConfigs.at(-1)?.defaultTrackIds).toEqual([
         `${BUNDLE_ID}-coverage`,
       ]);
+      expect(screen.getByText(GENARK_FAILED)).toBeTruthy();
       expect(consoleWarn).toHaveBeenCalledWith(
         `Couldn't load UCSC GenArk tracks for ${ACCESSION}`,
         expect.any(Error)
@@ -468,7 +478,7 @@ bigDataUrl bbi/${ACCESSION}_ASM985889v3.simpleRepeat.bb
     }
   });
 
-  it("renders nothing when UCSC GenArk fails and nothing is published", async () => {
+  it("says GenArk tracks couldn't be loaded when UCSC fails and nothing is published", async () => {
     mockGet.mockReturnValue(respond({ accession: ACCESSION, producers: [] }));
     mockFetch.mockResolvedValue({
       ok: false,
@@ -479,15 +489,49 @@ bigDataUrl bbi/${ACCESSION}_ASM985889v3.simpleRepeat.bb
       .spyOn(console, "warn")
       .mockImplementation(() => undefined);
     try {
+      renderSection();
+      expect(await screen.findByText(GENARK_FAILED)).toBeTruthy();
+      expect(screen.getByText("Genome browser")).toBeTruthy();
+      expect(screen.queryByTestId("jbrowse")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Open genome browser" })
+      ).toBeNull();
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+
+  it("treats a trackDb.txt with no tracks as a GenArk failure", async () => {
+    mockGet.mockReturnValue(respond({ accession: ACCESSION, producers: [] }));
+    mockGenArkResponse("");
+    const consoleWarn = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      renderSection();
+      expect(await screen.findByText(GENARK_FAILED)).toBeTruthy();
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+
+  it("does not show the GenArk failure before published assets settle", async () => {
+    mockGet.mockReturnValue({ json: () => new Promise(() => undefined) });
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 503,
+      text: () => Promise.resolve("Unavailable"),
+    });
+    const consoleWarn = jest
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
       const { container, queryClient } = renderSection();
-      await waitFor(() => {
-        expect(
-          queryClient.getQueryState(["assembly-assets", ACCESSION])?.status
-        ).toBe("success");
+      await waitFor(() =>
         expect(
           queryClient.getQueryState(["genark-tracks", ACCESSION])?.status
-        ).toBe("error");
-      });
+        ).toBe("error")
+      );
       expect(container.innerHTML).toBe("");
     } finally {
       consoleWarn.mockRestore();

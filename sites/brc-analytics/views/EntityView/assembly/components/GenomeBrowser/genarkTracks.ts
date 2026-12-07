@@ -235,9 +235,22 @@ export function buildGenArkTracks(
   accession: string,
   trackDbText: string
 ): GenArkTracks {
+  return selectCuratedTracks(accession, parseTrackDb(trackDbText));
+}
+
+/**
+ * Build JBrowse 2 track configs for the curated tracks among parsed stanzas.
+ * @param accession - The assembly's accession.
+ * @param stanzas - Parsed trackDb.txt stanzas.
+ * @returns The curated tracks and the default gene track, if any.
+ */
+function selectCuratedTracks(
+  accession: string,
+  stanzas: TrackDbStanza[]
+): GenArkTracks {
   const hubBaseUrl = buildHubBaseUrl(accession);
   const byTrack = new Map<string, TrackDbStanza>();
-  for (const stanza of parseTrackDb(trackDbText)) {
+  for (const stanza of stanzas) {
     if (!byTrack.has(stanza.track)) byTrack.set(stanza.track, stanza);
   }
 
@@ -265,11 +278,13 @@ export const TRACK_DB_TIMEOUT_MS = 5000;
 /**
  * Fetch and parse the curated UCSC GenArk tracks for an assembly.
  * Aborts after a short timeout so an unreachable UCSC host can't stall the
- * genome browser for published Galaxy tracks.
+ * genome browser for published Galaxy tracks, and rejects a trackDb.txt with
+ * no tracks at all.
  * @param accession - The assembly's accession.
  * @param signal - Optional abort signal.
  * @param timeoutMs - Timeout in milliseconds before aborting the request.
  * @returns The curated tracks for the assembly.
+ * @throws When UCSC errors, times out, or serves a trackDb.txt with no tracks.
  */
 export async function fetchGenArkTracks(
   accession: string,
@@ -292,8 +307,13 @@ export async function fetchGenArkTracks(
         `UCSC GenArk trackDb.txt returned ${response.status} for ${accession}`
       );
     }
-    const text = await response.text();
-    return buildGenArkTracks(accession, text);
+    const stanzas = parseTrackDb(await response.text());
+    // Every BRC assembly should have a hub, so an empty trackDb.txt means
+    // something is wrong upstream rather than that there's nothing to show.
+    if (stanzas.length === 0) {
+      throw new Error(`UCSC GenArk trackDb.txt for ${accession} has no tracks`);
+    }
+    return selectCuratedTracks(accession, stanzas);
   } finally {
     clearTimeout(timeoutId);
     signal?.removeEventListener("abort", onAbort);

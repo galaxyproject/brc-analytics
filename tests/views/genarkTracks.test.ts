@@ -286,6 +286,34 @@ describe("fetchGenArkTracks", () => {
     );
   });
 
+  it.each([
+    ["is empty", ""],
+    ["has only comments", "# nothing here\n\n"],
+  ])("throws when trackDb.txt %s", async (_label, text) => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve(text),
+    }) as unknown as typeof fetch;
+
+    await expect(fetchGenArkTracks(REFSEQ_ACCESSION)).rejects.toThrow(
+      `UCSC GenArk trackDb.txt for ${REFSEQ_ACCESSION} has no tracks`
+    );
+  });
+
+  it("does not throw when trackDb.txt has tracks but none are curated", async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve("track cytoBandIdeo\nshortLabel Bands\n"),
+    }) as unknown as typeof fetch;
+
+    await expect(fetchGenArkTracks(REFSEQ_ACCESSION)).resolves.toEqual({
+      defaultTrack: undefined,
+      tracks: [],
+    });
+  });
+
   it("aborts a hung trackDb.txt request after TRACK_DB_TIMEOUT_MS", async () => {
     jest.useFakeTimers();
     global.fetch = jest.fn((_url: string, init?: RequestInit) => {

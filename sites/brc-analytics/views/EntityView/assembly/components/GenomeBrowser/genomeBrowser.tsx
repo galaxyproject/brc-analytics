@@ -23,6 +23,8 @@ const JBrowseView = dynamic(
   { ssr: false }
 );
 
+const GENARK_FAILED_TEXT = "UCSC GenArk tracks couldn't be loaded.";
+
 /**
  * The tracks the Galaxy asset catalog and UCSC GenArk hub provide for an
  * assembly, in a genome browser, with any non-track published files as
@@ -38,9 +40,11 @@ export const GenomeBrowser = ({ accession }: Props): JSX.Element | null => {
   const { assets, isSettled: assetsSettled } = useAssemblyAssetsState(
     enabled ? accession : undefined
   );
-  const { genark, isSettled: genarkSettled } = useGenArkTracks(
-    enabled ? accession : undefined
-  );
+  const {
+    genark,
+    isError: genarkFailed,
+    isSettled: genarkSettled,
+  } = useGenArkTracks(enabled ? accession : undefined);
   const [openedAccession, setOpenedAccession] = useState<string>();
   const { downloads, tracks: assetTracks } = useMemo(
     () => (assets ? partitionLatest(assets) : { downloads: [], tracks: [] }),
@@ -54,7 +58,8 @@ export const GenomeBrowser = ({ accession }: Props): JSX.Element | null => {
   const hasAssetTracks = assetTracks.length > 0;
   const hasGenArkTracks = genark.tracks.length > 0;
   const bothSettled = assetsSettled && genarkSettled;
-  if (!enabled || (!config && downloads.length === 0)) return null;
+  if (!enabled || (!config && downloads.length === 0 && !genarkFailed))
+    return null;
   // Wait for both asset and GenArk queries to settle before mounting JBrowse or
   // showing the GenArk-only prompt, preventing a prompt flash or remount.
   if (!bothSettled && downloads.length === 0) return null;
@@ -88,6 +93,11 @@ export const GenomeBrowser = ({ accession }: Props): JSX.Element | null => {
             Open genome browser
           </Button>
         </CollapsedPrompt>
+      )}
+      {genarkFailed && (
+        <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
+          {GENARK_FAILED_TEXT}
+        </Typography>
       )}
       {downloads.length > 0 && <DownloadList downloads={downloads} />}
     </SectionPaper>
