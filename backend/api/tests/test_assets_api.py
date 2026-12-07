@@ -47,14 +47,17 @@ def empty_catalog_data(tmp_path):
     return CatalogData(str(tmp_path))
 
 
-@pytest.fixture
-def client(versions, empty_catalog_data):
-    catalog = AssetCatalog(versions.values())
+def _make_client(catalog: AssetCatalog, catalog_data: CatalogData) -> TestClient:
     app = FastAPI()
     app.include_router(assets.router, prefix=assets.ASSETS_PREFIX)
     app.dependency_overrides[get_asset_catalog] = lambda: catalog
-    app.dependency_overrides[get_catalog_data] = lambda: empty_catalog_data
+    app.dependency_overrides[get_catalog_data] = lambda: catalog_data
     return TestClient(app)
+
+
+@pytest.fixture
+def client(versions, empty_catalog_data):
+    return _make_client(AssetCatalog(versions.values()), empty_catalog_data)
 
 
 def url_of(manifest, filename):
@@ -271,16 +274,13 @@ def comparisons():
 @pytest.fixture
 def comparison_client(versions, comparisons, empty_catalog_data):
     catalog = AssetCatalog([*versions.values(), *comparisons.values()])
-    app = FastAPI()
-    app.include_router(assets.router, prefix=assets.ASSETS_PREFIX)
-    app.dependency_overrides[get_asset_catalog] = lambda: catalog
-    app.dependency_overrides[get_catalog_data] = lambda: empty_catalog_data
-    return TestClient(app)
+    return _make_client(catalog, empty_catalog_data)
 
 
 def test_assembly_returns_display_names_for_referenced_assemblies(
     tmp_path, comparisons
 ):
+    unnamed_accession = "GCA_000009995.1"
     (tmp_path / "organisms.json").write_text("[]")
     (tmp_path / "workflows.json").write_text("[]")
     (tmp_path / "assemblies.json").write_text(
@@ -288,6 +288,7 @@ def test_assembly_returns_display_names_for_referenced_assemblies(
             [
                 {"accession": ACCESSION, "strainName": "Raw Strain"},
                 {"accession": OTHER_ACCESSION, "strainName": "Salvador I"},
+                {"accession": unnamed_accession, "strainName": None},
                 {"accession": "GCF_999999999.1", "strainName": "Unrelated"},
             ]
         )
@@ -306,15 +307,18 @@ def test_assembly_returns_display_names_for_referenced_assemblies(
         )
     )
     catalog_data = CatalogData(str(tmp_path))
-    catalog = AssetCatalog(comparisons.values())
-    app = FastAPI()
-    app.include_router(assets.router, prefix=assets.ASSETS_PREFIX)
-    app.dependency_overrides[get_asset_catalog] = lambda: catalog
-    app.dependency_overrides[get_catalog_data] = lambda: catalog_data
-    api = TestClient(app)
+    catalog = AssetCatalog(
+        [
+            *comparisons.values(),
+            make_manifest(
+                compared_to=unnamed_accession, published_at="2026-05-01T00:00:00Z"
+            ),
+        ]
+    )
+    api = _make_client(catalog, catalog_data)
 
     # Pangenome name overrides strainName, pangenome-only member is named, and
-    # unrelated catalog assemblies are omitted.
+    # both unnamed referenced accessions and unrelated assemblies are omitted.
     body = api.get(f"{PREFIX}/assemblies/{ACCESSION}").json()
     assert body["assembly_names"] == {
         ACCESSION: "PvP01",

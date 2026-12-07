@@ -265,7 +265,7 @@ function named(
   accession: string,
   assemblyNames: Record<string, string>
 ): ComparedAssembly {
-  const name = assemblyNames[accession];
+  const name = assemblyNames[accession]?.trim();
   return name ? { accession, name } : { accession };
 }
 

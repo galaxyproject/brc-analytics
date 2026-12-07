@@ -164,11 +164,18 @@ function respond(body: unknown): { json: () => Promise<unknown> } {
   if (body instanceof Error) {
     return { json: () => Promise.reject(body) };
   }
-  const payload =
-    body && typeof body === "object" && !("assembly_names" in body)
-      ? { assembly_names: NAMES, ...(body as Record<string, unknown>) }
-      : body;
-  return { json: () => Promise.resolve(payload) };
+  return { json: () => Promise.resolve(body) };
+}
+
+/**
+ * An assets API response stub carrying the fixture assembly names by default.
+ * @param body - Assembly assets response fields.
+ * @returns An object shaped like ky's response promise.
+ */
+function respondAssets(body: Record<string, unknown>): {
+  json: () => Promise<unknown>;
+} {
+  return respond({ assembly_names: NAMES, ...body });
 }
 
 /**
@@ -213,7 +220,7 @@ beforeEach(() => {
 describe("Synteny", () => {
   it("lists PvP01's comparisons and shows the first", async () => {
     mockGet.mockReturnValue(
-      respond({
+      respondAssets({
         accession: PVP01,
         producers: [comparison(SALI, "assembly"), comparison(PVW1, "assembly")],
       })
@@ -248,7 +255,10 @@ describe("Synteny", () => {
 
   it("shows the comparison from the compared side on Sal-I's page", async () => {
     mockGet.mockReturnValue(
-      respond({ accession: SALI, producers: [comparison(SALI, "compared_to")] })
+      respondAssets({
+        accession: SALI,
+        producers: [comparison(SALI, "compared_to")],
+      })
     );
     renderSection(SALI);
     const picker = await screen.findByRole("combobox", {
@@ -264,7 +274,10 @@ describe("Synteny", () => {
 
   it("still shows the dotplot when the PAF can't be read", async () => {
     mockGet.mockReturnValue(
-      respond({ accession: PVP01, producers: [comparison(SALI, "assembly")] })
+      respondAssets({
+        accession: PVP01,
+        producers: [comparison(SALI, "assembly")],
+      })
     );
     mockFetch.mockResolvedValue({ ok: false, status: 404 });
     const consoleWarn = jest
@@ -290,7 +303,10 @@ describe("Synteny", () => {
 
   it("says which line of a malformed PAF it can't read, and draws none of it", async () => {
     mockGet.mockReturnValue(
-      respond({ accession: PVP01, producers: [comparison(SALI, "assembly")] })
+      respondAssets({
+        accession: PVP01,
+        producers: [comparison(SALI, "assembly")],
+      })
     );
     mockFetch.mockImplementation(async () =>
       streamed([PAF, "NC_009917.1\t1000"].join("\n"))
@@ -323,7 +339,7 @@ describe("Synteny", () => {
     const producers = [
       { ...comparison(SALI, "assembly"), compared_to: null, producer: "rc" },
     ];
-    mockGet.mockReturnValue(respond({ accession: PVP01, producers }));
+    mockGet.mockReturnValue(respondAssets({ accession: PVP01, producers }));
     const { container, queryClient } = renderSection(PVP01);
     await waitFor(() =>
       expect(
@@ -360,7 +376,7 @@ describe("Synteny", () => {
 describe("Synteny's pickers", () => {
   it("switch the comparison and the sequence pair", async () => {
     mockGet.mockReturnValue(
-      respond({
+      respondAssets({
         accession: PVP01,
         producers: [comparison(SALI, "assembly"), comparison(PVW1, "assembly")],
       })
@@ -404,7 +420,10 @@ describe("Synteny's pickers", () => {
       )
     );
     mockGet.mockReturnValue(
-      respond({ accession: PVP01, producers: [comparison(SALI, "assembly")] })
+      respondAssets({
+        accession: PVP01,
+        producers: [comparison(SALI, "assembly")],
+      })
     );
     renderSection(PVP01);
     await waitFor(() =>
@@ -425,7 +444,7 @@ describe("Synteny's pickers", () => {
     // Remounting JBrowse empties the section for a while; if it shrank, the
     // browser would pull the page's scroll position up with it.
     mockGet.mockReturnValue(
-      respond({
+      respondAssets({
         accession: PVP01,
         producers: [comparison(SALI, "assembly"), comparison(PVW1, "assembly")],
       })
@@ -460,7 +479,7 @@ describe("Synteny's pickers", () => {
 
   it("keep the height through a second switch before the first loads", async () => {
     mockGet.mockReturnValue(
-      respond({
+      respondAssets({
         accession: PVP01,
         producers: [
           comparison(SALI, "assembly"),
@@ -502,7 +521,7 @@ describe("Synteny's pickers", () => {
     // page whose assets are cached must not carry a pair chosen from the
     // other side.
     mockGet.mockImplementation((path: string) =>
-      respond(
+      respondAssets(
         path.endsWith(SALI)
           ? { accession: SALI, producers: [comparison(SALI, "compared_to")] }
           : { accession: PVP01, producers: [comparison(SALI, "assembly")] }
@@ -541,7 +560,10 @@ describe("Synteny's pickers", () => {
 
   it("names the compared assembly by accession when it has no name", async () => {
     mockGet.mockReturnValue(
-      respond({ accession: PVP01, producers: [comparison(PVW1, "assembly")] })
+      respondAssets({
+        accession: PVP01,
+        producers: [comparison(PVW1, "assembly")],
+      })
     );
     renderSection(PVP01);
     const section = (await screen.findByText("Synteny")).parentElement;
@@ -550,5 +572,23 @@ describe("Synteny's pickers", () => {
         name: `Compare PvP01 (${PVP01}) with`,
       }).textContent
     ).toBe(PVW1);
+  });
+
+  it("falls back to bare accessions when assembly_names is omitted", async () => {
+    mockGet.mockReturnValue(
+      respond({ accession: PVP01, producers: [comparison(SALI, "assembly")] })
+    );
+    renderSection(PVP01);
+    const section = (await screen.findByText("Synteny")).parentElement;
+    expect(
+      within(section as HTMLElement).getByRole("combobox", {
+        name: `Compare ${PVP01} with`,
+      }).textContent
+    ).toBe(SALI);
+    expect(
+      await within(section as HTMLElement).findByRole("combobox", {
+        name: `${PVP01} sequence`,
+      })
+    ).toBeTruthy();
   });
 });

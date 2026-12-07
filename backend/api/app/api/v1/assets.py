@@ -112,9 +112,11 @@ def get_assembly_assets(
     catalog_data: CatalogData = Depends(get_catalog_data),
 ) -> AssemblyAssetsResponse:
     """The bundles published for an assembly, by producer: each producer's
-    latest bundle id and all its bundles, latest first. A comparison is
-    listed under both its assemblies, one entry per comparison, saying which
-    side this one is on. An assembly with none has an empty list."""
+    latest bundle id and all its bundles, latest first, plus display names in
+    `assembly_names` for every referenced accession known to the catalog. A
+    comparison is listed under both its assemblies, one entry per comparison,
+    saying which side this one is on. An assembly with none has an empty
+    list."""
     _check_accession(accession)
     producers = []
     referenced = set()

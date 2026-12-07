@@ -2,11 +2,11 @@
 
 import copy
 import json
-import os
-import tempfile
+from pathlib import Path
 
 import pytest
 
+from app.services.catalog_data import CatalogData as ServiceCatalogData
 from app.services.tools.catalog_data import CatalogData
 
 SAMPLE_ORGANISMS = [
@@ -683,3 +683,108 @@ class TestSharedWorkflow:
         # No id means it can't be de-duplicated or looked up, so it isn't indexed
         # -- but one missing id must not swallow the others.
         assert catalog.get_compatible_workflows(["HAPLOID"]) == []
+
+
+# ---------- Assembly display names & optional pangenomes overlay ----------
+
+
+class TestAssemblyDisplayNames:
+    @staticmethod
+    def _write_catalog(tmp_path, assemblies, pangenomes=None):
+        (tmp_path / "organisms.json").write_text("[]")
+        (tmp_path / "workflows.json").write_text("[]")
+        (tmp_path / "assemblies.json").write_text(json.dumps(assemblies))
+        if pangenomes is not None:
+            raw = pangenomes if isinstance(pangenomes, str) else json.dumps(pangenomes)
+            (tmp_path / "pangenomes.json").write_text(raw)
+        return ServiceCatalogData(str(tmp_path))
+
+    def test_strain_name_without_pangenomes_file(self, tmp_path):
+        cat = self._write_catalog(
+            tmp_path,
+            [
+                {"accession": "GCF_000002415.2", "strainName": "Salvador I"},
+                {"accession": "GCA_000000015.1", "strainName": None},
+                {"accession": "GCA_000000025.1", "strainName": "   "},
+            ],
+        )
+        assert cat.get_assembly_display_names(
+            ["GCF_000002415.2", "GCA_000000015.1", "GCA_000000025.1", "GCF_999999999.1"]
+        ) == {"GCF_000002415.2": "Salvador I"}
+
+    def test_pangenome_overrides_and_preserves_strain_when_blank(self, tmp_path):
+        cat = self._write_catalog(
+            tmp_path,
+            [
+                {"accession": "GCA_1.1", "strainName": "Raw Strain"},
+                {"accession": "GCA_2.1", "strainName": "Keep Me"},
+                {"accession": "GCA_3.1", "strainName": "Also Keep"},
+            ],
+            pangenomes=[
+                {
+                    "speciesTaxonomyId": "5855",
+                    "members": [
+                        {"accession": "GCA_1.1", "name": "PvP01"},
+                        {"accession": "GCA_2.1", "name": "   "},
+                        {"accession": "GCA_3.1", "name": None},
+                        {"accession": "GCA_4.1", "name": "Pangenome Only"},
+                    ],
+                },
+                {"speciesTaxonomyId": "5833", "members": None},
+            ],
+        )
+        assert cat.get_assembly_display_names(
+            ["GCA_1.1", "GCA_2.1", "GCA_3.1", "GCA_4.1", "GCA_5.1"]
+        ) == {
+            "GCA_1.1": "PvP01",
+            "GCA_2.1": "Keep Me",
+            "GCA_3.1": "Also Keep",
+            "GCA_4.1": "Pangenome Only",
+        }
+
+    @pytest.mark.parametrize(
+        "bad_pangenomes",
+        [
+            "not valid json",
+            {"pangenomes": []},
+            ["not-a-dict"],
+            [{"members": "not-a-list"}],
+            [{"members": ["not-a-dict", {"accession": ["list"], "name": "Bad"}]}],
+        ],
+    )
+    def test_malformed_pangenomes_overlay_does_not_break_startup(
+        self, tmp_path, bad_pangenomes
+    ):
+        cat = self._write_catalog(
+            tmp_path,
+            [{"accession": "GCF_000002415.2", "strainName": "Salvador I"}],
+            pangenomes=bad_pangenomes,
+        )
+        assert cat.get_assembly_display_names(["GCF_000002415.2"]) == {
+            "GCF_000002415.2": "Salvador I"
+        }
+
+    def test_duplicate_pangenome_member_logs_warning(self, tmp_path, caplog):
+        cat = self._write_catalog(
+            tmp_path,
+            [],
+            pangenomes=[
+                {"members": [{"accession": "GCA_1.1", "name": "First"}]},
+                {"members": [{"accession": "GCA_1.1", "name": "Second"}]},
+            ],
+        )
+        assert cat.get_assembly_display_names(["GCA_1.1"]) == {"GCA_1.1": "Second"}
+        assert "Duplicate pangenome label for GCA_1.1" in caplog.text
+
+    def test_shipped_catalog_pangenomes_resolve(self):
+        catalog_output = Path(__file__).resolve().parents[3] / "catalog" / "output"
+        if not (catalog_output / "pangenomes.json").exists():
+            pytest.skip("shipped catalog/output/pangenomes.json not present")
+        cat = ServiceCatalogData(str(catalog_output))
+        assert cat.get_assembly_display_names(
+            ["GCA_900093555.2", "GCA_000002415.2", "GCF_000002415.2"]
+        ) == {
+            "GCA_900093555.2": "PvP01",
+            "GCA_000002415.2": "Sal-I",
+            "GCF_000002415.2": "Salvador I",
+        }
