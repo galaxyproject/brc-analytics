@@ -348,7 +348,8 @@ def check_run_request(
     accession: str,
     inputs: Mapping[str, str],
     compared_to: Optional[str] = None,
-    gene_models: Optional[Mapping[str, str]] = None,
+    *,
+    gene_models: Mapping[str, str],
 ) -> Subject:
     """Everything run checks before asking anything of Galaxy: the subject,
     that exactly the producer's unbound inputs are given, and that each is
@@ -410,7 +411,8 @@ class AssetPublisher:
         export_timeout: float = 1800.0,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
-        gene_models: Optional[Mapping[str, str]] = None,
+        *,
+        gene_models: Mapping[str, str],
     ):
         self.client = client
         # The BRC catalog's accessions: a bundle is only ever published for

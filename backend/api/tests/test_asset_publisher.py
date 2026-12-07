@@ -671,6 +671,7 @@ CATALOG = frozenset({ACCESSION, OTHER_ACCESSION})
 def make_publisher(galaxy, bundles_dir, base_url=GALAXY, **kwargs) -> AssetPublisher:
     client = GalaxyClient(base_url, KEY, transport=httpx.MockTransport(galaxy.handler))
     kwargs.setdefault("assemblies", CATALOG)
+    kwargs.setdefault("gene_models", {})
     return AssetPublisher(
         client, bundles_dir=bundles_dir, poll_interval=0, sleep=lambda _: None, **kwargs
     )

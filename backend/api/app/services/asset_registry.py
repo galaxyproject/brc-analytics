@@ -296,13 +296,14 @@ def genome_inputs(producer: Producer, subject: Subject) -> Dict[str, Tuple[str, 
 def bound_inputs(
     producer: Producer,
     subject: Subject,
-    gene_models: Optional[Mapping[str, str]] = None,
+    gene_models: Mapping[str, str],
 ) -> Dict[str, Tuple[str, str]]:
     """Every catalog-bound input of a producer: genomes plus any
-    compared_gene_model_gtf input resolved from gene_models.
+    compared_gene_model_gtf input resolved from gene_models, the BRC
+    catalog's geneModelUrl by accession.
 
-    When gene_models is None, a producer with a compared_gene_model_gtf input
-    raises RegistryError because the donor GTF URL comes from the catalog.
+    Raises RegistryError if a compared_gene_model_gtf input's accession has
+    no curated donor GTF in gene_models.
     """
     _check_subject_compares(producer, subject)
     bound: Dict[str, Tuple[str, str]] = {}
@@ -316,7 +317,7 @@ def bound_inputs(
                 "so the subject must name a compared_to assembly"
             )
         if spec.source == COMPARED_GENE_MODEL_GTF_SOURCE:
-            url = (gene_models or {}).get(accession)
+            url = gene_models.get(accession)
             if not url or url == "None":
                 raise RegistryError(
                     f"{accession} has no geneModelUrl in the BRC catalog to use as "
