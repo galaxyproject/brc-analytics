@@ -7,6 +7,7 @@ import { useFeatureFlag } from "@databiosphere/findable-ui/lib/hooks/useFeatureF
 import { FEATURE_FLAGS } from "@repo/shared/config/featureFlags";
 import { useGene } from "@repo/shared/hooks/useGene";
 import { useGeneBionym } from "@repo/shared/hooks/useGeneBionym";
+import { useGeneSelection } from "@repo/shared/hooks/useGeneSelection";
 import { geneTitle } from "@repo/shared/services/genes/label";
 import { type GetStaticProps } from "next";
 import Error from "next/error";
@@ -26,6 +27,7 @@ const Page = (): JSX.Element => {
   const enabledGeneUid = isReady && demoEnabled ? geneUid : undefined;
   const result = useGene(enabledGeneUid);
   const bionym = useGeneBionym(enabledGeneUid);
+  const selection = useGeneSelection(enabledGeneUid);
   if (!isReady) return <></>;
   if (!demoEnabled || !geneUid) return <Error statusCode={404} />;
   if (result.status === "not_found") return <Error statusCode={404} />;
@@ -41,7 +43,7 @@ const Page = (): JSX.Element => {
       <Head>
         <title>{geneTitle(gene)}</title>
       </Head>
-      <GeneDetailView bionym={bionym} gene={gene} />
+      <GeneDetailView bionym={bionym} gene={gene} selection={selection} />
     </>
   );
 };
