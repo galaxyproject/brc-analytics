@@ -60,7 +60,7 @@ const CURATED_TRACKS: readonly CuratedTrackSpec[] = [
     category: "Genes",
     key: "xenoRefGene",
     kind: "bigbed",
-    name: "UCSC Xeno RefGene",
+    name: "RefSeq mRNAs (other species)",
   },
   {
     category: "Sequence",

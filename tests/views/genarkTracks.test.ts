@@ -153,6 +153,9 @@ describe("buildGenArkTracks", () => {
       type: "QuantitativeTrack",
     });
 
+    const xeno = result.tracks.find((t) => t.trackId.endsWith("-xenoRefGene"));
+    expect(xeno?.name).toBe("RefSeq mRNAs (other species)");
+
     const rmsk = result.tracks.find((t) => t.trackId.endsWith("-repeatMasker"));
     expect(rmsk?.adapter).toEqual({
       bigBedLocation: {
