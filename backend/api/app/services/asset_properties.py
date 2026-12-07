@@ -138,11 +138,14 @@ def liftoff_stats(
             genes_unmapped += 1
 
     donor_genes_total = genes_transferred + genes_unmapped
-    pct_genes_transferred = (
-        round(100.0 * genes_transferred / donor_genes_total, 2)
-        if donor_genes_total > 0
-        else 0.0
-    )
+    # Liftoff lists every donor gene as transferred or unmapped, so none at
+    # all means an empty or unreadable donor annotation, not a result.
+    if donor_genes_total == 0:
+        raise PropertyExtractionError(
+            "Liftoff reported no donor genes, transferred or unmapped; "
+            "is the donor annotation empty?"
+        )
+    pct_genes_transferred = round(100.0 * genes_transferred / donor_genes_total, 2)
     # 0.0 when no genes transferred (empty outcome); every transferred gene is
     # guaranteed to have valid coverage and sequence_ID above.
     median_coverage = round(statistics.median(coverages), 4) if coverages else 0.0
@@ -151,7 +154,7 @@ def liftoff_stats(
     )
 
     flags: List[str] = []
-    if donor_genes_total > 0 and pct_genes_transferred < LOW_TRANSFER_RATE_PCT:
+    if pct_genes_transferred < LOW_TRANSFER_RATE_PCT:
         flags.append("low_transfer_rate")
     if (
         genes_transferred > 0
