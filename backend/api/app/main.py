@@ -116,6 +116,7 @@ def create_app() -> FastAPI:
         get_ena_service(),
         sra_mirror=get_sra_mirror_service(),
         galaxy=get_service_galaxy(),
+        asset_catalog=get_asset_catalog(),
     )
     mcp_app = mcp.http_app(path="/", stateless_http=True)
 

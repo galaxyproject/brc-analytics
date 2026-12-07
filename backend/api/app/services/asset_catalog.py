@@ -35,8 +35,15 @@ from app.services.asset_store import (
 
 logger = logging.getLogger(__name__)
 
+ASSETS_PREFIX = "/api/v1/assets"
+
 # (assembly, producer, compared assembly or None): one group of bundles.
 GroupKey = Tuple[str, str, Optional[str]]
+
+
+def stable_url(bundle_id: str, filename: str) -> str:
+    """The stable resolver URL of a file in a bundle, relative to the host."""
+    return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
 
 
 @dataclass(frozen=True)

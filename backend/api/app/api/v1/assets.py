@@ -39,9 +39,13 @@ from app.models.assets import (
     ResolvedIndexFile,
     Slug,
 )
-from app.services.asset_catalog import AssetCatalog
-
-ASSETS_PREFIX = "/api/v1/assets"
+from app.services.asset_catalog import (
+    ASSETS_PREFIX as ASSETS_PREFIX,
+)
+from app.services.asset_catalog import (
+    AssetCatalog,
+    stable_url,
+)
 
 # A bundle's content never changes, but where its files are served from can:
 # a day, not a year, so moving them off Galaxy later doesn't strand cached
@@ -75,12 +79,6 @@ def _not_found(detail: str) -> HTTPException:
 def _check_accession(accession: str) -> None:
     if not _valid(_accession, accession):
         raise _not_found("Not an assembly accession")
-
-
-def stable_url(bundle_id: str, filename: str) -> str:
-    """The stable resolver URL of a file in a bundle, relative to the
-    host."""
-    return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
 
 
 def _resolved(manifest: BundleManifest) -> BundleResponse:
