@@ -539,6 +539,23 @@ def test_is_valid_donor_gene_model_url():
     )
 
 
+@pytest.mark.parametrize(
+    "remainder",
+    [
+        "../GCF_000002655.1_ASM265v1.ncbiRefSeq.gtf.gz",
+        "x?.ncbiRefSeq.gtf.gz",
+        "x?y=GCF_000002655.1_ASM265v1.ncbiRefSeq.gtf.gz",
+        "x#.ncbiRefSeq.gtf.gz",
+        "",
+    ],
+    ids=["dot-dot", "query", "query-value", "fragment", "empty"],
+)
+def test_donor_gene_model_url_must_be_a_plain_file_under_genes(remainder):
+    # Each keeps a valid suffix, so only the path-shape checks can refuse it.
+    prefix = DONOR_GTF.rsplit("/", 1)[0] + "/"
+    assert not is_valid_donor_gene_model_url(DONOR, prefix + remainder)
+
+
 def test_bound_inputs_refuses_augustus_or_missing_donor_gtf():
     producer = ProducerRegistry.load().get("annotation-liftover", 1)
     subject = Subject(assembly=TARGET, compared_to=DONOR)
