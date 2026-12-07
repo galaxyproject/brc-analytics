@@ -1,0 +1,77 @@
+id: hyphaeon-selection
+version: 1
+title: Episodic selection analysis (HyphAeon MEME)
+scope: gene
+workflow:
+  file: workflows/hyphaeon-selection.gxwf.yml
+inputs:
+  - label: codon_alignment
+    datatype: fasta
+    source: operator
+outputs:
+  - label: selection_json
+    role: selection-report
+    filename: hyphaeon-meme.json
+    datatype: json
+  - label: selection_csv
+    role: selection-table
+    filename: hyphaeon-meme.csv
+    datatype: csv
+property_extractor: hyphaeon-meme-stats
+properties:
+  - name: outcome
+    type: string
+    enum:
+      - selected
+      - suggestive
+      - neutral
+      - empty
+    description: Overall gene-level selection summary across codon sites
+  - name: flags
+    type: string_list
+    enum:
+      - artifacts_masked
+      - low_taxa
+      - low_variability
+    description: Quality and power caveats raised during selection analysis
+  - name: taxa_count
+    type: integer
+    unit: taxa
+    description: Number of aligned sequences evaluated by HyphAeon MEME
+  - name: codon_count
+    type: integer
+    unit: codons
+    description: Total codon sites evaluated across the alignment
+  - name: variable_sites
+    type: integer
+    unit: codons
+    description: Non-invariable codon sites showing variation across taxa
+  - name: sites_p_lt_005
+    type: integer
+    unit: sites
+    description: Codon sites with nominal MEME p-value <= 0.05
+  - name: sites_p_lt_010
+    type: integer
+    unit: sites
+    description: Codon sites with nominal MEME p-value <= 0.10
+  - name: sites_q_lt_010
+    type: integer
+    unit: sites
+    description: Codon sites with Benjamini-Hochberg FDR q-value <= 0.10
+  - name: attributed_sites
+    type: integer
+    unit: sites
+    description: Candidate sites with mechanistic single-taxon attribution
+  - name: artifacts_masked_count
+    type: integer
+    unit: sites
+    description: Sites masked by dual-stage alignment artifact QC filtering
+  - name: max_lrt
+    type: number
+    description: Maximum HyphAeon MEME likelihood ratio test statistic across sites
+  - name: min_p_value
+    type: number
+    description: Minimum nominal p-value across evaluated codon sites
+  - name: min_q_value
+    type: number
+    description: Minimum FDR-adjusted q-value across evaluated codon sites

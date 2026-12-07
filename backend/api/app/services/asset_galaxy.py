@@ -228,6 +228,34 @@ class AnonymousClient:
         except httpx.RequestError as exc:
             raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
 
+    def read(self, url: str, max_bytes: int) -> bytes:
+        """Download a file anonymously into memory, refusing as soon as it
+        exceeds max_bytes or runs past the overall timeout."""
+        deadline = self._clock() + self._timeout
+        content = bytearray()
+        try:
+            with self._client.stream("GET", url) as response:
+                if response.status_code != 200:
+                    raise AnonymousAccessError(
+                        f"anonymous GET {url} -> {response.status_code}"
+                    )
+                with _reads_until(response, deadline, self._clock):
+                    for chunk in response.iter_raw():
+                        if len(content) + len(chunk) > max_bytes:
+                            raise AnonymousAccessError(
+                                f"anonymous GET {url} is longer than {max_bytes} bytes"
+                            )
+                        content += chunk
+                        if self._clock() > deadline:
+                            raise httpx.ReadTimeout("past the deadline")
+        except httpx.TimeoutException as exc:
+            raise AnonymousAccessError(
+                f"anonymous GET {url} took longer than {self._timeout:.0f}s"
+            ) from exc
+        except httpx.RequestError as exc:
+            raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
+        return bytes(content)
+
     def digest(self, url: str) -> Tuple[str, int]:
         """The sha256 and size of a file, downloaded with no key."""
         digest = hashlib.sha256()

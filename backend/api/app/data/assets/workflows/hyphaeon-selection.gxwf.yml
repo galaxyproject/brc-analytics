@@ -1,0 +1,38 @@
+class: GalaxyWorkflow
+label: Episodic selection analysis (HyphAeon MEME, BRC asset)
+doc: |
+  Run HyphAeon MEME (iuc/hyphaeon_meme) on an in-frame codon alignment sliced
+  from a multi-species or pangenome alignment, with dual-stage alignment
+  artifact filtering, TN93 distance estimation, and single-taxon mechanistic
+  attribution for candidate sites (LRT >= 2.0).
+inputs:
+  codon_alignment:
+    type: data
+    format: fasta
+    doc: In-frame multi-taxon codon alignment (FASTA)
+outputs:
+  selection_json:
+    outputSource: hyphaeon_meme/json_output
+  selection_csv:
+    outputSource: hyphaeon_meme/csv_output
+steps:
+  hyphaeon_meme:
+    tool_id: toolshed.g2.bx.psu.edu/repos/iuc/hyphaeon_meme/hyphaeon_meme/0.4.1+galaxy0
+    tool_version: 0.4.1+galaxy0
+    in:
+      input_file: codon_alignment
+    tool_state:
+      no_tree: true
+      model_source:
+        source_type: hub
+        model_variant: general
+      advanced:
+        no_prune_duplicates: false
+        filter_flag: true
+        filter_p_thresh: 0.01
+        min_patch_consec: 3
+        filter_out_aln: false
+        attribute: true
+        attribution_min_lrt: 2.0
+      output_json: true
+      output_csv: true

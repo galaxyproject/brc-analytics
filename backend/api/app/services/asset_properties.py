@@ -9,11 +9,12 @@ and records on the bundle manifest.
 """
 
 import gzip
+import json
 import math
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, Iterable, List, Mapping, TextIO
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, TextIO
 from urllib.parse import unquote
 
 from app.models.assets import PropertyValue
@@ -21,6 +22,11 @@ from app.models.assets import PropertyValue
 GZIP_MAGIC = b"\x1f\x8b"
 LOW_TRANSFER_RATE_PCT = 80.0
 HIGH_PARTIAL_RATE_RATIO = 0.10
+HYPHAEON_LOW_TAXA = 6
+HYPHAEON_LOW_VARIABILITY = 5
+HYPHAEON_P_SIG = 0.05
+HYPHAEON_P_SUGGESTIVE = 0.10
+HYPHAEON_Q_SIG = 0.10
 
 
 class PropertyExtractionError(ValueError):
@@ -200,9 +206,155 @@ def extract_liftoff_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]
         ) from exc
 
 
+def _require_nonneg_int(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise PropertyExtractionError(
+            f"selection-report {name} must be a non-negative integer, got {value!r}"
+        )
+    return value
+
+
+def _require_finite_float(
+    value: Any, name: str, *, min_val: float = 0.0, max_val: float | None = None
+) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise PropertyExtractionError(
+            f"selection-report {name} must be a number, got {value!r}"
+        )
+    num = float(value)
+    if (
+        not math.isfinite(num)
+        or num < min_val
+        or (max_val is not None and num > max_val)
+    ):
+        raise PropertyExtractionError(
+            f"selection-report {name} is out of range: {value!r}"
+        )
+    return num
+
+
+def hyphaeon_meme_stats(document: Mapping[str, Any]) -> Dict[str, PropertyValue]:
+    """Compute scalar selection metrics from a parsed HyphAeon MEME JSON report."""
+    if not isinstance(document, Mapping):
+        raise PropertyExtractionError("selection-report JSON must be an object")
+    taxa_count = _require_nonneg_int(document.get("taxa_count"), "taxa_count")
+    codon_count = _require_nonneg_int(document.get("codon_count"), "codon_count")
+    raw_sites = document.get("sites")
+    if not isinstance(raw_sites, list):
+        raise PropertyExtractionError("selection-report is missing a sites list")
+    if len(raw_sites) != codon_count:
+        raise PropertyExtractionError(
+            f"selection-report codon_count is {codon_count}, but sites has "
+            f"{len(raw_sites)} entries"
+        )
+    raw_artifacts = document.get("artifacts_masked")
+    artifacts = [] if raw_artifacts is None else raw_artifacts
+    if not isinstance(artifacts, list):
+        raise PropertyExtractionError(
+            "selection-report artifacts_masked must be a list"
+        )
+    raw_attributions = document.get("attributions")
+    attributions = {} if raw_attributions is None else raw_attributions
+    if not isinstance(attributions, Mapping):
+        raise PropertyExtractionError("selection-report attributions must be an object")
+
+    variable_sites = 0
+    sites_p_lt_005 = 0
+    sites_p_lt_010 = 0
+    sites_q_lt_010 = 0
+    max_lrt = 0.0
+    min_p_value = 1.0
+    min_q_value = 1.0
+
+    for idx, entry in enumerate(raw_sites, 1):
+        if not isinstance(entry, Mapping):
+            raise PropertyExtractionError(
+                f"selection-report sites[{idx}] must be an object"
+            )
+        lrt = _require_finite_float(
+            entry.get("hyphaeon_lrt"), f"sites[{idx}].hyphaeon_lrt", min_val=0.0
+        )
+        p_val = _require_finite_float(
+            entry.get("p_value"), f"sites[{idx}].p_value", min_val=0.0, max_val=1.0
+        )
+        q_val = _require_finite_float(
+            entry.get("q_value"), f"sites[{idx}].q_value", min_val=0.0, max_val=1.0
+        )
+        invariable = entry.get("is_invariable")
+        if not isinstance(invariable, bool):
+            raise PropertyExtractionError(
+                f"selection-report sites[{idx}].is_invariable must be a boolean"
+            )
+        if not invariable:
+            variable_sites += 1
+        if p_val <= HYPHAEON_P_SIG:
+            sites_p_lt_005 += 1
+        if p_val <= HYPHAEON_P_SUGGESTIVE:
+            sites_p_lt_010 += 1
+        if q_val <= HYPHAEON_Q_SIG:
+            sites_q_lt_010 += 1
+        if lrt > max_lrt:
+            max_lrt = lrt
+        if p_val < min_p_value:
+            min_p_value = p_val
+        if q_val < min_q_value:
+            min_q_value = q_val
+
+    flags: List[str] = []
+    if len(artifacts) > 0:
+        flags.append("artifacts_masked")
+    if taxa_count < HYPHAEON_LOW_TAXA:
+        flags.append("low_taxa")
+    if variable_sites < HYPHAEON_LOW_VARIABILITY:
+        flags.append("low_variability")
+    flags.sort()
+
+    if codon_count == 0 or variable_sites == 0:
+        outcome = "empty"
+    elif sites_p_lt_005 > 0 or sites_q_lt_010 > 0:
+        outcome = "selected"
+    elif sites_p_lt_010 > 0:
+        outcome = "suggestive"
+    else:
+        outcome = "neutral"
+
+    return {
+        "outcome": outcome,
+        "flags": flags,
+        "taxa_count": taxa_count,
+        "codon_count": codon_count,
+        "variable_sites": variable_sites,
+        "sites_p_lt_005": sites_p_lt_005,
+        "sites_p_lt_010": sites_p_lt_010,
+        "sites_q_lt_010": sites_q_lt_010,
+        "attributed_sites": len(attributions),
+        "artifacts_masked_count": len(artifacts),
+        "max_lrt": round(max_lrt, 4),
+        "min_p_value": round(min_p_value, 6),
+        "min_q_value": round(min_q_value, 6),
+    }
+
+
+def extract_hyphaeon_meme_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]:
+    """Read HyphAeon MEME selection-report JSON and compute scalar metrics."""
+    report_path = files["selection-report"]
+    try:
+        with _open_text(report_path) as fh:
+            document = json.load(fh)
+    except (OSError, UnicodeDecodeError, gzip.BadGzipFile, json.JSONDecodeError) as exc:
+        raise PropertyExtractionError(
+            f"couldn't read selection-report file {report_path.name}: {exc}"
+        ) from exc
+    return hyphaeon_meme_stats(document)
+
+
 EXTRACTORS: Mapping[str, PropertyExtractor] = {
     "liftoff-stats": PropertyExtractor(
         roles=frozenset({"projected-annotations", "unmapped"}),
         extract=extract_liftoff_stats,
+    ),
+    "hyphaeon-meme-stats": PropertyExtractor(
+        roles=frozenset({"selection-report"}),
+        extract=extract_hyphaeon_meme_stats,
     ),
 }
