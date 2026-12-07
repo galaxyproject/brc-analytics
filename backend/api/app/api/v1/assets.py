@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import TypeAdapter, ValidationError
 
-from app.core.dependencies import get_asset_catalog
+from app.core.dependencies import get_asset_catalog, get_catalog_data
 from app.models.assets import (
     Accession,
     AssemblyAssetsResponse,
@@ -40,6 +40,7 @@ from app.models.assets import (
     Slug,
 )
 from app.services.asset_catalog import AssetCatalog
+from app.services.catalog_data import CatalogData
 
 ASSETS_PREFIX = "/api/v1/assets"
 
@@ -108,6 +109,7 @@ def _resolved(manifest: BundleManifest) -> BundleResponse:
 def get_assembly_assets(
     accession: str,
     catalog: AssetCatalog = Depends(get_asset_catalog),
+    catalog_data: CatalogData = Depends(get_catalog_data),
 ) -> AssemblyAssetsResponse:
     """The bundles published for an assembly, by producer: each producer's
     latest bundle id and all its bundles, latest first. A comparison is
@@ -115,7 +117,11 @@ def get_assembly_assets(
     side this one is on. An assembly with none has an empty list."""
     _check_accession(accession)
     producers = []
+    referenced = set()
     for group in catalog.groups(accession):
+        referenced.add(group.assembly)
+        if group.compared_to is not None:
+            referenced.add(group.compared_to)
         producers.append(
             ProducerBundles(
                 producer=group.producer,
@@ -126,7 +132,11 @@ def get_assembly_assets(
                 bundles=[_resolved(m) for m in group.bundles],
             )
         )
-    return AssemblyAssetsResponse(accession=accession, producers=producers)
+    return AssemblyAssetsResponse(
+        accession=accession,
+        producers=producers,
+        assembly_names=catalog_data.get_assembly_display_names(sorted(referenced)),
+    )
 
 
 @router.get("/bundles/{bundle_id}", response_model=BundleResponse)
