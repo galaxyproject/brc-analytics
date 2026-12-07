@@ -3,7 +3,11 @@ import { type Props as JBrowseViewProps } from "@brc/views/EntityView/assembly/c
 import { GenomeBrowser } from "@brc/views/EntityView/assembly/components/GenomeBrowser/genomeBrowser";
 import { ThemeProvider } from "@mui/material";
 import { type AssemblyAssetsResponse } from "@repo/shared/services/assets/types";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  type DefaultOptions,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type JSX } from "react";
 
@@ -131,18 +135,20 @@ const mockFetch = jest.fn();
 
 /**
  * Render the section under the site theme, with a query client that
- * doesn't retry.
+ * doesn't retry unless told to.
  * @param accession - Assembly accession to render.
+ * @param queries - Query defaults overriding the no-retry default.
  * @returns The render result and query client.
  */
-function renderSection(accession: string = ACCESSION): {
+function renderSection(
+  accession: string = ACCESSION,
+  queries: DefaultOptions["queries"] = { retry: false }
+): {
   container: HTMLElement;
   queryClient: QueryClient;
   rerender: (nextAccession: string) => void;
 } {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const queryClient = new QueryClient({ defaultOptions: { queries } });
   const wrap = (acc: string): JSX.Element => (
     <ThemeProvider theme={createBrcTheme()}>
       <QueryClientProvider client={queryClient}>
@@ -333,6 +339,105 @@ describe("GenomeBrowser", () => {
         `genark-${ACCESSION}-ncbiGene`,
       ]);
     }
+  });
+
+  it("does not mount the viewer until trackDb.txt settles when published assets settle first", async () => {
+    let resolveTrackDb!: (response: unknown) => void;
+    mockFetch.mockReturnValue(
+      new Promise((resolve) => {
+        resolveTrackDb = resolve;
+      })
+    );
+    mockGet.mockReturnValue(respond(PUBLISHED));
+
+    const { queryClient } = renderSection();
+    // Downloads don't depend on GenArk, so they show while trackDb.txt is
+    // still in flight; the viewer must not mount with asset tracks alone.
+    expect(
+      await screen.findByRole("link", { name: "mapping-stats.tsv" })
+    ).toBeTruthy();
+    expect(
+      queryClient.getQueryState(["assembly-assets", ACCESSION])?.status
+    ).toBe("success");
+    expect(
+      queryClient.getQueryState(["genark-tracks", ACCESSION])?.status
+    ).toBe("pending");
+    expect(screen.queryByTestId("jbrowse")).toBeNull();
+    expect(mockViewerConfigs).toHaveLength(0);
+
+    resolveTrackDb({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve(GENARK_TRACK_DB),
+    });
+    expect(await screen.findByTestId("jbrowse")).toBeTruthy();
+    expect(mockViewerConfigs.length).toBeGreaterThan(0);
+    for (const cfg of mockViewerConfigs) {
+      expect(cfg.tracks.map((t) => t.trackId)).toEqual([
+        `${BUNDLE_ID}-coverage`,
+        `genark-${ACCESSION}-ncbiGene`,
+        `genark-${ACCESSION}-gc5Base`,
+      ]);
+    }
+  });
+
+  it("does not hold the GenArk prompt behind the asset API's retry backoff", async () => {
+    mockGet.mockReturnValue(respond(new TypeError("Failed to fetch")));
+    mockGenArkResponse(GENARK_TRACK_DB);
+
+    const { queryClient } = renderSection(ACCESSION, {
+      retry: 1,
+      retryDelay: 60_000,
+    });
+    try {
+      expect(
+        await screen.findByRole("button", { name: "Open genome browser" })
+      ).toBeTruthy();
+      // The asset query is still waiting out its retry delay.
+      const assetsState = queryClient.getQueryState([
+        "assembly-assets",
+        ACCESSION,
+      ]);
+      expect(assetsState?.status).toBe("pending");
+      expect(assetsState?.fetchFailureCount).toBe(1);
+    } finally {
+      await queryClient.cancelQueries();
+      queryClient.clear();
+    }
+  });
+
+  it("summarises a single default GenArk track", async () => {
+    mockGet.mockReturnValue(respond({ accession: ACCESSION, producers: [] }));
+    mockGenArkResponse(`
+track ncbiGene
+bigDataUrl bbi/${ACCESSION}_ASM985889v3.ncbiGene.bb
+`);
+    renderSection();
+    expect(
+      await screen.findByText(
+        "1 UCSC GenArk track available (NCBI GenBank genes shown by default)."
+      )
+    ).toBeTruthy();
+  });
+
+  it("summarises GenArk tracks without a default gene track", async () => {
+    mockGet.mockReturnValue(respond({ accession: ACCESSION, producers: [] }));
+    mockGenArkResponse(`
+track gc5Base
+bigDataUrl bbi/${ACCESSION}_ASM985889v3.gc5Base.bw
+
+track simpleRepeat
+bigDataUrl bbi/${ACCESSION}_ASM985889v3.simpleRepeat.bb
+`);
+    renderSection();
+    expect(
+      await screen.findByText("2 UCSC GenArk tracks available.")
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open genome browser" })
+    );
+    expect(await screen.findByTestId("jbrowse")).toBeTruthy();
+    expect(mockViewerConfigs.at(-1)?.defaultTrackIds).toEqual([]);
   });
 
   it("falls back to published asset tracks when UCSC GenArk is unreachable", async () => {
