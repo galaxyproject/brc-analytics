@@ -107,7 +107,9 @@ def test_job_status_route_does_not_relay_the_html(app_client):  # noqa: F811
 
     response = client.get("/api/v1/galaxy/jobs/dee9dc267ca2a401/status")
 
-    assert response.status_code == 500
+    # A proxy's error page means Galaxy isn't answering, which is a 503 to
+    # retry with a sentence of our own.
+    assert response.status_code == 503
     detail = response.json()["detail"]
     assert "<" not in detail
-    assert "HTTP 502" in detail
+    assert "isn't answering" in detail

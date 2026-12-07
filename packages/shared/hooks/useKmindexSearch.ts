@@ -465,6 +465,15 @@ function resultsSearchParams(
 }
 
 /**
+ * A poll warning for a failure the hook keeps retrying.
+ * @param message - What the failure said, which may end in a full stop.
+ * @returns The message with "-- still trying." in place of its own stop.
+ */
+function stillTrying(message: string): string {
+  return `${message.replace(/\.$/, "")} -- still trying.`;
+}
+
+/**
  * Pull a readable message out of a ky HTTPError, falling back to its status.
  * @param error - Error thrown by ky.
  * @param fallback - Message to use when nothing better is available.
@@ -880,7 +889,7 @@ export const useKmindexSearch = (
         if (failures >= POLLING_FAILURES_BEFORE_WARNING) {
           setState((prev) => ({
             ...prev,
-            pollWarning: `${message} -- still trying.`,
+            pollWarning: stillTrying(message),
           }));
         }
         schedule(pollDelay(failures));
@@ -1035,7 +1044,7 @@ export const useKmindexSearch = (
             if (generation !== pollGenerationRef.current) return;
             setState((prev) => ({
               ...prev,
-              pollWarning: signedOut ? message : `${message} -- still trying.`,
+              pollWarning: signedOut ? message : stillTrying(message),
             }));
           }
           bookTick(
@@ -1111,7 +1120,7 @@ export const useKmindexSearch = (
           if (generation !== pollGenerationRef.current) return;
           setState((prev) => ({
             ...prev,
-            pollWarning: `${message} -- still trying.`,
+            pollWarning: stillTrying(message),
           }));
         }
         bookTick(

@@ -20,14 +20,24 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import ky from "ky";
+import ky, { HTTPError } from "ky";
 import { renderToString } from "react-dom/server.node";
 import embed from "vega-embed";
 
-jest.mock("ky", () => ({
-  __esModule: true,
-  default: { get: jest.fn() },
-}));
+jest.mock("ky", () => {
+  class StubHTTPError extends Error {
+    response: { json: () => Promise<unknown>; status: number };
+    constructor(status: number, json: () => Promise<unknown>) {
+      super(`HTTP ${status}`);
+      this.response = { json, status };
+    }
+  }
+  return {
+    HTTPError: StubHTTPError,
+    __esModule: true,
+    default: { get: jest.fn() },
+  };
+});
 jest.mock("@repo/shared/hooks/useKmindexQueue", () => ({
   useKmindexQueue: jest.fn(),
 }));
@@ -38,6 +48,22 @@ jest.mock("vega-embed", () => ({
 }));
 
 const mockKy = ky as unknown as { get: jest.Mock };
+// ky's real constructor takes a Response; the stub takes a status and a body.
+const MockHTTPError = HTTPError as unknown as new (
+  status: number,
+  json: () => Promise<unknown>
+) => Error;
+
+/**
+ * Make the history read fail the way ky would.
+ * @param status - The response's status.
+ * @param json - What reading its body gives.
+ */
+function historyFails(status: number, json: () => Promise<unknown>): void {
+  mockKy.get.mockReturnValue({
+    json: () => Promise.reject(new MockHTTPError(status, json)),
+  });
+}
 const mockEmbed = embed as unknown as jest.Mock;
 
 /**
@@ -353,6 +379,50 @@ describe("QueueStatsView", () => {
       await screen.findByText(/The history could not be loaded/)
     ).toBeTruthy();
     expect(screen.queryByText("2 h 18 min")).not.toBeInTheDocument();
+  });
+
+  test("Galaxy not answering says so instead of a bare failure", async () => {
+    historyFails(503, () =>
+      Promise.resolve({
+        detail: "Galaxy isn't answering right now, so the queue can't be read.",
+      })
+    );
+    renderPage();
+
+    // A status region, so a screen reader hears it replace "Loading…".
+    expect(await screen.findByText(/Galaxy isn't answering/)).toHaveAttribute(
+      "role",
+      "status"
+    );
+    expect(
+      screen.queryByText(/The history could not be loaded/)
+    ).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["a proxy's 503", 503, (): Promise<unknown> => Promise.reject(new Error())],
+    [
+      "a 503 for another reason",
+      503,
+      (): Promise<unknown> =>
+        Promise.resolve({ detail: "Galaxy service is not available" }),
+    ],
+    [
+      "a 502",
+      502,
+      (): Promise<unknown> =>
+        Promise.resolve({ detail: "Failed to read the search queue history" }),
+    ],
+  ])("%s gets the generic failure", async (_name, status, json) => {
+    historyFails(status, json);
+    renderPage();
+
+    expect(
+      await screen.findByText(/The history could not be loaded/)
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Galaxy isn't answering/)
+    ).not.toBeInTheDocument();
   });
 
   test("a failed refresh keeps the figures already shown", async () => {
