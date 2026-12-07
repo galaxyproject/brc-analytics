@@ -44,7 +44,7 @@ from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from pydantic import TypeAdapter, ValidationError
 
-from app.models.assets import Accession, GalaxyId
+from app.models.assets import Accession, GalaxyId, LocusTag
 from app.services.asset_batch import (
     FAILED,
     INTERRUPTED,
@@ -129,6 +129,13 @@ def _galaxy_id(value: str) -> str:
         raise argparse.ArgumentTypeError(f"not a Galaxy id: {value}") from None
 
 
+def _locus_tag(value: str) -> str:
+    try:
+        return TypeAdapter(LocusTag).validate_python(value)
+    except ValidationError:
+        raise argparse.ArgumentTypeError(f"not a gene locus tag: {value}") from None
+
+
 def parse_inputs(values: List[str]) -> Dict[str, str]:
     """LABEL=PATH_OR_URL arguments, by label."""
     inputs: Dict[str, str] = {}
@@ -160,6 +167,13 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="ACCESSION",
             help="the assembly to compare with, for a producer that compares "
             "two (required for one, refused otherwise)",
+        )
+        command.add_argument(
+            "--gene",
+            type=_locus_tag,
+            metavar="LOCUS_TAG",
+            help="the gene locus tag, for a gene-scoped producer (required "
+            "for one, refused otherwise)",
         )
         command.add_argument(
             "--bundles-dir",
@@ -275,6 +289,8 @@ def _summary(result: PublishResult) -> str:
     lines = [f"bundle:     {manifest.bundle_id}"]
     if subject.compared_to is not None:
         lines.append(f"compared:   {subject.assembly} vs {subject.compared_to}")
+    if subject.gene is not None:
+        lines.append(f"gene:       {subject.gene.locus_tag} ({subject.gene.gene_uid})")
     lines += [
         f"manifest:   {path}",
         f"invocation: {manifest.galaxy.invocation_id} "
@@ -412,6 +428,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     intermediate_object_store_id=args.intermediate_object_store,
                     outputs_object_store_id=args.outputs_object_store,
                     compared_to=args.compare_to,
+                    gene=args.gene,
                 )
             else:
                 result = publisher.publish(
@@ -420,6 +437,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     args.invocation,
                     force=args.force,
                     compared_to=args.compare_to,
+                    gene=args.gene,
                 )
         except AlreadyPublished as exc:
             print(f"error: {exc}", file=sys.stderr)

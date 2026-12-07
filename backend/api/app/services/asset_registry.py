@@ -263,6 +263,13 @@ def _check_subject_compares(producer: Producer, subject: Subject) -> None:
             f"{name} doesn't compare assemblies, but the subject is compared_to "
             f"{subject.compared_to}"
         )
+    if producer.for_gene and subject.gene is None:
+        raise RegistryError(f"{name} works on one gene; name the gene")
+    if not producer.for_gene and subject.gene is not None:
+        raise RegistryError(
+            f"{name} doesn't work on genes, but the subject is gene "
+            f"{subject.gene.locus_tag}"
+        )
 
 
 def _bound_accession(source: str, subject: Subject) -> Optional[str]:

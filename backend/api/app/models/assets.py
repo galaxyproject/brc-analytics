@@ -3,14 +3,16 @@ manifests.
 
 A producer is a pinned Galaxy workflow whose labelled outputs are published
 as files under fixed roles and filenames. A bundle is one run of a producer
-for one assembly; its manifest records the run's inputs, where in Galaxy it
-ran, and every published file's URL, size and sha256.
+for one assembly, or for one gene of an assembly; its manifest records the
+run's inputs, where in Galaxy it ran, and every published file's URL, size
+and sha256.
 """
 
 import hashlib
 import json
 import math
 import re
+import uuid
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import (
@@ -57,6 +59,9 @@ GalaxyId = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{16})+$")]
 Url = Annotated[str, Field(pattern=r"^https?://[^\s/?#@\\]+(?:[/?#]\S*)?$")]
 Size = Annotated[StrictInt, Field(ge=0)]
 Version = Annotated[StrictInt, Field(gt=0)]
+# A gene's locus tag, e.g. PF3D7_1343700 or PVP01_0934200. It ends up in gene
+# snapshot row ids, API responses and log lines, so keep a conservative charset.
+LocusTag = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$", max_length=64)]
 
 
 def _check_filename(name: str) -> str:
@@ -323,6 +328,8 @@ class Producer(_Record):
     # Bumped whenever the workflow, its tools or its parameters change.
     version: Version
     title: Annotated[str, Field(min_length=1)]
+    # Whether bundles target an assembly (default) or a single gene of one.
+    scope: Literal["assembly", "gene"] = "assembly"
     workflow: ProducerWorkflow
     inputs: Annotated[List[ProducerInput], Field(min_length=1)]
     outputs: Annotated[List[ProducerOutput], Field(min_length=1)]
@@ -354,7 +361,14 @@ class Producer(_Record):
             raise ValueError(
                 f"filename {RO_CRATE_FILENAME} is reserved for the RO-Crate"
             )
+        if self.for_gene and self.compares:
+            raise ValueError("a gene-scoped producer can't also compare two assemblies")
         return self
+
+    @property
+    def for_gene(self) -> bool:
+        """Whether the producer works on a single gene of its assembly."""
+        return self.scope == "gene"
 
     @property
     def compares(self) -> bool:
@@ -484,18 +498,53 @@ class ManifestProducer(_Record):
     version: Version
 
 
+# The gene snapshot's namespace for gene UIDs.
+GENE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://brc-analytics.org/genes")
+
+
+def gene_uid(accession: str, locus_tag: str) -> uuid.UUID:
+    """The gene snapshot's UID for the gene with this locus tag: what
+    catalog_build.genes.build_gene_snapshot.gene_uid gives for its GFF3 row
+    id, `gene-<locus tag>` in NCBI's annotation.
+
+    Kept as a copy because the backend cannot import catalog_build (which pulls
+    in pandas). Both sides' tests pin the same Kelch13 vector so they cannot
+    drift.
+    """
+    return uuid.uuid5(GENE_UID_NAMESPACE, f"{accession}:gene-{locus_tag}")
+
+
+class GeneSubject(_Record):
+    """The gene a bundle is about: its locus tag, and its gene snapshot UID,
+    which the gene page and API are keyed on."""
+
+    locus_tag: LocusTag
+    gene_uid: uuid.UUID
+
+
 class Subject(_Record):
-    """What a bundle is about: its assembly, and for a producer that
-    compares two, the assembly it's compared with. The bundle belongs to
-    the assembly, and is listed under both."""
+    """What a bundle is about: its assembly, and either, for a producer that
+    compares two, the assembly it's compared with, or, for a gene-scoped
+    producer, that gene. The bundle belongs to the assembly; a comparison is
+    listed under both assemblies, and a gene's bundle under the gene only."""
 
     assembly: Accession
     compared_to: Optional[Accession] = None
+    gene: Optional[GeneSubject] = None
 
     @model_validator(mode="after")
-    def _two_assemblies(self) -> "Subject":
+    def _consistent(self) -> "Subject":
         if self.compared_to == self.assembly:
             raise ValueError("an assembly can't be compared with itself")
+        if self.gene is not None:
+            if self.compared_to is not None:
+                raise ValueError("a subject is a comparison or a gene, not both")
+            expected = gene_uid(self.assembly, self.gene.locus_tag)
+            if self.gene.gene_uid != expected:
+                raise ValueError(
+                    f"gene {self.gene.locus_tag} of {self.assembly} has UID "
+                    f"{expected}, not {self.gene.gene_uid}"
+                )
         return self
 
 
@@ -650,3 +699,21 @@ class AssemblyAssetsResponse(_Record):
 
     accession: Accession
     producers: List[ProducerBundles]
+
+
+class GeneProducerBundles(_Record):
+    """One producer's bundles about a gene, latest first: highest producer
+    version, then newest published."""
+
+    producer: Slug
+    assembly: Accession
+    gene: GeneSubject
+    latest: str
+    bundles: List[BundleResponse]
+
+
+class GeneAssetsResponse(_Record):
+    """The bundles published about a gene, by producer."""
+
+    gene_uid: uuid.UUID
+    producers: List[GeneProducerBundles]

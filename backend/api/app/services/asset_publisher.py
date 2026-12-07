@@ -56,8 +56,10 @@ from app.models.assets import (
     BundleIndexFile,
     BundleManifest,
     GalaxyRun,
+    GeneSubject,
     InputDigest,
     InputSource,
+    LocusTag,
     ManifestProducer,
     Producer,
     ProducerProperty,
@@ -67,6 +69,7 @@ from app.models.assets import (
     Subject,
     bundle_id,
     check_properties,
+    gene_uid,
     recipe_hash,
     run_hash,
 )
@@ -314,10 +317,12 @@ def check_subject(
     assemblies: Collection[str],
     accession: str,
     compared_to: Optional[str],
+    gene: Optional[str] = None,
 ) -> Subject:
-    """The bundle's subject, refused unless the producer can have it: both
-    accessions in the BRC catalog, never the same one twice, and a compared
-    assembly exactly when the producer compares two."""
+    """The bundle's subject, refused unless the producer can have it: assembly
+    accessions in the BRC catalog, never comparing an assembly with itself,
+    a compared assembly exactly when the producer compares two, and a gene
+    locus tag exactly when the producer works on genes."""
     if accession not in assemblies:
         raise UnknownAssembly(
             f"{accession} isn't an assembly in the BRC catalog; "
@@ -327,9 +332,20 @@ def check_subject(
         raise InputError(
             f"{producer.id} v{producer.version} can't compare {accession} with itself"
         )
+    if compared_to is not None and gene is not None:
+        raise InputError("a subject is a comparison or a gene, not both")
+    gene_subject: Optional[GeneSubject] = None
+    if gene is not None:
+        try:
+            locus_tag = TypeAdapter(LocusTag).validate_python(gene)
+        except ValidationError:
+            raise InputError(f"not a gene locus tag: {gene}") from None
+        gene_subject = GeneSubject(
+            locus_tag=locus_tag, gene_uid=gene_uid(accession, locus_tag)
+        )
     # A compared_to that isn't an accession fails validation here; the
     # CLI types --compare-to as one.
-    subject = Subject(assembly=accession, compared_to=compared_to)
+    subject = Subject(assembly=accession, compared_to=compared_to, gene=gene_subject)
     try:
         genome_inputs(producer, subject)
     except RegistryError as exc:
@@ -349,12 +365,13 @@ def check_run_request(
     inputs: Mapping[str, str],
     compared_to: Optional[str] = None,
     gene_models: Optional[Mapping[str, str]] = None,
+    gene: Optional[str] = None,
 ) -> Subject:
     """Everything run checks before asking anything of Galaxy: the subject,
     that exactly the producer's unbound inputs are given, and that each is
     a file or a URL a manifest can record. Needs no Galaxy, so a batch can
     check all its items before running any."""
-    subject = check_subject(producer, assemblies, accession, compared_to)
+    subject = check_subject(producer, assemblies, accession, compared_to, gene=gene)
     try:
         bound = bound_inputs(producer, subject, gene_models=gene_models)
     except RegistryError as exc:
@@ -534,11 +551,20 @@ class AssetPublisher:
         return dataset
 
     def _published_for_recipe(
-        self, producer: Producer, accession: str, recipe: str
+        self,
+        producer: Producer,
+        accession: str,
+        recipe: str,
+        subject: Optional[Subject] = None,
     ) -> List[Path]:
         try:
             return manifests_for_recipe(
-                self.bundles_dir, producer.id, producer.version, accession, recipe
+                self.bundles_dir,
+                producer.id,
+                producer.version,
+                accession,
+                recipe,
+                subject=subject,
             )
         except OSError as exc:
             raise PublishError(
@@ -546,9 +572,11 @@ class AssetPublisher:
             ) from exc
 
     def _refuse_published_recipe(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, subject: Subject, recipe: str
     ) -> None:
-        existing = self._published_for_recipe(producer, accession, recipe)
+        existing = self._published_for_recipe(
+            producer, subject.assembly, recipe, subject=subject
+        )
         if existing:
             raise AlreadyPublished(existing[-1], same_run=False)
 
@@ -573,7 +601,7 @@ class AssetPublisher:
 
     @contextmanager
     def _recipe_lock(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, subject: Subject, recipe: str
     ) -> Iterator[Path]:
         """Hold the lock file for publishing this recipe: created, or
         refused if it exists, in one step, and removed once the publish
@@ -584,7 +612,12 @@ class AssetPublisher:
         there to stop.
         """
         path = recipe_lock_path(
-            self.bundles_dir, producer.id, producer.version, accession, recipe
+            self.bundles_dir,
+            producer.id,
+            producer.version,
+            subject.assembly,
+            recipe,
+            subject=subject,
         )
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -683,6 +716,7 @@ class AssetPublisher:
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
         compared_to: Optional[str] = None,
+        gene: Optional[str] = None,
     ) -> RunResult:
         """Upload the inputs (by label, each a local path or URL) and invoke
         the producer's workflow on them.
@@ -705,12 +739,15 @@ class AssetPublisher:
             inputs,
             compared_to,
             gene_models=self.gene_models,
+            gene=gene,
         )
         bound = bound_inputs(producer, subject, gene_models=self.gene_models)
 
         name = f"BRC assets: {producer.id} v{producer.version} {accession}"
         if subject.compared_to is not None:
             name += f" vs {subject.compared_to}"
+        elif subject.gene is not None:
+            name += f" {subject.gene.locus_tag}"
         history = self.client.post("/api/histories", json={"name": name})
         history_id = history["id"]
         logger.info("Created history %s", history_id)
@@ -731,7 +768,7 @@ class AssetPublisher:
         }
         recipe = recipe_hash(producer.id, producer.version, digests)
         if not force:
-            self._refuse_published_recipe(producer, accession, recipe)
+            self._refuse_published_recipe(producer, subject, recipe)
 
         workflow_id = self.workflow(producer)
         payload: Dict[str, Any] = {
@@ -1164,6 +1201,7 @@ class AssetPublisher:
         invocation_id: str,
         force: bool = False,
         compared_to: Optional[str] = None,
+        gene: Optional[str] = None,
     ) -> PublishResult:
         """Check, make public and record an invocation's outputs, and write
         the bundle's manifest.
@@ -1182,7 +1220,9 @@ class AssetPublisher:
         is held from the recipe check to the manifest, and a second publish
         is refused with PublishInProgress while it's held.
         """
-        subject = check_subject(producer, self.assemblies, accession, compared_to)
+        subject = check_subject(
+            producer, self.assemblies, accession, compared_to, gene=gene
+        )
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
         digests = self._invocation_digests(producer, subject, invocation)
@@ -1196,7 +1236,7 @@ class AssetPublisher:
         )
         # Held from the recipe check to the manifest, so two publishers of
         # one recipe (from different runs) can't both pass the check.
-        with self._recipe_lock(producer, accession, recipe):
+        with self._recipe_lock(producer, subject, recipe):
             return self._publish(
                 producer,
                 subject,
@@ -1216,6 +1256,7 @@ class AssetPublisher:
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
         compared_to: Optional[str] = None,
+        gene: Optional[str] = None,
     ) -> PublishResult:
         """run, then publish the invocation it started: what the CLI's run
         does."""
@@ -1227,6 +1268,7 @@ class AssetPublisher:
             intermediate_object_store_id=intermediate_object_store_id,
             outputs_object_store_id=outputs_object_store_id,
             compared_to=compared_to,
+            gene=gene,
         )
         return self.publish(
             producer,
@@ -1234,6 +1276,7 @@ class AssetPublisher:
             started.invocation_id,
             force=force,
             compared_to=compared_to,
+            gene=gene,
         )
 
     def _publish(
@@ -1256,7 +1299,7 @@ class AssetPublisher:
                 producer, accession, recipe, invocation_id
             )
         else:
-            self._refuse_published_recipe(producer, accession, recipe)
+            self._refuse_published_recipe(producer, subject, recipe)
 
         outputs = invocation.get("outputs") or {}
         datasets = {}

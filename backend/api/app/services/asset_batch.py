@@ -29,7 +29,17 @@ from typing import Annotated, Any, Collection, Dict, List, Mapping, Optional, Tu
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.models.assets import Accession, Label, Producer, Slug, Subject, Version
+from app.models.assets import (
+    Accession,
+    GeneSubject,
+    Label,
+    LocusTag,
+    Producer,
+    Slug,
+    Subject,
+    Version,
+    gene_uid,
+)
 from app.services.asset_galaxy import PublishError
 from app.services.asset_publisher import (
     AlreadyPublished,
@@ -68,16 +78,28 @@ class BatchItem(BaseModel):
 
     assembly: Accession
     compare_to: Optional[Accession] = None
+    gene: Optional[LocusTag] = None
     inputs: Dict[Label, str] = Field(default_factory=dict)
 
     @property
     def subject(self) -> Subject:
-        return Subject(assembly=self.assembly, compared_to=self.compare_to)
+        gene_subject = (
+            GeneSubject(
+                locus_tag=self.gene, gene_uid=gene_uid(self.assembly, self.gene)
+            )
+            if self.gene is not None
+            else None
+        )
+        return Subject(
+            assembly=self.assembly, compared_to=self.compare_to, gene=gene_subject
+        )
 
     def describe(self) -> str:
-        if self.compare_to is None:
-            return self.assembly
-        return f"{self.assembly} vs {self.compare_to}"
+        if self.compare_to is not None:
+            return f"{self.assembly} vs {self.compare_to}"
+        if self.gene is not None:
+            return f"{self.assembly} {self.gene}"
+        return self.assembly
 
 
 class BatchFile(BaseModel):
@@ -168,7 +190,7 @@ def load_batch(
     base = path.parent
     items: List[BatchItem] = []
     problems = []
-    first: Dict[Tuple[str, Optional[str]], int] = {}
+    first: Dict[Tuple[str, Optional[str], Optional[str]], int] = {}
     for number, item in enumerate(parsed.items, 1):
         try:
             item = item.model_copy(
@@ -183,7 +205,7 @@ def load_batch(
             problems.append(f"item {number} ({item.describe()}): {exc}")
             continue
         items.append(item)
-        earlier = first.setdefault((item.assembly, item.compare_to), number)
+        earlier = first.setdefault((item.assembly, item.compare_to, item.gene), number)
         try:
             check_run_request(
                 producer,
@@ -192,6 +214,7 @@ def load_batch(
                 item.inputs,
                 item.compare_to,
                 gene_models=gene_models,
+                gene=item.gene,
             )
         except PublishError as exc:
             problems.append(f"item {number} ({item.describe()}): {exc}")
@@ -233,7 +256,7 @@ class ItemOutcome:
         return line
 
     def to_json(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "number": self.number,
             "assembly": self.item.assembly,
             "compare_to": self.item.compare_to,
@@ -243,6 +266,9 @@ class ItemOutcome:
             "invocation_id": self.invocation_id,
             "error": self.error,
         }
+        if self.item.gene is not None:
+            payload["gene"] = self.item.gene
+        return payload
 
 
 def plan_batch(
@@ -308,6 +334,7 @@ def _invoke_item(
             intermediate_object_store_id=intermediate_object_store_id,
             outputs_object_store_id=outputs_object_store_id,
             compared_to=item.compare_to,
+            gene=item.gene,
         )
     except AlreadyPublished as exc:
         # The same recipe was published since the plan was made.
@@ -341,6 +368,7 @@ def _publish_item(
             invocation_id,
             force=force,
             compared_to=item.compare_to,
+            gene=item.gene,
         )
     except AlreadyPublished as exc:
         # Published since this run was invoked; the run is kept too.

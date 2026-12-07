@@ -22,6 +22,7 @@ doesn't match, or isn't published, is a 404.
 
 import re
 from typing import Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
@@ -34,6 +35,8 @@ from app.models.assets import (
     BundleManifest,
     BundleResponse,
     Filename,
+    GeneAssetsResponse,
+    GeneProducerBundles,
     ProducerBundles,
     ResolvedFile,
     ResolvedIndexFile,
@@ -129,6 +132,42 @@ def get_assembly_assets(
     return AssemblyAssetsResponse(accession=accession, producers=producers)
 
 
+def _gene_uid(value: str) -> Optional[UUID]:
+    """A gene UID in its canonical form (lowercase, hyphenated), else None:
+    one spelling per gene, so cached URLs can't multiply."""
+    try:
+        uid = UUID(value)
+    except ValueError:
+        return None
+    return uid if str(uid) == value else None
+
+
+@router.get("/genes/{gene_uid}", response_model=GeneAssetsResponse)
+def get_gene_assets(
+    gene_uid: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> GeneAssetsResponse:
+    """The bundles published about a gene, by producer: each producer's
+    latest bundle id and all its bundles, latest first. A gene with none
+    has an empty list."""
+    uid = _gene_uid(gene_uid)
+    if uid is None:
+        raise _not_found("Not a gene UID")
+    producers = []
+    for group in catalog.gene_groups(uid):
+        assert group.gene is not None
+        producers.append(
+            GeneProducerBundles(
+                producer=group.producer,
+                assembly=group.assembly,
+                gene=group.gene,
+                latest=group.bundles[0].bundle_id,
+                bundles=[_resolved(m) for m in group.bundles],
+            )
+        )
+    return GeneAssetsResponse(gene_uid=uid, producers=producers)
+
+
 @router.get("/bundles/{bundle_id}", response_model=BundleResponse)
 def get_bundle(
     bundle_id: str,
@@ -155,6 +194,54 @@ def _redirect(
     return RedirectResponse(
         url, status_code=302, headers={"Cache-Control": cache_control}
     )
+
+
+def _gene_bundle(
+    catalog: AssetCatalog, gene_uid: str, producer: str, version: Optional[str]
+) -> Optional[BundleManifest]:
+    uid = _gene_uid(gene_uid)
+    if uid is None or not _valid(_slug, producer):
+        return None
+    if version is None:
+        return catalog.gene_latest(uid, producer)
+    if not _VERSION.fullmatch(version):
+        return None
+    bundles = catalog.gene_version_bundles(uid, producer, int(version))
+    return bundles[0] if bundles else None
+
+
+@router.head(
+    "/files/genes/{gene_uid}/{producer}/latest/{filename}", include_in_schema=False
+)
+@router.get("/files/genes/{gene_uid}/{producer}/latest/{filename}", status_code=302)
+def resolve_gene_latest_file(
+    gene_uid: str,
+    producer: str,
+    filename: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> RedirectResponse:
+    """Redirect to a file of the producer's latest bundle about a gene:
+    the highest version's newest."""
+    manifest = _gene_bundle(catalog, gene_uid, producer, None)
+    return _redirect(catalog, manifest, filename, LATEST_CACHE)
+
+
+@router.head(
+    "/files/genes/{gene_uid}/{producer}/v{version}/{filename}",
+    include_in_schema=False,
+)
+@router.get("/files/genes/{gene_uid}/{producer}/v{version}/{filename}", status_code=302)
+def resolve_gene_version_file(
+    gene_uid: str,
+    producer: str,
+    version: str,
+    filename: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> RedirectResponse:
+    """Redirect to a file of the newest bundle of one producer version about
+    a gene."""
+    manifest = _gene_bundle(catalog, gene_uid, producer, version)
+    return _redirect(catalog, manifest, filename, VERSION_CACHE)
 
 
 # HEAD alongside GET: UCSC and some other clients probe with HEAD first.
