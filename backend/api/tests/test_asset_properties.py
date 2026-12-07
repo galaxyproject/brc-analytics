@@ -274,6 +274,43 @@ def test_manifest_rejects_non_finite_html_and_oversized_properties():
         _liftover_manifest(properties=oversized)
 
 
+@pytest.mark.parametrize(
+    "properties, match",
+    [
+        ({"note": "x" * 257}, "exceeds 256 characters"),
+        ({"note": "line\nbreak"}, "contains control characters"),
+        ({"note": "del\x7f"}, "contains control characters"),
+        ({"tags": ["ok", "bell\x07"]}, "contains control characters"),
+        ({f"k{i}": 0 for i in range(33)}, "more than 32 entries"),
+    ],
+    ids=["long-string", "newline", "delete", "list-item", "too-many-keys"],
+)
+def test_manifest_rejects_unbounded_properties(properties, match):
+    with pytest.raises(ValidationError, match=match):
+        _liftover_manifest(properties=properties)
+
+
+def test_manifest_accepts_properties_at_their_bounds():
+    _liftover_manifest(properties={"note": "x" * 256})
+    _liftover_manifest(properties={f"k{i}": 0 for i in range(32)})
+
+
+@pytest.mark.parametrize(
+    "name, value, match",
+    [
+        ("median_coverage", "0.9", "must be a number, not string"),
+        ("median_coverage", True, "must be a number, not boolean"),
+        ("flags", ["low_transfer_rate", "bogus"], r"values \['bogus'\] aren't in"),
+    ],
+    ids=["number-as-string", "number-as-boolean", "string-list-enum"],
+)
+def test_check_bundle_enforces_property_types_and_enums(name, value, match):
+    producer = ProducerRegistry.load().get("annotation-liftover", 1)
+    props = {**_valid_liftover_properties(), name: value}
+    with pytest.raises(RegistryError, match=match):
+        check_bundle(_liftover_manifest(properties=props), producer)
+
+
 def test_manifest_omits_properties_on_disk_when_none(tmp_path):
     manifest = _liftover_manifest(properties=None)
     path = tmp_path / f"{manifest.bundle_id}.json"
