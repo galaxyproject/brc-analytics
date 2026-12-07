@@ -37,6 +37,7 @@ from app.models.assets import (
     recipe_hash,
     run_hash,
 )
+from app.services import asset_publisher
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_crate import (
     CrateError,
@@ -47,6 +48,7 @@ from app.services.asset_crate import (
 from app.services.asset_galaxy import GalaxyClient
 from app.services.asset_properties import (
     PropertyExtractionError,
+    PropertyExtractor,
     extract_liftoff_stats,
     liftoff_stats,
 )
@@ -1212,6 +1214,79 @@ def test_tbi_magic_accepts_valid_tabix_index():
         )
     assert idx.filename == "projected-annotations.gff3.gz.tbi"
     assert idx.size == len(payload)
+
+
+def test_invocation_digests_turns_a_missing_donor_gtf_into_an_input_error():
+    producer = ProducerRegistry.load().get("annotation-liftover", 1)
+    inv_id = "0123456789abcdef"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/api/invocations/{inv_id}/request":
+            return httpx.Response(200, json={})
+        raise AssertionError(request.url)
+
+    invocation = {
+        "id": inv_id,
+        "inputs": {
+            str(n): {"label": spec.label, "src": "hda", "id": f"{n:016d}"}
+            for n, spec in enumerate(producer.inputs)
+        },
+    }
+    with GalaxyClient(
+        "https://galaxy.test", "secret-key", transport=httpx.MockTransport(handler)
+    ) as client:
+        publisher = AssetPublisher(client, assemblies={TARGET, DONOR}, gene_models={})
+        with pytest.raises(InputError, match="no geneModelUrl"):
+            publisher._invocation_digests(
+                producer, Subject(assembly=TARGET, compared_to=DONOR), invocation
+            )
+
+
+def _extracting_publisher(client: GalaxyClient) -> AssetPublisher:
+    return AssetPublisher(
+        client, assemblies={TARGET, DONOR}, gene_models={DONOR: DONOR_GTF}
+    )
+
+
+def test_extract_properties_turns_a_parse_failure_into_an_output_mismatch():
+    producer = ProducerRegistry.load().get("annotation-liftover", 1)
+    files = _liftover_manifest().files
+    blobs = {
+        "aaaa1111bbbb2222": b"chr1\tLiftoff\tgene\n",
+        "cccc3333dddd4444": SAMPLE_UNMAPPED.encode(),
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=blobs[request.url.path.split("/")[3]])
+
+    with GalaxyClient(
+        "https://galaxy.test", "secret-key", transport=httpx.MockTransport(handler)
+    ) as client:
+        with pytest.raises(OutputMismatch, match="liftoff-stats failed: .*expected 9"):
+            _extracting_publisher(client)._extract_properties(producer, files)
+
+
+def test_extract_properties_refuses_properties_off_the_producer_schema(monkeypatch):
+    producer = ProducerRegistry.load().get("annotation-liftover", 1)
+    off_schema = {**_valid_liftover_properties(), "outcome": "bogus"}
+    monkeypatch.setitem(
+        asset_publisher.EXTRACTORS,
+        "liftoff-stats",
+        PropertyExtractor(roles=frozenset(), extract=lambda files: off_schema),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(request.url)
+
+    with GalaxyClient(
+        "https://galaxy.test", "secret-key", transport=httpx.MockTransport(handler)
+    ) as client:
+        with pytest.raises(
+            OutputMismatch, match="liftoff-stats produced invalid properties: .*bogus"
+        ):
+            _extracting_publisher(client)._extract_properties(
+                producer, _liftover_manifest().files
+            )
 
 
 def test_shipped_workflows_pass_gxformat2_out_validation():
