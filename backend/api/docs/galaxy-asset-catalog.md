@@ -12,6 +12,52 @@ The gene snapshot ([release design](../../../catalog/docs/gene-catalog/gene-snap
 
 The catalog borrows the release model for now: manifests live in the repo and are released with the code, so a new bundle goes through a pull request and dev before production, and rollback brings its manifests with it. That is fine for a handful of curated bundles. When runs come from user requests, the same records move to a runtime catalog (Postgres) that doesn't need a redeploy.
 
+## How to add organisms, genes, workflows, and data
+
+BRC Analytics has two catalogs that work together: the **entity catalog** (`catalog/`, static JSON built from NCBI + curated YAML) describes _what exists_ (organisms, assemblies, user-launchable workflows), and the **Galaxy asset catalog** (`backend/api/app/data/assets/`) describes _what Galaxy has computed for them_ (tracks, alignments, lifted annotations, gene selection reports).
+
+| What you want to add                                                | Where it lives                                                                    | How to add it                                                                                                                                                   | Surfaces automatically?                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Organism or genome assembly**                                     | `catalog/source/organisms.yml`, `catalog/source/assemblies.yml`                   | Edit source YAML, then run `npm run build-brc-from-ncbi && npm run build-brc-db` (see `catalog/README.md`).                                                     | Yes -- appears on Organisms/Assemblies pages and becomes eligible for asset publishing immediately (FASTA + GTF resolved from UCSC GenArk).                                                                                                   |
+| **User-launchable Galaxy workflow**                                 | `catalog/source/workflows.yml`, `catalog/source/workflow_categories.yml`          | Add the IWC/Galaxy workflow entry, then run `npm run build-brc-db`.                                                                                             | Yes -- appears in "Select a Workflow" on organism and assembly pages.                                                                                                                                                                         |
+| **Searchable genes (gene catalog)**                                 | DuckDB gene snapshot (`catalog/docs/gene-catalog/`)                               | Built via `catalog_build.genes.build_gene_snapshot` and pinned per release.                                                                                     | Yes -- enables gene search and `/data/genes/detail?uid=...`.                                                                                                                                                                                  |
+| **New precomputed asset workflow (a producer)**                     | `backend/api/app/data/assets/workflows/<id>.gxwf.yml` and `producers/<id>-v1.yml` | Pin the `gxformat2` workflow, declare `scope` (`assembly` or `gene`), `inputs`, `outputs`, and optional `property_extractor` + `properties` (see recipe below). | API, resolver URLs, RO-Crates, and scalar `properties` are automatic; standard track formats (`bigwig`, `gff_tabix.gz`, `paf`) appear in `GenomeBrowser`/`Synteny` automatically; custom JSON reports (like HyphAeon) add a viewer component. |
+| **Data for an existing producer (another assembly, pair, or gene)** | `backend/api/app/data/assets/bundles/<ACC>/`                                      | **No code changes.** Run `scripts/publish_assets.py run` (or `batch <file.yml>`) and commit the generated manifest JSON in a PR.                                | Yes -- picked up on next deploy by the API, viewers, and downloads.                                                                                                                                                                           |
+
+### Adding a new asset producer (step by step)
+
+1. **Pin the workflow:** Place a self-contained `gxformat2` file at `backend/api/app/data/assets/workflows/<id>.gxwf.yml` with exact `tool_id` and `tool_version` on every step.
+2. **Register the producer:** Add `backend/api/app/data/assets/producers/<id>-v1.yml`:
+   - Set `scope: assembly` (default, omit for assembly/pairwise producers) or `scope: gene` (for single-gene producers like `hyphaeon-selection`).
+   - Declare `inputs`: use `source: assembly_fasta`, `source: compared_assembly_fasta`, or `source: compared_gene_model_gtf` for catalog-bound inputs Galaxy fetches automatically, or `source: operator` (default) for files/URLs passed via `--input`.
+   - Declare `outputs` with fixed `role`, `filename`, `datatype`, and optional `index`.
+   - Optionally declare `property_extractor` + `properties` to compute scalar summary metrics (`integer`, `number`, `string`, `boolean`, `string_list`) stamped onto both the bundle manifest and the Workflow Run RO-Crate as Schema.org `PropertyValue` nodes.
+3. **Add a property extractor (optional):** If the producer declares `properties`, add a deterministic function in `backend/api/app/services/asset_properties.py` and register it in `EXTRACTORS`.
+4. **Test & run:** `pytest backend/api/tests/test_asset_registry.py` validates the YAML, workflow labels, and extractor roles without talking to Galaxy. Then run `scripts/publish_assets.py run` or `batch` (below) to publish bundles.
+
+### Adding data for another assembly, pair, or gene (no code changes)
+
+```bash
+# Single assembly (genome fetched automatically from UCSC GenArk):
+uv run python -m scripts.publish_assets run --producer read-coverage --version 1 \
+  --assembly GCF_009858895.2 --input reads=reads.fastqsanger
+
+# Pairwise comparison (both genomes + donor GTF fetched automatically):
+uv run python -m scripts.publish_assets run --producer annotation-liftover --version 1 \
+  --assembly GCA_900093555.2 --compare-to GCF_000002415.2
+
+# Single gene (keyed by deterministic gene_uid matching the gene snapshot):
+uv run python -m scripts.publish_assets run --producer hyphaeon-selection --version 1 \
+  --assembly GCA_900093555.2 --gene PVP01_0104700 \
+  --input codon_alignment=PVP01_0104700.codon.fa
+```
+
+For multiple assemblies, pairs, or genes at once, list them in a YAML batch file (`assembly`, optional `compare_to` or `gene`, and any operator `inputs`) and run `scripts/publish_assets.py batch <batch.yml>`.
+
+### What about multi-species clade workflows?
+
+Today's subjects cover one assembly, a pair (`compared_to`), or one gene (`gene`). Adding multi-species clade pipelines next (such as Rico's `multiz-tba` / `multiz-roast` workflows) extends `Subject` with an assembly-set subject and adds a collection input binding -- the producer YAML, publishing checks, RO-Crate provenance, and batch flow stay the same.
+
 ## Terms
 
 - **Producer:** one version of a pinned Galaxy workflow, with the inputs it takes and the outputs it publishes, each under a fixed role and filename.
@@ -73,7 +119,7 @@ A manifest lives at `app/data/assets/bundles/<accession>/<bundle_id>.json`. Nobo
 
 - `schema_version` (1), `bundle_id`, `published_at`.
 - `producer`: `id` and `version`.
-- `subject`: the `assembly` accession, and for a producer that compares two assemblies, `compared_to`, the other one's. `compared_to` is left out, not null, when there's no comparison, so the field is optional and `schema_version` stays 1. A manifest's `compared_to` must be there exactly when its producer compares, and can't be its `assembly`.
+- `subject`: the `assembly` accession, plus optionally either `compared_to` (for a producer that compares two assemblies) or `gene` (`locus_tag` and deterministic `gene_uid`, for a `scope: gene` producer). Unset fields are omitted rather than written as `null`, so `schema_version` stays 1. A manifest's `compared_to` or `gene` must match its producer's scope, and a subject can't carry both.
 - `recipe`: per input label, the dataset's `sha256`, `size` and `source`, and the `recipe_hash`. The source is the URI Galaxy fetched the input from (its `sources[].source_uri`), or for an uploaded file, the dataset's name, which `run` sets to the file's name: never a local path. A URI with a user name, password, query or fragment is refused: at `run` for one given as an `--input`, before anything is sent to Galaxy, and at `publish` for any input. A signed URL carries its credential in the query, and the run's RO-Crate, which is published with the bundle, records the URI Galaxy fetched in full, so leaving the query out of the manifest alone wouldn't keep it private. An input behind a `?download=1`-style URL needs a URL without the query, or a local copy given as a file. The source isn't part of the recipe hash, so the same bytes from another place are the same recipe; for an assembly's genome the URL check under Publishing is what ties the input to its accession.
 - `galaxy`: the `base_url`, and the `invocation_id`, `history_id` and `workflow_id` (the invocation's workflow version) of the run.
 - `files`: per output, its `role`, `filename`, `datatype`, `dataset_id`, `url` (Galaxy's anonymous display URL), `size` and `sha256`, and an optional `index` with its own `filename`, `url`, `size` and `sha256`.
@@ -160,9 +206,12 @@ With the lock removed and item 3 finished by `publish --invocation 0c5ffef6d88a1
 
 The API reads every manifest at startup. A manifest that fails to load (invalid JSON, not UTF-8, or failing any check) is logged and skipped, and a producer file that fails leaves the catalog empty rather than stopping startup, so one bad file can't take the API down; `test_shipped_manifests_are_all_valid` loads the shipped ones strictly, so CI catches it first. Routes are under `/api/v1/assets`:
 
-- `GET /assemblies/{accession}`: the assembly's bundles, by producer, each with its latest bundle id and all its bundles, latest first. A producer that compares assemblies has one entry per comparison, and a comparison is listed under both its accessions. Each entry carries `assembly` and `compared_to` (null for a producer that compares nothing), the subject of every bundle in it, and `side`, which of the two the requested accession is (`assembly` or `compared_to`). Latest is always within one entry, so two comparisons are never mixed.
+- `GET /assemblies/{accession}`: the assembly's bundles, by producer, each with its latest bundle id and all its bundles, latest first. A producer that compares assemblies has one entry per comparison, and a comparison is listed under both its accessions. Each entry carries `assembly` and `compared_to` (null for a producer that compares nothing), the subject of every bundle in it, and `side`, which of the two the requested accession is (`assembly` or `compared_to`). Latest is always within one entry, so two comparisons are never mixed. Gene-scoped bundles are intentionally excluded here so assemblies with thousands of genes stay compact.
+- `GET /genes/{gene_uid}`: the gene-scoped bundles published about one gene (canonical lowercase hyphenated UUIDv5), by producer, with their own `/files/genes/{gene_uid}/{producer}/v{version}/{filename}` and `/files/genes/{gene_uid}/{producer}/latest/{filename}` resolver routes.
 - `GET /bundles/{bundle_id}`: one manifest.
-- `GET` and `HEAD` on the three resolver forms below.
+- `GET` and `HEAD` on the resolver forms below.
+
+For gene-scoped reports that browsers need without Galaxy CORS (such as `hyphaeon-selection`), the gene API (`/api/v1/genes/{gene_uid}/selection` and manifest-only `/api/v1/genes/assemblies/{accession}/selection`) reads the small JSON report on the server, checks its recorded size and sha256, and serves it from a bounded LRU cache.
 
 Latest means the highest producer version, then the newest `published_at`. Each file in a response carries both `url`, the direct Galaxy URL, and `stable_url`, the bundle-id resolver path relative to the host. Anything malformed or not published is a 404, never a 422 echoing the input back.
 
