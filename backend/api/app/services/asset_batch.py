@@ -137,7 +137,8 @@ def load_batch(
     path: Path,
     registry: ProducerRegistry,
     assemblies: Collection[str],
-    gene_models: Optional[Mapping[str, str]] = None,
+    *,
+    gene_models: Mapping[str, str],
 ) -> Batch:
     """Read a batch file and check every item as run would, without Galaxy.
 

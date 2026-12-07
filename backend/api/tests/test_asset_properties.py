@@ -566,6 +566,13 @@ def test_bound_inputs_refuses_augustus_or_missing_donor_gtf():
     with pytest.raises(RegistryError, match="no geneModelUrl"):
         bound_inputs(producer, subject, gene_models={})
 
+    # Forgetting the catalog's gene models is a caller bug, not a missing URL.
+    with pytest.raises(TypeError, match="gene_models"):
+        bound_inputs(producer, subject)  # type: ignore[call-arg]
+    with GalaxyClient("https://galaxy.test", "k") as client:
+        with pytest.raises(TypeError, match="gene_models"):
+            AssetPublisher(client, {TARGET})  # type: ignore[call-arg]
+
     augustus_donor = (
         "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/655/"
         "GCF_000002655.1/genes/GCF_000002655.1_ASM265v1.augustus.gtf.gz"
@@ -1233,7 +1240,7 @@ def test_tbi_magic_rejects_non_tbi_payloads(payload, match):
     with GalaxyClient(
         "https://galaxy.test", "secret-key", transport=transport
     ) as client:
-        publisher = AssetPublisher(client, assemblies={TARGET, DONOR})
+        publisher = AssetPublisher(client, assemblies={TARGET, DONOR}, gene_models={})
         with pytest.raises(OutputMismatch, match=match):
             publisher._index_file(
                 "aaaa1111bbbb2222",
@@ -1254,7 +1261,7 @@ def test_tbi_magic_accepts_valid_tabix_index():
     with GalaxyClient(
         "https://galaxy.test", "secret-key", transport=transport
     ) as client:
-        publisher = AssetPublisher(client, assemblies={TARGET, DONOR})
+        publisher = AssetPublisher(client, assemblies={TARGET, DONOR}, gene_models={})
         idx = publisher._index_file(
             "aaaa1111bbbb2222",
             "tabix_index",

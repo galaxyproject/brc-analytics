@@ -40,7 +40,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional, Tuple
+from typing import Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -312,7 +312,7 @@ def _publisher(
     client: GalaxyClient,
     args: argparse.Namespace,
     assemblies: FrozenSet[str],
-    gene_models: Optional[Dict[str, str]] = None,
+    gene_models: Mapping[str, str],
 ) -> AssetPublisher:
     return AssetPublisher(
         client,
