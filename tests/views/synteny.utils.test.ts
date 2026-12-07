@@ -112,6 +112,7 @@ const VS_PVW1 = alignment("ga-pvp01-pvw1", PVP01, PVW1);
 // PvP01's page: two comparisons and a producer that compares nothing.
 const PVP01_ASSETS: AssemblyAssetsResponse = {
   accession: PVP01,
+  assembly_names: NAMES,
   producers: [
     {
       assembly: PVP01,
@@ -137,6 +138,7 @@ const PVP01_ASSETS: AssemblyAssetsResponse = {
 // Sal-I's page: the same PvP01 comparison, from the compared side.
 const SALI_ASSETS: AssemblyAssetsResponse = {
   accession: SALI,
+  assembly_names: NAMES,
   producers: [entry([VS_SALI], "compared_to")],
 };
 
@@ -172,7 +174,7 @@ function repeatLine(
 
 describe("comparisonLabel", () => {
   it("names the other assembly", () => {
-    const comparisons = listComparisons(PVP01_ASSETS, NAMES);
+    const comparisons = listComparisons(PVP01_ASSETS);
     expect(comparisons.map((c) => comparisonLabel(c, comparisons))).toEqual([
       `Salvador I (${SALI})`,
       PVW1,
@@ -181,16 +183,14 @@ describe("comparisonLabel", () => {
 
   it("tells the two directions of one pair apart", () => {
     // Sal-I aligned to PvP01, and PvP01 aligned to Sal-I.
-    const comparisons = listComparisons(
-      {
-        accession: PVP01,
-        producers: [
-          entry([VS_SALI], "assembly"),
-          entry([alignment("ga-sali-pvp01", SALI, PVP01)], "compared_to"),
-        ],
-      },
-      NAMES
-    );
+    const comparisons = listComparisons({
+      accession: PVP01,
+      assembly_names: NAMES,
+      producers: [
+        entry([VS_SALI], "assembly"),
+        entry([alignment("ga-sali-pvp01", SALI, PVP01)], "compared_to"),
+      ],
+    });
     expect(comparisons.map((c) => comparisonLabel(c, comparisons))).toEqual([
       `Salvador I (${SALI}), aligned to this assembly`,
       `Salvador I (${SALI}), with this assembly aligned to it`,
@@ -200,7 +200,7 @@ describe("comparisonLabel", () => {
 
 describe("listComparisons", () => {
   it("lists each comparison's latest bundle from the page's side, with names", () => {
-    const comparisons = listComparisons(PVP01_ASSETS, NAMES);
+    const comparisons = listComparisons(PVP01_ASSETS);
     expect(comparisons).toEqual([
       {
         bundle: VS_SALI,
@@ -220,7 +220,7 @@ describe("listComparisons", () => {
   });
 
   it("puts the compared side's own assembly first", () => {
-    const [comparison] = listComparisons(SALI_ASSETS, NAMES);
+    const [comparison] = listComparisons(SALI_ASSETS);
     expect(comparison.self).toEqual({ accession: SALI, name: "Salvador I" });
     expect(comparison.other).toEqual({ accession: PVP01, name: "PvP01" });
     expect(comparison.side).toBe("compared_to");
@@ -229,20 +229,29 @@ describe("listComparisons", () => {
   it("skips a comparison with no PAF, and assemblies with none", () => {
     const noPaf = { ...VS_SALI, files: [] };
     expect(
-      listComparisons(
-        { accession: PVP01, producers: [entry([noPaf], "assembly")] },
-        NAMES
-      )
+      listComparisons({
+        accession: PVP01,
+        assembly_names: NAMES,
+        producers: [entry([noPaf], "assembly")],
+      })
     ).toEqual([]);
-    expect(listComparisons({ accession: PVP01, producers: [] }, NAMES)).toEqual(
-      []
-    );
+    expect(
+      listComparisons({
+        accession: PVP01,
+        assembly_names: NAMES,
+        producers: [],
+      })
+    ).toEqual([]);
   });
 
   it("skips a comparison whose latest bundle isn't listed", () => {
     const gone = { ...entry([VS_SALI], "assembly"), latest: "ga-gone" };
     expect(
-      listComparisons({ accession: PVP01, producers: [gone] }, NAMES)
+      listComparisons({
+        accession: PVP01,
+        assembly_names: NAMES,
+        producers: [gone],
+      })
     ).toEqual([]);
   });
 });
@@ -449,8 +458,8 @@ describe("defaultPair and rankPartners", () => {
 });
 
 describe("buildSyntenyConfig", () => {
-  const [fromPvp01] = listComparisons(PVP01_ASSETS, NAMES);
-  const [fromSali] = listComparisons(SALI_ASSETS, NAMES);
+  const [fromPvp01] = listComparisons(PVP01_ASSETS);
+  const [fromSali] = listComparisons(SALI_ASSETS);
   const track = {
     adapter: {
       pafLocation: {
@@ -687,7 +696,7 @@ describe("showPair", () => {
 
 describe("short names", () => {
   it("label JBrowse's assemblies by name, or by accession without one", () => {
-    const [, withUnnamed] = listComparisons(PVP01_ASSETS, NAMES);
+    const [, withUnnamed] = listComparisons(PVP01_ASSETS);
     const config = buildSyntenyConfig(withUnnamed);
     expect(config.assemblies.map(({ displayName }) => displayName)).toEqual([
       "PvP01",
@@ -700,7 +709,7 @@ describe("short names", () => {
 
 describe("buildComparisonDownloads", () => {
   it("offers the PAF and RO-Crate at their stable URLs", () => {
-    const [comparison] = listComparisons(SALI_ASSETS, NAMES);
+    const [comparison] = listComparisons(SALI_ASSETS);
     expect(buildComparisonDownloads(comparison)).toEqual([
       {
         filename: "alignment.paf",
@@ -724,7 +733,7 @@ describe("buildComparisonDownloads", () => {
       await jest.isolateModulesAsync(async () => {
         const { buildComparisonDownloads: build } =
           await import("@brc/views/EntityView/assembly/components/Synteny/utils");
-        const [comparison] = listComparisons(SALI_ASSETS, NAMES);
+        const [comparison] = listComparisons(SALI_ASSETS);
         expect(build(comparison).map((d) => d.url)).toEqual([
           "https://api.example.org/api/v1/assets/files/bundles/ga-pvp01-sali/alignment.paf",
           "https://api.example.org/api/v1/assets/files/bundles/ga-pvp01-sali/ro-crate.zip",

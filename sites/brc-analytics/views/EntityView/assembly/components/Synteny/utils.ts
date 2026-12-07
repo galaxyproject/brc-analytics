@@ -16,14 +16,11 @@ import {
  * The comparisons published for an assembly: each comparison entry's latest
  * bundle that has a PAF, from the assembly's side, whichever side of the
  * comparison it is.
- * @param assets - The assembly's published bundles.
- * @param assemblyNames - Display names by accession.
+ * @param assets - The assembly's published bundles (and referenced display names).
  * @returns The comparisons, in the API's order.
  */
-export function listComparisons(
-  assets: AssemblyAssetsResponse,
-  assemblyNames: Record<string, string>
-): Comparison[] {
+export function listComparisons(assets: AssemblyAssetsResponse): Comparison[] {
+  const names = assets.assembly_names ?? {};
   return assets.producers.flatMap((entry) => {
     const { assembly, compared_to, side } = entry;
     if (!compared_to) return [];
@@ -35,9 +32,9 @@ export function listComparisons(
     return [
       {
         bundle,
-        other: named(other, assemblyNames),
+        other: named(other, names),
         paf,
-        self: named(self, assemblyNames),
+        self: named(self, names),
         side,
       },
     ];
