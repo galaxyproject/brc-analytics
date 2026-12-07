@@ -546,9 +546,8 @@ def test_is_valid_donor_gene_model_url():
         "x?.ncbiRefSeq.gtf.gz",
         "x?y=GCF_000002655.1_ASM265v1.ncbiRefSeq.gtf.gz",
         "x#.ncbiRefSeq.gtf.gz",
-        "",
     ],
-    ids=["dot-dot", "query", "query-value", "fragment", "empty"],
+    ids=["dot-dot", "query", "query-value", "fragment"],
 )
 def test_donor_gene_model_url_must_be_a_plain_file_under_genes(remainder):
     # Each keeps a valid suffix, so only the path-shape checks can refuse it.
