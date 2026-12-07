@@ -786,6 +786,35 @@ def test_inject_crate_properties_requires_create_action():
         inject_crate_properties(raw, property_value_entities({"outcome": "ok"}, [spec]))
 
 
+def _outcome_entities() -> list[dict[str, Any]]:
+    spec = ProducerProperty(name="outcome", type="string", description="Outcome")
+    return property_value_entities({"outcome": "ok"}, [spec])
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        {"@id": "./", "@type": "Dataset", "mainEntity": {"@id": "workflows/x.yml"}},
+        {"@id": "./", "@type": "Dataset"},
+    ],
+    ids=["main-entity-mismatch", "no-main-entity"],
+)
+def test_inject_crate_properties_requires_the_workflow_action(root):
+    # Only a tool step's action: falling back to it would put the bundle's
+    # properties on the wrong run.
+    graph = [
+        root,
+        {
+            "@id": "#step-action",
+            "@type": "CreateAction",
+            "instrument": {"@id": "#some-tool"},
+        },
+    ]
+    raw = json.dumps({"@graph": graph}).encode()
+    with pytest.raises(CrateError, match="no CreateAction whose instrument"):
+        inject_crate_properties(raw, _outcome_entities())
+
+
 # ---------------------------------------------------------------------------
 # End-to-end publisher + API response with properties
 # ---------------------------------------------------------------------------

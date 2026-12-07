@@ -154,6 +154,8 @@ def inject_crate_properties(
             f"the RO-Crate's {RO_CRATE_METADATA} has no CreateAction to attach "
             "properties to"
         )
+    # Galaxy's export gives the workflow run's CreateAction the mainEntity
+    # as instrument; any other action is a tool step's.
     target_action = next(
         (
             action
@@ -161,8 +163,14 @@ def inject_crate_properties(
             if main_entity_id is not None
             and _ref_id(action.get("instrument")) == main_entity_id
         ),
-        actions[0],
+        None,
     )
+    if target_action is None:
+        raise CrateError(
+            f"the RO-Crate's {RO_CRATE_METADATA} has no CreateAction whose "
+            f"instrument is its mainEntity ({main_entity_id}) to attach "
+            "properties to"
+        )
 
     existing_props = target_action.get("additionalProperty")
     if existing_props is None:
