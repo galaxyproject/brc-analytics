@@ -681,6 +681,23 @@ def test_liftoff_stats_reports_medians_not_means():
     assert stats["median_sequence_identity"] == 0.97
 
 
+def test_liftoff_stats_refuses_a_run_with_no_donor_genes(tmp_path):
+    with pytest.raises(PropertyExtractionError, match="no donor genes"):
+        liftoff_stats([], [])
+    # Extra copies and comment lines aren't donor genes either.
+    with pytest.raises(PropertyExtractionError, match="no donor genes"):
+        liftoff_stats(
+            ["##gff-version 3\n", _gene_row("g1_1", extra_copy=1)], ["# none\n", "\n"]
+        )
+
+    gff = tmp_path / "empty.gff3"
+    gff.write_text("##gff-version 3\n", encoding="utf-8")
+    unmapped = tmp_path / "unmapped.txt"
+    unmapped.write_text("", encoding="utf-8")
+    with pytest.raises(PropertyExtractionError, match="no donor genes"):
+        extract_liftoff_stats({"projected-annotations": gff, "unmapped": unmapped})
+
+
 def test_extract_liftoff_stats_empty_and_malformed(tmp_path):
     gff = tmp_path / "empty.gff3"
     gff.write_text("##gff-version 3\n", encoding="utf-8")
