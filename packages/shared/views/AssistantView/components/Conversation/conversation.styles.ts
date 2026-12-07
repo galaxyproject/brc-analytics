@@ -4,8 +4,20 @@ import {
   bpUpMd,
 } from "@databiosphere/findable-ui/lib/styles/common/mixins/breakpoints";
 import styled from "@emotion/styled";
-import { Stack } from "@mui/material";
+import { Alert, Stack } from "@mui/material";
 import { FOOTER_HEIGHT_PROPERTY, GAP } from "./constants";
+
+// MUI offsets an alert's action 4px down and 8px into the alert's right
+// padding. Without the offset, Retry, a text button as tall as the message
+// line, sits on that line and keeps the alert's padding on its right.
+export const StyledAlert = styled(Alert)`
+  &.MuiAlert-root {
+    .MuiAlert-action {
+      margin-right: 0;
+      padding-top: 0;
+    }
+  }
+`;
 
 // The suggestions, any error and the composer, at the end of the conversation.
 // On narrow screens they are kept together at its foot, and a short

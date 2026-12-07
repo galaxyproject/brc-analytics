@@ -1,12 +1,17 @@
 import { ALERT_PROPS } from "@databiosphere/findable-ui/lib/components/common/Alert/constants";
 import { BUTTON_PROPS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/constants";
-import { Alert, Button } from "@mui/material";
+import { Button } from "@mui/material";
 import { type JSX } from "react";
 import { Completion } from "./components/Completion/completion";
 import { Composer } from "./components/Composer/composer";
 import { Messages } from "./components/Messages/messages";
 import { Suggestions } from "./components/Suggestions/suggestions";
-import { StyledEnd, StyledFooter, StyledStack } from "./conversation.styles";
+import {
+  StyledAlert,
+  StyledEnd,
+  StyledFooter,
+  StyledStack,
+} from "./conversation.styles";
 import { useComposerFocus } from "./hooks/UseComposerFocus/hook";
 import { useFooterClearance } from "./hooks/UseFooterClearance/hook";
 import { useLogFocus } from "./hooks/UseLogFocus/hook";
@@ -71,7 +76,7 @@ export const Conversation = ({
         />
         <StyledFooter ref={footerRef}>
           {error && (
-            <Alert
+            <StyledAlert
               {...ALERT_PROPS.STANDARD_ERROR}
               action={
                 onRetry && (
@@ -82,7 +87,7 @@ export const Conversation = ({
               }
             >
               {error}
-            </Alert>
+            </StyledAlert>
           )}
           <Composer
             disabled={disabled}
