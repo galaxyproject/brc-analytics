@@ -815,6 +815,68 @@ def test_inject_crate_properties_requires_the_workflow_action(root):
         inject_crate_properties(raw, _outcome_entities())
 
 
+def _workflow_graph(**action_extra: Any) -> list[dict[str, Any]]:
+    return [
+        {"@id": "./", "@type": "Dataset", "mainEntity": {"@id": "wf.yml"}},
+        {
+            "@id": "#run",
+            "@type": "CreateAction",
+            "instrument": {"@id": "wf.yml"},
+            **action_extra,
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    "raw, match",
+    [
+        (b"{not json", "isn't valid JSON"),
+        (b"[]", "no @graph list"),
+        (b'{"@context": "x"}', "no @graph list"),
+        (b'{"@graph": {"@id": "./"}}', "no @graph list"),
+        (b'{"@graph": ["./"]}', "entries must be objects"),
+    ],
+    ids=["invalid-json", "not-an-object", "no-graph", "graph-not-a-list", "scalar"],
+)
+def test_inject_crate_properties_rejects_malformed_metadata(raw, match):
+    with pytest.raises(CrateError, match=match):
+        inject_crate_properties(raw, _outcome_entities())
+
+
+def test_inject_crate_properties_refuses_an_existing_property_id():
+    graph = [*_workflow_graph(), {"@id": "#brc-property-outcome", "name": "x"}]
+    raw = json.dumps({"@graph": graph}).encode()
+    with pytest.raises(CrateError, match="already has #brc-property-outcome"):
+        inject_crate_properties(raw, _outcome_entities())
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [{"@id": "#theirs"}, [{"@id": "#theirs"}]],
+    ids=["single", "list"],
+)
+def test_inject_crate_properties_keeps_existing_additional_properties(existing):
+    graph = _workflow_graph(additionalProperty=existing)
+    raw = json.dumps({"@graph": graph}).encode()
+    crate = json.loads(inject_crate_properties(raw, _outcome_entities()))
+    action = next(n for n in crate["@graph"] if n["@id"] == "#run")
+    assert action["additionalProperty"] == [
+        {"@id": "#theirs"},
+        {"@id": "#brc-property-outcome"},
+    ]
+
+
+def test_strip_crate_requires_root_metadata_for_properties(tmp_path):
+    exported = tmp_path / "exported.zip"
+    with zipfile.ZipFile(exported, "w") as zf:
+        zf.writestr("jobs_attrs.txt", "[]")
+        zf.writestr("datasets/ro-crate-metadata.json", b'{"nested": true}')
+    with pytest.raises(CrateError, match="has no ro-crate-metadata.json"):
+        strip_crate(exported, tmp_path / "ro-crate.zip", _outcome_entities())
+    # Without properties to record, a crate with no root metadata is fine.
+    strip_crate(exported, tmp_path / "plain.zip")
+
+
 # ---------------------------------------------------------------------------
 # End-to-end publisher + API response with properties
 # ---------------------------------------------------------------------------
