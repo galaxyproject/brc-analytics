@@ -46,9 +46,14 @@ from app.services.asset_crate import (
 )
 from app.services.asset_galaxy import GalaxyClient
 from app.services.asset_properties import (
+    EXTRACTORS,
     PropertyExtractionError,
+    extract_idxstats_summary,
     extract_liftoff_stats,
+    extract_paf_stats,
+    idxstats_summary,
     liftoff_stats,
+    paf_stats,
 )
 from app.services.asset_publisher import (
     AssetPublisher,
@@ -1089,3 +1094,87 @@ def test_tbi_magic_accepts_valid_tabix_index():
 def test_shipped_workflows_pass_gxformat2_out_validation():
     registry = ProducerRegistry.load(ASSETS_DIR)
     assert registry.get("annotation-liftover", 1).id == "annotation-liftover"
+
+
+def test_extractors_registry_includes_paf_and_idxstats():
+    assert "paf-stats" in EXTRACTORS
+    assert "idxstats-summary" in EXTRACTORS
+
+
+def test_paf_stats_separates_primary_and_secondary():
+    lines = [
+        # primary hit: 900 matches / 1000 block_len
+        "q1\t2000\t0\t1000\t+\tt1\t5000\t100\t1100\t900\t1000\t60\ttp:A:P\tcm:i:50",
+        # second primary hit: 450 matches / 500 block_len
+        "q2\t1000\t0\t500\t-\tt2\t3000\t200\t700\t450\t500\t60\ttp:A:P",
+        # secondary hit: should NOT inflate aligned/matching bases
+        "q1\t2000\t0\t1000\t+\tt2\t3000\t500\t1500\t500\t1000\t0\ttp:A:S",
+        "",
+    ]
+    props = paf_stats(lines)
+    assert props == {
+        "outcome": "ok",
+        "primary_alignments": 2,
+        "secondary_alignments": 1,
+        "target_sequences_aligned": 2,
+        "query_sequences_aligned": 2,
+        "aligned_bases": 1500,
+        "matching_bases": 1350,
+        "mean_sequence_identity": 0.9,
+    }
+
+
+def test_paf_stats_empty_and_malformed():
+    assert paf_stats([])["outcome"] == "empty"
+    assert paf_stats([])["mean_sequence_identity"] == 0.0
+
+    with pytest.raises(PropertyExtractionError, match="expected at least 12"):
+        paf_stats(["too\tfew\tcolumns"])
+
+    with pytest.raises(PropertyExtractionError, match="exceeds block length"):
+        paf_stats(["q1\t100\t0\t50\t+\tt1\t100\t0\t50\t60\t50\t60"])
+
+    with pytest.raises(PropertyExtractionError, match="non-negative integer"):
+        paf_stats(["q1\t100\t0\t50\t+\tt1\t100\t0\t50\t-5\t50\t60"])
+
+
+def test_extract_paf_stats_reads_gzipped_file(tmp_path: Path):
+    paf_gz = tmp_path / "alignment.paf.gz"
+    with gzip.open(paf_gz, "wt", encoding="utf-8") as fh:
+        fh.write("q1\t1000\t0\t500\t+\tt1\t2000\t0\t500\t490\t500\t60\ttp:A:P\n")
+    props = extract_paf_stats({"alignment": paf_gz})
+    assert props["outcome"] == "ok"
+    assert props["mean_sequence_identity"] == 0.98
+
+
+def test_idxstats_summary_computes_mapped_pct_and_handles_star():
+    lines = [
+        "chr1\t10000\t800\t20",
+        "chr2\t5000\t200\t30",
+        "*\t0\t0\t200",
+    ]
+    props = idxstats_summary(lines)
+    assert props == {
+        "outcome": "ok",
+        "reference_sequences": 2,
+        "reference_length_bp": 15000,
+        "mapped_reads": 1000,
+        "unmapped_reads": 250,
+        "pct_mapped_reads": 80.0,
+    }
+
+
+def test_idxstats_summary_empty_malformed_and_file_extractor(tmp_path: Path):
+    assert idxstats_summary([])["outcome"] == "empty"
+    assert idxstats_summary(["*\t0\t0\t100"])["outcome"] == "empty"
+
+    with pytest.raises(PropertyExtractionError, match="expected 4"):
+        idxstats_summary(["chr1\t100\t10"])
+
+    with pytest.raises(PropertyExtractionError, match="non-negative integer"):
+        idxstats_summary(["chr1\t100\tabc\t0"])
+
+    stats_path = tmp_path / "idxstats.tabular"
+    stats_path.write_text("chr1\t1000\t90\t10\n", encoding="utf-8")
+    props = extract_idxstats_summary({"mapping-stats": stats_path})
+    assert props["pct_mapped_reads"] == 90.0

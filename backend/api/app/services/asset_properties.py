@@ -200,9 +200,147 @@ def extract_liftoff_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]
         ) from exc
 
 
+def _non_negative_int(raw: str, label: str, lineno: int) -> int:
+    if not raw.isascii() or not raw.isdigit():
+        raise PropertyExtractionError(
+            f"{label} line {lineno}: expected non-negative integer, got {raw!r}"
+        )
+    return int(raw)
+
+
+def paf_stats(paf_lines: Iterable[str]) -> Dict[str, PropertyValue]:
+    """Compute scalar alignment metrics from minimap2 PAF lines.
+
+    Counts primary and secondary (`tp:A:S`) alignments separately and aggregates
+    aligned/matching bases over primary alignments only so repeat secondary hits
+    do not inflate aligned totals or mean sequence identity.
+    """
+    primary_alignments = 0
+    secondary_alignments = 0
+    aligned_bases = 0
+    matching_bases = 0
+    query_seqs = set()
+    target_seqs = set()
+
+    for lineno, line in enumerate(paf_lines, 1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        columns = stripped.split("\t")
+        if len(columns) < 12:
+            raise PropertyExtractionError(
+                f"alignment line {lineno} has {len(columns)} columns, "
+                "expected at least 12"
+            )
+        _non_negative_int(columns[1], "alignment", lineno)
+        _non_negative_int(columns[6], "alignment", lineno)
+        matches = _non_negative_int(columns[9], "alignment", lineno)
+        block_len = _non_negative_int(columns[10], "alignment", lineno)
+        if matches > block_len:
+            raise PropertyExtractionError(
+                f"alignment line {lineno}: matching bases ({matches}) exceeds "
+                f"block length ({block_len})"
+            )
+        query_seqs.add(columns[0])
+        target_seqs.add(columns[5])
+        if "tp:A:S" in columns[12:]:
+            secondary_alignments += 1
+        else:
+            primary_alignments += 1
+            matching_bases += matches
+            aligned_bases += block_len
+
+    mean_identity = (
+        round(matching_bases / aligned_bases, 4) if aligned_bases > 0 else 0.0
+    )
+    outcome = "empty" if primary_alignments == 0 else "ok"
+    return {
+        "outcome": outcome,
+        "primary_alignments": primary_alignments,
+        "secondary_alignments": secondary_alignments,
+        "target_sequences_aligned": len(target_seqs),
+        "query_sequences_aligned": len(query_seqs),
+        "aligned_bases": aligned_bases,
+        "matching_bases": matching_bases,
+        "mean_sequence_identity": mean_identity,
+    }
+
+
+def extract_paf_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]:
+    """Read an alignment PAF (plain or gzipped) and compute scalar PAF metrics."""
+    paf_path = files["alignment"]
+    try:
+        with _open_text(paf_path) as fh:
+            return paf_stats(fh)
+    except (OSError, UnicodeDecodeError, gzip.BadGzipFile) as exc:
+        raise PropertyExtractionError(
+            f"couldn't read alignment file {paf_path.name}: {exc}"
+        ) from exc
+
+
+def idxstats_summary(idxstats_lines: Iterable[str]) -> Dict[str, PropertyValue]:
+    """Compute scalar mapping metrics from `samtools idxstats` tabular output."""
+    reference_sequences = 0
+    reference_length_bp = 0
+    mapped_reads = 0
+    unmapped_reads = 0
+
+    for lineno, line in enumerate(idxstats_lines, 1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        columns = stripped.split("\t")
+        if len(columns) < 4:
+            raise PropertyExtractionError(
+                f"mapping-stats line {lineno} has {len(columns)} columns, expected 4"
+            )
+        seq_len = _non_negative_int(columns[1], "mapping-stats", lineno)
+        mapped = _non_negative_int(columns[2], "mapping-stats", lineno)
+        unmapped = _non_negative_int(columns[3], "mapping-stats", lineno)
+        if columns[0] != "*":
+            reference_sequences += 1
+            reference_length_bp += seq_len
+        mapped_reads += mapped
+        unmapped_reads += unmapped
+
+    total_reads = mapped_reads + unmapped_reads
+    pct_mapped = (
+        round(100.0 * mapped_reads / total_reads, 2) if total_reads > 0 else 0.0
+    )
+    outcome = "empty" if mapped_reads == 0 else "ok"
+    return {
+        "outcome": outcome,
+        "reference_sequences": reference_sequences,
+        "reference_length_bp": reference_length_bp,
+        "mapped_reads": mapped_reads,
+        "unmapped_reads": unmapped_reads,
+        "pct_mapped_reads": pct_mapped,
+    }
+
+
+def extract_idxstats_summary(files: Mapping[str, Path]) -> Dict[str, PropertyValue]:
+    """Read a `samtools idxstats` file and compute scalar mapping metrics."""
+    stats_path = files["mapping-stats"]
+    try:
+        with _open_text(stats_path) as fh:
+            return idxstats_summary(fh)
+    except (OSError, UnicodeDecodeError, gzip.BadGzipFile) as exc:
+        raise PropertyExtractionError(
+            f"couldn't read mapping-stats file {stats_path.name}: {exc}"
+        ) from exc
+
+
 EXTRACTORS: Mapping[str, PropertyExtractor] = {
     "liftoff-stats": PropertyExtractor(
         roles=frozenset({"projected-annotations", "unmapped"}),
         extract=extract_liftoff_stats,
+    ),
+    "paf-stats": PropertyExtractor(
+        roles=frozenset({"alignment"}),
+        extract=extract_paf_stats,
+    ),
+    "idxstats-summary": PropertyExtractor(
+        roles=frozenset({"mapping-stats"}),
+        extract=extract_idxstats_summary,
     ),
 }
