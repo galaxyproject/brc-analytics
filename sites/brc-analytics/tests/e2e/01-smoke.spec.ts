@@ -16,6 +16,7 @@ const PAGES = [
   { name: "Priority Pathogens", url: "/data/priority-pathogens" },
   { name: "Roadmap", url: "/roadmap" },
   { name: "Calendar", url: "/calendar" },
+  { name: "Curated Datasets", url: "/data/curated-datasets" },
 ];
 
 test.describe("BRC Analytics - UI Smoke Tests", () => {
@@ -52,6 +53,18 @@ test.describe("BRC Analytics - UI Smoke Tests", () => {
       await expect(page.locator("h1").first()).toBeVisible();
     });
   }
+
+  test("curated datasets page should state the inclusion criterion", async ({
+    page,
+  }) => {
+    await page.goto("/data/curated-datasets");
+
+    await expect(
+      page.getByText(
+        "Curated datasets are datasets produced from workflows using assemblies in the BRC Analytics catalog."
+      )
+    ).toBeVisible();
+  });
 
   test("assembly page should have its own title and description", async ({
     page,
