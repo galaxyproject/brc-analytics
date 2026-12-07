@@ -1,6 +1,8 @@
 """Tests for the asset API: the assembly and bundle routes, and the
 resolver's three URL forms."""
 
+import json
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -9,8 +11,9 @@ from app import main
 from app.api.v1 import assets
 from app.core import dependencies
 from app.core.config import get_settings
-from app.core.dependencies import get_asset_catalog
+from app.core.dependencies import get_asset_catalog, get_catalog_data
 from app.services.asset_catalog import AssetCatalog
+from app.services.catalog_data import CatalogData
 from tests.test_asset_catalog import OTHER_ACCESSION, make_manifest
 from tests.test_asset_models import ACCESSION
 
@@ -38,11 +41,19 @@ def versions():
 
 
 @pytest.fixture
-def client(versions):
+def empty_catalog_data(tmp_path):
+    for name in ("assemblies.json", "organisms.json", "workflows.json"):
+        (tmp_path / name).write_text("[]")
+    return CatalogData(str(tmp_path))
+
+
+@pytest.fixture
+def client(versions, empty_catalog_data):
     catalog = AssetCatalog(versions.values())
     app = FastAPI()
     app.include_router(assets.router, prefix=assets.ASSETS_PREFIX)
     app.dependency_overrides[get_asset_catalog] = lambda: catalog
+    app.dependency_overrides[get_catalog_data] = lambda: empty_catalog_data
     return TestClient(app)
 
 
@@ -93,7 +104,11 @@ def test_assembly_files_carry_both_urls(client, versions):
 def test_assembly_with_nothing_published(client):
     response = client.get(f"{PREFIX}/assemblies/{OTHER_ACCESSION}")
     assert response.status_code == 200
-    assert response.json() == {"accession": OTHER_ACCESSION, "producers": []}
+    assert response.json() == {
+        "accession": OTHER_ACCESSION,
+        "assembly_names": {},
+        "producers": [],
+    }
 
 
 @pytest.mark.parametrize(
@@ -254,12 +269,65 @@ def comparisons():
 
 
 @pytest.fixture
-def comparison_client(versions, comparisons):
+def comparison_client(versions, comparisons, empty_catalog_data):
     catalog = AssetCatalog([*versions.values(), *comparisons.values()])
     app = FastAPI()
     app.include_router(assets.router, prefix=assets.ASSETS_PREFIX)
     app.dependency_overrides[get_asset_catalog] = lambda: catalog
+    app.dependency_overrides[get_catalog_data] = lambda: empty_catalog_data
     return TestClient(app)
+
+
+def test_assembly_returns_display_names_for_referenced_assemblies(
+    tmp_path, comparisons
+):
+    (tmp_path / "organisms.json").write_text("[]")
+    (tmp_path / "workflows.json").write_text("[]")
+    (tmp_path / "assemblies.json").write_text(
+        json.dumps(
+            [
+                {"accession": ACCESSION, "strainName": "Raw Strain"},
+                {"accession": OTHER_ACCESSION, "strainName": "Salvador I"},
+                {"accession": "GCF_999999999.1", "strainName": "Unrelated"},
+            ]
+        )
+    )
+    (tmp_path / "pangenomes.json").write_text(
+        json.dumps(
+            [
+                {
+                    "speciesTaxonomyId": "5855",
+                    "members": [
+                        {"accession": ACCESSION, "name": "PvP01"},
+                        {"accession": THIRD_ACCESSION, "name": "Pangenome Only"},
+                    ],
+                }
+            ]
+        )
+    )
+    catalog_data = CatalogData(str(tmp_path))
+    catalog = AssetCatalog(comparisons.values())
+    app = FastAPI()
+    app.include_router(assets.router, prefix=assets.ASSETS_PREFIX)
+    app.dependency_overrides[get_asset_catalog] = lambda: catalog
+    app.dependency_overrides[get_catalog_data] = lambda: catalog_data
+    api = TestClient(app)
+
+    # Pangenome name overrides strainName, pangenome-only member is named, and
+    # unrelated catalog assemblies are omitted.
+    body = api.get(f"{PREFIX}/assemblies/{ACCESSION}").json()
+    assert body["assembly_names"] == {
+        ACCESSION: "PvP01",
+        OTHER_ACCESSION: "Salvador I",
+        THIRD_ACCESSION: "Pangenome Only",
+    }
+
+    # Compared side gets only the names referenced in its own comparisons.
+    other_body = api.get(f"{PREFIX}/assemblies/{OTHER_ACCESSION}").json()
+    assert other_body["assembly_names"] == {
+        ACCESSION: "PvP01",
+        OTHER_ACCESSION: "Salvador I",
+    }
 
 
 def listing(client, accession):
