@@ -148,7 +148,7 @@ function renderSection(accession: string): {
   const { container } = render(
     <ThemeProvider theme={createBrcTheme()}>
       <QueryClientProvider client={queryClient}>
-        <Synteny accession={accession} assemblyNames={NAMES} />
+        <Synteny accession={accession} />
       </QueryClientProvider>
     </ThemeProvider>
   );
@@ -161,10 +161,14 @@ function renderSection(accession: string): {
  * @returns An object shaped like ky's response promise.
  */
 function respond(body: unknown): { json: () => Promise<unknown> } {
-  return {
-    json: () =>
-      body instanceof Error ? Promise.reject(body) : Promise.resolve(body),
-  };
+  if (body instanceof Error) {
+    return { json: () => Promise.reject(body) };
+  }
+  const payload =
+    body && typeof body === "object" && !("assembly_names" in body)
+      ? { assembly_names: NAMES, ...(body as Record<string, unknown>) }
+      : body;
+  return { json: () => Promise.resolve(payload) };
 }
 
 /**
@@ -510,7 +514,7 @@ describe("Synteny's pickers", () => {
     const page = (accession: string): JSX.Element => (
       <ThemeProvider theme={createBrcTheme()}>
         <QueryClientProvider client={queryClient}>
-          <Synteny accession={accession} assemblyNames={NAMES} />
+          <Synteny accession={accession} />
         </QueryClientProvider>
       </ThemeProvider>
     );
