@@ -667,6 +667,20 @@ def test_liftoff_stats_thresholds_and_outcomes():
     assert below_80["outcome"] == "partial"
 
 
+def test_liftoff_stats_reports_medians_not_means():
+    # One badly mapped gene among three drags a mean well below the median.
+    stats = liftoff_stats(
+        [
+            _gene_row("g1", coverage=1.0, seq_id=0.99),
+            _gene_row("g2", coverage=0.1, seq_id=0.3),
+            _gene_row("g3", coverage=0.95, seq_id=0.97),
+        ],
+        [],
+    )
+    assert stats["median_coverage"] == 0.95
+    assert stats["median_sequence_identity"] == 0.97
+
+
 def test_extract_liftoff_stats_empty_and_malformed(tmp_path):
     gff = tmp_path / "empty.gff3"
     gff.write_text("##gff-version 3\n", encoding="utf-8")
