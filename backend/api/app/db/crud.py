@@ -415,6 +415,18 @@ async def create_kmindex_submission(
     return row
 
 
+async def get_kmindex_query_bases(
+    session: AsyncSession, galaxy_job_ids: list[str]
+) -> dict[str, int]:
+    """Each listed job's recorded query size, for the jobs that have a row."""
+    result = await session.execute(
+        select(KmindexSubmission.galaxy_job_id, KmindexSubmission.query_bases).where(
+            KmindexSubmission.galaxy_job_id.in_(galaxy_job_ids)
+        )
+    )
+    return {job_id: bases for job_id, bases in result.all()}
+
+
 async def list_kmindex_submissions_for_user(
     session: AsyncSession, user_id: uuid.UUID, *, limit: int, offset: int
 ) -> tuple[list[KmindexSubmission], int]:
