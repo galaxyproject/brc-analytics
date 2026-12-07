@@ -34,6 +34,7 @@ from app.models.assets import (
     RecipeInput,
     Subject,
     bundle_id,
+    check_properties,
     recipe_hash,
     run_hash,
 )
@@ -1096,9 +1097,138 @@ def test_shipped_workflows_pass_gxformat2_out_validation():
     assert registry.get("annotation-liftover", 1).id == "annotation-liftover"
 
 
-def test_extractors_registry_includes_paf_and_idxstats():
+def test_paf_stats_matches_declared_producer_schema():
+    producer = Producer(
+        id="genome-alignment",
+        version=2,
+        title="Genome alignment",
+        workflow=ProducerWorkflow(file="workflows/genome-alignment.gxwf.yml"),
+        inputs=[
+            ProducerInput(label="target", datatype="fasta", source="assembly_fasta"),
+            ProducerInput(
+                label="query", datatype="fasta", source="compared_assembly_fasta"
+            ),
+        ],
+        outputs=[
+            ProducerOutput(
+                label="alignment",
+                role="alignment",
+                filename="alignment.paf",
+                datatype="paf",
+            )
+        ],
+        property_extractor="paf-stats",
+        properties=[
+            ProducerProperty(
+                name="outcome",
+                type="string",
+                description="Alignment summary outcome.",
+                enum=["ok", "empty"],
+            ),
+            ProducerProperty(
+                name="primary_alignments",
+                type="integer",
+                description="Primary alignment count.",
+            ),
+            ProducerProperty(
+                name="secondary_alignments",
+                type="integer",
+                description="Secondary alignment count.",
+            ),
+            ProducerProperty(
+                name="target_sequences_aligned",
+                type="integer",
+                description="Distinct target sequences with primary hits.",
+            ),
+            ProducerProperty(
+                name="query_sequences_aligned",
+                type="integer",
+                description="Distinct query sequences with primary hits.",
+            ),
+            ProducerProperty(
+                name="aligned_bases",
+                type="integer",
+                description="Total primary alignment block bases.",
+                unit="bp",
+            ),
+            ProducerProperty(
+                name="matching_bases",
+                type="integer",
+                description="Total primary matching bases.",
+                unit="bp",
+            ),
+            ProducerProperty(
+                name="mean_sequence_identity",
+                type="number",
+                description="Primary matching_bases / aligned_bases.",
+            ),
+        ],
+    )
     assert "paf-stats" in EXTRACTORS
+    props = paf_stats(
+        ["q1\t2000\t0\t1000\t+\tt1\t5000\t100\t1100\t900\t1000\t60\ttp:A:P"]
+    )
+    check_properties(props, producer)
+    check_properties(paf_stats([]), producer)
+
+
+def test_idxstats_summary_matches_declared_producer_schema():
+    producer = Producer(
+        id="read-coverage",
+        version=2,
+        title="Read coverage",
+        workflow=ProducerWorkflow(file="workflows/read-coverage.gxwf.yml"),
+        inputs=[
+            ProducerInput(label="genome", datatype="fasta", source="assembly_fasta"),
+        ],
+        outputs=[
+            ProducerOutput(
+                label="mapping_stats",
+                role="mapping-stats",
+                filename="mapping-stats.tsv",
+                datatype="tabular",
+            )
+        ],
+        property_extractor="idxstats-summary",
+        properties=[
+            ProducerProperty(
+                name="outcome",
+                type="string",
+                description="Mapping summary outcome.",
+                enum=["ok", "empty"],
+            ),
+            ProducerProperty(
+                name="reference_sequences",
+                type="integer",
+                description="Reference sequence count.",
+            ),
+            ProducerProperty(
+                name="reference_length_bp",
+                type="integer",
+                description="Total reference length.",
+                unit="bp",
+            ),
+            ProducerProperty(
+                name="mapped_reads",
+                type="integer",
+                description="Mapped alignment records.",
+            ),
+            ProducerProperty(
+                name="unmapped_reads",
+                type="integer",
+                description="Unmapped alignment records.",
+            ),
+            ProducerProperty(
+                name="pct_mapped_reads",
+                type="number",
+                description="Percentage of mapped records.",
+                unit="%",
+            ),
+        ],
+    )
     assert "idxstats-summary" in EXTRACTORS
+    check_properties(idxstats_summary(["chr1\t1000\t90\t10", "*\t0\t0\t5"]), producer)
+    check_properties(idxstats_summary([]), producer)
 
 
 def test_paf_stats_separates_primary_and_secondary():
@@ -1106,16 +1236,18 @@ def test_paf_stats_separates_primary_and_secondary():
         # primary hit: 900 matches / 1000 block_len
         "q1\t2000\t0\t1000\t+\tt1\t5000\t100\t1100\t900\t1000\t60\ttp:A:P\tcm:i:50",
         # second primary hit: 450 matches / 500 block_len
-        "q2\t1000\t0\t500\t-\tt2\t3000\t200\t700\t450\t500\t60\ttp:A:P",
-        # secondary hit: should NOT inflate aligned/matching bases
-        "q1\t2000\t0\t1000\t+\tt2\t3000\t500\t1500\t500\t1000\t0\ttp:A:S",
+        "q2\t1000\t0\t500\t-\tt2\t3000\t200\t700\t450\t500\t60\ttp:A:I",
+        # secondary hit on a distinct target: must NOT inflate primary totals or seq counts
+        "q3\t2000\t0\t1000\t+\tt3\t3000\t500\t1500\t500\t1000\t0\ttp:A:S",
+        # secondary inversion hit on a distinct target: also secondary
+        "q4\t2000\t0\t1000\t-\tt4\t3000\t500\t1500\t500\t1000\t0\ttp:A:i",
         "",
     ]
     props = paf_stats(lines)
     assert props == {
         "outcome": "ok",
         "primary_alignments": 2,
-        "secondary_alignments": 1,
+        "secondary_alignments": 2,
         "target_sequences_aligned": 2,
         "query_sequences_aligned": 2,
         "aligned_bases": 1500,
@@ -1124,27 +1256,80 @@ def test_paf_stats_separates_primary_and_secondary():
     }
 
 
-def test_paf_stats_empty_and_malformed():
-    assert paf_stats([])["outcome"] == "empty"
-    assert paf_stats([])["mean_sequence_identity"] == 0.0
-
-    with pytest.raises(PropertyExtractionError, match="expected at least 12"):
-        paf_stats(["too\tfew\tcolumns"])
-
-    with pytest.raises(PropertyExtractionError, match="exceeds block length"):
-        paf_stats(["q1\t100\t0\t50\t+\tt1\t100\t0\t50\t60\t50\t60"])
-
-    with pytest.raises(PropertyExtractionError, match="non-negative integer"):
-        paf_stats(["q1\t100\t0\t50\t+\tt1\t100\t0\t50\t-5\t50\t60"])
+def test_paf_stats_secondary_only_is_empty_with_zero_sequence_counts():
+    props = paf_stats(
+        ["q1\t2000\t0\t1000\t+\tt1\t5000\t100\t1100\t900\t1000\t0\ttp:A:S"]
+    )
+    assert props["outcome"] == "empty"
+    assert props["primary_alignments"] == 0
+    assert props["secondary_alignments"] == 1
+    assert props["query_sequences_aligned"] == 0
+    assert props["target_sequences_aligned"] == 0
+    assert props["mean_sequence_identity"] == 0.0
 
 
-def test_extract_paf_stats_reads_gzipped_file(tmp_path: Path):
+@pytest.mark.parametrize(
+    "bad_line, match",
+    [
+        ("too\tfew\tcolumns", "expected at least 12"),
+        # leading tab must not shift columns left
+        (
+            "\t100\t0\t50\t+\tt1\t100\t0\t50\t50\t50\t60\ttp:A:P",
+            "invalid query name",
+        ),
+        # BED12 row must not masquerade as PAF
+        (
+            "chr1\t100\t200\tgene1\t0\t+\t100\t200\t0\t1\t100\t0",
+            "non-negative integer",
+        ),
+        # invalid strand
+        ("q1\t100\t0\t50\t*\tt1\t100\t0\t50\t50\t50\t60", "invalid strand"),
+        # inverted / out-of-bounds coordinates
+        ("q1\t100\t60\t50\t+\tt1\t100\t0\t50\t50\t50\t60", "invalid query interval"),
+        ("q1\t100\t0\t50\t+\tt1\t100\t0\t150\t50\t50\t60", "invalid target interval"),
+        # zero-length block
+        (
+            "q1\t100\t0\t50\t+\tt1\t100\t0\t50\t0\t0\t60",
+            "block length must be positive",
+        ),
+        # matches > block_len
+        ("q1\t100\t0\t50\t+\tt1\t100\t0\t50\t60\t50\t60", "exceeds block length"),
+        # negative int
+        ("q1\t100\t0\t50\t+\tt1\t100\t0\t50\t-5\t50\t60", "non-negative integer"),
+        # mapq > 255
+        ("q1\t100\t0\t50\t+\tt1\t100\t0\t50\t50\t50\t300", "mapq"),
+        # duplicate / unknown tp tag
+        (
+            "q1\t100\t0\t50\t+\tt1\t100\t0\t50\t50\t50\t60\ttp:A:P\ttp:A:S",
+            "duplicate tp",
+        ),
+        ("q1\t100\t0\t50\t+\tt1\t100\t0\t50\t50\t50\t60\ttp:A:X", "unknown tp"),
+    ],
+)
+def test_paf_stats_rejects_malformed_lines(bad_line, match):
+    with pytest.raises(PropertyExtractionError, match=match):
+        paf_stats([bad_line])
+
+
+def test_extract_paf_stats_reads_gzipped_and_rejects_corrupt_gzip(tmp_path: Path):
     paf_gz = tmp_path / "alignment.paf.gz"
-    with gzip.open(paf_gz, "wt", encoding="utf-8") as fh:
-        fh.write("q1\t1000\t0\t500\t+\tt1\t2000\t0\t500\t490\t500\t60\ttp:A:P\n")
+    payload = gzip.compress(
+        b"q1\t1000\t0\t500\t+\tt1\t2000\t0\t500\t490\t500\t60\ttp:A:P\n"
+    )
+    paf_gz.write_bytes(payload)
     props = extract_paf_stats({"alignment": paf_gz})
     assert props["outcome"] == "ok"
     assert props["mean_sequence_identity"] == 0.98
+
+    truncated = tmp_path / "truncated.paf.gz"
+    truncated.write_bytes(payload[:-6])
+    with pytest.raises(PropertyExtractionError, match="couldn't read alignment"):
+        extract_paf_stats({"alignment": truncated})
+
+    corrupt = tmp_path / "corrupt.paf.gz"
+    corrupt.write_bytes(payload[:12] + b"\xff" * 20)
+    with pytest.raises(PropertyExtractionError, match="couldn't read alignment"):
+        extract_paf_stats({"alignment": corrupt})
 
 
 def test_idxstats_summary_computes_mapped_pct_and_handles_star():
@@ -1164,17 +1349,47 @@ def test_idxstats_summary_computes_mapped_pct_and_handles_star():
     }
 
 
-def test_idxstats_summary_empty_malformed_and_file_extractor(tmp_path: Path):
+@pytest.mark.parametrize(
+    "bad_lines, match",
+    [
+        (["chr1\t100\t10"], "expected 4"),
+        (["chr1\t100\t10\t5\textra"], "expected 4"),
+        (["\t100\t50\t10\t0"], "expected 4"),
+        (["\t100\t50\t10"], "invalid reference name"),
+        (["chr1\t100\tabc\t0"], "non-negative integer"),
+        (["chr1\t100\t10\t0", "chr1\t100\t20\t0"], "duplicate reference"),
+        (["*\t0\t0\t10", "*\t0\t0\t20"], "duplicate reference"),
+        (["*\t1000\t500\t0"], "must have length 0 and mapped 0"),
+    ],
+)
+def test_idxstats_summary_rejects_malformed_lines(bad_lines, match):
+    with pytest.raises(PropertyExtractionError, match=match):
+        idxstats_summary(bad_lines)
+
+
+def test_extract_idxstats_and_liftoff_reject_truncated_gzip(tmp_path: Path):
     assert idxstats_summary([])["outcome"] == "empty"
     assert idxstats_summary(["*\t0\t0\t100"])["outcome"] == "empty"
 
-    with pytest.raises(PropertyExtractionError, match="expected 4"):
-        idxstats_summary(["chr1\t100\t10"])
-
-    with pytest.raises(PropertyExtractionError, match="non-negative integer"):
-        idxstats_summary(["chr1\t100\tabc\t0"])
-
     stats_path = tmp_path / "idxstats.tabular"
     stats_path.write_text("chr1\t1000\t90\t10\n", encoding="utf-8")
-    props = extract_idxstats_summary({"mapping-stats": stats_path})
-    assert props["pct_mapped_reads"] == 90.0
+    assert (
+        extract_idxstats_summary({"mapping-stats": stats_path})["pct_mapped_reads"]
+        == 90.0
+    )
+
+    trunc_idx = tmp_path / "idxstats.tabular.gz"
+    trunc_idx.write_bytes(gzip.compress(b"chr1\t1000\t90\t10\n")[:-6])
+    with pytest.raises(PropertyExtractionError, match="couldn't read mapping-stats"):
+        extract_idxstats_summary({"mapping-stats": trunc_idx})
+
+    trunc_gff = tmp_path / "proj.gff3.gz"
+    trunc_gff.write_bytes(gzip.compress(SAMPLE_GFF3.encode("utf-8"))[:-8])
+    unmapped = tmp_path / "unmapped.txt"
+    unmapped.write_text(SAMPLE_UNMAPPED, encoding="utf-8")
+    with pytest.raises(
+        PropertyExtractionError, match="couldn't read projected-annotations"
+    ):
+        extract_liftoff_stats(
+            {"projected-annotations": trunc_gff, "unmapped": unmapped}
+        )

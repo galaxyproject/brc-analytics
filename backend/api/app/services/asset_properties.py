@@ -11,9 +11,22 @@ and records on the bundle manifest.
 import gzip
 import math
 import statistics
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, Iterable, List, Mapping, TextIO
+from typing import (
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    TextIO,
+    Tuple,
+)
 from urllib.parse import unquote
 
 from app.models.assets import PropertyValue
@@ -21,6 +34,10 @@ from app.models.assets import PropertyValue
 GZIP_MAGIC = b"\x1f\x8b"
 LOW_TRANSFER_RATE_PCT = 80.0
 HIGH_PARTIAL_RATE_RATIO = 0.10
+# OSError covers BadGzipFile; EOFError and zlib.error cover truncated/corrupt gzip.
+_READ_ERRORS = (OSError, EOFError, zlib.error, UnicodeDecodeError)
+_SECONDARY_TP_TAGS = frozenset({"S", "i"})
+_VALID_TP_TAGS = frozenset({"P", "S", "I", "i"})
 
 
 class PropertyExtractionError(ValueError):
@@ -180,24 +197,80 @@ def liftoff_stats(
     }
 
 
+def _read_role(
+    files: Mapping[str, Path],
+    role: str,
+    parse: Callable[[Iterable[str]], Dict[str, PropertyValue]],
+) -> Dict[str, PropertyValue]:
+    path = files[role]
+    try:
+        with _open_text(path) as fh:
+            return parse(fh)
+    except _READ_ERRORS as exc:
+        raise PropertyExtractionError(
+            f"couldn't read {role} file {path.name}: {exc}"
+        ) from exc
+
+
+def _checked_lines(fh: TextIO, role: str, name: str) -> Iterator[str]:
+    try:
+        yield from fh
+    except _READ_ERRORS as exc:
+        raise PropertyExtractionError(
+            f"couldn't read {role} file {name}: {exc}"
+        ) from exc
+
+
 def extract_liftoff_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]:
     """Read projected-annotations (plain or bgzipped GFF3) and unmapped files
     and compute Liftoff transfer metrics."""
     annotations_path = files["projected-annotations"]
     unmapped_path = files["unmapped"]
     try:
-        with _open_text(annotations_path) as ann_fh:
-            try:
-                with _open_text(unmapped_path) as unm_fh:
-                    return liftoff_stats(ann_fh, unm_fh)
-            except (OSError, UnicodeDecodeError, gzip.BadGzipFile) as exc:
-                raise PropertyExtractionError(
-                    f"couldn't read unmapped file {unmapped_path.name}: {exc}"
-                ) from exc
-    except (OSError, UnicodeDecodeError, gzip.BadGzipFile) as exc:
+        ann_ctx = _open_text(annotations_path)
+    except _READ_ERRORS as exc:
         raise PropertyExtractionError(
             f"couldn't read projected-annotations file {annotations_path.name}: {exc}"
         ) from exc
+    with ann_ctx as ann_fh:
+        try:
+            unm_ctx = _open_text(unmapped_path)
+        except _READ_ERRORS as exc:
+            raise PropertyExtractionError(
+                f"couldn't read unmapped file {unmapped_path.name}: {exc}"
+            ) from exc
+        with unm_ctx as unm_fh:
+            return liftoff_stats(
+                _checked_lines(ann_fh, "projected-annotations", annotations_path.name),
+                _checked_lines(unm_fh, "unmapped", unmapped_path.name),
+            )
+
+
+def _tsv_rows(
+    lines: Iterable[str],
+    role: str,
+    *,
+    min_cols: Optional[int] = None,
+    exact_cols: Optional[int] = None,
+) -> Iterator[Tuple[int, List[str]]]:
+    """Yield (lineno, tab-split columns) stripping only line endings so leading
+    or trailing tabs never shift columns."""
+    for lineno, line in enumerate(lines, 1):
+        raw = line.rstrip("\r\n")
+        if not raw:
+            continue
+        columns = raw.split("\t")
+        if exact_cols is not None and len(columns) != exact_cols:
+            raise PropertyExtractionError(
+                f"{role} line {lineno} has {len(columns)} columns, "
+                f"expected {exact_cols}"
+            )
+        if min_cols is not None and len(columns) < min_cols:
+            raise PropertyExtractionError(
+                f"{role} line {lineno} has {len(columns)} columns, "
+                f"expected at least {min_cols}"
+            )
+        yield lineno, columns
 
 
 def _non_negative_int(raw: str, label: str, lineno: int) -> int:
@@ -208,45 +281,93 @@ def _non_negative_int(raw: str, label: str, lineno: int) -> int:
     return int(raw)
 
 
+def _seq_name(raw: str, label: str, field: str, lineno: int) -> str:
+    if not raw or any(ch.isspace() for ch in raw):
+        raise PropertyExtractionError(
+            f"{label} line {lineno}: invalid {field} name {raw!r}"
+        )
+    return raw
+
+
+def _paf_alignment_type(tags: List[str], lineno: int) -> Optional[str]:
+    tp_value: Optional[str] = None
+    for tag in tags:
+        if not tag.startswith("tp:A:"):
+            continue
+        value = tag[5:]
+        if value not in _VALID_TP_TAGS:
+            raise PropertyExtractionError(
+                f"alignment line {lineno}: unknown tp tag {tag!r}"
+            )
+        if tp_value is not None:
+            raise PropertyExtractionError(f"alignment line {lineno}: duplicate tp tag")
+        tp_value = value
+    return tp_value
+
+
 def paf_stats(paf_lines: Iterable[str]) -> Dict[str, PropertyValue]:
     """Compute scalar alignment metrics from minimap2 PAF lines.
 
-    Counts primary and secondary (`tp:A:S`) alignments separately and aggregates
-    aligned/matching bases over primary alignments only so repeat secondary hits
-    do not inflate aligned totals or mean sequence identity.
+    Counts primary and secondary (`tp:A:S`, `tp:A:i`) alignments separately and
+    aggregates sequence counts, aligned bases, and matching bases over primary
+    alignments only so repeat secondary hits do not inflate primary totals.
     """
     primary_alignments = 0
     secondary_alignments = 0
     aligned_bases = 0
     matching_bases = 0
-    query_seqs = set()
-    target_seqs = set()
+    query_seqs: Set[str] = set()
+    target_seqs: Set[str] = set()
 
-    for lineno, line in enumerate(paf_lines, 1):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        columns = stripped.split("\t")
-        if len(columns) < 12:
-            raise PropertyExtractionError(
-                f"alignment line {lineno} has {len(columns)} columns, "
-                "expected at least 12"
-            )
-        _non_negative_int(columns[1], "alignment", lineno)
-        _non_negative_int(columns[6], "alignment", lineno)
+    for lineno, columns in _tsv_rows(paf_lines, "alignment", min_cols=12):
+        qname = _seq_name(columns[0], "alignment", "query", lineno)
+        qlen = _non_negative_int(columns[1], "alignment", lineno)
+        qstart = _non_negative_int(columns[2], "alignment", lineno)
+        qend = _non_negative_int(columns[3], "alignment", lineno)
+        strand = columns[4]
+        tname = _seq_name(columns[5], "alignment", "target", lineno)
+        tlen = _non_negative_int(columns[6], "alignment", lineno)
+        tstart = _non_negative_int(columns[7], "alignment", lineno)
+        tend = _non_negative_int(columns[8], "alignment", lineno)
         matches = _non_negative_int(columns[9], "alignment", lineno)
         block_len = _non_negative_int(columns[10], "alignment", lineno)
+        mapq = _non_negative_int(columns[11], "alignment", lineno)
+
+        if strand not in {"+", "-"}:
+            raise PropertyExtractionError(
+                f"alignment line {lineno}: invalid strand {strand!r}"
+            )
+        if qlen == 0 or not (qstart < qend <= qlen):
+            raise PropertyExtractionError(
+                f"alignment line {lineno}: invalid query interval "
+                f"{qstart}..{qend} for length {qlen}"
+            )
+        if tlen == 0 or not (tstart < tend <= tlen):
+            raise PropertyExtractionError(
+                f"alignment line {lineno}: invalid target interval "
+                f"{tstart}..{tend} for length {tlen}"
+            )
+        if block_len == 0:
+            raise PropertyExtractionError(
+                f"alignment line {lineno}: block length must be positive"
+            )
         if matches > block_len:
             raise PropertyExtractionError(
                 f"alignment line {lineno}: matching bases ({matches}) exceeds "
                 f"block length ({block_len})"
             )
-        query_seqs.add(columns[0])
-        target_seqs.add(columns[5])
-        if "tp:A:S" in columns[12:]:
+        if mapq > 255:
+            raise PropertyExtractionError(
+                f"alignment line {lineno}: mapq ({mapq}) exceeds 255"
+            )
+
+        tp = _paf_alignment_type(columns[12:], lineno)
+        if tp in _SECONDARY_TP_TAGS:
             secondary_alignments += 1
         else:
             primary_alignments += 1
+            query_seqs.add(qname)
+            target_seqs.add(tname)
             matching_bases += matches
             aligned_bases += block_len
 
@@ -268,14 +389,7 @@ def paf_stats(paf_lines: Iterable[str]) -> Dict[str, PropertyValue]:
 
 def extract_paf_stats(files: Mapping[str, Path]) -> Dict[str, PropertyValue]:
     """Read an alignment PAF (plain or gzipped) and compute scalar PAF metrics."""
-    paf_path = files["alignment"]
-    try:
-        with _open_text(paf_path) as fh:
-            return paf_stats(fh)
-    except (OSError, UnicodeDecodeError, gzip.BadGzipFile) as exc:
-        raise PropertyExtractionError(
-            f"couldn't read alignment file {paf_path.name}: {exc}"
-        ) from exc
+    return _read_role(files, "alignment", paf_stats)
 
 
 def idxstats_summary(idxstats_lines: Iterable[str]) -> Dict[str, PropertyValue]:
@@ -284,20 +398,25 @@ def idxstats_summary(idxstats_lines: Iterable[str]) -> Dict[str, PropertyValue]:
     reference_length_bp = 0
     mapped_reads = 0
     unmapped_reads = 0
+    seen_refs: Set[str] = set()
 
-    for lineno, line in enumerate(idxstats_lines, 1):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        columns = stripped.split("\t")
-        if len(columns) < 4:
+    for lineno, columns in _tsv_rows(idxstats_lines, "mapping-stats", exact_cols=4):
+        ref = _seq_name(columns[0], "mapping-stats", "reference", lineno)
+        if ref in seen_refs:
             raise PropertyExtractionError(
-                f"mapping-stats line {lineno} has {len(columns)} columns, expected 4"
+                f"mapping-stats line {lineno}: duplicate reference {ref!r}"
             )
+        seen_refs.add(ref)
         seq_len = _non_negative_int(columns[1], "mapping-stats", lineno)
         mapped = _non_negative_int(columns[2], "mapping-stats", lineno)
         unmapped = _non_negative_int(columns[3], "mapping-stats", lineno)
-        if columns[0] != "*":
+        if ref == "*":
+            if seq_len != 0 or mapped != 0:
+                raise PropertyExtractionError(
+                    f"mapping-stats line {lineno}: '*' row must have length 0 "
+                    "and mapped 0"
+                )
+        else:
             reference_sequences += 1
             reference_length_bp += seq_len
         mapped_reads += mapped
@@ -320,14 +439,7 @@ def idxstats_summary(idxstats_lines: Iterable[str]) -> Dict[str, PropertyValue]:
 
 def extract_idxstats_summary(files: Mapping[str, Path]) -> Dict[str, PropertyValue]:
     """Read a `samtools idxstats` file and compute scalar mapping metrics."""
-    stats_path = files["mapping-stats"]
-    try:
-        with _open_text(stats_path) as fh:
-            return idxstats_summary(fh)
-    except (OSError, UnicodeDecodeError, gzip.BadGzipFile) as exc:
-        raise PropertyExtractionError(
-            f"couldn't read mapping-stats file {stats_path.name}: {exc}"
-        ) from exc
+    return _read_role(files, "mapping-stats", idxstats_summary)
 
 
 EXTRACTORS: Mapping[str, PropertyExtractor] = {

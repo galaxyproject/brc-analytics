@@ -37,8 +37,16 @@ from pydantic import (
 
 # [0-9], not \d, which also matches non-ASCII digits.
 ACCESSION_PATTERN = r"^GC[AF]_[0-9]{9}\.[0-9]+$"
+_ACCESSION_RE = re.compile(ACCESSION_PATTERN)
 
 Accession = Annotated[str, Field(pattern=ACCESSION_PATTERN)]
+
+
+def is_accession(value: str) -> bool:
+    """Whether value matches the NCBI assembly accession pattern."""
+    return isinstance(value, str) and bool(_ACCESSION_RE.fullmatch(value))
+
+
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # Producer ids and roles.
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]

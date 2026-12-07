@@ -153,10 +153,6 @@ def create_app() -> FastAPI:
             gene_catalog = get_gene_catalog_service()
             gene_catalog.start()
 
-            # Loaded now so a skipped manifest is logged at boot rather than
-            # on the first asset request.
-            get_asset_catalog()
-
             # Own the turn-log retention sweep and the Logan watcher (held-search
             # booking and email notifications) for the app's lifetime.
             async with turn_log.lifecycle(), kmindex_notifier.lifecycle():

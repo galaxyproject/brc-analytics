@@ -19,7 +19,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from app.models.assets import BundleManifest
+from app.models.assets import (
+    BundleManifest,
+    BundleResponse,
+    ResolvedFile,
+    ResolvedIndexFile,
+)
 from app.services.asset_registry import (
     ProducerRegistry,
     RegistryError,
@@ -41,9 +46,36 @@ ASSETS_PREFIX = "/api/v1/assets"
 GroupKey = Tuple[str, str, Optional[str]]
 
 
-def stable_url(bundle_id: str, filename: str) -> str:
-    """The stable resolver URL of a file in a bundle, relative to the host."""
-    return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
+def stable_url(bundle_id: str, filename: str, base_url: str = "") -> str:
+    """The stable resolver URL of a file in a bundle (host-relative unless
+    `base_url` is supplied)."""
+    prefix = base_url.rstrip("/")
+    return f"{prefix}{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
+
+
+def resolve_bundle(manifest: BundleManifest, *, base_url: str = "") -> BundleResponse:
+    """Attach stable resolver URLs to every file, index, and RO-Crate in a bundle."""
+
+    def resolve(file) -> ResolvedFile:
+        index = None
+        if file.index is not None:
+            index = ResolvedIndexFile(
+                **file.index.model_dump(),
+                stable_url=stable_url(
+                    manifest.bundle_id, file.index.filename, base_url=base_url
+                ),
+            )
+        return ResolvedFile(
+            **file.model_dump(exclude={"index"}),
+            index=index,
+            stable_url=stable_url(manifest.bundle_id, file.filename, base_url=base_url),
+        )
+
+    return BundleResponse(
+        **manifest.model_dump(exclude={"files", "ro_crate"}),
+        files=[resolve(f) for f in manifest.files],
+        ro_crate=resolve(manifest.ro_crate),
+    )
 
 
 @dataclass(frozen=True)
@@ -194,6 +226,10 @@ class AssetCatalog:
 
     def __len__(self) -> int:
         return len(self._bundles)
+
+    def is_available(self) -> bool:
+        """Whether at least one published asset bundle is loaded."""
+        return len(self._bundles) > 0
 
     def bundle(self, bundle_id: str) -> Optional[BundleManifest]:
         return self._bundles.get(bundle_id)

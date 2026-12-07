@@ -30,7 +30,7 @@ def create_mcp_server(
     # the tools it does today -- same discipline as the assistant prompt.
     sra_enabled = sra_mirror is not None and sra_mirror.is_available()
     logan_enabled = galaxy is not None and galaxy.is_available()
-    assets_enabled = asset_catalog is not None
+    assets_enabled = asset_catalog is not None and asset_catalog.is_available()
 
     # Count only what the tools will actually return (assembly-scoped, each
     # workflow once even when it's in several categories), so this matches
@@ -378,17 +378,23 @@ def create_mcp_server(
     if assets_enabled:
 
         @mcp.tool()
-        def list_assembly_assets(accession: str) -> dict:
+        def list_assembly_assets(
+            accession: str,
+            producer: Optional[str] = None,
+            limit: int = asset_tools.DEFAULT_ASSET_LIMIT,
+        ) -> dict:
             """List published Galaxy-generated asset bundles for an assembly.
             Returns each producer's latest bundle (including two-assembly
             comparisons), stable file and RO-Crate URLs, and structured scalar
             metrics in `properties`."""
-            return asset_tools.list_assembly_assets_dict(asset_catalog, accession)
+            return asset_tools.list_assembly_assets_dict(
+                asset_catalog, accession, producer=producer, limit=limit
+            )
 
         @mcp.tool()
         def get_asset_bundle(bundle_id: str) -> dict:
             """Get full details for one published Galaxy asset bundle by
-            bundle_id, including input sources, stable file and RO-Crate URLs,
+            bundle_id, including recipe inputs, stable file and RO-Crate URLs,
             and structured scalar `properties`."""
             return asset_tools.get_asset_bundle_dict(asset_catalog, bundle_id)
 
@@ -415,6 +421,12 @@ def create_mcp_server(
                 for c in categories
             ],
             "sra_mirror_available": sra_enabled,
+            "asset_catalog_available": assets_enabled,
+            "asset_bundles_count": (
+                len(asset_catalog)
+                if assets_enabled and asset_catalog is not None
+                else 0
+            ),
         }
         return json.dumps(summary, indent=2)
 
