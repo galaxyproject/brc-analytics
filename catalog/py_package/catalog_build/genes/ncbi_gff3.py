@@ -12,9 +12,33 @@ from urllib.parse import unquote
 
 GENE_TYPES = {"gene", "pseudogene"}
 
-# Rows read with no parent besides genes: 3D7's. Any other top-level row
-# rejects the file, so a transcript or CDS outside a gene can't be dropped.
-OTHER_TOP_LEVEL_TYPES = {"region"}
+# Rows skipped when they have no parent: the types seen in catalog files that
+# aren't gene, transcript, exon or CDS records. Any other top-level row rejects
+# the file, so a transcript or CDS outside a gene can't be dropped.
+OTHER_TOP_LEVEL_TYPES = {
+    "binding_site",
+    "direct_repeat",
+    "five_prime_UTR",
+    "gap",
+    "intron",
+    "minus_10_signal",
+    "minus_35_signal",
+    "operon",
+    "polyA_signal_sequence",
+    "polyA_site",
+    "protein_binding_site",
+    "region",
+    "repeat_region",
+    "ribosome_entry_site",
+    "riboswitch",
+    "sequence_alteration",
+    "sequence_difference",
+    "sequence_feature",
+    "sequence_uncertainty",
+    "stem_loop",
+    "terminator",
+    "three_prime_UTR",
+}
 
 # Rows read as a gene's transcripts: the types 3D7's genes have. Any other row
 # straight under a gene, but a CDS, rejects the file (spec: "Cases we reject").
@@ -311,7 +335,12 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 gene.transcripts.append(transcripts[row_id])
             elif parent in cds_row_ids:
                 raise ValueError(f"CDS {parent} has a {row_type} row under it")
-            elif row_type == "CDS" and parent in transcripts:
+            elif parent not in transcripts:
+                raise ValueError(
+                    f"A {row_type} row is under {parent}, which isn't a gene or"
+                    " transcript"
+                )
+            elif row_type == "CDS":
                 cds.setdefault(parent, set()).add(_cds_pair(attributes))
 
     if not genes:

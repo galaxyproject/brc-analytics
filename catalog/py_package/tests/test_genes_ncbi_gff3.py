@@ -3,12 +3,17 @@ import re
 from pathlib import Path
 
 import pytest
-from catalog_build.genes.ncbi_gff3 import Location, read_ncbi_gff3
+from catalog_build.genes.ncbi_gff3 import (
+    OTHER_TOP_LEVEL_TYPES,
+    Location,
+    read_ncbi_gff3,
+)
 
 # Each case is one or more genes' rows copied verbatim from an NCBI GFF3, with
 # the same genes' rows from NCBI's GTF beside it (see
 # test_genes_check_against_ncbi_gtf.py, which checks the two agree).
 CASES = Path(__file__).parent / "data" / "ncbi_cases"
+SPEC = Path(__file__).parents[1] / "catalog_build" / "genes" / "gene-reading-spec.md"
 
 
 def read_case(name):
@@ -198,6 +203,37 @@ def test_proteins_under_a_cds_fail():
         read_case("vesivirus_proteins_under_a_cds")
 
 
+def test_rows_outside_genes_are_skipped():
+    # Streptobacillus moniliformis: two riboswitches between three genes.
+    genes = read_case("streptobacillus_rows_outside_genes").genes
+    assert [(g.label, coding_sequences(g)) for g in genes] == [
+        (
+            "SMON_RS02415",
+            [("cds-WP_012858511.1", "WP_012858511.1", "NCS2 family permease")],
+        ),
+        (
+            "SMON_RS02420",
+            [
+                (
+                    "cds-WP_012858512.1",
+                    "WP_012858512.1",
+                    "LysR family transcriptional regulator",
+                )
+            ],
+        ),
+        (
+            "SMON_RS02425",
+            [("cds-WP_012858513.1", "WP_012858513.1", "ABC transporter permease")],
+        ),
+    ]
+
+
+def test_a_trna_with_no_gene_fails():
+    # Encephalitozoon cuniculi has no gene row for some of its tRNAs.
+    with pytest.raises(ValueError, match="A tRNA row has no gene parent"):
+        read_case("ecuniculi_trna_without_a_gene")
+
+
 def test_genes_sharing_a_name_stay_separate():
     # Two of Aedes aegypti's tRNA genes (GCF_002204515.2): RefSeq's host and
     # vector files have no locus tags, and genes can share a name.
@@ -229,9 +265,7 @@ def test_gene_without_a_locus_tag_or_name_fails():
 def test_the_specs_fixtures_are_the_fixtures():
     # Every fixture is a case in the spec, and every fixture the spec names
     # exists: the last column of its case tables (sections 3 and 4) names them.
-    spec = (
-        Path(__file__).parents[1] / "catalog_build" / "genes" / "gene-reading-spec.md"
-    ).read_text(encoding="utf-8")
+    spec = SPEC.read_text(encoding="utf-8")
     cases = spec[spec.index("## 3. Cases we read") : spec.index("## 5. ")]
     named = {
         name
@@ -283,6 +317,55 @@ GENE_A = "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-A;locus_tag=A"
 MRNA_A = "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-A;Parent=gene-A"
 CDS_A = "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-A;Parent=rna-A"
 GENE_CDS_A = CDS_A.replace("Parent=rna-A", "Parent=gene-A")
+
+
+# One verbatim row of each type that is skipped when it has no parent.
+ROWS_OUTSIDE_GENES = {
+    row.split("\t")[2]: row
+    for row in (CASES.parent / "ncbi_rows_outside_genes.gff3")
+    .read_text(encoding="utf-8")
+    .splitlines()
+    if not row.startswith("#")
+}
+OPERON = "NC_1.1\tRefSeq\toperon\t1\t90\t.\t+\t.\tID=operon-A"
+
+
+@pytest.mark.parametrize("row_type", ROWS_OUTSIDE_GENES)
+def test_each_type_outside_genes_is_skipped(row_type):
+    rows = [GENE_A, MRNA_A]
+    with_row = [GENE_A, ROWS_OUTSIDE_GENES[row_type], MRNA_A]
+    assert read_ncbi_gff3(with_row) == read_ncbi_gff3(rows)
+
+
+def test_the_skipped_types_are_the_specs_and_have_a_real_row():
+    skipped = OTHER_TOP_LEVEL_TYPES - {"region"}
+    assert set(ROWS_OUTSIDE_GENES) == skipped
+    [step] = re.findall(r"^8\. .*$", SPEC.read_text(encoding="utf-8"), re.MULTILINE)
+    listed = step[step.index("skipped:") : step.index(". Any other")]
+    assert set(re.findall(r"`(\w+)`", listed)) == skipped
+
+
+@pytest.mark.parametrize(
+    "row_type",
+    [
+        "CDS",
+        "exon",
+        "transcript",
+        "mRNA",
+        "tRNA",
+        "rRNA",
+        "snRNA",
+        "snoRNA",
+        "SRP_RNA",
+        "RNase_MRP_RNA",
+        "ribozyme",
+        "some_new_type",
+    ],
+)
+def test_any_other_type_outside_a_gene_fails(row_type):
+    row = f"NC_1.1\tRefSeq\t{row_type}\t1\t90\t.\t+\t.\tID=x"
+    with pytest.raises(ValueError, match=f"A {row_type} row has no gene parent"):
+        read_ncbi_gff3([GENE_A, MRNA_A, row])
 
 
 @pytest.mark.parametrize(
@@ -383,6 +466,27 @@ GENE_CDS_A = CDS_A.replace("Parent=rna-A", "Parent=gene-A")
                 "NC_1.1\tRefSeq\tsignal_peptide_region_of_CDS\t1\t30\t.\t+\t.\tParent=cds-A",
             ],
             "CDS cds-A has a signal_peptide_region_of_CDS row under it",
+        ),
+        (
+            [
+                GENE_A,
+                MRNA_A,
+                OPERON.replace("operon\t", "riboswitch\t") + ";Parent=gene-A",
+            ],
+            "Gene gene-A has a riboswitch row straight under it",
+        ),
+        (
+            [
+                GENE_A,
+                MRNA_A,
+                OPERON,
+                "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=operon-A",
+            ],
+            "A mRNA row is under operon-A, which isn't a gene or transcript",
+        ),
+        (
+            [GENE_A, MRNA_A, OPERON, CDS_A.replace("Parent=rna-A", "Parent=operon-A")],
+            "A CDS row is under operon-A, which isn't a gene or transcript",
         ),
         ([GENE_A + ";Name=B", MRNA_A], "Name B isn't its locus tag"),
         ([GENE_A + ";Name=A;gene=sym", MRNA_A], "Name A isn't its symbol"),
