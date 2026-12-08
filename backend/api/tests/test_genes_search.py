@@ -337,8 +337,9 @@ def test_search_is_503_without_gene_data(tmp_path):
     assert response.status_code == 503
 
 
-# The issue's examples (#1905), against 3D7's whole snapshot. Run when
-# GENE_SNAPSHOT_3D7_PATH names one built by build_gene_snapshot.
+# The issue's examples (#1905), against the whole of 3D7. Run when
+# GENE_SNAPSHOT_3D7_PATH names a snapshot that has it, built by
+# build_gene_snapshot.
 FULL_3D7 = os.environ.get("GENE_SNAPSHOT_3D7_PATH", "")
 
 
@@ -352,10 +353,9 @@ def test_whole_3d7_snapshot():
             assert [r["locusTag"] for r in search(client, q)["results"]] == [
                 "PF3D7_1133400"
             ]
-        assert [
-            r["locusTag"]
-            for r in search(client, "apical membrane antigen 1")["results"]
-        ] == ["PF3D7_1133400"]
+        # P. vivax P01 has one too.
+        body = search(client, "apical membrane antigen 1", assembly="GCF_000002765.6")
+        assert [r["locusTag"] for r in body["results"]] == ["PF3D7_1133400"]
         apical = [r["locusTag"] for r in search(client, "apical memb")["results"]]
         assert apical[0] == "PF3D7_1133400"
         assert "PF3D7_1218000" in apical

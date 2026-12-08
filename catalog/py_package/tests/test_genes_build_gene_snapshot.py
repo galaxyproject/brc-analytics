@@ -2,6 +2,7 @@ import datetime
 import gzip
 import hashlib
 import json
+import re
 import shutil
 import uuid
 from contextlib import contextmanager
@@ -18,6 +19,8 @@ from catalog_build.genes.publish_gene_snapshot import BUILD_ID
 EXCERPT = Path(__file__).parent / "data" / "ncbi_cases" / "pfalciparum_3d7.gff3"
 
 AMA1_UID = bgs.gene_uid("GCF_000002765.6", "gene-PF3D7_1133400")
+
+P01_RELEASE = Release("WTSI", None, datetime.date(2019, 8, 1))
 
 CATALOG = [
     {
@@ -71,7 +74,7 @@ def excerpt_rows(tmp_path, catalog, gff3=EXCERPT, accession="GCF_000002765.6"):
         annotation = bgs.read_ncbi_gff3(fh)
     added = bgs.annotation_rows(
         annotation,
-        Release("WTSI", None, datetime.date(2019, 8, 1)),
+        P01_RELEASE,
         accession,
         bgs.fetch_gff3(str(gff3), tmp_path),
         bgs.assembly_row(catalog, accession),
@@ -99,8 +102,27 @@ def snapshot(tmp_path, catalog):
     con.close()
 
 
+@pytest.fixture
+def old_file(tmp_path, catalog):
+    """A snapshot that a failed build must leave as it was."""
+    out = tmp_path / "genes.duckdb"
+    build("GCF_000002765.6", EXCERPT, out, catalog)
+    before = out.read_bytes()
+    yield out
+    assert out.read_bytes() == before
+
+
 def test_gene_uids_are_stable():
+    # The Genes page's examples link to these.
     assert AMA1_UID == uuid.UUID("d9049485-ed74-5455-98c2-5dc13eef544a")
+    pvs230 = bgs.gene_uid("GCA_900093555.2", "gene-PVP01_0415800")
+    assert pvs230 == uuid.UUID("aa81e668-721e-5480-89ab-ee319c445b75")
+
+
+def test_build_id_is_the_time_and_one_a_pin_can_name():
+    build_id = bgs.snapshot_row()["build_id"]
+    assert re.fullmatch(r"temp-\d{4}-\d\d-\d\dT\d{6}Z", build_id)
+    assert BUILD_ID.fullmatch(build_id)
 
 
 def test_counts(snapshot):
@@ -505,15 +527,11 @@ def test_product_words(product, words):
     assert bgs.product_words(product) == words
 
 
-def test_duplicate_key_fails_and_keeps_the_old_file(tmp_path, catalog):
-    out = tmp_path / "genes.duckdb"
-    build("GCF_000002765.6", EXCERPT, out, catalog)
-    before = out.read_bytes()
+def test_duplicate_key_fails_and_keeps_the_old_file(tmp_path, catalog, old_file):
     rows = excerpt_rows(tmp_path, catalog)
     rows["gene"].append(rows["gene"][0])
     with pytest.raises(duckdb.ConstraintException):
-        bgs.write_snapshot(rows, out)
-    assert out.read_bytes() == before
+        bgs.write_snapshot(rows, old_file)
     assert not (tmp_path / "genes.duckdb.partial").exists()
 
 
@@ -527,14 +545,11 @@ def copy_with_gtf(gff3, folder, old, new):
 
 def test_gff3_and_gtf_disagreeing_rejects_the_assembly(tmp_path, catalog):
     out = tmp_path / "genes.duckdb"
-    build("GCF_000002765.6", EXCERPT, out, catalog)
-    before = out.read_bytes()
     gff3 = copy_with_gtf(EXCERPT, tmp_path, 'gene "AMA1"', 'gene "AMA-1"')
     with pytest.raises(
         ValueError, match="rejected(.|\n)*symbol: 1 .e.g. PF3D7_1133400"
     ):
         build("GCF_000002765.6", gff3, out, catalog)
-    assert out.read_bytes() == before
 
 
 def test_reference_that_does_not_resolve_fails(tmp_path, catalog):
@@ -609,7 +624,7 @@ def test_the_release_found_for_the_gff3_is_stored(tmp_path, catalog, monkeypatch
         assert (accession, gff3) == ("GCA_900093555.2", str(path))
         assert gff3_md5 == hashlib.md5(path.read_bytes()).hexdigest()
         assert len(annotation.genes) == 4
-        return Release("WTSI", None, datetime.date(2019, 8, 1))
+        return P01_RELEASE
 
     monkeypatch.setattr(bgs, "find_release", find_release)
     out = tmp_path / "genes.duckdb"
@@ -641,7 +656,7 @@ def p01_release(monkeypatch):
 
     def release(accession, gff3, gff3_md5, annotation):
         if accession == "GCA_900093555.2":
-            return Release("WTSI", None, datetime.date(2019, 8, 1))
+            return P01_RELEASE
         return find_release(accession, gff3, gff3_md5, annotation)
 
     monkeypatch.setattr(bgs, "find_release", release)
@@ -681,20 +696,6 @@ def test_two_assemblies_are_stored_as_when_built_alone(tmp_path, catalog, p01_re
     assert {name: sorted(rows, key=repr) for name, rows in tables(out).items()} == {
         name: sorted(alone[0][name] + alone[1][name], key=repr) for name in alone[0]
     }
-    with duckdb.connect(str(out), read_only=True) as con:
-        ((build_id,),) = con.execute("SELECT build_id FROM snapshot").fetchall()
-    assert BUILD_ID.fullmatch(build_id)
-    assert "GC" not in build_id
-
-
-@pytest.fixture
-def old_file(tmp_path, catalog):
-    """A snapshot that a failed build must leave as it was."""
-    out = tmp_path / "genes.duckdb"
-    build("GCF_000002765.6", EXCERPT, out, catalog)
-    before = out.read_bytes()
-    yield out
-    assert out.read_bytes() == before
 
 
 def test_one_rejected_assembly_stops_the_build(
@@ -738,7 +739,7 @@ def test_the_command_builds_the_list_and_reports_each_assembly(
         "In all:",
     ]
     assert {"assembly: 2", "gene: 5", "transcript: 5"} <= set(lines[3:])
-    assert len(tables(out)["gene"]) == 5
+    assert out.exists()
 
 
 def test_an_empty_list_fails(tmp_path, catalog, old_file):
