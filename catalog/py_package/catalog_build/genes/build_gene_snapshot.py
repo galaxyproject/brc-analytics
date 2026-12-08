@@ -55,6 +55,7 @@ from .check_against_ncbi_gtf import (
     text_lines,
 )
 from .ncbi_gff3 import Annotation, read_ncbi_gff3
+from .ncbi_release import Release, find_release
 
 SCHEMA_VERSION = 3
 
@@ -398,6 +399,7 @@ def search_term_rows(
 
 def snapshot_rows(
     annotation: Annotation,
+    release: Release,
     accession: str,
     file_version: FileVersion,
     assembly: Dict[str, Any],
@@ -426,9 +428,9 @@ def snapshot_rows(
                 "asv_id": asv_id,
                 "assembly_accession": accession,
                 "publisher": publisher,
-                "provider": annotation.header.provider,
-                "release_label": annotation.header.release_label,
-                "release_date": annotation.header.release_date,
+                "provider": release.provider,
+                "release_label": release.label,
+                "release_date": release.date,
                 "genes_as_of": None,
                 "version": 1,
                 "core_hash": None,
@@ -606,13 +608,7 @@ def build_gene_snapshot(
         )
     if stated != accession:
         raise ValueError(f"The GFF3 is for {stated}, not {accession}")
-    if (
-        annotation.header.release_label is None
-        or annotation.header.release_date is None
-    ):
-        raise ValueError(
-            "The GFF3 doesn't give its release (#!annotation-source, #!annotation-date)"
-        )
+    release = find_release(accession, gff3, file_version.md5, annotation)
     gtf_annotation = read_ncbi_gtf(text_lines(gtf or gtf_next_to(gff3)))
     differences = compare_files(annotation, gtf_annotation)
     if differences:
@@ -621,7 +617,9 @@ def build_gene_snapshot(
             + "\n".join(describe(differences))
         )
     build_id = f"temp-{accession}-{file_version.retrieved_at:%Y-%m-%dT%H%M%SZ}"
-    rows = snapshot_rows(annotation, accession, file_version, assembly, build_id)
+    rows = snapshot_rows(
+        annotation, release, accession, file_version, assembly, build_id
+    )
     write_snapshot(rows, out)
     return {table: len(table_rows) for table, table_rows in rows.items()}
 
@@ -631,7 +629,12 @@ def main(argv: Optional[List[str]] = None) -> None:
         description="Write a gene snapshot from one assembly's NCBI GFF3."
     )
     parser.add_argument("--assembly", required=True, help="Assembly accession")
-    parser.add_argument("--gff3", required=True, help="NCBI GFF3 URL or local path")
+    parser.add_argument(
+        "--gff3",
+        required=True,
+        help="NCBI GFF3 URL or local path. A local GFF3 that doesn't give its release"
+        " needs NCBI's file name, and NCBI's md5checksums.txt beside it",
+    )
     parser.add_argument(
         "--gtf", help="NCBI GTF URL or path to check against (default: next to --gff3)"
     )

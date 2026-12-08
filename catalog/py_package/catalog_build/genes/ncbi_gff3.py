@@ -204,10 +204,14 @@ def read_header_line(line: str, header: Header) -> None:
         header.provider = match.group("provider") if match else value or None
         header.release_label = match.group("release_label") if match else None
     elif key == "annotation-date":
+        # Some have a time after the day: `12/10/2025 09:00:47`.
+        day = value.partition(" ")[0]
         try:
-            header.release_date = datetime.datetime.strptime(value, "%m/%d/%Y").date()
-        except ValueError:
-            header.release_date = None
+            header.release_date = datetime.datetime.strptime(day, "%m/%d/%Y").date()
+        except ValueError as exc:
+            raise ValueError(
+                f"An #!annotation-date that isn't a date: {value}"
+            ) from exc
 
 
 def _new_gene(row_id: str, attributes: Dict[str, List[str]], location: Location):

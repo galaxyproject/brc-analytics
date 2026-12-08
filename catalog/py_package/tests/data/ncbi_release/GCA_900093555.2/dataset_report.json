@@ -1,0 +1,17 @@
+{
+  "accession": "GCA_900093555.2",
+  "annotation_info": {
+    "name": "Annotation submitted by WTSI",
+    "provider": "WTSI",
+    "release_date": "2019-08-01",
+    "stats": {
+      "gene_counts": {
+        "total": 6838,
+        "protein_coding": 6519,
+        "non_coding": 153,
+        "pseudogene": 164,
+        "other": 2
+      }
+    }
+  }
+}

@@ -1,3 +1,6 @@
+import datetime
+import gzip
+import hashlib
 import json
 import uuid
 from contextlib import contextmanager
@@ -6,6 +9,7 @@ from pathlib import Path
 import duckdb
 import pytest
 from catalog_build.genes import build_gene_snapshot as bgs
+from catalog_build.genes.ncbi_release import Release
 
 EXCERPT = Path(__file__).parent / "data" / "ncbi_cases" / "pfalciparum_3d7.gff3"
 
@@ -57,6 +61,7 @@ def excerpt_rows(tmp_path, catalog, gff3=EXCERPT, accession="GCF_000002765.6"):
         annotation = bgs.read_ncbi_gff3(fh)
     return bgs.snapshot_rows(
         annotation,
+        Release("WTSI", None, datetime.date(2019, 8, 1)),
         accession,
         bgs.fetch_gff3(str(gff3), tmp_path),
         bgs.assembly_row(catalog, accession),
@@ -119,9 +124,9 @@ def test_assembly_row_comes_from_the_catalog(snapshot):
 
 def test_annotation_set_version_is_named_from_the_file(snapshot):
     con, _ = snapshot
-    asv_id, publisher, provider, label, sha256 = con.execute(
-        "SELECT asv_id, publisher, provider, release_label, publisher_file_sha256"
-        " FROM annotation_set_version"
+    asv_id, publisher, provider, label, date, genes_as_of, sha256 = con.execute(
+        "SELECT asv_id, publisher, provider, release_label, release_date,"
+        " genes_as_of, publisher_file_sha256 FROM annotation_set_version"
     ).fetchone()
     assert asv_id == f"ncbi-refseq-GCF_000002765.6-{sha256[:8]}"
     assert (publisher, provider, label) == (
@@ -129,6 +134,7 @@ def test_annotation_set_version_is_named_from_the_file(snapshot):
         "Community Annotation",
         "RS_2026_09",
     )
+    assert (date, genes_as_of) == (datetime.date(2026, 9, 18), None)
     file_sha256, url = con.execute(
         "SELECT sha256, url FROM annotation_file_version"
     ).fetchone()
@@ -592,7 +598,33 @@ def test_gff3_that_does_not_name_its_assembly_fails(tmp_path, catalog):
         )
 
 
-def test_gff3_that_does_not_give_its_release_fails(tmp_path, catalog):
+P01_GFF3 = EXCERPT.with_name("pvivax_p01_cds_under_a_gene.gff3")
+
+
+def test_the_release_found_for_the_gff3_is_stored(tmp_path, catalog, monkeypatch):
+    # Compressed, as NCBI's are: its md5 is the compressed file's.
+    path = tmp_path / "p01.gff.gz"
+    path.write_bytes(gzip.compress(P01_GFF3.read_bytes()))
+    gtf = P01_GFF3.with_suffix(".gtf").read_bytes()
+    (tmp_path / "p01.gtf.gz").write_bytes(gzip.compress(gtf))
+
+    def find_release(accession, gff3, gff3_md5, annotation):
+        assert (accession, gff3) == ("GCA_900093555.2", str(path))
+        assert gff3_md5 == hashlib.md5(path.read_bytes()).hexdigest()
+        assert len(annotation.genes) == 4
+        return Release("WTSI", None, datetime.date(2019, 8, 1))
+
+    monkeypatch.setattr(bgs, "find_release", find_release)
+    out = tmp_path / "genes.duckdb"
+    bgs.build_gene_snapshot("GCA_900093555.2", str(path), out, catalog)
+    with duckdb.connect(str(out), read_only=True) as con:
+        assert con.execute(
+            "SELECT publisher, provider, release_label, release_date"
+            " FROM annotation_set_version"
+        ).fetchall() == [("NCBI GenBank", "WTSI", None, datetime.date(2019, 8, 1))]
+
+
+def test_gff3_that_gives_only_part_of_its_release_fails(tmp_path, catalog):
     gff3 = tmp_path / "x_genomic.gff3"
     gff3.write_text(
         EXCERPT.read_text().replace(
@@ -600,7 +632,7 @@ def test_gff3_that_does_not_give_its_release_fails(tmp_path, catalog):
             "#!annotation-source Community Annotation",
         )
     )
-    with pytest.raises(ValueError, match="doesn't give its release"):
-        bgs.build_gene_snapshot(
-            "GCF_000002765.6", str(gff3), tmp_path / "genes.duckdb", catalog
-        )
+    out = tmp_path / "genes.duckdb"
+    with pytest.raises(ValueError, match="only part of its release"):
+        bgs.build_gene_snapshot("GCF_000002765.6", str(gff3), out, catalog)
+    assert not out.exists()

@@ -325,6 +325,23 @@ describe("GeneDetailView", () => {
     );
   });
 
+  it("names an annotation that has no release label by its provider and date", () => {
+    // P. vivax P01's.
+    renderGene({
+      ...GENE,
+      provenance: {
+        ...GENE.provenance,
+        provider: "WTSI",
+        publisher: "NCBI GenBank",
+        releaseDate: "2019-08-01",
+        releaseLabel: null,
+      },
+    });
+    expect(getFieldValue("Annotation")).toHaveTextContent(
+      /^NCBI GenBank \(WTSI, released 2019-08-01\), retrieved 2026-11-03$/
+    );
+  });
+
   it("leaves out the annotation fields it doesn't give", () => {
     renderGene({
       ...GENE,
