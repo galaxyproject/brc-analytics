@@ -216,6 +216,30 @@ def test_a_trna_with_no_gene_fails():
         read_case("ecuniculi_trna_without_a_gene")
 
 
+@pytest.mark.parametrize(
+    "name, label, biotype",
+    [
+        # A centromere of P. vivax P01, which also has a sequence_feature row.
+        ("pvivax_p01_centromere", "PVP01_CEN02", "other"),
+        # A Pseudomonas aeruginosa pseudogene, with no other row.
+        ("paeruginosa_empty_pseudogene", "PA3503", "pseudogene"),
+    ],
+)
+def test_an_empty_gene_the_file_explains_is_read(name, label, biotype):
+    [gene] = read_case(name).genes
+    assert (gene.label, gene.biotype) == (label, biotype)
+    assert (gene.transcripts, gene.coding_sequences) == ([], [])
+
+
+def test_an_empty_gene_the_file_does_not_explain_fails():
+    # Leishmania infantum: UCSC's 2024 copy of NCBI's annotation has this
+    # gene's CDS rows.
+    with pytest.raises(
+        ValueError, match="gene-LINF_250011600 has no transcript or CDS rows"
+    ):
+        read_case("linfantum_empty_gene")
+
+
 def test_genes_sharing_a_name_stay_separate():
     # Two of Aedes aegypti's tRNA genes (GCF_002204515.2): RefSeq's host and
     # vector files have no locus tags, and genes can share a name.
@@ -310,6 +334,58 @@ ROWS_OUTSIDE_GENES = {
     if not row.startswith("#")
 }
 OPERON = "NC_1.1\tRefSeq\toperon\t1\t90\t.\t+\t.\tID=operon-A"
+EMPTY_A = GENE_A + ";gene_biotype=other"
+FEATURE_A = "NC_1.1\tRefSeq\tsequence_feature\t1\t90\t.\t+\t.\tID=id-A;locus_tag=A"
+
+
+def test_a_sequence_feature_explains_an_empty_gene_that_comes_after_it():
+    [gene] = read_ncbi_gff3([FEATURE_A, EMPTY_A]).genes
+    assert (gene.transcripts, gene.coding_sequences) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("locus_tag=A", "locus_tag=B"),
+        ("NC_1.1", "NC_2.1"),
+        ("\t1\t90", "\t2\t90"),
+        ("\t1\t90", "\t1\t89"),
+        ("\t+\t", "\t-\t"),
+        ("sequence_feature", "five_prime_UTR"),
+        ("sequence_feature", "region"),
+    ],
+)
+def test_a_skipped_row_that_differs_does_not_explain_an_empty_gene(old, new):
+    with pytest.raises(ValueError, match="gene-A has no transcript or CDS rows"):
+        read_ncbi_gff3([EMPTY_A, FEATURE_A.replace(old, new)])
+
+
+@pytest.mark.parametrize("biotype", [";gene_biotype=protein_coding", ""])
+def test_a_sequence_feature_explains_only_a_gene_of_type_other(biotype):
+    with pytest.raises(ValueError, match="gene-A has no transcript or CDS rows"):
+        read_ncbi_gff3([GENE_A + biotype, FEATURE_A])
+
+
+def test_two_missing_locus_tags_do_not_match():
+    rows = [
+        EMPTY_A.replace("locus_tag=A", "Name=A;gene=A"),
+        FEATURE_A.replace(";locus_tag=A", ""),
+    ]
+    with pytest.raises(ValueError, match="gene-A has no transcript or CDS rows"):
+        read_ncbi_gff3(rows)
+
+
+def test_a_sequence_feature_of_another_gene_does_not_explain_an_empty_gene():
+    # Two genes with one locus tag and location; the feature is under the
+    # first one's mRNA.
+    rows = [
+        GENE_A,
+        MRNA_A,
+        FEATURE_A + ";Parent=rna-A",
+        EMPTY_A.replace("gene-A", "gene-A-2"),
+    ]
+    with pytest.raises(ValueError, match="gene-A-2 has no transcript or CDS rows"):
+        read_ncbi_gff3(rows)
 
 
 @pytest.mark.parametrize("row_type", ROWS_OUTSIDE_GENES)
@@ -391,7 +467,6 @@ def test_any_other_type_outside_a_gene_fails(row_type):
             "CDS rows name different products",
         ),
         ([GENE_A, MRNA_A.replace("\t+\t", "\t-\t")], "outside its gene"),
-        ([GENE_A], "has no transcript or CDS rows"),
         ([GENE_A, GENE_CDS_A.replace("ID=cds-A;", "")], "CDS row of gene-A has no ID"),
         (
             [GENE_A, GENE_CDS_A, GENE_CDS_A.replace("\t1\t90", "\t1\t91")],

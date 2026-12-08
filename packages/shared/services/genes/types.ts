@@ -74,7 +74,7 @@ export interface Gene {
   aliases: GeneAlias[];
   assemblyAccession: string;
   biotype: string | null;
-  // A gene has transcripts or coding sequences, not both.
+  // A gene has transcripts, coding sequences or neither, never both.
   codingSequences: GeneCodingSequence[];
   geneUid: string;
   location: GeneLocation;

@@ -93,7 +93,7 @@ class Gene(_CamelModel):
     ucsc_browser_url: Optional[str]
     organism: GeneOrganism
     location: GeneLocation
-    # A gene has transcripts or coding sequences, not both.
+    # A gene has transcripts, coding sequences or neither, never both.
     transcripts: List[GeneTranscript]
     coding_sequences: List[GeneCodingSequence]
     aliases: List[GeneAlias]

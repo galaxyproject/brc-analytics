@@ -565,21 +565,28 @@ describe("GeneDetailView's proteins and transcripts", () => {
     ]);
   });
 
-  it("says no transcript or protein is listed, with no table, when there is neither", () => {
-    // P. vivax P01's pseudogene PVP01_0005470.
-    const section = renderSection({
-      codingSequences: [
+  it.each([
+    [
+      "its coding sequence names no protein",
+      // P. vivax P01's pseudogene PVP01_0005470.
+      [
         {
           gff3RowId: "cds-PVP01_0005470",
           proteinAccession: null,
           proteinProduct: null,
         },
       ],
-      transcripts: [],
-    });
-    expect(within(section).getByText(NO_PROTEIN)).toBeInTheDocument();
-    expect(within(section).queryByRole("table")).not.toBeInTheDocument();
-  });
+    ],
+    // As for P01's centromere PVP01_CEN02.
+    ["it has no coding sequence", []],
+  ])(
+    "says no transcript or protein is listed, with no table, when a gene has no transcript and %s",
+    (_, codingSequences) => {
+      const section = renderSection({ codingSequences, transcripts: [] });
+      expect(within(section).getByText(NO_PROTEIN)).toBeInTheDocument();
+      expect(within(section).queryByRole("table")).not.toBeInTheDocument();
+    }
+  );
 });
 
 describe("GeneDetailView's BioNym summary", () => {
