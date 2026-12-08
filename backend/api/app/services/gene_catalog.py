@@ -23,7 +23,12 @@ from uuid import UUID
 
 import duckdb
 
-from app.models.genes import Gene, GeneSearchResult, GeneSnapshotInfo
+from app.models.genes import (
+    Gene,
+    GeneCodingDna,
+    GeneSearchResult,
+    GeneSnapshotInfo,
+)
 from app.services.gene_snapshot import (
     DownloadStopped,
     SnapshotRejected,
@@ -34,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 # The snapshot schema this service reads (build_gene_snapshot's
 # SCHEMA_VERSION); a file of another version is reported unavailable.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # The order aliases are listed in on a gene.
 _ALIAS_TYPE_ORDER = (
@@ -102,7 +107,7 @@ SELECT g.locus_tag, g.name, g.symbol, g.biotype, g.assembly_accession,
            taxonomy_id := a.taxonomy_id
        ) AS organism,
        struct_pack(g.seq_name, g.start, g."end", g.strand) AS location,
-       g.latest,
+       g.latest, c.bases AS coding_dna_bases,
        struct_pack(
            annotation_set_version_id := v.asv_id, v.publisher, v.provider,
            v.release_label, v.release_date, v.genes_as_of, f.retrieved_at
@@ -111,6 +116,7 @@ FROM gene g
 JOIN assembly a ON a.accession = g.assembly_accession
 JOIN annotation_set_version v ON v.asv_id = g.asv_id
 JOIN annotation_file_version f ON f.sha256 = v.publisher_file_sha256
+LEFT JOIN coding_dna c ON c.gene_uid = g.gene_uid AND c.asv_id = g.asv_id
 WHERE g.gene_uid = ? AND g.present
 ORDER BY v.version DESC
 LIMIT 1
@@ -129,6 +135,17 @@ SELECT gff3_row_id, protein_accession, protein_product
 FROM coding_sequence
 WHERE gene_uid = ? AND asv_id = ?
 ORDER BY protein_accession NULLS LAST, gff3_row_id
+"""
+
+# From the annotation set version _GENE_SQL reads the gene from.
+_CODING_DNA_SQL = """
+SELECT c.dna
+FROM gene g
+JOIN annotation_set_version v ON v.asv_id = g.asv_id
+LEFT JOIN coding_dna c ON c.gene_uid = g.gene_uid AND c.asv_id = g.asv_id
+WHERE g.gene_uid = ? AND g.present
+ORDER BY v.version DESC
+LIMIT 1
 """
 
 _ALIASES_SQL = f"""
@@ -324,6 +341,7 @@ class GeneCatalogService:
                 (_GENE_SQL, [nil]),
                 (_TRANSCRIPTS_SQL, [nil, ""]),
                 (_CODING_SEQUENCES_SQL, [nil, ""]),
+                (_CODING_DNA_SQL, [nil]),
                 (_ALIASES_SQL, [nil, ""]),
                 (_search_sql(2, True), _search_params(["a", "b"], "", 1)),
             ):
@@ -410,6 +428,14 @@ class GeneCatalogService:
                 "page_url": self.page_url(gene_uid),
             }
         )
+
+    def get_coding_dna(self, gene_uid: UUID) -> Optional[GeneCodingDna]:
+        """The gene's coding DNA, or None if the snapshot has none for it."""
+        with self._cursor() as cur:
+            rows = _records(cur.execute(_CODING_DNA_SQL, [gene_uid]))
+        if not rows or rows[0]["dna"] is None:
+            return None
+        return GeneCodingDna.model_validate({**rows[0], "gene_uid": gene_uid})
 
     def search_words(self, query: str) -> List[str]:
         """The words of a query that search matches, normalized as the

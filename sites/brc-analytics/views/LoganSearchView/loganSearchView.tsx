@@ -2,19 +2,13 @@ import { ROUTES as SITE_ROUTES } from "@brc/routes/constants";
 import { Link } from "@mui/material";
 import { SectionHero } from "@repo/shared/components/layout/SectionHero/sectionHero";
 import { LoganSearch } from "@repo/shared/components/LoganSearch/loganSearch";
-import { type LoganSearchRoutes } from "@repo/shared/components/LoganSearch/types";
-import { ROUTES } from "@repo/shared/routes/constants";
 import NextLink from "next/link";
+import { useRouter } from "next/router";
 import { Fragment, type JSX } from "react";
+import { GeneLoganSearch } from "./components/GeneLoganSearch/geneLoganSearch";
+import { LOGAN_ROUTES } from "./constants";
 import { SearchContainer, SearchSection } from "./loganSearchView.styles";
-
-// BRC hands a finished search to its assistant; a site without one leaves
-// assistantHref out and the button doesn't render.
-const LOGAN_ROUTES: LoganSearchRoutes = {
-  assistantHref: (jobId: string): string =>
-    `${ROUTES.ASSISTANT}?loganJob=${encodeURIComponent(jobId)}`,
-  searchPath: SITE_ROUTES.LOGAN_SEARCH,
-};
+import { getGeneUid } from "./utils";
 
 const BREADCRUMBS = [
   { path: "/", text: "Home" },
@@ -22,6 +16,9 @@ const BREADCRUMBS = [
 ];
 
 export const LoganSearchView = (): JSX.Element => {
+  // On a direct load the query is empty until the router is ready, so a link to
+  // a gene shows the usual form for a moment, then GeneLoganSearch replaces it.
+  const geneUid = getGeneUid(useRouter().query);
   return (
     <Fragment>
       <SectionHero
@@ -39,7 +36,11 @@ export const LoganSearchView = (): JSX.Element => {
       />
       <SearchSection>
         <SearchContainer>
-          <LoganSearch routes={LOGAN_ROUTES} />
+          {geneUid ? (
+            <GeneLoganSearch geneUid={geneUid} key={geneUid} />
+          ) : (
+            <LoganSearch routes={LOGAN_ROUTES} />
+          )}
         </SearchContainer>
       </SearchSection>
     </Fragment>

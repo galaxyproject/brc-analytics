@@ -1,3 +1,4 @@
+import { SENT_SEARCH_PARAMS } from "@repo/shared/components/LoganSearch/constants";
 import { API_BASE_URL } from "@repo/shared/config/api";
 import ky, { HTTPError, TimeoutError } from "ky";
 import {
@@ -581,7 +582,7 @@ function syncParam(name: string, value: string | null): void {
  * @param jobId - Galaxy job id to record, or null to drop the parameter.
  */
 function syncJobParam(jobId: string | null): void {
-  syncParam("job", jobId);
+  syncParam(SENT_SEARCH_PARAMS.JOB, jobId);
 }
 
 /**
@@ -590,7 +591,7 @@ function syncJobParam(jobId: string | null): void {
  * @param requestId - Galaxy tool request id, or null to drop the parameter.
  */
 function syncRequestParam(requestId: string | null): void {
-  syncParam("request", requestId);
+  syncParam(SENT_SEARCH_PARAMS.REQUEST, requestId);
 }
 
 /**
@@ -599,7 +600,7 @@ function syncRequestParam(requestId: string | null): void {
  * @param holdId - The backend's hold id, or null to drop the parameter.
  */
 function syncHoldParam(holdId: string | null): void {
-  syncParam("hold", holdId);
+  syncParam(SENT_SEARCH_PARAMS.HOLD, holdId);
 }
 
 /**
@@ -1211,7 +1212,7 @@ export const useKmindexSearch = (
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    const jobId = params.get("job");
+    const jobId = params.get(SENT_SEARCH_PARAMS.JOB);
     if (jobId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- react-hooks v7 anti-pattern (setState in effect)
       setState((prev) => ({ ...prev, jobId }));
@@ -1219,14 +1220,14 @@ export const useKmindexSearch = (
       return;
     }
     // Or go on waiting for a search Galaxy was still holding (?request=).
-    const requestId = params.get("request");
+    const requestId = params.get(SENT_SEARCH_PARAMS.REQUEST);
     if (requestId) {
       setState((prev) => ({ ...prev, pendingRequestId: requestId }));
       void waitForJob(requestId, 0);
       return;
     }
     // Or for one the backend kept through a Galaxy outage (?hold=).
-    const holdId = params.get("hold");
+    const holdId = params.get(SENT_SEARCH_PARAMS.HOLD);
     if (!holdId) return;
     setState((prev) => ({ ...prev, pendingHoldId: holdId }));
     void waitForHold(holdId, 0);

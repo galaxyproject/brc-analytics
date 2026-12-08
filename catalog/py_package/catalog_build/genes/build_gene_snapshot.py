@@ -6,7 +6,8 @@
 catalog/source/gene-sources.yml, or in the file --sources names.
 
 Each GFF3 is checked against NCBI's GTF of the same annotation, beside it,
-with check_against_ncbi_gtf, and any difference rejects the assembly. If one
+with check_against_ncbi_gtf, and any difference rejects the assembly. So does
+coding DNA, also beside it, that isn't for the same genes and proteins. If one
 assembly is rejected, nothing is written and the old file stays.
 
 A stand-in for the real build (#1904): it reads NCBI's GFF3s straight from
@@ -54,10 +55,15 @@ from .check_against_ncbi_gtf import (
     read_ncbi_gtf,
     text_lines,
 )
+from .ncbi_cds import cds_next_to, longest_coding_dna, read_ncbi_cds
 from .ncbi_gff3 import Annotation, read_ncbi_gff3
 from .ncbi_release import Release, find_release
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+
+# DuckDB's zstd compression needs the storage format of 1.2 or later. In an older
+# one, the default, it stores the column uncompressed, without an error.
+STORAGE_VERSION = "v1.2.0"
 
 GENE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://brc-analytics.org/genes")
 
@@ -194,6 +200,19 @@ CREATE TABLE coding_sequence (
     FOREIGN KEY (gene_uid, asv_id) REFERENCES gene (gene_uid, asv_id)
 );
 
+-- Each gene's longest coding sequence, as NCBI writes it; none for a gene with
+-- no coding sequence. `bases` is its length, so that reading it doesn't
+-- decompress the DNA.
+CREATE TABLE coding_dna (
+    gene_uid UUID NOT NULL,
+    asv_id VARCHAR NOT NULL,
+    bases INTEGER NOT NULL,
+    dna VARCHAR NOT NULL USING COMPRESSION zstd,
+    latest BOOLEAN NOT NULL,
+    PRIMARY KEY (gene_uid, asv_id),
+    FOREIGN KEY (gene_uid, asv_id) REFERENCES gene (gene_uid, asv_id)
+);
+
 CREATE TABLE alt_id (
     value VARCHAR NOT NULL,
     type VARCHAR NOT NULL,
@@ -286,8 +305,8 @@ def _download(source: str, workdir: Path) -> Path:
     return path
 
 
-def fetch_gff3(source: str, workdir: Path) -> FileVersion:
-    """Download the GFF3 at a URL, or take a local path as is, and hash it."""
+def fetch_file(source: str, workdir: Path) -> FileVersion:
+    """Download the file at a URL, or take a local path as is, and hash it."""
     return _hash_file(_download(source, workdir), source)
 
 
@@ -414,6 +433,36 @@ def snapshot_row() -> Dict[str, Any]:
     }
 
 
+def file_version_row(file_version: FileVersion, asv_id: str) -> Dict[str, Any]:
+    return {
+        "sha256": file_version.sha256,
+        "md5": file_version.md5,
+        "sha256_uncompressed": file_version.sha256_uncompressed,
+        "md5_uncompressed": file_version.md5_uncompressed,
+        "size": file_version.size,
+        "url": file_version.url,
+        "retrieved_at": file_version.retrieved_at,
+        "archive_key": None,
+        "asv_id": asv_id,
+    }
+
+
+def coding_dna_rows(
+    accession: str, asv_id: str, coding_dna: Dict[str, str]
+) -> List[Dict[str, Any]]:
+    """The rows of coding DNA given by each gene's GFF3 row ID."""
+    return [
+        {
+            "gene_uid": str(gene_uid(accession, row_id)),
+            "asv_id": asv_id,
+            "bases": len(dna),
+            "dna": dna,
+            "latest": True,
+        }
+        for row_id, dna in coding_dna.items()
+    ]
+
+
 def annotation_rows(
     annotation: Annotation,
     release: Release,
@@ -421,7 +470,7 @@ def annotation_rows(
     file_version: FileVersion,
     assembly: Dict[str, Any],
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """One assembly's rows of each table but snapshot, keyed by table name."""
+    """One assembly's rows of each table but snapshot and coding_dna, by table name."""
     publisher, publisher_slug = PUBLISHERS[accession[:3]]
     asv_id = f"{publisher_slug}-{accession}-{file_version.sha256[:8]}"
     rows: Dict[str, List[Dict[str, Any]]] = {
@@ -443,19 +492,7 @@ def annotation_rows(
                 "latest": True,
             }
         ],
-        "annotation_file_version": [
-            {
-                "sha256": file_version.sha256,
-                "md5": file_version.md5,
-                "sha256_uncompressed": file_version.sha256_uncompressed,
-                "md5_uncompressed": file_version.md5_uncompressed,
-                "size": file_version.size,
-                "url": file_version.url,
-                "retrieved_at": file_version.retrieved_at,
-                "archive_key": None,
-                "asv_id": asv_id,
-            }
-        ],
+        "annotation_file_version": [file_version_row(file_version, asv_id)],
         "gene": [],
         "transcript": [],
         "coding_sequence": [],
@@ -564,7 +601,9 @@ def write_snapshot(rows: Dict[str, List[Dict[str, Any]]], out: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     partial = out.with_name(out.name + ".partial")
     partial.unlink(missing_ok=True)
-    con = duckdb.connect(str(partial))
+    con = duckdb.connect(
+        str(partial), config={"storage_compatibility_version": STORAGE_VERSION}
+    )
     try:
         con.execute(SCHEMA)
         con.execute("BEGIN TRANSACTION")
@@ -604,11 +643,11 @@ def read_sources(path: Path) -> List[GeneSource]:
 
 
 def source_rows(source: GeneSource, catalog: Path) -> Dict[str, List[Dict[str, Any]]]:
-    """Read and check one assembly's NCBI GFF3, for its annotation_rows."""
+    """One assembly's rows of each table but snapshot, from NCBI's files, checked."""
     accession, gff3 = source.accession, source.gff3
     assembly = assembly_row(catalog, accession)
     with tempfile.TemporaryDirectory() as workdir:
-        file_version = fetch_gff3(gff3, Path(workdir))
+        file_version = fetch_file(gff3, Path(workdir))
         annotation = read_ncbi_gff3(text_lines(str(file_version.path)))
     stated = annotation.header.genome_build_accession
     if stated is None:
@@ -625,7 +664,16 @@ def source_rows(source: GeneSource, catalog: Path) -> Dict[str, List[Dict[str, A
             f"{accession} rejected: its GFF3 and NCBI's GTF disagree\n"
             + "\n".join(describe(differences))
         )
-    return annotation_rows(annotation, release, accession, file_version, assembly)
+    rows = annotation_rows(annotation, release, accession, file_version, assembly)
+    asv_id = rows["annotation_set_version"][0]["asv_id"]
+    with tempfile.TemporaryDirectory() as workdir:
+        cds_version = fetch_file(cds_next_to(gff3), Path(workdir))
+        records = read_ncbi_cds(text_lines(str(cds_version.path)))
+    rows["annotation_file_version"].append(file_version_row(cds_version, asv_id))
+    rows["coding_dna"] = coding_dna_rows(
+        accession, asv_id, longest_coding_dna(annotation.genes, records)
+    )
+    return rows
 
 
 def build_gene_snapshot(
@@ -659,8 +707,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         type=Path,
         default=DEFAULT_SOURCES,
         help="The list: each assembly's accession and its GFF3's URL or local path"
-        " (default: catalog/source/gene-sources.yml). NCBI's GTF must be beside each"
-        " GFF3. A local GFF3 that doesn't give its release needs NCBI's file name,"
+        " (default: catalog/source/gene-sources.yml). NCBI's GTF and coding DNA"
+        " (_cds_from_genomic.fna.gz) must be beside each GFF3. A local GFF3 that"
+        " doesn't give its release needs NCBI's file name,"
         " and NCBI's md5checksums.txt beside it",
     )
     parser.add_argument("--out", required=True, type=Path, help="DuckDB file to write")

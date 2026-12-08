@@ -26,7 +26,7 @@ The publish command writes it; nobody edits it by hand. It is inside the backend
 
 ## The assemblies in a snapshot
 
-`catalog/source/gene-sources.yml` lists them: each one's accession, and the address of NCBI's GFF3. `build_gene_snapshot` reads and checks each assembly, and writes them all to one file. If one is rejected, the build stops, names it and writes nothing, so a rejected assembly can't drop out of the site unnoticed.
+`catalog/source/gene-sources.yml` lists them: each one's accession, and the address of NCBI's GFF3. NCBI's GTF and coding DNA (`_cds_from_genomic.fna.gz`) must be beside it. `build_gene_snapshot` reads and checks each assembly, and writes them all to one file. If one is rejected, the build stops, names it and writes nothing, so a rejected assembly can't drop out of the site unnoticed.
 
 To add an assembly that is in the catalog, add it to the list and commit that. Then build a snapshot, so that its `code_commit` names a commit with the new list, [publish](#publishing-a-snapshot) it, and commit the pin in the same pull request.
 

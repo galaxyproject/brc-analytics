@@ -1,6 +1,11 @@
 import { apiClient } from "@repo/shared/services/api-client/api-client";
 import { HTTPError } from "ky";
-import { type BionymClaims, type BionymGraph, type Gene } from "./types";
+import {
+  type BionymClaims,
+  type BionymGraph,
+  type Gene,
+  type GeneCodingDna,
+} from "./types";
 
 export type GeneResult =
   | { gene: Gene; status: "found" }
@@ -27,6 +32,20 @@ export async function fetchGene(
 }
 
 /**
+ * Fetch a gene's coding DNA.
+ * @param geneUid - The gene's UID.
+ * @param signal - Aborts the request.
+ * @returns The coding DNA, or null when the gene has none.
+ * @throws When the API, or its gene data, can't be reached.
+ */
+export async function fetchGeneCodingDna(
+  geneUid: string,
+  signal?: AbortSignal
+): Promise<GeneCodingDna | null> {
+  return nullIfNotFound(apiClient.getGeneCodingDna(geneUid, signal));
+}
+
+/**
  * Fetch the claims in a gene's BioNym graph.
  * @param geneUid - The gene's UID.
  * @param signal - Aborts the request.
@@ -37,12 +56,7 @@ export async function fetchGeneBionym(
   geneUid: string,
   signal?: AbortSignal
 ): Promise<BionymClaims | null> {
-  try {
-    return await apiClient.getGeneBionym(geneUid, signal);
-  } catch (error) {
-    if (isNotFound(error)) return null;
-    throw error;
-  }
+  return nullIfNotFound(apiClient.getGeneBionym(geneUid, signal));
 }
 
 /**
@@ -56,12 +70,7 @@ export async function fetchGeneBionymGraph(
   geneUid: string,
   signal?: AbortSignal
 ): Promise<BionymGraph | null> {
-  try {
-    return await apiClient.getGeneBionymGraph(geneUid, signal);
-  } catch (error) {
-    if (isNotFound(error)) return null;
-    throw error;
-  }
+  return nullIfNotFound(apiClient.getGeneBionymGraph(geneUid, signal));
 }
 
 /**
@@ -74,4 +83,19 @@ function isNotFound(error: unknown): boolean {
     error instanceof HTTPError &&
     (error.response.status === 404 || error.response.status === 422)
   );
+}
+
+/**
+ * A gene API response, or null when what was asked for doesn't exist.
+ * @param request - The request.
+ * @returns The response, or null.
+ * @throws When the request fails for another reason.
+ */
+async function nullIfNotFound<T>(request: Promise<T>): Promise<T | null> {
+  try {
+    return await request;
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
 }

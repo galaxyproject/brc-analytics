@@ -28,6 +28,6 @@ classes:
         required: true
         range: string
       gff3:
-        description: The URL of NCBI's GFF3 for the assembly; NCBI's GTF must be beside it.
+        description: The URL of NCBI's GFF3 for the assembly; NCBI's GTF and coding DNA (_cds_from_genomic.fna.gz) must be beside it.
         required: true
         range: string

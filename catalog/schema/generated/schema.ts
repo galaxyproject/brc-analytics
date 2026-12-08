@@ -250,7 +250,7 @@ export interface GeneSources {
 export interface GeneSource {
     /** The accession of the assembly, with its version (e.g., GCF_000002765.6); the assembly must be in the catalog. */
     accession: string,
-    /** The URL of NCBI's GFF3 for the assembly; NCBI's GTF must be beside it. */
+    /** The URL of NCBI's GFF3 for the assembly; NCBI's GTF and coding DNA (_cds_from_genomic.fna.gz) must be beside it. */
     gff3: string,
 }
 

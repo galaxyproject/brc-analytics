@@ -1,5 +1,8 @@
 import { type JSX, useCallback, useEffect, useRef } from "react";
-import { LoganSearchForm } from "./LoganSearchForm/loganSearchForm";
+import {
+  LoganSearchForm,
+  type LoganSearchFormInitial,
+} from "./LoganSearchForm/loganSearchForm";
 import { LoganSearchHistory } from "./LoganSearchHistory/loganSearchHistory";
 import { type RecentSearch } from "./LoganSearchHistory/recentSearches";
 import { useRecentSearches } from "./LoganSearchHistory/useRecentSearches";
@@ -22,6 +25,8 @@ function revealElement(element: HTMLElement | null): void {
 }
 
 interface LoganSearchProps {
+  // What the form starts with instead of the sample query; read on mount only.
+  initial?: LoganSearchFormInitial;
   routes: LoganSearchRoutes;
 }
 
@@ -30,10 +35,14 @@ interface LoganSearchProps {
  * results, cohort and recent searches. The Logan site splits the form and the
  * results across two pages instead and builds them from the same parts.
  * @param props - Component props.
+ * @param props.initial - What the form starts with, if not the sample query.
  * @param props.routes - Where the search links to on the mounting site.
  * @returns The search.
  */
-export const LoganSearch = ({ routes }: LoganSearchProps): JSX.Element => {
+export const LoganSearch = ({
+  initial,
+  routes,
+}: LoganSearchProps): JSX.Element => {
   const { filtering, filtersEnabled, search } = useLoganSearch();
   const history = useRecentSearches();
 
@@ -95,7 +104,11 @@ export const LoganSearch = ({ routes }: LoganSearchProps): JSX.Element => {
 
   return (
     <div>
-      <LoganSearchForm onSubmitted={onSubmitted} search={search} />
+      <LoganSearchForm
+        initial={initial}
+        onSubmitted={onSubmitted}
+        search={search}
+      />
       <LoganSearchJob
         assistantHref={routes.assistantHref}
         filtering={filtering}

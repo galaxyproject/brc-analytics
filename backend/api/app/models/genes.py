@@ -96,6 +96,8 @@ class Gene(_CamelModel):
     # A gene has transcripts, coding sequences or neither, never both.
     transcripts: List[GeneTranscript]
     coding_sequences: List[GeneCodingSequence]
+    # Null when the gene has no coding DNA.
+    coding_dna_bases: Optional[int]
     aliases: List[GeneAlias]
     status: Literal["current", "not_in_latest"]
     provenance: GeneProvenance
@@ -105,6 +107,13 @@ class Gene(_CamelModel):
 class GeneResponse(_CamelModel):
     snapshot: GeneSnapshotInfo
     gene: Gene
+
+
+class GeneCodingDna(_CamelModel):
+    """A gene's coding DNA: its longest coding sequence, without introns."""
+
+    gene_uid: UUID
+    dna: str
 
 
 class GeneSearchMatch(_CamelModel):

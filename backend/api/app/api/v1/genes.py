@@ -6,7 +6,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.dependencies import get_bionym_graphs, get_gene_catalog_service
-from app.models.genes import BionymClaims, BionymGraph, GeneResponse, GeneSearchResponse
+from app.models.genes import (
+    BionymClaims,
+    BionymGraph,
+    GeneCodingDna,
+    GeneResponse,
+    GeneSearchResponse,
+)
 from app.services.bionym_graphs import BionymGraphStore
 from app.services.gene_catalog import GeneCatalogService
 
@@ -72,6 +78,22 @@ def get_gene(
     if gene is None:
         raise HTTPException(status_code=404, detail=f"Gene {gene_uid} not found")
     return GeneResponse(snapshot=service.snapshot, gene=gene)
+
+
+@router.get("/{gene_uid}/coding-dna", response_model=GeneCodingDna)
+def get_gene_coding_dna(
+    gene_uid: UUID,
+    service: GeneCatalogService = Depends(get_gene_catalog_service),
+) -> GeneCodingDna:
+    """The gene's coding DNA: its longest coding sequence, without introns."""
+    if service.snapshot is None:
+        raise HTTPException(status_code=503, detail="Gene data is unavailable")
+    coding_dna = service.get_coding_dna(gene_uid)
+    if coding_dna is None:
+        raise HTTPException(
+            status_code=404, detail=f"Gene {gene_uid} has no coding DNA"
+        )
+    return coding_dna
 
 
 @router.get("/{gene_uid}/bionym", response_model=BionymClaims)

@@ -84,6 +84,7 @@ def test_gene(gene_client, gene_uid):
             }
         ],
         "codingSequences": [],
+        "codingDnaBases": 1869,
         "aliases": [
             {
                 "value": value,
@@ -240,6 +241,39 @@ def test_a_gene_with_no_transcripts_or_coding_sequences(
     assert (gene["transcripts"], gene["codingSequences"]) == ([], [])
 
 
+def test_coding_dna(gene_client, gene_uid):
+    uid = gene_uid("PF3D7_1133400")
+    response = gene_client.get(f"/api/v1/genes/{uid}/coding-dna")
+    assert response.status_code == 200
+    body = response.json()
+    dna = body.pop("dna")
+    assert body == {"geneUid": str(uid)}
+    gene = gene_client.get(f"/api/v1/genes/{uid}").json()["gene"]
+    assert len(dna) == gene["codingDnaBases"] == 1869
+    assert dna.startswith("ATGAGAAAATTATACTGCGTATTA")
+    assert dna.endswith("TAA")
+
+
+def test_a_gene_without_coding_dna(gene_client, gene_uid):
+    uid = gene_uid("PF3D7_0203500")
+    gene = gene_client.get(f"/api/v1/genes/{uid}").json()["gene"]
+    assert gene["codingDnaBases"] is None
+    response = gene_client.get(f"/api/v1/genes/{uid}/coding-dna")
+    assert response.status_code == 404
+    assert response.json()["detail"] == f"Gene {uid} has no coding DNA"
+
+
+def test_coding_dna_of_an_unknown_gene(gene_client):
+    response = gene_client.get(f"/api/v1/genes/{uuid.uuid4()}/coding-dna")
+    assert response.status_code == 404
+
+
+def test_coding_dna_without_a_snapshot(tmp_path):
+    service = GeneCatalogService.local(str(tmp_path / "none.duckdb"), "")
+    response = make_client(service).get(f"/api/v1/genes/{uuid.uuid4()}/coding-dna")
+    assert response.status_code == 503
+
+
 def test_concurrent_requests(gene_service, gene_uid):
     # Each request makes its own cursor from the shared connection.
     uids = [gene_uid(lt) for lt in ["PF3D7_1133400", "PF3D7_0105400"]] * 50
@@ -257,6 +291,7 @@ def test_concurrent_requests(gene_service, gene_uid):
         "DROP TABLE alt_id",
         "ALTER TABLE transcript DROP COLUMN protein_product",
         "DROP TABLE coding_sequence",
+        "ALTER TABLE coding_dna DROP COLUMN dna",
     ],
 )
 def test_snapshot_of_another_shape_is_unavailable(tmp_path, gene_snapshot_path, change):

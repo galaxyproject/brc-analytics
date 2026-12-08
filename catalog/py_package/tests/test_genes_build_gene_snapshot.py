@@ -17,6 +17,7 @@ from catalog_build.genes.ncbi_release import Release, find_release
 from catalog_build.genes.publish_gene_snapshot import BUILD_ID
 
 EXCERPT = Path(__file__).parent / "data" / "ncbi_cases" / "pfalciparum_3d7.gff3"
+EXCERPT_CDS = EXCERPT.with_name("pfalciparum_3d7_cds_from_genomic.fna")
 
 AMA1_UID = bgs.gene_uid("GCF_000002765.6", "gene-PF3D7_1133400")
 
@@ -76,7 +77,7 @@ def excerpt_rows(tmp_path, catalog, gff3=EXCERPT, accession="GCF_000002765.6"):
         annotation,
         P01_RELEASE,
         accession,
-        bgs.fetch_gff3(str(gff3), tmp_path),
+        bgs.fetch_file(str(gff3), tmp_path),
         bgs.assembly_row(catalog, accession),
     )
     return {"snapshot": [bgs.snapshot_row()], **added}
@@ -130,12 +131,13 @@ def test_counts(snapshot):
         "snapshot": 1,
         "assembly": 1,
         "annotation_set_version": 1,
-        "annotation_file_version": 1,
+        "annotation_file_version": 2,
         "gene": 4,
         "transcript": 5,
         "coding_sequence": 0,
         "alt_id": 21,
         "search_term": 40,
+        "coding_dna": 2,
     }
 
 
@@ -168,9 +170,52 @@ def test_annotation_set_version_is_named_from_the_file(snapshot):
     assert (date, genes_as_of) == (datetime.date(2026, 9, 18), None)
     file_sha256, url = con.execute(
         "SELECT sha256, url FROM annotation_file_version"
+        " JOIN annotation_set_version ON sha256 = publisher_file_sha256"
     ).fetchone()
     assert file_sha256 == sha256
     assert url == str(EXCERPT)
+
+
+def test_the_gff3_and_the_coding_dna_are_recorded(snapshot):
+    con, _ = snapshot
+    recorded = con.execute(
+        "SELECT url, sha256 FROM annotation_file_version JOIN annotation_set_version"
+        " USING (asv_id) ORDER BY url"
+    ).fetchall()
+    assert recorded == [
+        (str(path), hashlib.sha256(path.read_bytes()).hexdigest())
+        for path in (EXCERPT, EXCERPT_CDS)
+    ]
+
+
+def stored_dna(con):
+    return {
+        locus_tag: (bases, dna)
+        for locus_tag, bases, dna in con.execute(
+            "SELECT locus_tag, bases, dna FROM coding_dna JOIN gene"
+            " USING (gene_uid, asv_id)"
+        ).fetchall()
+    }
+
+
+def test_coding_dna_is_stored_for_the_genes_that_have_it(snapshot):
+    con, _ = snapshot
+    stored = stored_dna(con)
+    # The tRNA gene and the pseudogene have none. PF3D7_0105400 has two coding
+    # sequences, of 402 and 423 bases.
+    assert {tag: (bases, len(dna)) for tag, (bases, dna) in stored.items()} == {
+        "PF3D7_0105400": (423, 423),
+        "PF3D7_1133400": (1869, 1869),
+    }
+    assert stored["PF3D7_1133400"][1].startswith("ATGAGAAAATTATACTGCGTATTA")
+
+
+def test_coding_dna_is_stored_compressed(snapshot):
+    con, _ = snapshot
+    assert con.execute(
+        "SELECT DISTINCT compression FROM pragma_storage_info('coding_dna')"
+        " WHERE column_name = 'dna' AND segment_type = 'VARCHAR'"
+    ).fetchall() == [("ZSTD",)]
 
 
 def test_aliases(snapshot):
@@ -380,6 +425,7 @@ def test_tables_declare_their_keys(snapshot):
         "gene",
         "transcript",
         "coding_sequence",
+        "coding_dna",
         "alt_id",
     }
     assert foreign == {
@@ -388,6 +434,7 @@ def test_tables_declare_their_keys(snapshot):
         "gene",
         "transcript",
         "coding_sequence",
+        "coding_dna",
         "alt_id",
         "search_term",
     }
@@ -551,6 +598,25 @@ def test_gff3_and_gtf_disagreeing_rejects_the_assembly(tmp_path, catalog):
         build("GCF_000002765.6", gff3, out, catalog)
 
 
+def test_coding_dna_for_other_proteins_rejects_the_assembly(
+    tmp_path, catalog, old_file
+):
+    gff3 = copy_with_gtf(EXCERPT, tmp_path, "AMA1", "AMA1")
+    cds = EXCERPT_CDS.read_text()
+    assert "protein_id=XP_001348015.1" in cds
+    (tmp_path / EXCERPT_CDS.name).write_text(
+        cds.replace("protein_id=XP_001348015.1", "protein_id=XP_001348015.2")
+    )
+    with pytest.raises(ValueError, match="PF3D7_1133400's coding DNA isn't for"):
+        build("GCF_000002765.6", gff3, old_file, catalog)
+
+
+def test_missing_coding_dna_stops_the_build(tmp_path, catalog, old_file):
+    gff3 = copy_with_gtf(EXCERPT, tmp_path, "AMA1", "AMA1")
+    with pytest.raises(FileNotFoundError, match=EXCERPT_CDS.name):
+        build("GCF_000002765.6", gff3, old_file, catalog)
+
+
 def test_reference_that_does_not_resolve_fails(tmp_path, catalog):
     rows = excerpt_rows(tmp_path, catalog)
     rows["transcript"][0]["gene_uid"] = str(uuid.uuid4())
@@ -609,15 +675,19 @@ def test_gff3_that_does_not_name_its_assembly_fails(tmp_path, catalog):
 
 
 P01_GFF3 = EXCERPT.with_name("pvivax_p01_cds_under_a_gene.gff3")
+P01_CDS = P01_GFF3.with_name(f"{P01_GFF3.stem}_cds_from_genomic.fna")
 P01_CENTROMERE_GFF3 = EXCERPT.with_name("pvivax_p01_centromere.gff3")
 
 
 def test_the_release_found_for_the_gff3_is_stored(tmp_path, catalog, monkeypatch):
     # Compressed, as NCBI's are: its md5 is the compressed file's.
-    path = tmp_path / "p01.gff.gz"
-    path.write_bytes(gzip.compress(P01_GFF3.read_bytes()))
-    gtf = P01_GFF3.with_suffix(".gtf").read_bytes()
-    (tmp_path / "p01.gtf.gz").write_bytes(gzip.compress(gtf))
+    path = tmp_path / "p01_genomic.gff.gz"
+    for source, name in (
+        (P01_GFF3, path.name),
+        (P01_GFF3.with_suffix(".gtf"), "p01_genomic.gtf.gz"),
+        (P01_CDS, "p01_cds_from_genomic.fna.gz"),
+    ):
+        (tmp_path / name).write_bytes(gzip.compress(source.read_bytes()))
 
     def find_release(accession, gff3, gff3_md5, annotation):
         assert (accession, gff3) == ("GCA_900093555.2", str(path))
@@ -633,6 +703,7 @@ def test_the_release_found_for_the_gff3_is_stored(tmp_path, catalog, monkeypatch
             "SELECT publisher, provider, release_label, release_date"
             " FROM annotation_set_version"
         ).fetchall() == [("NCBI GenBank", "WTSI", None, datetime.date(2019, 8, 1))]
+        assert stored_dna(con)["PVP01_0415800"][0] == 8178
 
 
 def test_gff3_that_gives_only_part_of_its_release_fails(tmp_path, catalog):

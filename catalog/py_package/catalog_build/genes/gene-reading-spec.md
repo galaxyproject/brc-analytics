@@ -1,6 +1,6 @@
 # Gene reading spec
 
-How the gene build reads a publisher's annotation file into genes, transcripts and proteins, which cases it reads, and which it rejects until we decide how to read them. The code is `ncbi_gff3.py` (the reader), `check_against_ncbi_gtf.py` (the check) and `ncbi_release.py` (who provided an annotation, and when), beside this file; the tests are `catalog/py_package/tests/test_genes_*.py`.
+How the gene build reads a publisher's annotation file into genes, transcripts and proteins, which cases it reads, and which it rejects until we decide how to read them. The code is `ncbi_gff3.py` (the reader), `check_against_ncbi_gtf.py` (the check), `ncbi_release.py` (who provided an annotation, and when) and `ncbi_cds.py` (genes' coding DNA), beside this file; the tests are `catalog/py_package/tests/test_genes_*.py`.
 
 This spec sits below the gene catalog contract (#1892), which sets what the catalog promises. Two of its principles drive everything here:
 
@@ -143,7 +143,25 @@ NCBI publishes each annotation as GFF3 and GTF, converting with its own code, so
 
 The check also runs by hand: `python -m catalog_build.genes.check_against_ncbi_gtf <GFF3 URL or path>`.
 
-## 6. Open
+## 6. Coding DNA
+
+A gene page can search public sequencing data for its gene. The DNA it searches with comes from NCBI's file of coding sequences beside the GFF3 (`_genomic.gff.gz` → `_cds_from_genomic.fna.gz`): for each, the coding parts of its exons, joined without the introns, in the direction they are read.
+
+- **Which is stored:** each gene's longest coding sequence, as written. If several are as long, the first in the file. 67 genes of 3D7 have more than one.
+- **Genes with none,** such as tRNA genes, have no coding DNA.
+- **Matching:** a sequence belongs to the gene with its `locus_tag`.
+
+The assembly is rejected if:
+
+- a sequence has no `locus_tag` or no bases;
+- its `locus_tag` is no gene's, or is shared by several;
+- a gene's sequences don't name exactly the proteins the GFF3 gives it (`protein_id`).
+
+So an assembly with no locus tags, as in some RefSeq files, or whose genes share one, can't be built yet, even if its GFF3 can be read.
+
+**Why not the whole gene, introns included?** Introns are mostly missing from RNA, and a search finds only runs that have about half of what it looks for. In 1,022 of the 12,039 coding sequences of 3D7 and P01, less than half of the stretch they span is coding. Leaving introns out costs little in DNA runs. The search compares short pieces of 31 bases, and only the pieces that cross a join aren't in the genome: less than half for all but 2 of the coding sequences.
+
+## 7. Open
 
 - **Pseudogene transcripts' `orig_transcript_id`** (`gnl|ASM:GCA_000002765|mrna.PF3D7_0100500-RA`) is read for the GTF check but isn't stored, so it doesn't find the gene.
 - **Skipping unchanged assemblies.** NCBI's `md5checksums.txt` in each assembly folder gives each file's md5 without downloading it. An assembly needs rebuilding and rechecking when its GFF3's md5 changes or when the reader or check changes.

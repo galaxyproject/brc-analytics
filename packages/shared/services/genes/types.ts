@@ -52,6 +52,14 @@ export interface GeneCodingSequence {
   proteinProduct: string | null;
 }
 
+/**
+ * A gene's coding DNA: its longest coding sequence, without introns.
+ */
+export interface GeneCodingDna {
+  dna: string;
+  geneUid: string;
+}
+
 export interface GeneAlias {
   current: boolean;
   publisher: string;
@@ -74,6 +82,8 @@ export interface Gene {
   aliases: GeneAlias[];
   assemblyAccession: string;
   biotype: string | null;
+  // The length of the gene's coding DNA; null when it has none.
+  codingDnaBases: number | null;
   // A gene has transcripts, coding sequences or neither, never both.
   codingSequences: GeneCodingSequence[];
   geneUid: string;

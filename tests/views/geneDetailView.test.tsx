@@ -4,6 +4,7 @@ import { createTheme, ThemeProvider } from "@mui/material";
 import {
   type BionymClaims,
   type Gene,
+  type GeneCodingSequence,
 } from "@repo/shared/services/genes/types";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { type JSX } from "react";
@@ -95,6 +96,7 @@ const GENE: Gene = {
   ],
   assemblyAccession: "GCF_000002765.6",
   biotype: "protein_coding",
+  codingDnaBases: 1869,
   codingSequences: [],
   geneUid: "d9049485-ed74-5455-98c2-5dc13eef544a",
   location: {
@@ -184,7 +186,7 @@ const BIONYM: BionymClaims = {
 
 /**
  * The value of one of the gene page's fields.
- * @param label - Field label, e.g. "Gene ID".
+ * @param label - Field label, e.g. "Location".
  * @returns The value element.
  */
 function getFieldValue(label: string): HTMLElement {
@@ -219,21 +221,6 @@ describe("GeneDetailView", () => {
     expect(link).not.toHaveAttribute("target");
   });
 
-  it("links the gene ID to its NCBI Gene page, in a new tab", () => {
-    renderGene(GENE);
-    const link = screen.getByRole("link", { name: /PF3D7_1133400/ });
-    expect(link).toHaveAttribute(
-      "href",
-      "https://www.ncbi.nlm.nih.gov/gene/810891"
-    );
-    expect(link).toHaveAttribute("target", "_blank");
-    expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    expect(link).toHaveTextContent("PF3D7_1133400");
-    expect(
-      within(link).getByRole("img", { name: "opens in a new tab" })
-    ).toBeInTheDocument();
-  });
-
   it("shows a protein-coding gene's type by its display name", () => {
     renderGene(GENE);
     expect(getFieldValue("Gene type")).toHaveTextContent(/^Protein-coding$/);
@@ -249,9 +236,9 @@ describe("GeneDetailView", () => {
     expect(getFieldValue("Gene type")).toHaveTextContent(/^new_biotype$/);
   });
 
-  it("shows a dash when the gene has no type", () => {
+  it("leaves out the gene type when the gene has none", () => {
     renderGene({ ...GENE, biotype: null });
-    expect(getFieldValue("Gene type")).toHaveTextContent(/^—$/);
+    expect(screen.queryByText("Gene type")).not.toBeInTheDocument();
   });
 
   it("links the NCBI GeneID to its NCBI Gene page, in a new tab", () => {
@@ -264,7 +251,30 @@ describe("GeneDetailView", () => {
       "https://www.ncbi.nlm.nih.gov/gene/810891"
     );
     expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(link).toHaveTextContent("810891");
+    expect(
+      within(link).getByRole("img", { name: "opens in a new tab" })
+    ).toBeInTheDocument();
+  });
+
+  it("leaves out the NCBI GeneID when the gene has none", () => {
+    renderGene({ ...GENE, aliases: [] });
+    expect(screen.queryByText("NCBI GeneID")).not.toBeInTheDocument();
+  });
+
+  it("lists the details without repeating the title's ID and symbol", () => {
+    renderGene(GENE);
+    expect(
+      screen.getAllByRole("term").map((term) => term.textContent)
+    ).toStrictEqual([
+      "Organism",
+      "Gene type",
+      "Assembly",
+      "NCBI GeneID",
+      "Location",
+      "Annotation",
+    ]);
   });
 
   it("leaves out previous IDs when the gene has none", () => {
@@ -371,21 +381,6 @@ describe("GeneDetailView", () => {
     );
   });
 
-  it("shows the gene ID as plain text when the gene has no NCBI GeneID", () => {
-    renderGene({ ...GENE, aliases: [] });
-    expect(getFieldValue("NCBI GeneID")).toHaveTextContent(/^—$/);
-    // The title and breadcrumb show the ID too, so read the field's value.
-    const value = getFieldValue("Gene ID");
-    expect(value).toHaveTextContent("PF3D7_1133400");
-    expect(
-      screen.queryByRole("link", { name: /PF3D7_1133400/ })
-    ).not.toBeInTheDocument();
-    // No off-site icon beside the unlinked ID.
-    expect(
-      within(value).queryByRole("img", { name: "opens in a new tab" })
-    ).not.toBeInTheDocument();
-  });
-
   it("links the location to UCSC at the gene's coordinates, in a new tab", () => {
     renderGene(GENE);
     const link = screen.getByRole("link", { name: /NC_037282\.1/ });
@@ -417,13 +412,11 @@ describe("GeneDetailView", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the proteins and transcripts after the gene's fields and before BioNym's summary and evidence", () => {
+  it("shows the details, what to do with the gene, its proteins, then BioNym's summary and evidence", () => {
     renderGene(GENE, BIONYM);
-    const section = screen.getByRole("region", {
-      name: "Proteins and transcripts",
-    });
+    const section = screen.getByRole("region", { name: "Analyze this gene" });
     expect(
-      screen.getByText("Gene ID").compareDocumentPosition(section) &
+      screen.getByText("Annotation").compareDocumentPosition(section) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
@@ -431,10 +424,105 @@ describe("GeneDetailView", () => {
         .getAllByRole("heading", { level: 2 })
         .map((heading) => heading.textContent)
     ).toStrictEqual([
+      "Analyze this gene",
       "Proteins and transcripts",
       "Summary by BioNym",
       "Evidence gathered by BioNym",
     ]);
+  });
+});
+
+describe("GeneDetailView's protein name", () => {
+  const [TRANSCRIPT] = GENE.transcripts;
+  const CODING_SEQUENCE: GeneCodingSequence = {
+    gff3RowId: "cds-VUZ93809.1",
+    proteinAccession: "VUZ93809.1",
+    proteinProduct: "6-cysteine protein P230, putative",
+  };
+
+  /**
+   * The text under the gene page's title.
+   * @param gene - The fields that differ from AMA1's.
+   * @returns The text, or undefined when there is none.
+   */
+  function getSubTitle(gene: Partial<Gene>): string | undefined {
+    renderGene({ ...GENE, ...gene });
+    return (
+      screen.getByRole("heading", { level: 1 }).nextElementSibling
+        ?.textContent ?? undefined
+    );
+  }
+
+  it.each<[string, Partial<Gene>, string | undefined]>([
+    ["a transcript's protein", {}, "apical membrane antigen 1"],
+    [
+      "a protein with no transcript",
+      { codingSequences: [CODING_SEQUENCE], transcripts: [] },
+      "6-cysteine protein P230, putative",
+    ],
+    [
+      "two proteins with one name",
+      {
+        transcripts: [
+          TRANSCRIPT,
+          { ...TRANSCRIPT, gff3RowId: "rna-2", proteinAccession: "XP_2.1" },
+        ],
+      },
+      "apical membrane antigen 1",
+    ],
+    [
+      "a transcript with no protein beside one that has one",
+      {
+        transcripts: [
+          { ...TRANSCRIPT, gff3RowId: "rna-2", proteinProduct: null },
+          TRANSCRIPT,
+        ],
+      },
+      "apical membrane antigen 1",
+    ],
+    [
+      "two proteins with different names",
+      {
+        transcripts: [
+          TRANSCRIPT,
+          { ...TRANSCRIPT, gff3RowId: "rna-2", proteinProduct: "other" },
+        ],
+      },
+      undefined,
+    ],
+    ["no protein", { transcripts: [] }, undefined],
+  ])("is under the title, for a gene with %s", (_, gene, expected) => {
+    expect(getSubTitle(gene)).toBe(expected);
+  });
+});
+
+describe("GeneDetailView's Analyze this gene section", () => {
+  it("links to Logan Search with the gene's DNA", () => {
+    renderGene(GENE);
+    const link = screen.getByRole("link", { name: "Search with Logan" });
+    expect(link).toHaveAttribute("href", `/logan-search?gene=${GENE.geneUid}`);
+    expect(link).not.toHaveAttribute("target");
+  });
+
+  it.each([
+    [1869, "Uses all 1,869 bases of the gene's coding DNA."],
+    [5000, "Uses all 5,000 bases of the gene's coding DNA."],
+    [
+      8178,
+      "This gene's coding DNA is 8,178 bases. Logan Search takes up to 5,000, so it uses the first 5,000.",
+    ],
+  ])("says how much of %i bases is used", (codingDnaBases, text) => {
+    renderGene({ ...GENE, codingDnaBases });
+    const section = screen.getByRole("region", { name: "Analyze this gene" });
+    expect(section).toHaveTextContent(text);
+  });
+
+  it("isn't shown for a gene with no coding DNA", () => {
+    renderGene({ ...GENE, codingDnaBases: null });
+    expect(screen.queryByText("Analyze this gene")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Search with Logan" })
+    ).not.toBeInTheDocument();
   });
 });
 

@@ -1,4 +1,5 @@
 import {
+  type Gene,
   type GeneAlias,
   type GeneLocation,
   type GeneProvenance,
@@ -92,12 +93,11 @@ export function getNcbiGeneId(aliases: GeneAlias[]): string | null {
 
 /**
  * A gene's NCBI Gene page.
- * @param geneId - The gene's NCBI GeneID, or null.
- * @returns E.g. "https://www.ncbi.nlm.nih.gov/gene/810891", or null when the
- * gene has no NCBI GeneID.
+ * @param geneId - The gene's NCBI GeneID.
+ * @returns E.g. "https://www.ncbi.nlm.nih.gov/gene/810891".
  */
-export function getNcbiGeneUrl(geneId: string | null): string | null {
-  return geneId ? `${NCBI_GENE_URL}/${encodeURIComponent(geneId)}` : null;
+export function getNcbiGeneUrl(geneId: string): string {
+  return `${NCBI_GENE_URL}/${encodeURIComponent(geneId)}`;
 }
 
 /**
@@ -110,6 +110,23 @@ export function getPreviousIds(aliases: GeneAlias[]): string[] {
   return aliases
     .filter(({ current }) => !current)
     .map(({ publisher, value }) => `${value} (${publisher})`);
+}
+
+/**
+ * The name of a gene's protein.
+ * @param gene - The gene's transcripts and coding sequences.
+ * @returns E.g. "apical membrane antigen 1"; undefined when the gene has no
+ * named protein, or has proteins with different names.
+ */
+export function getProteinName(
+  gene: Pick<Gene, "codingSequences" | "transcripts">
+): string | undefined {
+  const names = new Set(
+    [...gene.transcripts, ...gene.codingSequences]
+      .map(({ proteinProduct }) => proteinProduct)
+      .filter((name) => name !== null)
+  );
+  return names.size === 1 ? [...names][0] : undefined;
 }
 
 /**

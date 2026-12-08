@@ -6,4 +6,5 @@ COPY search_term FROM 'tests/data/gene_snapshot/search_term.csv' (FORMAT 'csv', 
 COPY transcript FROM 'tests/data/gene_snapshot/transcript.csv' (FORMAT 'csv', force_not_null ('gene_uid', 'asv_id', 'gff3_row_id', 'seq_name', 'start', 'end', 'strand', 'latest'), quote '"', delimiter ',', header 1);
 COPY alt_id FROM 'tests/data/gene_snapshot/alt_id.csv' (FORMAT 'csv', force_not_null ('value', 'type', 'gene_uid', 'asv_id', 'value_lower', 'value_unversioned', 'publisher', 'latest'), quote '"', delimiter ',', header 1);
 COPY annotation_file_version FROM 'tests/data/gene_snapshot/annotation_file_version.csv' (FORMAT 'csv', force_not_null ('md5', 'sha256_uncompressed', 'md5_uncompressed', 'size', 'url', 'retrieved_at', 'asv_id', 'sha256'), quote '"', delimiter ',', header 1);
+COPY coding_dna FROM 'tests/data/gene_snapshot/coding_dna.csv' (FORMAT 'csv', force_not_null ('gene_uid', 'asv_id', 'bases', 'dna', 'latest'), quote '"', delimiter ',', header 1);
 COPY coding_sequence FROM 'tests/data/gene_snapshot/coding_sequence.csv' (FORMAT 'csv', force_not_null ('gene_uid', 'asv_id', 'gff3_row_id', 'latest'), quote '"', delimiter ',', header 1);

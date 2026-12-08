@@ -11,6 +11,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { MAX_QUERY_BASES } from "@repo/shared/components/LoganSearch/constants";
 import {
   ActionBar,
   ControlRow,
@@ -48,7 +49,8 @@ import { type ChangeEvent, type JSX, useMemo, useState } from "react";
 export interface LoganSearchFormInitial {
   indexes: string[];
   sequence: string;
-  threshold: number;
+  // The form's usual threshold when left out.
+  threshold?: number;
 }
 
 interface LoganSearchFormProps {
@@ -59,10 +61,6 @@ interface LoganSearchFormProps {
   onSubmitted?: (search: RecentSearch) => void;
   search: ReturnType<typeof useKmindexSearch>;
 }
-
-// The index is built for gene-sized queries, not whole genomes. Keep in step
-// with the backend's MAX_QUERY_BASES.
-const MAX_QUERY_BASES = 5000;
 
 // A query file is read into the textarea and validated there, so the only
 // reason to refuse one up front is the browser: a genome picked by mistake
@@ -461,7 +459,7 @@ export const LoganSearchForm = ({
                   wedged, which is exactly when it would be disabled otherwise. */}
                 <Button
                   onClick={(): void => {
-                    setPicked(null);
+                    setPicked(initial?.indexes ?? null);
                     search.reset();
                   }}
                   variant="outlined"
