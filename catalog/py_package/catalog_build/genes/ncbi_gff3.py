@@ -115,7 +115,7 @@ class Gene:
     location: Location
     ncbi_gene_id: Optional[str]
     old_locus_tags: List[str]
-    # A gene has transcripts or coding sequences, not both.
+    # A gene has transcripts, coding sequences or neither, never both.
     transcripts: List[Transcript] = field(default_factory=list)
     coding_sequences: List[CodingSequence] = field(default_factory=list)
 
@@ -242,7 +242,11 @@ def _new_gene(row_id: str, attributes: Dict[str, List[str]], location: Location)
 
 
 def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
-    """Read an NCBI GFF3's lines into its genes, in file order."""
+    """Read an NCBI GFF3's lines into its genes, in file order.
+
+    Raises:
+        ValueError: The file breaks a rule in gene-reading-spec.md.
+    """
     header = Header()
     # Keyed by GFF3 row ID.
     genes: Dict[str, Gene] = {}
@@ -258,6 +262,8 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     # and where those rows are.
     gene_cds: Dict[str, Dict[str, Set[CdsPair]]] = {}
     gene_cds_locations: Dict[str, List[Location]] = {}
+    # The locus tag and location of each skipped sequence_feature with a locus tag.
+    features: List[Tuple[str, Location]] = []
 
     for raw in lines:
         line = raw.rstrip("\n")
@@ -303,8 +309,14 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
             continue
 
         parents = attributes.get("Parent", [])
-        if not parents and row_type not in OTHER_TOP_LEVEL_TYPES:
-            raise ValueError(f"A {row_type} row has no gene parent: {line}")
+        if not parents:
+            if row_type not in OTHER_TOP_LEVEL_TYPES:
+                raise ValueError(f"A {row_type} row has no gene parent: {line}")
+            if row_type == "sequence_feature":
+                locus_tag = one_value(attributes, "locus_tag")
+                if locus_tag is not None:
+                    features.append((locus_tag, location))
+            continue
         for parent in parents:
             if parent not in row_types:
                 raise ValueError(f"A {row_type} row comes before its parent {parent}")
@@ -364,7 +376,12 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
             for row_id, pairs in by_cds.items()
         ]
     for gene in genes.values():
-        if not gene.transcripts and not gene.coding_sequences:
+        if not (
+            gene.transcripts
+            or gene.coding_sequences
+            or gene.biotype == "pseudogene"
+            or (gene.biotype == "other" and (gene.locus_tag, gene.location) in features)
+        ):
             raise ValueError(f"Gene {gene.row_id} has no transcript or CDS rows")
         for transcript in gene.transcripts:
             if not _is_inside(transcript.location, gene):

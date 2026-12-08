@@ -28,8 +28,10 @@ READABLE_CASES = [
     "pfalciparum_3d7_transcripts_differ",
     "aedes_genes_sharing_a_name",
     "metapneumovirus_two_proteins",
+    "paeruginosa_empty_pseudogene",
     "povale_gene_in_several_rows",
     "pvivax_p01_cds_under_a_gene",
+    "pvivax_p01_centromere",
     "streptobacillus_rows_outside_genes",
     "vitrella_genes_sharing_a_locus_tag",
 ]
@@ -93,6 +95,13 @@ def test_a_coding_sequence_needs_cds_rows_in_the_gtf():
     assert len(kept) == len(lines) - 1
     differences = compare(genes, read_ncbi_gtf(kept).genes)
     assert differences == {"coding sequences": ["PVP01_0005470"]}
+
+
+def test_an_empty_gene_with_a_transcript_in_the_gtf_is_a_difference():
+    genes, gtf_genes = read_pair("pvivax_p01_centromere")
+    _, other_gtf_genes = read_pair("pvivax_p01_cds_under_a_gene")
+    gtf_genes[0].transcripts = other_gtf_genes[0].transcripts
+    assert compare(genes, gtf_genes) == {"transcripts": ["PVP01_CEN02"]}
 
 
 def test_a_gtf_transcript_with_an_id_is_not_a_coding_sequence():

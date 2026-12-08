@@ -299,6 +299,23 @@ def test_every_protein_of_a_gene_is_stored_and_finds_it(tmp_path, catalog):
         ).fetchall() == [("YP_009513269.1",), ("YP_009513270.1",)]
 
 
+def test_an_empty_gene_is_stored_and_found_by_its_locus_tag(tmp_path, catalog):
+    with written_case(
+        tmp_path, catalog, "pvivax_p01_centromere", "GCA_900093555.2"
+    ) as con:
+        assert con.execute("SELECT locus_tag, biotype FROM gene").fetchall() == [
+            ("PVP01_CEN02", "other")
+        ]
+        assert con.execute("SELECT count(*) FROM transcript").fetchone() == (0,)
+        assert con.execute("SELECT count(*) FROM coding_sequence").fetchone() == (0,)
+        assert con.execute(
+            "SELECT value FROM alt_id WHERE type = 'locus_tag'"
+        ).fetchall() == [("PVP01_CEN02",)]
+        assert con.execute(
+            "SELECT term FROM search_term WHERE type = 'locus_tag'"
+        ).fetchall() == [("pvp01_cen02",)]
+
+
 def test_transcripts_without_an_id_have_no_alias(snapshot):
     con, _ = snapshot
     assert con.execute(

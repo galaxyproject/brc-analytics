@@ -1,0 +1,5 @@
+#gtf-version 2.2
+#!genome-build ASM676v1
+#!genome-build-accession NCBI_Assembly:GCF_000006765.1
+# Rows copied verbatim from GCF_000006765.1_ASM676v1_genomic.gtf.gz
+NC_002516.2	RefSeq	gene	3918796	3919760	.	-	.	gene_id "PA3503"; transcript_id ""; db_xref "GeneID:879168"; gbkey "Gene"; gene_biotype "pseudogene"; locus_tag "PA3503"; pseudo "true"; pseudogene "unknown"; 

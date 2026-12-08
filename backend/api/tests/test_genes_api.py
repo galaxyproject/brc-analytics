@@ -223,6 +223,23 @@ def test_coding_sequences_are_the_gene_s_own_in_accession_order(
     ]
 
 
+def test_a_gene_with_no_transcripts_or_coding_sequences(
+    tmp_path, gene_snapshot_path, gene_uid
+):
+    uid = gene_uid("PF3D7_1133400")
+    service = altered_snapshot(
+        tmp_path, gene_snapshot_path, f"DELETE FROM transcript WHERE gene_uid = '{uid}'"
+    )
+    try:
+        response = make_client(service).get(f"/api/v1/genes/{uid}")
+    finally:
+        service.close()
+    assert response.status_code == 200
+    gene = response.json()["gene"]
+    assert gene["locusTag"] == "PF3D7_1133400"
+    assert (gene["transcripts"], gene["codingSequences"]) == ([], [])
+
+
 def test_concurrent_requests(gene_service, gene_uid):
     # Each request makes its own cursor from the shared connection.
     uids = [gene_uid(lt) for lt in ["PF3D7_1133400", "PF3D7_0105400"]] * 50
