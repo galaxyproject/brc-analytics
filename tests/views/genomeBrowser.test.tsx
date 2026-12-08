@@ -63,6 +63,7 @@ function file(
 
 const PUBLISHED: AssemblyAssetsResponse = {
   accession: ACCESSION,
+  assembly_names: {},
   producers: [
     {
       assembly: ACCESSION,
@@ -93,6 +94,7 @@ const ALIGNMENT_ID =
 // Only a comparison with another assembly, as on PvP01's page.
 const COMPARISON_ONLY: AssemblyAssetsResponse = {
   accession: ACCESSION,
+  assembly_names: {},
   producers: [
     {
       assembly: ACCESSION,

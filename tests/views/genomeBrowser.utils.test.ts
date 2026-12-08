@@ -77,6 +77,7 @@ const OLDER = readCoverage("rc-old", "2026-11-20T10:00:00Z");
 
 const ASSETS: AssemblyAssetsResponse = {
   accession: ACCESSION,
+  assembly_names: {},
   producers: [
     {
       assembly: ACCESSION,
@@ -223,7 +224,11 @@ describe("partitionLatest's config", () => {
     };
     expect(partitionLatest(assets).config).toBeUndefined();
     expect(
-      partitionLatest({ accession: ACCESSION, producers: [] }).config
+      partitionLatest({
+        accession: ACCESSION,
+        assembly_names: {},
+        producers: [],
+      }).config
     ).toBeUndefined();
   });
 });
@@ -269,7 +274,11 @@ describe("partitionLatest's downloads", () => {
 
   it("is empty when nothing is published", () => {
     expect(
-      partitionLatest({ accession: ACCESSION, producers: [] }).downloads
+      partitionLatest({
+        accession: ACCESSION,
+        assembly_names: {},
+        producers: [],
+      }).downloads
     ).toEqual([]);
   });
 

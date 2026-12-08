@@ -64,7 +64,6 @@ export interface ProducerBundles {
  */
 export interface AssemblyAssetsResponse {
   accession: string;
-  // Optional while an older backend could still be serving during a rollout.
-  assembly_names?: Record<string, string>;
+  assembly_names: Record<string, string>;
   producers: ProducerBundles[];
 }

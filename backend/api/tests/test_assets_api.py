@@ -333,6 +333,14 @@ def test_assembly_returns_display_names_for_referenced_assemblies(
         OTHER_ACCESSION: "Salvador I",
     }
 
+    # One-way comparison: THIRD_ACCESSION only appears on the compared_to side
+    # and must still receive ACCESSION's display name from the assembly side.
+    third_body = api.get(f"{PREFIX}/assemblies/{THIRD_ACCESSION}").json()
+    assert third_body["assembly_names"] == {
+        ACCESSION: "PvP01",
+        THIRD_ACCESSION: "Pangenome Only",
+    }
+
 
 def listing(client, accession):
     body = client.get(f"{PREFIX}/assemblies/{accession}").json()

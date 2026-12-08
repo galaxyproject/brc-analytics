@@ -61,7 +61,7 @@ def _clean_str(value: Any) -> Optional[str]:
 class CatalogData:
     """
     Loads the BRC catalog (organisms, assemblies, workflows, and optional
-    pangenomes) into memory for the MCP server, assistant, and asset API.
+    pangenomes) into memory for the MCP server and asset API.
     """
 
     def __init__(self, catalog_path: str):
@@ -103,18 +103,14 @@ class CatalogData:
             with open(pangenomes_path, encoding="utf-8") as f:
                 data = json.load(f)
         except FileNotFoundError:
-            logger.info(f"Optional pangenomes overlay not found: {pangenomes_path}")
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            # Optional display-name overlay: never take down the API over a bad file.
-            logger.error(f"Failed to load pangenomes overlay {pangenomes_path}: {exc}")
+            logger.warning(f"Optional pangenomes overlay not found: {pangenomes_path}")
         else:
-            if isinstance(data, list):
-                self._pangenomes = data
-            else:
-                logger.error(
-                    f"Ignoring pangenomes overlay {pangenomes_path}: "
-                    f"expected JSON list, got {type(data).__name__}"
+            if not isinstance(data, list):
+                raise ValueError(
+                    f"Expected JSON list in {pangenomes_path}, "
+                    f"got {type(data).__name__}"
                 )
+            self._pangenomes = data
         self._build_indexes()
         wf_count = sum(len(c.get("workflows", [])) for c in self.workflow_categories)
         logger.info(
@@ -161,33 +157,11 @@ class CatalogData:
         # Pangenome member names take precedence over strainName (matching
         # the site's pangenome display labels in PangenomeSection), and name
         # members the assemblies catalog doesn't carry.
-        pangenome_named: Dict[str, str] = {}
         for pangenome in self._pangenomes:
-            if not isinstance(pangenome, dict):
-                logger.warning("Skipping non-object entry in pangenomes.json")
-                continue
-            members = pangenome.get("members")
-            if members is None:
-                continue
-            if not isinstance(members, list):
-                logger.warning("Skipping pangenome with non-list members field")
-                continue
-            for member in members:
-                if not isinstance(member, dict):
-                    logger.warning("Skipping non-object member in pangenomes.json")
-                    continue
-                accession = _clean_str(member.get("accession"))
-                name = _clean_str(member.get("name"))
+            for member in pangenome["members"]:
+                accession = _clean_str(member["accession"])
+                name = _clean_str(member["name"])
                 if accession and name:
-                    prev = pangenome_named.get(accession)
-                    if prev is not None and prev != name:
-                        logger.warning(
-                            "Duplicate pangenome label for %s: %r overridden by %r",
-                            accession,
-                            prev,
-                            name,
-                        )
-                    pangenome_named[accession] = name
                     self._assembly_names[accession] = name
 
         # A workflow can be listed under several categories. Index it once,

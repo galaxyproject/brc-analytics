@@ -730,7 +730,6 @@ class TestAssemblyDisplayNames:
                         {"accession": "GCA_4.1", "name": "Pangenome Only"},
                     ],
                 },
-                {"speciesTaxonomyId": "5833", "members": None},
             ],
         )
         assert cat.get_assembly_display_names(
@@ -743,38 +742,26 @@ class TestAssemblyDisplayNames:
         }
 
     @pytest.mark.parametrize(
-        "bad_pangenomes",
+        "bad_pangenomes, exc_type",
         [
-            "not valid json",
-            {"pangenomes": []},
-            ["not-a-dict"],
-            [{"members": "not-a-list"}],
-            [{"members": ["not-a-dict", {"accession": ["list"], "name": "Bad"}]}],
+            ("not valid json", json.JSONDecodeError),
+            ({"pangenomes": []}, ValueError),
+            (["not-a-dict"], TypeError),
+            ([{"members": None}], TypeError),
+            ([{"speciesTaxonomyId": "5855"}], KeyError),
+            ([{"members": [{"accession": "GCA_1.1"}]}], KeyError),
+            ([{"members": ["not-a-dict"]}], TypeError),
         ],
     )
-    def test_malformed_pangenomes_overlay_does_not_break_startup(
-        self, tmp_path, bad_pangenomes
+    def test_malformed_pangenomes_overlay_raises(
+        self, tmp_path, bad_pangenomes, exc_type
     ):
-        cat = self._write_catalog(
-            tmp_path,
-            [{"accession": "GCF_000002415.2", "strainName": "Salvador I"}],
-            pangenomes=bad_pangenomes,
-        )
-        assert cat.get_assembly_display_names(["GCF_000002415.2"]) == {
-            "GCF_000002415.2": "Salvador I"
-        }
-
-    def test_duplicate_pangenome_member_logs_warning(self, tmp_path, caplog):
-        cat = self._write_catalog(
-            tmp_path,
-            [],
-            pangenomes=[
-                {"members": [{"accession": "GCA_1.1", "name": "First"}]},
-                {"members": [{"accession": "GCA_1.1", "name": "Second"}]},
-            ],
-        )
-        assert cat.get_assembly_display_names(["GCA_1.1"]) == {"GCA_1.1": "Second"}
-        assert "Duplicate pangenome label for GCA_1.1" in caplog.text
+        with pytest.raises(exc_type):
+            self._write_catalog(
+                tmp_path,
+                [{"accession": "GCF_000002415.2", "strainName": "Salvador I"}],
+                pangenomes=bad_pangenomes,
+            )
 
     def test_shipped_catalog_pangenomes_resolve(self):
         catalog_output = Path(__file__).resolve().parents[3] / "catalog" / "output"

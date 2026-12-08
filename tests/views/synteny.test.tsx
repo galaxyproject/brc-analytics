@@ -573,22 +573,4 @@ describe("Synteny's pickers", () => {
       }).textContent
     ).toBe(PVW1);
   });
-
-  it("falls back to bare accessions when assembly_names is omitted", async () => {
-    mockGet.mockReturnValue(
-      respond({ accession: PVP01, producers: [comparison(SALI, "assembly")] })
-    );
-    renderSection(PVP01);
-    const section = (await screen.findByText("Synteny")).parentElement;
-    expect(
-      within(section as HTMLElement).getByRole("combobox", {
-        name: `Compare ${PVP01} with`,
-      }).textContent
-    ).toBe(SALI);
-    expect(
-      await within(section as HTMLElement).findByRole("combobox", {
-        name: `${PVP01} sequence`,
-      })
-    ).toBeTruthy();
-  });
 });

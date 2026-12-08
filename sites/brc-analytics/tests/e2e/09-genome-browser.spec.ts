@@ -13,6 +13,7 @@ const STABLE = `/api/v1/assets/files/bundles/${BUNDLE_ID}`;
 
 const PUBLISHED: AssemblyAssetsResponse = {
   accession: ACCESSION,
+  assembly_names: {},
   producers: [
     {
       assembly: ACCESSION,

@@ -254,23 +254,6 @@ describe("listComparisons", () => {
       })
     ).toEqual([]);
   });
-
-  it("falls back to bare accessions when assembly_names is omitted or blank", () => {
-    const [withoutNames] = listComparisons({
-      accession: PVP01,
-      producers: [entry([VS_SALI], "assembly")],
-    });
-    expect(withoutNames.self).toEqual({ accession: PVP01 });
-    expect(withoutNames.other).toEqual({ accession: SALI });
-
-    const [blankNames] = listComparisons({
-      accession: PVP01,
-      assembly_names: { [PVP01]: "   ", [SALI]: "\t" },
-      producers: [entry([VS_SALI], "assembly")],
-    });
-    expect(blankNames.self).toEqual({ accession: PVP01 });
-    expect(blankNames.other).toEqual({ accession: SALI });
-  });
 });
 
 describe("summarizePaf", () => {
