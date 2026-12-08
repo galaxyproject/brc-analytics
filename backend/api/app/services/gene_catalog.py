@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 # The snapshot schema this service reads (build_gene_snapshot's
 # SCHEMA_VERSION); a file of another version is reported unavailable.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # The order aliases are listed in on a gene.
 _ALIAS_TYPE_ORDER = (
@@ -122,6 +122,13 @@ SELECT gff3_row_id, transcript_id, transcript_product, protein_accession,
 FROM transcript
 WHERE gene_uid = ? AND asv_id = ?
 ORDER BY start, transcript_id, gff3_row_id
+"""
+
+_CODING_SEQUENCES_SQL = """
+SELECT gff3_row_id, protein_accession, protein_product
+FROM coding_sequence
+WHERE gene_uid = ? AND asv_id = ?
+ORDER BY protein_accession NULLS LAST, gff3_row_id
 """
 
 _ALIASES_SQL = f"""
@@ -316,6 +323,7 @@ class GeneCatalogService:
             for sql, params in (
                 (_GENE_SQL, [nil]),
                 (_TRANSCRIPTS_SQL, [nil, ""]),
+                (_CODING_SEQUENCES_SQL, [nil, ""]),
                 (_ALIASES_SQL, [nil, ""]),
                 (_search_sql(2, True), _search_params(["a", "b"], "", 1)),
             ):
@@ -374,10 +382,13 @@ class GeneCatalogService:
             genes = _records(cur.execute(_GENE_SQL, [gene_uid]))
             if not genes:
                 return None
-            # Transcripts and aliases from the same annotation set version as
-            # the gene row, which isn't the latest if the gene was dropped.
+            # Its other rows from the same annotation set version as the gene
+            # row, which isn't the latest if the gene was dropped.
             asv_id = genes[0]["provenance"]["annotation_set_version_id"]
             transcripts = _records(cur.execute(_TRANSCRIPTS_SQL, [gene_uid, asv_id]))
+            coding_sequences = _records(
+                cur.execute(_CODING_SEQUENCES_SQL, [gene_uid, asv_id])
+            )
             aliases = _records(cur.execute(_ALIASES_SQL, [gene_uid, asv_id]))
 
         gene = genes[0]
@@ -391,6 +402,7 @@ class GeneCatalogService:
                 **gene,
                 "gene_uid": gene_uid,
                 "transcripts": transcripts,
+                "coding_sequences": coding_sequences,
                 "aliases": aliases,
                 # The row read is the gene's last present one; it is the latest
                 # unless a newer annotation set version dropped the gene.

@@ -83,6 +83,7 @@ def test_gene(gene_client, gene_uid):
                 },
             }
         ],
+        "codingSequences": [],
         "aliases": [
             {
                 "value": value,
@@ -170,6 +171,58 @@ def test_transcript_and_protein_products_differ(gene_client, gene_uid):
     assert transcript["proteinProduct"] == "putative ATP-dependent RNA helicase"
 
 
+# AMA1's transcript swapped for three coding sequences, stored out of order,
+# and one that belongs to an older annotation set version.
+CODING_SEQUENCES_SQL = """
+DELETE FROM transcript WHERE gene_uid = '{uid}';
+INSERT INTO coding_sequence
+SELECT gene_uid, asv_id, c.row_id, c.accession, c.product, true
+FROM gene, (VALUES
+    ('cds-PSEUDO', NULL, NULL),
+    ('cds-B.1', 'B.1', 'protein B'),
+    ('cds-A.1', 'A.1', 'protein A')
+) c(row_id, accession, product)
+WHERE gene_uid = '{uid}';
+INSERT INTO annotation_set_version
+SELECT * REPLACE ('older' AS asv_id, 0 AS version, false AS latest)
+FROM annotation_set_version;
+INSERT INTO gene
+SELECT * REPLACE ('older' AS asv_id, false AS latest)
+FROM gene WHERE gene_uid = '{uid}';
+INSERT INTO coding_sequence
+VALUES ('{uid}', 'older', 'cds-OLD.1', 'OLD.1', 'old protein', false);
+"""
+
+
+def test_coding_sequences_are_the_gene_s_own_in_accession_order(
+    tmp_path, gene_snapshot_path, gene_uid
+):
+    uid = gene_uid("PF3D7_1133400")
+    service = altered_snapshot(
+        tmp_path, gene_snapshot_path, CODING_SEQUENCES_SQL.format(uid=uid)
+    )
+    try:
+        response = make_client(service).get(f"/api/v1/genes/{uid}")
+    finally:
+        service.close()
+    assert response.status_code == 200
+    gene = response.json()["gene"]
+    assert gene["transcripts"] == []
+    assert gene["codingSequences"] == [
+        {
+            "gff3RowId": "cds-A.1",
+            "proteinAccession": "A.1",
+            "proteinProduct": "protein A",
+        },
+        {
+            "gff3RowId": "cds-B.1",
+            "proteinAccession": "B.1",
+            "proteinProduct": "protein B",
+        },
+        {"gff3RowId": "cds-PSEUDO", "proteinAccession": None, "proteinProduct": None},
+    ]
+
+
 def test_concurrent_requests(gene_service, gene_uid):
     # Each request makes its own cursor from the shared connection.
     uids = [gene_uid(lt) for lt in ["PF3D7_1133400", "PF3D7_0105400"]] * 50
@@ -186,6 +239,7 @@ def test_concurrent_requests(gene_service, gene_uid):
         "ALTER TABLE snapshot DROP COLUMN search_stop_words",
         "DROP TABLE alt_id",
         "ALTER TABLE transcript DROP COLUMN protein_product",
+        "DROP TABLE coding_sequence",
     ],
 )
 def test_snapshot_of_another_shape_is_unavailable(tmp_path, gene_snapshot_path, change):

@@ -95,6 +95,7 @@ const GENE: Gene = {
   ],
   assemblyAccession: "GCF_000002765.6",
   biotype: "protein_coding",
+  codingSequences: [],
   geneUid: "d9049485-ed74-5455-98c2-5dc13eef544a",
   location: {
     end: 1296696,
@@ -122,7 +123,21 @@ const GENE: Gene = {
   },
   status: "current",
   symbol: "AMA1",
-  transcripts: [],
+  transcripts: [
+    {
+      gff3RowId: "rna-XM_001347979.2",
+      location: {
+        end: 1296696,
+        seqName: "NC_037282.1",
+        start: 1292966,
+        strand: "+",
+      },
+      proteinAccession: "XP_001348015.1",
+      proteinProduct: "apical membrane antigen 1",
+      transcriptId: "XM_001347979.2",
+      transcriptProduct: "apical membrane antigen 1",
+    },
+  ],
   ucscBrowserUrl: "https://genome.ucsc.edu/h/GCF_000002765.6",
 };
 
@@ -385,68 +400,13 @@ describe("GeneDetailView", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("lists each transcript, with a dash for each missing value", () => {
-    const location = GENE.location;
-    renderGene({
-      ...GENE,
-      transcripts: [
-        {
-          gff3RowId: "rna-XM_001347979.2",
-          location,
-          proteinAccession: "XP_001348015.1",
-          proteinProduct: "apical membrane antigen 1",
-          transcriptId: "XM_001347979.2",
-          transcriptProduct: "apical membrane antigen 1",
-        },
-        // A transcript with no transcript ID or protein, as for a tRNA.
-        {
-          gff3RowId: "rna-PF3D7_1133400",
-          location,
-          proteinAccession: null,
-          proteinProduct: null,
-          transcriptId: null,
-          transcriptProduct: "tRNA-Ala",
-        },
-      ],
-    });
-    const [, first, second] = screen.getAllByRole("row");
-    expect(
-      Array.from(first.querySelectorAll("td"), (td) => td.textContent)
-    ).toStrictEqual([
-      "XM_001347979.2",
-      "apical membrane antigen 1",
-      "XP_001348015.1",
-      "apical membrane antigen 1",
-    ]);
-    expect(
-      Array.from(second.querySelectorAll("td"), (td) => td.textContent)
-    ).toStrictEqual(["—", "tRNA-Ala", "—", "—"]);
-  });
-
-  it("puts the transcripts table in a section titled Transcripts", () => {
-    renderGene({
-      ...GENE,
-      transcripts: [
-        {
-          gff3RowId: "rna-XM_001347979.2",
-          location: GENE.location,
-          proteinAccession: "XP_001348015.1",
-          proteinProduct: "apical membrane antigen 1",
-          transcriptId: "XM_001347979.2",
-          transcriptProduct: "apical membrane antigen 1",
-        },
-      ],
-    });
-    const section = screen.getByRole("region", { name: "Transcripts" });
-    const table = within(section).getByRole("table");
-    expect(within(table).getByText("XM_001347979.2")).toBeInTheDocument();
-  });
-
-  it("shows the transcripts after the gene's fields and before BioNym's summary and evidence", () => {
+  it("shows the proteins and transcripts after the gene's fields and before BioNym's summary and evidence", () => {
     renderGene(GENE, BIONYM);
-    const transcripts = screen.getByRole("region", { name: "Transcripts" });
+    const section = screen.getByRole("region", {
+      name: "Proteins and transcripts",
+    });
     expect(
-      screen.getByText("Gene ID").compareDocumentPosition(transcripts) &
+      screen.getByText("Gene ID").compareDocumentPosition(section) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
@@ -454,10 +414,171 @@ describe("GeneDetailView", () => {
         .getAllByRole("heading", { level: 2 })
         .map((heading) => heading.textContent)
     ).toStrictEqual([
-      "Transcripts",
+      "Proteins and transcripts",
       "Summary by BioNym",
       "Evidence gathered by BioNym",
     ]);
+  });
+});
+
+describe("GeneDetailView's proteins and transcripts", () => {
+  const NO_TRANSCRIPT = "NCBI's file doesn't list a transcript for this gene.";
+  const NO_PROTEIN =
+    "NCBI's file doesn't list a transcript or a protein for this gene.";
+  const PROTEIN_COLUMNS = ["Protein", "Protein product"];
+  const TRANSCRIPT_COLUMNS = ["Transcript", "Transcript product"];
+
+  /**
+   * Renders the gene page with the given transcripts and coding sequences.
+   * @param gene - The fields that differ from AMA1's.
+   * @returns The section.
+   */
+  function renderSection(gene: Partial<Gene>): HTMLElement {
+    renderGene({ ...GENE, ...gene });
+    return screen.getByRole("region", { name: "Proteins and transcripts" });
+  }
+
+  /**
+   * The text of each cell of the section's table, by row, header first.
+   * @param section - The section.
+   * @returns The rows.
+   */
+  function getTable(section: HTMLElement): (string | null)[][] {
+    return within(section)
+      .getAllByRole("row")
+      .map((row) => Array.from(row.children, (cell) => cell.textContent));
+  }
+
+  it("lists each transcript after its protein, with a dash for each missing value", () => {
+    const section = renderSection({
+      transcripts: [
+        ...GENE.transcripts,
+        // Made up: a transcript with no transcript ID or protein.
+        {
+          gff3RowId: "rna-PF3D7_1133400",
+          location: GENE.location,
+          proteinAccession: null,
+          proteinProduct: null,
+          transcriptId: null,
+          transcriptProduct: "a product",
+        },
+      ],
+    });
+    expect(getTable(section)).toStrictEqual([
+      [...PROTEIN_COLUMNS, ...TRANSCRIPT_COLUMNS],
+      [
+        "XP_001348015.1",
+        "apical membrane antigen 1",
+        "XM_001347979.2",
+        "apical membrane antigen 1",
+      ],
+      ["—", "—", "—", "a product"],
+    ]);
+    expect(within(section).queryByText(/NCBI's file/)).not.toBeInTheDocument();
+  });
+
+  it("leaves out the protein columns when no transcript has a protein", () => {
+    // 3D7's tRNA gene PF3D7_0203500, whose transcript has no ID.
+    const section = renderSection({
+      transcripts: [
+        {
+          gff3RowId: "rna-PF3D7_0203500",
+          location: GENE.location,
+          proteinAccession: null,
+          proteinProduct: null,
+          transcriptId: null,
+          transcriptProduct: null,
+        },
+      ],
+    });
+    expect(getTable(section)).toStrictEqual([TRANSCRIPT_COLUMNS, ["—", "—"]]);
+    expect(within(section).queryByText(/NCBI's file/)).not.toBeInTheDocument();
+  });
+
+  it("lists only the protein, and says so, when there is no transcript", () => {
+    // P. vivax P01's Pvs230.
+    const section = renderSection({
+      codingSequences: [
+        {
+          gff3RowId: "cds-VUZ93809.1",
+          proteinAccession: "VUZ93809.1",
+          proteinProduct: "6-cysteine protein P230, putative",
+        },
+      ],
+      transcripts: [],
+    });
+    expect(getTable(section)).toStrictEqual([
+      PROTEIN_COLUMNS,
+      ["VUZ93809.1", "6-cysteine protein P230, putative"],
+    ]);
+    expect(within(section).getByText(NO_TRANSCRIPT)).toBeInTheDocument();
+  });
+
+  it("lists each of a gene's proteins, but not a coding sequence that names none", () => {
+    const section = renderSection({
+      codingSequences: [
+        // Human metapneumovirus's M2.
+        {
+          gff3RowId: "cds-YP_009513269.1",
+          proteinAccession: "YP_009513269.1",
+          proteinProduct: "matrix protein 2-1",
+        },
+        {
+          gff3RowId: "cds-YP_009513270.1",
+          proteinAccession: "YP_009513270.1",
+          proteinProduct: "matrix protein 2-2",
+        },
+        // Made up.
+        {
+          gff3RowId: "cds-none",
+          proteinAccession: null,
+          proteinProduct: null,
+        },
+      ],
+      transcripts: [],
+    });
+    expect(getTable(section)).toStrictEqual([
+      PROTEIN_COLUMNS,
+      ["YP_009513269.1", "matrix protein 2-1"],
+      ["YP_009513270.1", "matrix protein 2-2"],
+    ]);
+  });
+
+  it("shows a dash for a protein's missing accession or product", () => {
+    const section = renderSection({
+      codingSequences: [
+        // P. vivax P01's pseudogene PVP01_1201100.
+        {
+          gff3RowId: "cds-PVP01_1201100",
+          proteinAccession: null,
+          proteinProduct: "PIR protein, pseudogene",
+        },
+        // Made up.
+        { gff3RowId: "cds-A.1", proteinAccession: "A.1", proteinProduct: null },
+      ],
+      transcripts: [],
+    });
+    expect(getTable(section)).toStrictEqual([
+      PROTEIN_COLUMNS,
+      ["—", "PIR protein, pseudogene"],
+      ["A.1", "—"],
+    ]);
+  });
+
+  it("says no transcript or protein is listed, with no table, when there is neither", () => {
+    // P. vivax P01's pseudogene PVP01_0005470.
+    const section = renderSection({
+      codingSequences: [
+        {
+          gff3RowId: "cds-PVP01_0005470",
+          proteinAccession: null,
+          proteinProduct: null,
+        },
+      ],
+      transcripts: [],
+    });
+    expect(within(section).getByText(NO_PROTEIN)).toBeInTheDocument();
+    expect(within(section).queryByRole("table")).not.toBeInTheDocument();
   });
 });
 

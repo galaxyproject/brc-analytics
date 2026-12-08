@@ -1,16 +1,7 @@
 import { GenesPanel } from "@brc/components/Genes/genes.styles";
 import { BackPageHero as BackPageHeroLayout } from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/backPageView.styles";
 import { BackPageHero } from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/components/BackPageHero/backPageHero";
-import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { replaceParameters } from "@databiosphere/findable-ui/lib/utils/replaceParameters";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-} from "@mui/material";
 import { sanitizeEntityId } from "@repo/shared/apis/utils";
 import { ROUTES } from "@repo/shared/routes/constants";
 import { EMPTY_VALUE } from "@repo/shared/services/genes/constants";
@@ -20,12 +11,12 @@ import {
   geneTitle,
 } from "@repo/shared/services/genes/label";
 import { GENOME_BROWSER_IMAGE_PROPS } from "@repo/shared/viewModelBuilders/constants";
-import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sectionTitle";
 import Link from "next/link";
-import { type JSX, useId } from "react";
+import { type JSX } from "react";
 import { BionymSection } from "./components/BionymSection/bionymSection";
 import { BionymSummary } from "./components/BionymSummary/bionymSummary";
 import { OffSiteLink } from "./components/OffSiteLink/offSiteLink";
+import { ProteinsAndTranscripts } from "./components/ProteinsAndTranscripts/proteinsAndTranscripts";
 import { GENE_BREADCRUMBS } from "./constants";
 import {
   FieldLabel,
@@ -58,7 +49,6 @@ export const GeneDetailView = ({
   const ncbiGeneId = getNcbiGeneId(gene.aliases);
   const ncbiGeneUrl = getNcbiGeneUrl(ncbiGeneId);
   const previousIds = getPreviousIds(gene.aliases);
-  const transcriptsHeadingId = useId();
 
   return (
     <GeneBackPageView>
@@ -114,45 +104,7 @@ export const GeneDetailView = ({
           <FieldValue>{formatAnnotation(gene.provenance)}</FieldValue>
         </FieldList>
       </GenesPanel>
-      <GenesPanel aria-labelledby={transcriptsHeadingId} as="section">
-        <SectionTitle
-          component="h2"
-          id={transcriptsHeadingId}
-          variant={TYPOGRAPHY_PROPS.VARIANT.HEADING_SMALL}
-        >
-          Transcripts
-        </SectionTitle>
-        <TableContainer>
-          <Table>
-            <TableHead>
-              <TableRow>
-                <TableCell>Transcript</TableCell>
-                <TableCell>Transcript product</TableCell>
-                <TableCell>Protein</TableCell>
-                <TableCell>Protein product</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {gene.transcripts.map((transcript) => (
-                <TableRow key={transcript.gff3RowId}>
-                  <TableCell>
-                    {transcript.transcriptId ?? EMPTY_VALUE}
-                  </TableCell>
-                  <TableCell>
-                    {transcript.transcriptProduct ?? EMPTY_VALUE}
-                  </TableCell>
-                  <TableCell>
-                    {transcript.proteinAccession ?? EMPTY_VALUE}
-                  </TableCell>
-                  <TableCell>
-                    {transcript.proteinProduct ?? EMPTY_VALUE}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      </GenesPanel>
+      <ProteinsAndTranscripts gene={gene} />
       {bionym && bionym.summary.length > 0 && <BionymSummary bionym={bionym} />}
       {bionym && <BionymSection bionym={bionym} />}
     </GeneBackPageView>
