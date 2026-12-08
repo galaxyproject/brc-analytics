@@ -175,7 +175,9 @@ Every type on the list (section 2, step 8) was seen in at least one of 83 sample
 
 _L. infantum_ is why they aren't all accepted. It has 5,938 of the last kind, and UCSC's GTF of NCBI's annotation, from 2024, has CDS rows for 5,079 of them. NCBI's current file leaves those out, so their pages would say no protein is listed for genes that make one. P01's centromeres are kept, not skipped, because NCBI's GTF lists them as genes and the check compares every gene with it. UCSC's gene GTFs leave them out.
 
-The matching row must be a `sequence_feature`, and the gene's type `other`, because every real case is like that: nine genes in 258 NCBI files, among them six in an African swine fever virus (`GCF_003047755.2`). A UTR in the gene's place, or a protein-coding gene with no CDS, would more likely mean that rows are missing.
+The matching `sequence_feature` is the evidence that a gene is meant to be empty. The type `other` isn't: NCBI works out a gene's type from what is under it ([`feature.cpp:4266-4490`](https://github.com/ncbi/ncbi-cxx-toolkit-public/blob/e17c3ad1f28d/src/objmgr/util/feature.cpp#L4266-L4490)), so a protein-coding gene that loses its CDS rows becomes `other`, as _L. infantum_'s did. Only a `sequence_feature` counts, because that is what the nine such genes in 258 NCBI files (these 83 and 175 others) have, six of them in an African swine fever virus (`GCF_003047755.2`). A UTR in the gene's place would more likely mean that rows are missing.
+
+An empty pseudogene can be missing rows too. _L. infantum_ has 55, and UCSC's GTF has CDS rows for 48 of them. They are accepted because NCBI itself marks them as pseudogenes.
 
 **The temporary `gene_uid` comes from the GFF3 row ID.** Until the provenance database mints UUIDs (the contract's section 1), the snapshot computes each gene's from the assembly accession and its row ID, the one value the file guarantees unique. It stays the same on every build only while NCBI keeps the gene's row ID.
 

@@ -360,8 +360,15 @@ def test_a_skipped_row_that_differs_does_not_explain_an_empty_gene(old, new):
         read_ncbi_gff3([EMPTY_A, FEATURE_A.replace(old, new)])
 
 
-@pytest.mark.parametrize("biotype", [";gene_biotype=protein_coding", ""])
-def test_a_sequence_feature_explains_only_a_gene_of_type_other(biotype):
+@pytest.mark.parametrize(
+    "biotype",
+    [
+        ";gene_biotype=protein_coding",
+        ";gene_biotype=transcribed_pseudogene",
+        "",
+    ],
+)
+def test_an_empty_gene_of_another_type_fails(biotype):
     with pytest.raises(ValueError, match="gene-A has no transcript or CDS rows"):
         read_ncbi_gff3([GENE_A + biotype, FEATURE_A])
 

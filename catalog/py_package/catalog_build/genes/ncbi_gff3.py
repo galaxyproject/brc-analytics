@@ -242,7 +242,11 @@ def _new_gene(row_id: str, attributes: Dict[str, List[str]], location: Location)
 
 
 def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
-    """Read an NCBI GFF3's lines into its genes, in file order."""
+    """Read an NCBI GFF3's lines into its genes, in file order.
+
+    Raises:
+        ValueError: The file breaks a rule in gene-reading-spec.md.
+    """
     header = Header()
     # Keyed by GFF3 row ID.
     genes: Dict[str, Gene] = {}
@@ -259,7 +263,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     gene_cds: Dict[str, Dict[str, Set[CdsPair]]] = {}
     gene_cds_locations: Dict[str, List[Location]] = {}
     # The locus tag and location of each skipped sequence_feature with a locus tag.
-    features: List[Tuple[Optional[str], Location]] = []
+    features: List[Tuple[str, Location]] = []
 
     for raw in lines:
         line = raw.rstrip("\n")
@@ -308,8 +312,10 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         if not parents:
             if row_type not in OTHER_TOP_LEVEL_TYPES:
                 raise ValueError(f"A {row_type} row has no gene parent: {line}")
-            if row_type == "sequence_feature" and "locus_tag" in attributes:
-                features.append((one_value(attributes, "locus_tag"), location))
+            if row_type == "sequence_feature":
+                locus_tag = one_value(attributes, "locus_tag")
+                if locus_tag is not None:
+                    features.append((locus_tag, location))
             continue
         for parent in parents:
             if parent not in row_types:
