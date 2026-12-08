@@ -11,5 +11,5 @@ export interface ProteinsAndTranscriptsProps {
 /**
  * A row of the table: a protein and its transcript, or either alone.
  */
-export type ProteinRow = GeneCodingSequence &
+export type ProteinTranscriptRow = GeneCodingSequence &
   Pick<GeneTranscript, "transcriptId" | "transcriptProduct">;

@@ -1,8 +1,5 @@
-import {
-  type Gene,
-  type GeneCodingSequence,
-} from "@repo/shared/services/genes/types";
-import { type ProteinRow } from "./types";
+import { type Gene } from "@repo/shared/services/genes/types";
+import { type ProteinTranscriptRow } from "./types";
 
 /**
  * The table's rows: one per transcript, with its protein if it has one. A gene
@@ -15,7 +12,7 @@ import { type ProteinRow } from "./types";
 export function getRows({
   codingSequences,
   transcripts,
-}: Pick<Gene, "codingSequences" | "transcripts">): ProteinRow[] {
+}: Pick<Gene, "codingSequences" | "transcripts">): ProteinTranscriptRow[] {
   if (transcripts.length > 0) return transcripts;
   return codingSequences.filter(hasProtein).map((codingSequence) => ({
     ...codingSequence,
@@ -35,6 +32,6 @@ export function getRows({
 export function hasProtein({
   proteinAccession,
   proteinProduct,
-}: Pick<GeneCodingSequence, "proteinAccession" | "proteinProduct">): boolean {
+}: Pick<ProteinTranscriptRow, "proteinAccession" | "proteinProduct">): boolean {
   return proteinAccession !== null || proteinProduct !== null;
 }
