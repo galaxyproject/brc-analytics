@@ -41,6 +41,17 @@ export interface GeneTranscript {
   transcriptProduct: string | null;
 }
 
+/**
+ * A CDS the annotation puts straight under a gene, with no transcript.
+ */
+export interface GeneCodingSequence {
+  // The CDS's GFF3 row ID: unique within the gene.
+  gff3RowId: string;
+  // Null when the annotation names none, as for some pseudogenes.
+  proteinAccession: string | null;
+  proteinProduct: string | null;
+}
+
 export interface GeneAlias {
   current: boolean;
   publisher: string;
@@ -63,6 +74,8 @@ export interface Gene {
   aliases: GeneAlias[];
   assemblyAccession: string;
   biotype: string | null;
+  // A gene has transcripts or coding sequences, not both.
+  codingSequences: GeneCodingSequence[];
   geneUid: string;
   location: GeneLocation;
   // The GFF3's `locus_tag` and `Name`, as written; at least one is set. Two
@@ -91,7 +104,7 @@ export interface GeneResponse {
 export interface GeneSearchMatch {
   // A search term type, snake_case as the gene API writes it: an alias type
   // (e.g. protein_accession), or transcript_product or protein_product for a
-  // word of one of the gene's transcripts' products.
+  // word of a product of one of the gene's transcripts or coding sequences.
   type: string;
   // The alias as written, or the whole product the word is in.
   value: string;

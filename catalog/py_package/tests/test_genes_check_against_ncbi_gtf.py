@@ -27,6 +27,10 @@ READABLE_CASES = [
     "pfalciparum_3d7_three_transcripts",
     "pfalciparum_3d7_transcripts_differ",
     "aedes_genes_sharing_a_name",
+    "metapneumovirus_two_proteins",
+    "povale_gene_in_several_rows",
+    "pvivax_p01_cds_under_a_gene",
+    "vitrella_genes_sharing_a_locus_tag",
 ]
 
 
@@ -73,6 +77,31 @@ def test_proteins_swapped_between_transcripts_are_a_difference():
     assert compare(genes, gtf_genes) == {"transcripts": ["PF3D7_0105400"]}
 
 
+def test_a_coding_sequence_that_differs_is_reported():
+    genes, gtf_genes = read_pair("pvivax_p01_cds_under_a_gene")
+    _change_coding_sequence(genes[1], protein_accession="VUZ_WRONG.1")
+    assert compare(genes, gtf_genes) == {"coding sequences": ["PVP01_0415800"]}
+
+
+def test_a_coding_sequence_needs_cds_rows_in_the_gtf():
+    # PVP01_0005470's CDS names no protein or product. Without its CDS row, its
+    # start and stop codon rows are left.
+    genes, _ = read_pair("pvivax_p01_cds_under_a_gene")
+    lines = (CASES / "pvivax_p01_cds_under_a_gene.gtf").read_text().splitlines()
+    kept = [x for x in lines if not ("\tCDS\t" in x and "PVP01_0005470" in x)]
+    assert len(kept) == len(lines) - 1
+    differences = compare(genes, read_ncbi_gtf(kept).genes)
+    assert differences == {"coding sequences": ["PVP01_0005470"]}
+
+
+def test_a_gtf_transcript_with_an_id_is_not_a_coding_sequence():
+    # Made up: the GTF names the transcript the GFF3 doesn't have.
+    genes, gtf_genes = read_pair("metapneumovirus_two_proteins")
+    transcripts = gtf_genes[0].transcripts
+    transcripts["XM_1.1"] = transcripts.pop("unassigned_transcript_5")
+    assert compare(genes, gtf_genes) == {"coding sequences": ["D1Y22_gp5"]}
+
+
 def test_products_swapped_between_transcripts_without_ids_are_a_difference():
     # The Aedes tRNAs have no transcript IDs, so they're matched as a set.
     genes, gtf_genes = read_pair("aedes_genes_sharing_a_name")
@@ -113,7 +142,9 @@ def test_gtf_cds_rows_naming_different_proteins_fail():
     gtf = (CASES / "pfalciparum_3d7.gtf").read_text(encoding="utf-8")
     first_cds = next(line for line in gtf.splitlines() if "\tCDS\t" in line)
     changed = first_cds.replace('protein_id "', 'protein_id "WRONG')
-    with pytest.raises(ValueError, match="CDS rows name different proteins"):
+    with pytest.raises(
+        ValueError, match="GTF transcript .*CDS rows name different proteins"
+    ):
         read_ncbi_gtf([*gtf.splitlines(keepends=True), changed + "\n"])
 
 
@@ -187,6 +218,40 @@ def _set(obj, field, value):
     return True
 
 
+def _change_coding_sequence(gene, **changes):
+    first, *rest = gene.coding_sequences
+    changed = dataclasses.replace(first, **changes)
+    gene.coding_sequences = [changed, *rest]
+    return changed != first
+
+
+def _swap_coding_sequence_proteins(gene):
+    if len(gene.coding_sequences) < 2:
+        return False
+    a, b = gene.coding_sequences
+    gene.coding_sequences = [
+        dataclasses.replace(a, protein_accession=b.protein_accession),
+        dataclasses.replace(b, protein_accession=a.protein_accession),
+    ]
+    return True
+
+
+def _coding_sequence_to_transcript(gene):
+    gene.transcripts = [
+        Transcript(
+            row_id=c.row_id,
+            transcript_id=None,
+            biotype="mRNA",
+            location=gene.location,
+            protein_accession=c.protein_accession,
+            protein_product=c.protein_product,
+        )
+        for c in gene.coding_sequences
+    ]
+    gene.coding_sequences = []
+    return True
+
+
 def _swap_products(transcripts):
     for t in transcripts:
         if t.transcript_product != t.protein_product:
@@ -198,13 +263,22 @@ def _swap_products(transcripts):
     return False
 
 
-PLANTED_BUGS = {
+GENE_BUGS = {
     "locus tag changed": lambda g: _set(g, "locus_tag", "WRONG_1"),
     "symbol changed": lambda g: _set(g, "symbol", "WRONG"),
     "biotype changed": lambda g: _set(g, "biotype", "misc_RNA"),
     "NCBI Gene ID changed": lambda g: _set(g, "ncbi_gene_id", "1"),
     "old locus tag added": lambda g: g.old_locus_tags.append("WRONG.1") or True,
     "location shifted": lambda g: _set(g.location, "end", g.location.end + 1),
+    "symbol dropped": lambda g: bool(g.symbol) and _set(g, "symbol", None),
+    "locus tag dropped": lambda g: bool(g.locus_tag and g.name)
+    and _set(g, "locus_tag", None),
+    "NCBI Gene ID dropped": lambda g: bool(g.ncbi_gene_id)
+    and _set(g, "ncbi_gene_id", None),
+}
+
+# Planted only in genes with transcripts.
+TRANSCRIPT_BUGS = {
     "transcript dropped": lambda g: bool(g.transcripts.pop()),
     "transcript duplicated": lambda g: g.transcripts.append(
         copy.deepcopy(g.transcripts[0])
@@ -224,11 +298,6 @@ PLANTED_BUGS = {
     and _set(g.transcripts[0], "transcript_id", "XM_WRONG.1"),
     "transcript ID dropped": lambda g: g.transcripts[0].transcript_id is not None
     and _set(g.transcripts[0], "transcript_id", None),
-    "symbol dropped": lambda g: bool(g.symbol) and _set(g, "symbol", None),
-    "locus tag dropped": lambda g: bool(g.locus_tag and g.name)
-    and _set(g, "locus_tag", None),
-    "NCBI Gene ID dropped": lambda g: bool(g.ncbi_gene_id)
-    and _set(g, "ncbi_gene_id", None),
     "transcript invented": lambda g: g.transcripts.append(
         dataclasses.replace(
             g.transcripts[0], row_id="rna-NEW", transcript_id="XM_NEW.1"
@@ -247,6 +316,36 @@ PLANTED_BUGS = {
     ),
 }
 
+# Planted only in genes with coding sequences.
+CODING_SEQUENCE_BUGS = {
+    "coding sequence dropped": lambda g: bool(g.coding_sequences.pop()),
+    "coding sequence duplicated": lambda g: g.coding_sequences.append(
+        g.coding_sequences[0]
+    )
+    or True,
+    "coding sequence's protein changed": lambda g: _change_coding_sequence(
+        g, protein_accession="XP_WRONG.1"
+    ),
+    "coding sequence's protein dropped": lambda g: _change_coding_sequence(
+        g, protein_accession=None
+    ),
+    "coding sequence's product changed": lambda g: _change_coding_sequence(
+        g, protein_product="wrong"
+    ),
+    "coding sequences' proteins swapped": _swap_coding_sequence_proteins,
+    "coding sequence read as a transcript": _coding_sequence_to_transcript,
+}
+
+PLANTED_BUGS = {**GENE_BUGS, **TRANSCRIPT_BUGS, **CODING_SEQUENCE_BUGS}
+
+
+def _plant(bug, gene):
+    if bug in TRANSCRIPT_BUGS and not gene.transcripts:
+        return False
+    if bug in CODING_SEQUENCE_BUGS and not gene.coding_sequences:
+        return False
+    return PLANTED_BUGS[bug](gene)
+
 
 @pytest.mark.parametrize("bug", PLANTED_BUGS)
 def test_check_catches_each_planted_bug_in_every_gene(bug):
@@ -256,7 +355,7 @@ def test_check_catches_each_planted_bug_in_every_gene(bug):
         count = len(read_pair(name)[0])
         for i in range(count):
             genes, gtf_genes = read_pair(name)
-            if not PLANTED_BUGS[bug](genes[i]):
+            if not _plant(bug, genes[i]):
                 continue
             planted += 1
             if not compare(genes, gtf_genes):

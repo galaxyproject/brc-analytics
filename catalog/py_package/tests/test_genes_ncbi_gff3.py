@@ -121,23 +121,81 @@ def test_transcript_and_protein_products_are_read_separately():
     assert transcript.protein_product == "putative ATP-dependent RNA helicase"
 
 
-@pytest.mark.parametrize(
-    "name, gene_row_id",
-    [
-        # P. ovale (GCA_900088545.1) writes POVWA2_000020 as six gene rows with
-        # one ID, one per piece, with its CDS rows straight under the gene.
-        ("povale_gene_in_several_rows", "gene-POVWA2_000020"),
-        # Vitrella (GCA_001179505.1) puts Vbra_92's CDS rows straight under the
-        # gene, beside an mRNA with no CDS.
-        ("vitrella_cds_beside_an_mrna", "gene-Vbra_92"),
-        # Vitrella's two Vbra_91 genes share a locus tag; the second has its
-        # CDS rows straight under it.
-        ("vitrella_genes_sharing_a_locus_tag", "gene-Vbra_91-2"),
-    ],
-)
-def test_cds_rows_straight_under_a_gene_fail(name, gene_row_id):
-    with pytest.raises(ValueError, match=f"{gene_row_id} has a CDS row straight"):
-        read_case(name)
+def coding_sequences(gene):
+    return [
+        (c.row_id, c.protein_accession, c.protein_product)
+        for c in gene.coding_sequences
+    ]
+
+
+def test_cds_rows_straight_under_a_gene_are_its_coding_sequences():
+    # P. vivax P01 (GCA_900093555.2): a gene with three CDS rows, Pvs230, and
+    # two pseudogenes, whose CDS rows name no protein.
+    genes = read_case("pvivax_p01_cds_under_a_gene").genes
+    assert {gene.label: coding_sequences(gene) for gene in genes} == {
+        "PVP01_0100200": [("cds-VUZ93023.1", "VUZ93023.1", "PIR protein")],
+        "PVP01_0415800": [
+            ("cds-VUZ93809.1", "VUZ93809.1", "6-cysteine protein P230, putative")
+        ],
+        "PVP01_1201100": [("cds-PVP01_1201100", None, "PIR protein, pseudogene")],
+        "PVP01_0005470": [("cds-PVP01_0005470", None, None)],
+    }
+    assert [gene.transcripts for gene in genes] == [[], [], [], []]
+
+
+def test_each_cds_id_under_a_gene_is_a_coding_sequence():
+    # Human metapneumovirus's M2 gene (GCF_002815375.1) makes two proteins.
+    [gene] = read_case("metapneumovirus_two_proteins").genes
+    assert gene.transcripts == []
+    assert coding_sequences(gene) == [
+        ("cds-YP_009513269.1", "YP_009513269.1", "matrix protein 2-1"),
+        ("cds-YP_009513270.1", "YP_009513270.1", "matrix protein 2-2"),
+    ]
+
+
+def test_gene_in_several_rows():
+    # P. ovale (GCA_900088545.1) writes POVWA2_000020 as six gene rows with
+    # one ID, one per piece, with its CDS rows straight under the gene.
+    [gene] = read_case("povale_gene_in_several_rows").genes
+    assert gene.location == Location("FLRE01000001.1", 5215, 8538, "-")
+    assert gene.transcripts == []
+    assert coding_sequences(gene) == [
+        ("cds-SBT30650.1", "SBT30650.1", "PIR Superfamily Protein")
+    ]
+
+
+def test_genes_sharing_a_locus_tag_stay_separate():
+    # Vitrella's two Vbra_91 genes (GCA_001179505.1): one has a transcript,
+    # the other a coding sequence.
+    genes = read_case("vitrella_genes_sharing_a_locus_tag").genes
+    assert [(g.row_id, g.locus_tag) for g in genes] == [
+        ("gene-Vbra_91", "Vbra_91"),
+        ("gene-Vbra_91-2", "Vbra_91"),
+    ]
+    assert [[t.row_id for t in g.transcripts] for g in genes] == [["rna-Vbra_91"], []]
+    assert [coding_sequences(g) for g in genes] == [
+        [],
+        [("cds-CEL91578.1", "CEL91578.1", "CEL91578.1")],
+    ]
+
+
+def test_cds_rows_beside_a_transcript_fail():
+    # Vitrella puts Vbra_92's CDS rows straight under the gene, beside an mRNA
+    # with no CDS.
+    with pytest.raises(
+        ValueError, match="gene-Vbra_92 has CDS rows straight under it beside"
+    ):
+        read_case("vitrella_cds_beside_an_mrna")
+
+
+def test_proteins_under_a_cds_fail():
+    # The virus's capsid protein precursor is cut into two proteins, each with
+    # its own accession, in rows under the precursor's CDS.
+    with pytest.raises(
+        ValueError,
+        match="CDS cds-NP_066256.1 has a mature_protein_region_of_CDS row under it",
+    ):
+        read_case("vesivirus_proteins_under_a_cds")
 
 
 def test_genes_sharing_a_name_stay_separate():
@@ -224,6 +282,7 @@ def test_three_transcripts_each_with_its_own_protein():
 GENE_A = "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-A;locus_tag=A"
 MRNA_A = "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-A;Parent=gene-A"
 CDS_A = "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-A;Parent=rna-A"
+GENE_CDS_A = CDS_A.replace("Parent=rna-A", "Parent=gene-A")
 
 
 @pytest.mark.parametrize(
@@ -278,7 +337,36 @@ CDS_A = "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-A;Parent=rna-A"
             "CDS rows name different products",
         ),
         ([GENE_A, MRNA_A.replace("\t+\t", "\t-\t")], "outside its gene"),
-        ([GENE_A], "has no transcript rows"),
+        ([GENE_A], "has no transcript or CDS rows"),
+        ([GENE_A, GENE_CDS_A.replace("ID=cds-A;", "")], "CDS row of gene-A has no ID"),
+        (
+            [GENE_A, GENE_CDS_A, GENE_CDS_A.replace("\t1\t90", "\t1\t91")],
+            "CDS row is outside its gene gene-A",
+        ),
+        (
+            [GENE_A.replace("\t1\t90", "\t2\t90"), GENE_CDS_A],
+            "CDS row is outside its gene gene-A",
+        ),
+        (
+            [GENE_A, GENE_CDS_A.replace("\t+\t", "\t-\t")],
+            "CDS row is outside its gene gene-A",
+        ),
+        (
+            [GENE_A, GENE_CDS_A.replace("NC_1.1", "NC_2.1")],
+            "CDS row is outside its gene gene-A",
+        ),
+        (
+            [
+                GENE_A,
+                GENE_CDS_A + ";protein_id=XP_1.1",
+                GENE_CDS_A + ";protein_id=XP_2.1",
+            ],
+            "CDS cds-A's CDS rows name different proteins",
+        ),
+        (
+            [GENE_A, GENE_CDS_A + ";product=one", GENE_CDS_A + ";product=two"],
+            "CDS cds-A's CDS rows name different products",
+        ),
         (
             [
                 GENE_A,
@@ -286,6 +374,15 @@ CDS_A = "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-A;Parent=rna-A"
                 "NC_1.1\tRefSeq\ttRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=gene-A,rna-A",
             ],
             "more than one gene parent",
+        ),
+        (
+            [
+                GENE_A,
+                MRNA_A,
+                CDS_A,
+                "NC_1.1\tRefSeq\tsignal_peptide_region_of_CDS\t1\t30\t.\t+\t.\tParent=cds-A",
+            ],
+            "CDS cds-A has a signal_peptide_region_of_CDS row under it",
         ),
         ([GENE_A + ";Name=B", MRNA_A], "Name B isn't its locus tag"),
         ([GENE_A + ";Name=A;gene=sym", MRNA_A], "Name A isn't its symbol"),

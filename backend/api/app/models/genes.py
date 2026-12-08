@@ -51,6 +51,16 @@ class GeneTranscript(_CamelModel):
     location: GeneLocation
 
 
+class GeneCodingSequence(_CamelModel):
+    """A CDS the annotation puts straight under a gene, with no transcript."""
+
+    # The CDS's GFF3 row ID: unique within the gene.
+    gff3_row_id: str
+    # Null when the annotation names none, as for some pseudogenes.
+    protein_accession: Optional[str]
+    protein_product: Optional[str]
+
+
 class GeneAlias(_CamelModel):
     value: str
     type: str
@@ -83,7 +93,9 @@ class Gene(_CamelModel):
     ucsc_browser_url: Optional[str]
     organism: GeneOrganism
     location: GeneLocation
+    # A gene has transcripts or coding sequences, not both.
     transcripts: List[GeneTranscript]
+    coding_sequences: List[GeneCodingSequence]
     aliases: List[GeneAlias]
     status: Literal["current", "not_in_latest"]
     provenance: GeneProvenance
@@ -99,7 +111,8 @@ class GeneSearchMatch(_CamelModel):
     """What a search matched a gene on."""
 
     # A search_term type: an alias type, or transcript_product or
-    # protein_product for a word of one of the gene's transcripts' products.
+    # protein_product for a word of a product of one of the gene's transcripts
+    # or coding sequences.
     type: str
     # The alias as written, or the whole product the word is in.
     value: str

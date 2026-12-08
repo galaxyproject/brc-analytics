@@ -1,5 +1,6 @@
 import json
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
@@ -20,7 +21,27 @@ CATALOG = [
         "taxonomicLevelSpecies": "Plasmodium falciparum",
         "taxonomicLevelStrain": "None",
         "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCF_000002765.6",
-    }
+    },
+    {
+        "accession": "GCA_900093555.2",
+        "isRef": "No",
+        "ncbiTaxonomyId": "5855",
+        "speciesTaxonomyId": "5855",
+        "taxonomicLevelIsolate": "None",
+        "taxonomicLevelSpecies": "Plasmodium vivax",
+        "taxonomicLevelStrain": "None",
+        "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCA_900093555.2",
+    },
+    {
+        "accession": "GCF_002815375.1",
+        "isRef": "Yes",
+        "ncbiTaxonomyId": "162145",
+        "speciesTaxonomyId": "162145",
+        "taxonomicLevelIsolate": "None",
+        "taxonomicLevelSpecies": "Human metapneumovirus",
+        "taxonomicLevelStrain": "None",
+        "ucscBrowserUrl": None,
+    },
 ]
 
 
@@ -31,16 +52,27 @@ def catalog(tmp_path):
     return path
 
 
-def excerpt_rows(tmp_path, catalog):
-    with open(EXCERPT, encoding="utf-8") as fh:
+def excerpt_rows(tmp_path, catalog, gff3=EXCERPT, accession="GCF_000002765.6"):
+    with open(gff3, encoding="utf-8") as fh:
         annotation = bgs.read_ncbi_gff3(fh)
     return bgs.snapshot_rows(
         annotation,
-        "GCF_000002765.6",
-        bgs.fetch_gff3(str(EXCERPT), tmp_path),
-        bgs.assembly_row(catalog, "GCF_000002765.6"),
+        accession,
+        bgs.fetch_gff3(str(gff3), tmp_path),
+        bgs.assembly_row(catalog, accession),
         "test",
     )
+
+
+@contextmanager
+def written_case(tmp_path, catalog, name, accession):
+    """A snapshot of a case whose GFF3 doesn't give its release, which
+    build_gene_snapshot needs."""
+    out = tmp_path / "genes.duckdb"
+    gff3 = EXCERPT.with_name(f"{name}.gff3")
+    bgs.write_snapshot(excerpt_rows(tmp_path, catalog, gff3, accession), out)
+    with duckdb.connect(str(out), read_only=True) as con:
+        yield con
 
 
 @pytest.fixture
@@ -65,6 +97,7 @@ def test_counts(snapshot):
         "annotation_file_version": 1,
         "gene": 4,
         "transcript": 5,
+        "coding_sequence": 0,
         "alt_id": 21,
         "search_term": 40,
     }
@@ -189,6 +222,83 @@ def test_transcript_and_protein_products_are_stored_apart(tmp_path, catalog):
         con.close()
 
 
+def test_coding_sequences_are_stored_as_read(tmp_path, catalog):
+    with written_case(
+        tmp_path, catalog, "pvivax_p01_cds_under_a_gene", "GCA_900093555.2"
+    ) as con:
+        assert con.execute(
+            "SELECT g.locus_tag, c.gff3_row_id, c.protein_accession,"
+            " c.protein_product, c.latest, c.asv_id = g.asv_id"
+            " FROM coding_sequence c JOIN gene g USING (gene_uid)"
+            " ORDER BY g.locus_tag"
+        ).fetchall() == [
+            ("PVP01_0005470", "cds-PVP01_0005470", None, None, True, True),
+            (
+                "PVP01_0100200",
+                "cds-VUZ93023.1",
+                "VUZ93023.1",
+                "PIR protein",
+                True,
+                True,
+            ),
+            (
+                "PVP01_0415800",
+                "cds-VUZ93809.1",
+                "VUZ93809.1",
+                "6-cysteine protein P230, putative",
+                True,
+                True,
+            ),
+            (
+                "PVP01_1201100",
+                "cds-PVP01_1201100",
+                None,
+                "PIR protein, pseudogene",
+                True,
+                True,
+            ),
+        ]
+        assert con.execute("SELECT count(*) FROM transcript").fetchone() == (0,)
+
+
+def test_a_coding_sequence_s_protein_and_product_find_its_gene(tmp_path, catalog):
+    with written_case(
+        tmp_path, catalog, "pvivax_p01_cds_under_a_gene", "GCA_900093555.2"
+    ) as con:
+        # The pseudogenes have no protein, so no alias.
+        assert con.execute(
+            "SELECT value, value_unversioned FROM alt_id"
+            " WHERE type = 'protein_accession' ORDER BY value"
+        ).fetchall() == [("VUZ93023.1", "vuz93023"), ("VUZ93809.1", "vuz93809")]
+        assert con.execute(
+            "SELECT s.term, s.type, s.display FROM search_term s"
+            " JOIN gene g USING (gene_uid) WHERE g.locus_tag = 'PVP01_0415800'"
+            " AND s.type IN ('protein_accession', 'protein_product') ORDER BY s.term"
+        ).fetchall() == [
+            ("6-cysteine", "protein_product", "6-cysteine protein P230, putative"),
+            ("cysteine", "protein_product", "6-cysteine protein P230, putative"),
+            ("p230", "protein_product", "6-cysteine protein P230, putative"),
+            ("vuz93809", "protein_accession", "VUZ93809.1"),
+            ("vuz93809.1", "protein_accession", "VUZ93809.1"),
+        ]
+
+
+def test_every_protein_of_a_gene_is_stored_and_finds_it(tmp_path, catalog):
+    with written_case(
+        tmp_path, catalog, "metapneumovirus_two_proteins", "GCF_002815375.1"
+    ) as con:
+        assert con.execute(
+            "SELECT protein_accession, protein_product FROM coding_sequence"
+            " ORDER BY protein_accession"
+        ).fetchall() == [
+            ("YP_009513269.1", "matrix protein 2-1"),
+            ("YP_009513270.1", "matrix protein 2-2"),
+        ]
+        assert con.execute(
+            "SELECT value FROM alt_id WHERE type = 'protein_accession' ORDER BY value"
+        ).fetchall() == [("YP_009513269.1",), ("YP_009513270.1",)]
+
+
 def test_transcripts_without_an_id_have_no_alias(snapshot):
     con, _ = snapshot
     assert con.execute(
@@ -215,6 +325,7 @@ def test_tables_declare_their_keys(snapshot):
         "annotation_file_version",
         "gene",
         "transcript",
+        "coding_sequence",
         "alt_id",
     }
     assert foreign == {
@@ -222,6 +333,7 @@ def test_tables_declare_their_keys(snapshot):
         "annotation_file_version",
         "gene",
         "transcript",
+        "coding_sequence",
         "alt_id",
         "search_term",
     }
