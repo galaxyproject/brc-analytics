@@ -153,7 +153,7 @@ def test_gtf_cds_rows_naming_different_proteins_fail():
     first_cds = next(line for line in gtf.splitlines() if "\tCDS\t" in line)
     changed = first_cds.replace('protein_id "', 'protein_id "WRONG')
     with pytest.raises(
-        ValueError, match="GTF transcript .*CDS rows name different proteins"
+        ValueError, match="GTF transcript .*CDS rows don't all name the same protein"
     ):
         read_ncbi_gtf([*gtf.splitlines(keepends=True), changed + "\n"])
 

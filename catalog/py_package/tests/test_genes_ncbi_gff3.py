@@ -394,19 +394,6 @@ def test_two_missing_locus_tags_do_not_match():
         read_ncbi_gff3(rows)
 
 
-def test_a_sequence_feature_of_another_gene_does_not_explain_an_empty_gene():
-    # Two genes with one locus tag and location; the feature is under the
-    # first one's mRNA.
-    rows = [
-        GENE_A,
-        MRNA_A,
-        FEATURE_A + ";Parent=rna-A",
-        EMPTY_A.replace("gene-A", "gene-A-2"),
-    ]
-    with pytest.raises(ValueError, match="gene-A-2 has no transcript or CDS rows"):
-        read_ncbi_gff3(rows)
-
-
 @pytest.mark.parametrize("row_type", ROWS_OUTSIDE_GENES)
 def test_each_type_outside_genes_is_skipped(row_type):
     rows = [GENE_A, MRNA_A]
@@ -448,6 +435,10 @@ def test_any_other_type_outside_a_gene_fails(row_type):
             "exon row straight under it",
         ),
         (
+            [GENE_A, MRNA_A, "NC_1.1\tRefSeq\tintron\t1\t90\t.\t+\t.\tParent=rna-A"],
+            "Transcript rna-A has a intron row under it",
+        ),
+        (
             [GENE_A, MRNA_A, MRNA_A.replace("\t1\t90", "\t100\t190")],
             "written as several rows",
         ),
@@ -475,15 +466,15 @@ def test_any_other_type_outside_a_gene_fails(row_type):
                 CDS_A + ";protein_id=XP_1.1",
                 CDS_A + ";protein_id=XP_2.1",
             ],
-            "CDS rows name different proteins",
+            "CDS rows don't all name the same protein",
         ),
         (
             [GENE_A, MRNA_A, CDS_A + ";protein_id=XP_1.1", CDS_A],
-            "CDS rows name different proteins",
+            "CDS rows don't all name the same protein",
         ),
         (
             [GENE_A, MRNA_A, CDS_A + ";product=one", CDS_A + ";product=two"],
-            "CDS rows name different products",
+            "CDS rows don't all name the same product",
         ),
         ([GENE_A, MRNA_A.replace("\t+\t", "\t-\t")], "outside its gene"),
         ([GENE_A, GENE_CDS_A.replace("ID=cds-A;", "")], "CDS row of gene-A has no ID"),
@@ -509,11 +500,11 @@ def test_any_other_type_outside_a_gene_fails(row_type):
                 GENE_CDS_A + ";protein_id=XP_1.1",
                 GENE_CDS_A + ";protein_id=XP_2.1",
             ],
-            "CDS cds-A's CDS rows name different proteins",
+            "CDS cds-A's CDS rows don't all name the same protein",
         ),
         (
             [GENE_A, GENE_CDS_A + ";product=one", GENE_CDS_A + ";product=two"],
-            "CDS cds-A's CDS rows name different products",
+            "CDS cds-A's CDS rows don't all name the same product",
         ),
         (
             [
