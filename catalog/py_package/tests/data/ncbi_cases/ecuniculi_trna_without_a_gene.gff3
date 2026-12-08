@@ -1,0 +1,10 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM9122v2
+#!genome-build-accession NCBI_Assembly:GCA_000091225.2
+# Rows copied verbatim from GCA_000091225.2_ASM9122v2_genomic.gff.gz
+AL590442.1	EMBL	tRNA	62675	62756	.	-	.	ID=rna-AL590442.1:62675..62756;Note=tRNA found by tRNAscan-SE%2C tRNA Type: Ser%2C Anticodon : CGA%2C Score : 57.41;gbkey=tRNA;product=tRNA-Ser
+AL590442.1	EMBL	exon	62675	62756	.	-	.	ID=exon-AL590442.1:62675..62756-1;Parent=rna-AL590442.1:62675..62756;Note=tRNA found by tRNAscan-SE%2C tRNA Type: Ser%2C Anticodon : CGA%2C Score : 57.41;gbkey=tRNA;product=tRNA-Ser
+AL590442.1	EMBL	gene	62808	63089	.	-	.	ID=gene-ECU02_0530;Name=ECU02_0530;gbkey=Gene;gene=ECU02_0530;gene_biotype=protein_coding
+AL590442.1	EMBL	CDS	62808	63089	.	-	0	ID=cds-CAD25084.1;Parent=gene-ECU02_0530;Dbxref=EnsemblGenomes-Gn:CAD25084,EnsemblGenomes-Tr:CAD25084,GOA:Q8SWE3,InterPro:IPR000504,InterPro:IPR012677,InterPro:IPR034150,UniProtKB/TrEMBL:Q8SWE3,NCBI_GP:CAD25084.1;Name=CAD25084.1;Note=02_0530%2C similarity to HYPOTHETICAL PROTEIN CGB0_HUMAN;gbkey=CDS;gene=ECU02_0530;product=similarity to HYPOTHETICAL PROTEIN CGB0_HUMAN;protein_id=CAD25084.1

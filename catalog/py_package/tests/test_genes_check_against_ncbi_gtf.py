@@ -30,6 +30,7 @@ READABLE_CASES = [
     "metapneumovirus_two_proteins",
     "povale_gene_in_several_rows",
     "pvivax_p01_cds_under_a_gene",
+    "streptobacillus_rows_outside_genes",
     "vitrella_genes_sharing_a_locus_tag",
 ]
 

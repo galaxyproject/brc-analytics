@@ -1,0 +1,34 @@
+# One row of each type that is skipped when it has no parent (spec, section 2,
+# step 8), copied verbatim from the NCBI file named above it.
+# GCA_900093555.2_GCA_900093555_genomic.gff.gz
+LT635613.2	EMBL	sequence_feature	162348	164087	.	+	.	ID=id-PVP01_CEN02;gbkey=misc_feature;locus_tag=PVP01_CEN02
+# GCF_000024565.1_ASM2456v1_genomic.gff.gz
+NC_013515.1	cmsearch	riboswitch	552975	553065	.	+	.	ID=id-NC_013515.1:552975..553065;Dbxref=RFAM:RF00059;Note=TPP riboswitch;bound_moiety=thiamine pyrophosphate;gbkey=regulatory;inference=COORDINATES: profile:INFERNAL:1.1.5;regulatory_class=riboswitch
+NC_013515.1	RefSeq	direct_repeat	1154644	1157715	.	+	.	ID=id-NC_013515.1:1154644..1157715;gbkey=repeat_region;inference=COORDINATES: alignment:CRISPRCasFinder:4.3.2;rpt_family=CRISPR;rpt_type=direct;rpt_unit_range=1154644..1154679;rpt_unit_seq=cattcacattattcaaatttaccaagaatctgtatc
+# GCF_000009085.1_ASM908v1_genomic.gff.gz
+NC_002163.1	RefSeq	stem_loop	68496	68544	.	+	.	ID=id-NC_002163.1:68496..68544;gbkey=stem_loop
+NC_002163.1	RefSeq	minus_35_signal	1149110	1149115	.	+	.	ID=id-NC_002163.1:1149110..1149115;gbkey=regulatory;regulatory_class=minus_35_signal
+NC_002163.1	RefSeq	minus_10_signal	1149133	1149138	.	+	.	ID=id-NC_002163.1:1149133..1149138;gbkey=regulatory;regulatory_class=minus_10_signal
+NC_002163.1	RefSeq	repeat_region	527378	527389	.	+	.	ID=id-NC_002163.1:527378..527389;Note=G(12);gbkey=repeat_region
+NC_002163.1	RefSeq	terminator	814319	814352	.	+	.	ID=id-NC_002163.1:814319..814352;Note=15 bp stem-loop%3B possible termination of replication?;gbkey=regulatory;regulatory_class=terminator
+# GCF_000196035.1_ASM19603v1_genomic.gff.gz
+NC_003210.1	RefSeq	operon	318	3012	.	+	.	ID=id-NC_003210.1:318..3012;experiment=EXISTENCE:[PMID:19448609];gbkey=operon;operon=Operon_001
+NC_003210.1	RefSeq	ribosome_entry_site	305	310	.	+	.	ID=id-NC_003210.1:305..310;gbkey=regulatory;regulatory_class=ribosome_binding_site
+# GCF_002816685.1_ASM281668v1_genomic.gff.gz
+NC_038307.1	RefSeq	five_prime_UTR	1	742	.	+	.	ID=id-NC_038307.1:1..742;Note=putative;gbkey=5'UTR
+NC_038307.1	RefSeq	three_prime_UTR	7301	7399	.	+	.	ID=id-NC_038307.1:7301..7399;gbkey=3'UTR
+NC_038307.1	RefSeq	sequence_difference	274	274	.	+	.	ID=id-NC_038307.1:274..274;Note='' in misc_difference%3B Nucleotide is not present in citation 2.;gbkey=misc_difference;replace=
+# GCF_000006765.1_ASM676v1_genomic.gff.gz
+NC_002516.2	RefSeq	protein_binding_site	5000321	5000340	.	-	.	ID=id-NC_002516.2:5000321..5000340;Dbxref=CollecTF:EXPSITE_00021940;Note=Transcription factor binding site for NP_415209.;bound_moiety=Fur;experiment=EMSA [PMID: 8806672];gbkey=protein_bind
+# GCF_000851025.1_ViralMultiSegProj14862_genomic.gff.gz
+NC_004294.1	RefSeq	sequence_alteration	856	856	.	+	.	ID=id-LCMVsSgp1;Dbxref=GeneID:956591;Note=t in ARM 53b%3B c in ARM 53b Clone 13;gbkey=variation;locus_tag=LCMVsSgp1
+# GCF_000854245.1_ViralMultiSegProj15043_genomic.gff.gz
+NC_006508.1	RefSeq	polyA_signal_sequence	2345	2350	.	+	.	ID=id-NC_006508.1:2345..2350;gbkey=regulatory;regulatory_class=polyA_signal_sequence
+# GCF_008766715.1_ASM876671v1_genomic.gff.gz
+NC_075558.1	RefSeq	polyA_site	7432	7432	.	+	.	ID=id-NC_075558.1:7432..7432;Note=polyadenylation site;gbkey=polyA_site
+# GCA_000091225.2_ASM9122v2_genomic.gff.gz
+AL590444.1	EMBL	intron	57505	57545	.	+	.	ID=id-AL590444.1:57505..57545;gbkey=intron
+AL590451.2	EMBL	gap	132591	133390	.	+	.	ID=id-AL590451.2:132591..133390;estimated_length=800;gbkey=gap
+AL590443.1	EMBL	sequence_uncertainty	92471	92818	.	-	.	ID=id-AL590443.1:92471..92818;Note=No homology%2C frame of 03_0700%2C gene found by Glimmer [Shorter 74 223 99]%2C rejected by annotation;gbkey=unsure
+# GCF_000007045.1_ASM704v1_genomic.gff.gz
+NC_003098.1	cmsearch	binding_site	960404	960621	.	+	.	ID=id-NC_003098.1:960404..960621;Dbxref=RFAM:RF00230;Note=T-box leader;bound_moiety=tRNA;gbkey=misc_binding;inference=COORDINATES: profile:INFERNAL:1.1.5
