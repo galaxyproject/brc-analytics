@@ -4,13 +4,22 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import TypeAdapter, ValidationError
 
-from app.core.dependencies import get_bionym_graphs, get_gene_catalog_service
+from app.core.dependencies import (
+    get_bionym_graphs,
+    get_gene_catalog_service,
+    get_hyphaeon_reports,
+)
+from app.models.assets import Accession
 from app.models.genes import BionymClaims, BionymGraph, GeneResponse, GeneSearchResponse
+from app.models.selection import AssemblySelectionResponse, HyphaeonSelectionReport
 from app.services.bionym_graphs import BionymGraphStore
 from app.services.gene_catalog import GeneCatalogService
+from app.services.hyphaeon_reports import HyphaeonReportStore, SelectionUnavailable
 
 router = APIRouter()
+_accession = TypeAdapter(Accession)
 
 DEFAULT_SEARCH_LIMIT = 10
 MAX_SEARCH_LIMIT = 50
@@ -60,6 +69,30 @@ def search_genes(
     )
 
 
+# Declared before /{gene_uid}, which would otherwise take "assemblies" as a UID.
+@router.get(
+    "/assemblies/{accession}/selection", response_model=AssemblySelectionResponse
+)
+def list_assembly_selection(
+    accession: str,
+    reports: HyphaeonReportStore = Depends(get_hyphaeon_reports),
+) -> AssemblySelectionResponse:
+    """Published HyphAeon selection bundle summaries for genes of an assembly.
+
+    Read from local asset manifests with no Galaxy fetch, so assembly pages
+    can list analyzed genes immediately.
+    """
+    try:
+        _accession.validate_python(accession)
+    except ValidationError:
+        raise HTTPException(
+            status_code=404, detail="Not an assembly accession"
+        ) from None
+    return AssemblySelectionResponse(
+        accession=accession, genes=reports.list_assembly_genes(accession)
+    )
+
+
 @router.get("/{gene_uid}", response_model=GeneResponse)
 def get_gene(
     gene_uid: UUID,
@@ -106,3 +139,28 @@ def get_gene_bionym_graph(
             status_code=404, detail=f"Gene {gene_uid} has no BioNym graph"
         )
     return graph
+
+
+@router.get("/{gene_uid}/selection", response_model=HyphaeonSelectionReport)
+def get_gene_selection(
+    gene_uid: UUID,
+    reports: HyphaeonReportStore = Depends(get_hyphaeon_reports),
+) -> HyphaeonSelectionReport:
+    """The gene's newest published HyphAeon MEME site-level selection report.
+
+    Read from the asset catalog alone, not the gene snapshot, so it answers
+    even while the snapshot is loading or when the assembly isn't in the
+    temporary gene snapshot yet.
+    """
+    try:
+        report = reports.get_report(gene_uid)
+    except SelectionUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail="Selection report is unavailable right now",
+        ) from None
+    if report is None:
+        raise HTTPException(
+            status_code=404, detail=f"Gene {gene_uid} has no selection report"
+        )
+    return report

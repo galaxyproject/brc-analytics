@@ -18,8 +18,9 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
+from uuid import UUID
 
-from app.models.assets import BundleManifest
+from app.models.assets import BundleManifest, GeneSubject
 from app.services.asset_registry import (
     ProducerRegistry,
     RegistryError,
@@ -35,8 +36,9 @@ from app.services.asset_store import (
 
 logger = logging.getLogger(__name__)
 
-# (assembly, producer, compared assembly or None): one group of bundles.
-GroupKey = Tuple[str, str, Optional[str]]
+# (assembly, producer, compared assembly or None, gene UID or None): one group
+# of bundles.
+GroupKey = Tuple[str, str, Optional[str], Optional[UUID]]
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,7 @@ class BundleGroup:
     assembly: str
     compared_to: Optional[str]
     bundles: List[BundleManifest]
+    gene: Optional[GeneSubject] = None
 
     def side(self, accession: str) -> str:
         """Which of the subject's fields accession is: `assembly` or
@@ -56,7 +59,8 @@ class BundleGroup:
 
 def _group_key(manifest: BundleManifest) -> GroupKey:
     subject = manifest.subject
-    return (subject.assembly, manifest.producer.id, subject.compared_to)
+    gene_id = subject.gene.gene_uid if subject.gene is not None else None
+    return (subject.assembly, manifest.producer.id, subject.compared_to, gene_id)
 
 
 def _newest_first(manifests: Iterable[BundleManifest]) -> List[BundleManifest]:
@@ -114,28 +118,43 @@ class AssetCatalog:
         self._groups: Dict[GroupKey, List[BundleManifest]] = {
             key: _newest_first(bundles) for key, bundles in grouped.items()
         }
-        # (assembly, producer, compared, version) -> that version's bundles,
-        # newest first.
+        # (assembly, producer, compared, gene_uid, version) -> that version's
+        # bundles, newest first.
         self._by_version: Dict[
-            Tuple[str, str, Optional[str], int], List[BundleManifest]
+            Tuple[str, str, Optional[str], Optional[UUID], int], List[BundleManifest]
         ] = defaultdict(list)
         for key, bundles in self._groups.items():
             for manifest in bundles:
                 self._by_version[(*key, manifest.producer.version)].append(manifest)
-        # accession -> the groups listed under it: by producer, then those
-        # it's the assembly of before those it's compared in, then by the
-        # other accession.
+        # accession -> the non-gene groups listed under it: by producer, then
+        # those it's the assembly of before those it's compared in, then by the
+        # other accession. Gene bundles are indexed separately by gene UID and
+        # by (assembly, producer) so assembly responses stay compact.
         listed: Dict[str, List[Tuple[Tuple[str, int, str], GroupKey]]] = defaultdict(
             list
         )
+        self._gene_groups: Dict[UUID, Dict[str, GroupKey]] = defaultdict(dict)
+        assembly_genes: Dict[Tuple[str, str], List[Tuple[str, GroupKey]]] = defaultdict(
+            list
+        )
         for key in self._groups:
-            assembly, producer_id, compared_to = key
+            assembly, producer_id, compared_to, gene_id = key
+            if gene_id is not None:
+                self._gene_groups[gene_id][producer_id] = key
+                gene = self._groups[key][0].subject.gene
+                assert gene is not None
+                assembly_genes[(assembly, producer_id)].append((gene.locus_tag, key))
+                continue
             listed[assembly].append(((producer_id, 0, compared_to or ""), key))
             if compared_to is not None:
                 listed[compared_to].append(((producer_id, 1, assembly), key))
         self._listed: Dict[str, List[GroupKey]] = {
             accession: [key for _, key in sorted(entries)]
             for accession, entries in listed.items()
+        }
+        self._assembly_gene_groups: Dict[Tuple[str, str], List[GroupKey]] = {
+            pair: [key for _, key in sorted(entries)]
+            for pair, entries in assembly_genes.items()
         }
 
     @classmethod
@@ -196,28 +215,61 @@ class AssetCatalog:
         filename."""
         return self._urls.get(bundle_id, {}).get(filename)
 
+    def _group(self, key: GroupKey) -> BundleGroup:
+        assembly, producer_id, compared_to, _ = key
+        bundles = list(self._groups[key])
+        return BundleGroup(
+            producer=producer_id,
+            assembly=assembly,
+            compared_to=compared_to,
+            bundles=bundles,
+            gene=bundles[0].subject.gene,
+        )
+
     def groups(self, accession: str) -> List[BundleGroup]:
         """Every group of bundles listed under an assembly: its own, and
         the comparisons it's in on either side."""
-        groups = []
-        for key in self._listed.get(accession, []):
-            assembly, producer_id, compared_to = key
-            groups.append(
-                BundleGroup(
-                    producer=producer_id,
-                    assembly=assembly,
-                    compared_to=compared_to,
-                    bundles=list(self._groups[key]),
-                )
-            )
-        return groups
+        return [self._group(key) for key in self._listed.get(accession, [])]
+
+    def gene_groups(self, gene_uid: UUID) -> List[BundleGroup]:
+        """Every group of bundles about a gene, by producer."""
+        keys = self._gene_groups.get(gene_uid, {})
+        return [self._group(keys[producer]) for producer in sorted(keys)]
+
+    def assembly_gene_groups(
+        self, accession: str, producer_id: str
+    ) -> List[BundleGroup]:
+        """Every gene group for an assembly and producer, ordered by locus tag."""
+        return [
+            self._group(key)
+            for key in self._assembly_gene_groups.get((accession, producer_id), [])
+        ]
+
+    def gene_bundles(self, gene_uid: UUID, producer_id: str) -> List[BundleManifest]:
+        """A producer's bundles about a gene, latest first."""
+        key = self._gene_groups.get(gene_uid, {}).get(producer_id)
+        return list(self._groups[key]) if key is not None else []
+
+    def gene_latest(self, gene_uid: UUID, producer_id: str) -> Optional[BundleManifest]:
+        """The highest producer version's newest bundle about a gene."""
+        bundles = self.gene_bundles(gene_uid, producer_id)
+        return bundles[0] if bundles else None
+
+    def gene_version_bundles(
+        self, gene_uid: UUID, producer_id: str, version: int
+    ) -> List[BundleManifest]:
+        """A producer version's bundles about a gene, newest first."""
+        key = self._gene_groups.get(gene_uid, {}).get(producer_id)
+        if key is None:
+            return []
+        return list(self._by_version.get((*key, version), []))
 
     def bundles(
         self, accession: str, producer_id: str, compared_to: Optional[str] = None
     ) -> List[BundleManifest]:
         """A producer's bundles for an assembly, compared with compared_to
         (None for a producer that compares nothing), latest first."""
-        return list(self._groups.get((accession, producer_id, compared_to), []))
+        return list(self._groups.get((accession, producer_id, compared_to, None), []))
 
     def version_bundles(
         self,
@@ -229,7 +281,7 @@ class AssetCatalog:
         """A producer version's bundles for an assembly, compared with
         compared_to, newest first. More than one when the version was re-run
         on other inputs."""
-        key = (accession, producer_id, compared_to, version)
+        key = (accession, producer_id, compared_to, None, version)
         return list(self._by_version.get(key, []))
 
     def latest(
@@ -237,5 +289,5 @@ class AssetCatalog:
     ) -> Optional[BundleManifest]:
         """The highest producer version's newest bundle for an assembly,
         compared with compared_to."""
-        bundles = self._groups.get((accession, producer_id, compared_to))
+        bundles = self._groups.get((accession, producer_id, compared_to, None))
         return bundles[0] if bundles else None

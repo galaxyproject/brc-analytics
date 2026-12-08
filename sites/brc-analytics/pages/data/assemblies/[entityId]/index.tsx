@@ -4,6 +4,7 @@ import { type BRCAssemblyDetail } from "@brc/services/staticGeneration/assembly/
 import { augmentAssemblyDetail } from "@brc/services/staticGeneration/assembly/utils";
 import { AssemblyJsonLd } from "@brc/views/EntityView/assembly/components/AssemblyJsonLd/assemblyJsonLd";
 import { GenomeBrowser } from "@brc/views/EntityView/assembly/components/GenomeBrowser/genomeBrowser";
+import { Selection } from "@brc/views/EntityView/assembly/components/Selection/selection";
 import { Side as BRCSide } from "@brc/views/EntityView/assembly/components/Side/brc/side";
 import { Synteny } from "@brc/views/EntityView/assembly/components/Synteny/synteny";
 import { buildAssemblyPageMeta } from "@repo/shared/meta/assembly/utils";
@@ -45,6 +46,7 @@ const Page = ({
               accession={data.accession}
               assemblyNames={data.assemblyNames}
             />
+            <Selection accession={data.accession} />
           </>
         }
       />

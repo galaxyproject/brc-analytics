@@ -1,4 +1,5 @@
 import { GenesPanel } from "@brc/components/Genes/genes.styles";
+import { HyphaeonSelectionReportView } from "@brc/components/HyphaeonSelection/hyphaeonSelectionReport";
 import { BackPageHero as BackPageHeroLayout } from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/backPageView.styles";
 import { BackPageHero } from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/components/BackPageHero/backPageHero";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
@@ -47,6 +48,7 @@ import {
 export const GeneDetailView = ({
   bionym,
   gene,
+  selection = null,
 }: GeneDetailViewProps): JSX.Element => {
   const assemblyHref = replaceParameters(ROUTES.GENOME, {
     entityId: sanitizeEntityId(gene.assemblyAccession),
@@ -59,6 +61,7 @@ export const GeneDetailView = ({
   const ncbiGeneUrl = getNcbiGeneUrl(ncbiGeneId);
   const previousIds = getPreviousIds(gene.aliases);
   const transcriptsHeadingId = useId();
+  const selectionHeadingId = useId();
 
   return (
     <GeneBackPageView>
@@ -153,6 +156,18 @@ export const GeneDetailView = ({
           </Table>
         </TableContainer>
       </GenesPanel>
+      {selection && (
+        <GenesPanel aria-labelledby={selectionHeadingId} as="section">
+          <SectionTitle
+            component="h2"
+            id={selectionHeadingId}
+            variant={TYPOGRAPHY_PROPS.VARIANT.HEADING_SMALL}
+          >
+            Selection analysis (HyphAeon)
+          </SectionTitle>
+          <HyphaeonSelectionReportView report={selection} />
+        </GenesPanel>
+      )}
       {bionym && bionym.summary.length > 0 && <BionymSummary bionym={bionym} />}
       {bionym && <BionymSection bionym={bionym} />}
     </GeneBackPageView>

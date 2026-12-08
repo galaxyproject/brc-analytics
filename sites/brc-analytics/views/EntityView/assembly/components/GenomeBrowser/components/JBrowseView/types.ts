@@ -14,14 +14,19 @@ export type JBrowseAdapter =
       index: { indexType: "BAI"; location: UriLocation };
       type: "BamAdapter";
     }
-  | { bigWigLocation: UriLocation; type: "BigWigAdapter" };
+  | { bigWigLocation: UriLocation; type: "BigWigAdapter" }
+  | {
+      gffGzLocation: UriLocation;
+      index: { indexType: "TBI"; location: UriLocation };
+      type: "Gff3TabixAdapter";
+    };
 
 export interface JBrowseTrack {
   adapter: JBrowseAdapter;
   assemblyNames: string[];
   name: string;
   trackId: string;
-  type: "AlignmentsTrack" | "QuantitativeTrack";
+  type: "AlignmentsTrack" | "FeatureTrack" | "QuantitativeTrack";
 }
 
 export interface JBrowseConfig {

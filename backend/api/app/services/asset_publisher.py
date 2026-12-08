@@ -17,14 +17,13 @@ Three steps, each usable on its own:
   writing the manifest. A failure at any point leaves no manifest behind.
 """
 
+import gzip
 import hashlib
-import json
 import logging
 import os
 import socket
 import tempfile
 import time
-import zipfile
 import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -39,6 +38,7 @@ from typing import (
     List,
     Mapping,
     Optional,
+    Sequence,
     Tuple,
     TypeVar,
 )
@@ -48,6 +48,7 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import (
+    BOUND_SOURCES,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
@@ -55,22 +56,31 @@ from app.models.assets import (
     BundleIndexFile,
     BundleManifest,
     GalaxyRun,
+    GeneSubject,
     InputDigest,
     InputSource,
+    LocusTag,
     ManifestProducer,
     Producer,
+    ProducerProperty,
+    PropertyValue,
     Recipe,
     RecipeInput,
     Subject,
     bundle_id,
+    check_properties,
+    gene_uid,
     recipe_hash,
     run_hash,
 )
 from app.models.galaxy import TERMINAL_JOB_STATES
+from app.services.asset_crate import CrateError, property_value_entities, strip_crate
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
+from app.services.asset_properties import EXTRACTORS, PropertyExtractionError
 from app.services.asset_registry import (
     ASSETS_DIR,
     RegistryError,
+    bound_inputs,
     check_bundle,
     genome_inputs,
 )
@@ -90,30 +100,12 @@ T = TypeVar("T")
 # Dataset states that will never become ok.
 FAILED_DATASET_STATES = {"error", "failed_metadata", "discarded", "deleted", "paused"}
 JOBS_PAGE = 500
-# What every BAI index starts with.
+# What every BAI index starts with, and what every BGZF-compressed tabix
+# index starts with once decompressed.
 BAI_MAGIC = b"BAI\x01"
+TBI_MAGIC = b"TBI\x01"
 FAILED_INVOCATION_STATES = {"failed", "cancelled", "cancelling"}
 SCHEDULED_INVOCATION_STATES = {"scheduled", "completed"}
-# Where Galaxy's model-store export keeps its job and dataset records.
-JOBS_ATTRS = "jobs_attrs.txt"
-DATASETS_ATTRS = ("datasets_attrs.txt", "datasets_attrs.txt.provenance")
-# A job record's command line, output streams (job_messages quote them),
-# traceback and object stores. The crate is public, and by default Galaxy
-# shows command lines and tracebacks only to admins. Galaxy's import reads
-# each with .get, so a crate without them still imports.
-JOB_INTERNALS = frozenset(
-    {
-        "command_line",
-        "job_messages",
-        "job_stderr",
-        "job_stdout",
-        "object_store_id",
-        "object_store_id_overrides",
-        "tool_stderr",
-        "tool_stdout",
-        "traceback",
-    }
-)
 
 
 class GalaxyTimeout(PublishError):
@@ -255,73 +247,6 @@ def _sha256_of(dataset: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
-def _records(content: bytes, name: str) -> List[Dict[str, Any]]:
-    try:
-        records = json.loads(content)
-    except ValueError:
-        records = None
-    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
-        raise DatasetError(f"the RO-Crate's {name} isn't a JSON list of objects")
-    return records
-
-
-def _strip_jobs(content: bytes) -> bytes:
-    """A crate's job records without JOB_INTERNALS; the bytes as they were
-    if no record has any."""
-    jobs = _records(content, JOBS_ATTRS)
-    if not any(JOB_INTERNALS & job.keys() for job in jobs):
-        return content
-    stripped = [
-        {key: value for key, value in job.items() if key not in JOB_INTERNALS}
-        for job in jobs
-    ]
-    return json.dumps(stripped).encode()
-
-
-def _blank_dataset_info(content: bytes, name: str) -> bytes:
-    """A crate's dataset records with each info blanked: Galaxy appends a
-    job's stdout and stderr to its outputs' info. Blanked rather than
-    dropped, since Galaxy's import reads it as dataset_attrs["info"]. The
-    bytes as they were if no info has anything in it."""
-    datasets = _records(content, name)
-    if not any(dataset.get("info") for dataset in datasets):
-        return content
-    blanked = [
-        {**dataset, "info": ""} if dataset.get("info") else dataset
-        for dataset in datasets
-    ]
-    return json.dumps(blanked).encode()
-
-
-def _strip_crate(exported: Path, stripped: Path) -> None:
-    """Write Galaxy's RO-Crate export without its jobs' internals or the
-    job output in its datasets' info. Every entry keeps its place, name,
-    timestamp, attributes and compression; only the job and dataset
-    records' content changes."""
-    try:
-        with (
-            zipfile.ZipFile(exported) as source,
-            zipfile.ZipFile(stripped, "w") as target,
-        ):
-            for entry in source.infolist():
-                content = source.read(entry)
-                name = PurePosixPath(entry.filename).name
-                if name == JOBS_ATTRS:
-                    content = _strip_jobs(content)
-                elif name in DATASETS_ATTRS:
-                    content = _blank_dataset_info(content, name)
-                info = zipfile.ZipInfo(entry.filename, date_time=entry.date_time)
-                info.compress_type = entry.compress_type
-                info.external_attr = entry.external_attr
-                info.create_system = entry.create_system
-                info.comment = entry.comment
-                target.writestr(info, content)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
-        raise DatasetError(
-            f"the RO-Crate Galaxy exported isn't a zip that opens: {exc}"
-        ) from exc
-
-
 def _file_digest(path: Path) -> Tuple[str, int]:
     with path.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256")
@@ -382,11 +307,9 @@ def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
     return source
 
 
-def _genome_of(subject: Subject, accession: str) -> str:
-    """Whose genome a bound input is, for messages."""
-    if accession == subject.compared_to:
-        return f"{accession}'s genome, the assembly compared with"
-    return f"{accession}'s genome"
+def _bound_of(accession: str, source: str) -> str:
+    """What a catalog-bound input is, for messages."""
+    return f"{accession}'s {BOUND_SOURCES[source].noun}"
 
 
 def check_subject(
@@ -394,10 +317,12 @@ def check_subject(
     assemblies: Collection[str],
     accession: str,
     compared_to: Optional[str],
+    gene: Optional[str] = None,
 ) -> Subject:
-    """The bundle's subject, refused unless the producer can have it: both
-    accessions in the BRC catalog, never the same one twice, and a compared
-    assembly exactly when the producer compares two."""
+    """The bundle's subject, refused unless the producer can have it: assembly
+    accessions in the BRC catalog, never comparing an assembly with itself,
+    a compared assembly exactly when the producer compares two, and a gene
+    locus tag exactly when the producer works on genes."""
     if accession not in assemblies:
         raise UnknownAssembly(
             f"{accession} isn't an assembly in the BRC catalog; "
@@ -407,9 +332,20 @@ def check_subject(
         raise InputError(
             f"{producer.id} v{producer.version} can't compare {accession} with itself"
         )
+    if compared_to is not None and gene is not None:
+        raise InputError("a subject is a comparison or a gene, not both")
+    gene_subject: Optional[GeneSubject] = None
+    if gene is not None:
+        try:
+            locus_tag = TypeAdapter(LocusTag).validate_python(gene)
+        except ValidationError:
+            raise InputError(f"not a gene locus tag: {gene}") from None
+        gene_subject = GeneSubject(
+            locus_tag=locus_tag, gene_uid=gene_uid(accession, locus_tag)
+        )
     # A compared_to that isn't an accession fails validation here; the
     # CLI types --compare-to as one.
-    subject = Subject(assembly=accession, compared_to=compared_to)
+    subject = Subject(assembly=accession, compared_to=compared_to, gene=gene_subject)
     try:
         genome_inputs(producer, subject)
     except RegistryError as exc:
@@ -428,19 +364,26 @@ def check_run_request(
     accession: str,
     inputs: Mapping[str, str],
     compared_to: Optional[str] = None,
+    gene_models: Optional[Mapping[str, str]] = None,
+    gene: Optional[str] = None,
 ) -> Subject:
     """Everything run checks before asking anything of Galaxy: the subject,
     that exactly the producer's unbound inputs are given, and that each is
     a file or a URL a manifest can record. Needs no Galaxy, so a batch can
     check all its items before running any."""
-    subject = check_subject(producer, assemblies, accession, compared_to)
-    bound = genome_inputs(producer, subject)
-    given_bound = sorted(set(inputs) & set(bound))
+    subject = check_subject(producer, assemblies, accession, compared_to, gene=gene)
+    try:
+        bound = bound_inputs(producer, subject, gene_models=gene_models)
+    except RegistryError as exc:
+        raise InputError(str(exc)) from None
+    given_bound = [
+        spec for spec in producer.inputs if spec.label in bound and spec.label in inputs
+    ]
     if given_bound:
-        label = given_bound[0]
+        spec = sorted(given_bound, key=lambda s: s.label)[0]
         raise InputError(
-            f"input {label} of {producer.id} v{producer.version} is "
-            f"{_genome_of(subject, bound[label][0])}, "
+            f"input {spec.label} of {producer.id} v{producer.version} is "
+            f"{_bound_of(bound[spec.label][0], spec.source)}, "
             "fetched from the assembly; don't pass it"
         )
     expected = {i.label for i in producer.inputs} - set(bound)
@@ -484,11 +427,13 @@ class AssetPublisher:
         export_timeout: float = 1800.0,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        gene_models: Optional[Mapping[str, str]] = None,
     ):
         self.client = client
         # The BRC catalog's accessions: a bundle is only ever published for
         # one of them, so a mistyped accession can't land on another page.
         self.assemblies = assemblies
+        self.gene_models = gene_models
         self.bundles_dir = bundles_dir
         self.assets_dir = assets_dir
         self.poll_interval = poll_interval
@@ -606,11 +551,20 @@ class AssetPublisher:
         return dataset
 
     def _published_for_recipe(
-        self, producer: Producer, accession: str, recipe: str
+        self,
+        producer: Producer,
+        accession: str,
+        recipe: str,
+        subject: Optional[Subject] = None,
     ) -> List[Path]:
         try:
             return manifests_for_recipe(
-                self.bundles_dir, producer.id, producer.version, accession, recipe
+                self.bundles_dir,
+                producer.id,
+                producer.version,
+                accession,
+                recipe,
+                subject=subject,
             )
         except OSError as exc:
             raise PublishError(
@@ -618,9 +572,11 @@ class AssetPublisher:
             ) from exc
 
     def _refuse_published_recipe(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, subject: Subject, recipe: str
     ) -> None:
-        existing = self._published_for_recipe(producer, accession, recipe)
+        existing = self._published_for_recipe(
+            producer, subject.assembly, recipe, subject=subject
+        )
         if existing:
             raise AlreadyPublished(existing[-1], same_run=False)
 
@@ -645,7 +601,7 @@ class AssetPublisher:
 
     @contextmanager
     def _recipe_lock(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, subject: Subject, recipe: str
     ) -> Iterator[Path]:
         """Hold the lock file for publishing this recipe: created, or
         refused if it exists, in one step, and removed once the publish
@@ -656,7 +612,12 @@ class AssetPublisher:
         there to stop.
         """
         path = recipe_lock_path(
-            self.bundles_dir, producer.id, producer.version, accession, recipe
+            self.bundles_dir,
+            producer.id,
+            producer.version,
+            subject.assembly,
+            recipe,
+            subject=subject,
         )
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -755,6 +716,7 @@ class AssetPublisher:
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
         compared_to: Optional[str] = None,
+        gene: Optional[str] = None,
     ) -> RunResult:
         """Upload the inputs (by label, each a local path or URL) and invoke
         the producer's workflow on them.
@@ -771,13 +733,21 @@ class AssetPublisher:
         accession names.
         """
         subject = check_run_request(
-            producer, self.assemblies, accession, inputs, compared_to
+            producer,
+            self.assemblies,
+            accession,
+            inputs,
+            compared_to,
+            gene_models=self.gene_models,
+            gene=gene,
         )
-        bound = genome_inputs(producer, subject)
+        bound = bound_inputs(producer, subject, gene_models=self.gene_models)
 
         name = f"BRC assets: {producer.id} v{producer.version} {accession}"
         if subject.compared_to is not None:
             name += f" vs {subject.compared_to}"
+        elif subject.gene is not None:
+            name += f" {subject.gene.locus_tag}"
         history = self.client.post("/api/histories", json={"name": name})
         history_id = history["id"]
         logger.info("Created history %s", history_id)
@@ -798,7 +768,7 @@ class AssetPublisher:
         }
         recipe = recipe_hash(producer.id, producer.version, digests)
         if not force:
-            self._refuse_published_recipe(producer, accession, recipe)
+            self._refuse_published_recipe(producer, subject, recipe)
 
         workflow_id = self.workflow(producer)
         payload: Dict[str, Any] = {
@@ -975,7 +945,10 @@ class AssetPublisher:
                 f"steps {', '.join(sorted(map(str, overridden)))}; "
                 f"{producer.id} v{producer.version} runs its workflow as pinned"
             )
-        bound = genome_inputs(producer, subject)
+        try:
+            bound = bound_inputs(producer, subject, gene_models=self.gene_models)
+        except RegistryError as exc:
+            raise InputError(str(exc)) from None
         digests = {}
         for spec in producer.inputs:
             ref = refs[spec.label]
@@ -985,14 +958,14 @@ class AssetPublisher:
                 )
             dataset = self._dataset(ref["id"])
             if spec.label in bound:
-                genome, url = bound[spec.label]
+                bound_acc, url = bound[spec.label]
                 sources = _primary_sources(dataset)
                 if sources != [url]:
                     raise InputError(
                         f"input {spec.label} ({ref['id']}) of invocation "
                         f"{invocation['id']} should have been fetched from "
-                        f"{url}, {_genome_of(subject, genome)}, but Galaxy "
-                        "has it from "
+                        f"{url}, {_bound_of(bound_acc, spec.source)}, "
+                        "but Galaxy has it from "
                         f"{', '.join(map(_shown, sources)) or 'an uploaded file'}"
                     )
             digests[spec.label] = self._recipe_input(spec.label, dataset)
@@ -1088,25 +1061,85 @@ class AssetPublisher:
             sha256, size = self.client.download(
                 path, local, params={"metadata_file": metadata_file}
             )
-            with local.open("rb") as index:
-                magic = index.read(len(BAI_MAGIC))
-        # Galaxy indexes a BAM whose longest reference is over 2^29 - 1 bp
-        # as CSI, and stores that as its bam_index as well; viewers pick the
-        # parser by the .bai name and would fail on it.
-        if filename.endswith(".bai") and magic != BAI_MAGIC:
-            raise OutputMismatch(
-                f"dataset {dataset_id}'s {metadata_file} is published as "
-                f"{filename}, but {filename} isn't a BAI index (Galaxy makes a "
-                "CSI index for a reference longer than 2^29 - 1 bp)"
-            )
+            if filename.endswith(".bai"):
+                with local.open("rb") as index:
+                    magic = index.read(len(BAI_MAGIC))
+                # Galaxy indexes a BAM whose longest reference is over 2^29 - 1
+                # bp as CSI, and stores that as its bam_index as well; viewers
+                # pick the parser by the .bai name and would fail on it.
+                if magic != BAI_MAGIC:
+                    raise OutputMismatch(
+                        f"dataset {dataset_id}'s {metadata_file} is published as "
+                        f"{filename}, but {filename} isn't a BAI index (Galaxy "
+                        "makes a CSI index for a reference longer than 2^29 - 1 bp)"
+                    )
+            elif filename.endswith(".tbi"):
+                # Tabix (.tbi) is BGZF-compressed and decompresses to TBI\x01
+                # (unlike CSI\x01 or an arbitrary gzipped file).
+                try:
+                    with gzip.open(local, "rb") as index:
+                        magic = index.read(len(TBI_MAGIC))
+                except (OSError, EOFError, zlib.error, gzip.BadGzipFile) as exc:
+                    raise OutputMismatch(
+                        f"dataset {dataset_id}'s {metadata_file} is published as "
+                        f"{filename}, but {filename} isn't a valid gzipped tabix "
+                        f"index: {exc}"
+                    ) from exc
+                if magic != TBI_MAGIC:
+                    raise OutputMismatch(
+                        f"dataset {dataset_id}'s {metadata_file} is published as "
+                        f"{filename}, but {filename} isn't a TBI tabix index"
+                    )
         url = f"{self.client.base_url}{path}?metadata_file={metadata_file}"
         return BundleIndexFile(filename=filename, url=url, size=size, sha256=sha256)
 
-    def _ro_crate(self, invocation: Mapping[str, Any]) -> BundleFile:
+    def _extract_properties(
+        self, producer: Producer, files: Sequence[BundleFile]
+    ) -> Optional[Dict[str, PropertyValue]]:
+        if producer.property_extractor is None:
+            return None
+        extractor = EXTRACTORS.get(producer.property_extractor)
+        if extractor is None:
+            raise OutputMismatch(
+                f"unknown property_extractor {producer.property_extractor!r}"
+            )
+        by_role = {file.role: file for file in files}
+        with tempfile.TemporaryDirectory(prefix="brc-props-") as workdir:
+            downloaded: Dict[str, Path] = {}
+            for role in sorted(extractor.roles):
+                file = by_role[role]
+                local = Path(workdir) / file.filename
+                self.client.download(
+                    f"/api/datasets/{file.dataset_id}/display",
+                    local,
+                    params={"to_ext": file.datatype},
+                )
+                downloaded[role] = local
+            try:
+                extracted = extractor.extract(downloaded)
+            except PropertyExtractionError as exc:
+                raise OutputMismatch(
+                    f"{producer.property_extractor} failed: {exc}"
+                ) from exc
+
+        try:
+            check_properties(extracted, producer)
+        except ValueError as exc:
+            raise OutputMismatch(
+                f"{producer.property_extractor} produced invalid properties: {exc}"
+            ) from exc
+        return extracted
+
+    def _ro_crate(
+        self,
+        invocation: Mapping[str, Any],
+        properties: Optional[Mapping[str, PropertyValue]] = None,
+        property_specs: Sequence[ProducerProperty] = (),
+    ) -> BundleFile:
         """Export the invocation's Workflow Run RO-Crate, strip its jobs'
-        internals, upload it back into its history, and check Galaxy has
-        the stripped bytes. Making it public is left to the caller, with
-        everything else."""
+        internals, attach any bundle properties as PropertyValue nodes,
+        upload it back into its history, and check Galaxy has the stripped
+        bytes. Making it public is left to the caller, with everything else."""
         invocation_id = invocation["id"]
         request = self.client.post(
             f"/api/invocations/{invocation_id}/prepare_store_download",
@@ -1132,7 +1165,15 @@ class AssetPublisher:
             exported = Path(workdir) / "exported.zip"
             self.client.download(f"/api/short_term_storage/{storage_id}", exported)
             local = Path(workdir) / RO_CRATE_FILENAME
-            _strip_crate(exported, local)
+            entities = (
+                property_value_entities(properties, property_specs)
+                if properties is not None
+                else ()
+            )
+            try:
+                strip_crate(exported, local, extra_entities=entities)
+            except CrateError as exc:
+                raise DatasetError(str(exc)) from exc
             sha256, size = _file_digest(local)
             dataset = self._upload(
                 invocation["history_id"],
@@ -1160,6 +1201,7 @@ class AssetPublisher:
         invocation_id: str,
         force: bool = False,
         compared_to: Optional[str] = None,
+        gene: Optional[str] = None,
     ) -> PublishResult:
         """Check, make public and record an invocation's outputs, and write
         the bundle's manifest.
@@ -1178,7 +1220,9 @@ class AssetPublisher:
         is held from the recipe check to the manifest, and a second publish
         is refused with PublishInProgress while it's held.
         """
-        subject = check_subject(producer, self.assemblies, accession, compared_to)
+        subject = check_subject(
+            producer, self.assemblies, accession, compared_to, gene=gene
+        )
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
         digests = self._invocation_digests(producer, subject, invocation)
@@ -1192,7 +1236,7 @@ class AssetPublisher:
         )
         # Held from the recipe check to the manifest, so two publishers of
         # one recipe (from different runs) can't both pass the check.
-        with self._recipe_lock(producer, accession, recipe):
+        with self._recipe_lock(producer, subject, recipe):
             return self._publish(
                 producer,
                 subject,
@@ -1212,6 +1256,7 @@ class AssetPublisher:
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
         compared_to: Optional[str] = None,
+        gene: Optional[str] = None,
     ) -> PublishResult:
         """run, then publish the invocation it started: what the CLI's run
         does."""
@@ -1223,6 +1268,7 @@ class AssetPublisher:
             intermediate_object_store_id=intermediate_object_store_id,
             outputs_object_store_id=outputs_object_store_id,
             compared_to=compared_to,
+            gene=gene,
         )
         return self.publish(
             producer,
@@ -1230,6 +1276,7 @@ class AssetPublisher:
             started.invocation_id,
             force=force,
             compared_to=compared_to,
+            gene=gene,
         )
 
     def _publish(
@@ -1252,7 +1299,7 @@ class AssetPublisher:
                 producer, accession, recipe, invocation_id
             )
         else:
-            self._refuse_published_recipe(producer, accession, recipe)
+            self._refuse_published_recipe(producer, subject, recipe)
 
         outputs = invocation.get("outputs") or {}
         datasets = {}
@@ -1297,7 +1344,8 @@ class AssetPublisher:
             )
             logger.info("Hashed %s (%s)", output.filename, dataset_id)
 
-        ro_crate = self._ro_crate(invocation)
+        properties = self._extract_properties(producer, files)
+        ro_crate = self._ro_crate(invocation, properties, producer.properties)
         manifest = BundleManifest(
             schema_version=1,
             bundle_id=bundle,
@@ -1313,6 +1361,7 @@ class AssetPublisher:
             ),
             files=files,
             ro_crate=ro_crate,
+            properties=properties,
         )
         check_bundle(manifest, producer)
 

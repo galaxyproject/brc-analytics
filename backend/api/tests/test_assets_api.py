@@ -218,8 +218,8 @@ def test_resolver_not_found(client, versions, path, method):
 def test_resolver_routes_are_in_the_schema_once(client):
     paths = client.get("/openapi.json").json()["paths"]
     resolver = [p for p in paths if p.startswith(f"{PREFIX}/files/")]
-    # Three forms, and the comparison versions of the version and latest ones.
-    assert len(resolver) == 5
+    # Three assembly forms, comparison version/latest, and gene version/latest.
+    assert len(resolver) == 7
     for path in resolver:
         assert list(paths[path]) == ["get"]
 
@@ -325,7 +325,11 @@ def test_assembly_lists_each_comparison_and_its_side(
 def test_comparison_bundle_carries_its_subject(comparison_client, comparisons):
     manifest = comparisons["vs-third"]
     body = comparison_client.get(f"{PREFIX}/bundles/{manifest.bundle_id}").json()
-    assert body["subject"] == {"assembly": ACCESSION, "compared_to": THIRD_ACCESSION}
+    assert body["subject"] == {
+        "assembly": ACCESSION,
+        "compared_to": THIRD_ACCESSION,
+        "gene": None,
+    }
 
 
 VS_OTHER = f"files/{ACCESSION}/synteny/vs/{OTHER_ACCESSION}"

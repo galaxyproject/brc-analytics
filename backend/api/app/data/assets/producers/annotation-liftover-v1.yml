@@ -1,0 +1,70 @@
+id: annotation-liftover
+version: 1
+title: Projected gene annotations (Liftoff)
+workflow:
+  file: workflows/annotation-liftover.gxwf.yml
+inputs:
+  - label: target_genome
+    datatype: fasta
+    source: assembly_fasta
+  - label: donor_genome
+    datatype: fasta
+    source: compared_assembly_fasta
+  - label: donor_annotation
+    datatype: gtf
+    source: compared_gene_model_gtf
+outputs:
+  - label: lifted_gff3
+    role: projected-annotations
+    filename: projected-annotations.gff3.gz
+    datatype: gff_tabix.gz
+    index:
+      metadata_file: tabix_index
+      filename: projected-annotations.gff3.gz.tbi
+  - label: unmapped_features
+    role: unmapped
+    filename: unmapped-genes.txt
+    datatype: txt
+property_extractor: liftoff-stats
+properties:
+  - name: outcome
+    type: string
+    enum:
+      - ok
+      - partial
+      - empty
+    description: Overall annotation transfer outcome
+  - name: flags
+    type: string_list
+    enum:
+      - low_transfer_rate
+      - high_partial_rate
+    description: Quality warnings raised during transfer validation
+  - name: donor_genes_total
+    type: integer
+    unit: genes
+    description: Total primary donor genes evaluated (transferred plus unmapped)
+  - name: genes_transferred
+    type: integer
+    unit: genes
+    description: Primary donor genes mapped onto the target assembly
+  - name: genes_unmapped
+    type: integer
+    unit: genes
+    description: Donor genes that failed to map onto the target assembly
+  - name: genes_partial
+    type: integer
+    unit: genes
+    description: Transferred genes flagged as partial mappings by Liftoff
+  - name: pct_genes_transferred
+    type: number
+    unit: percent
+    description: Percentage of donor genes transferred to the target assembly
+  - name: median_coverage
+    type: number
+    unit: ratio
+    description: Median alignment coverage across transferred primary genes
+  - name: median_sequence_identity
+    type: number
+    unit: ratio
+    description: Median sequence identity across transferred primary genes

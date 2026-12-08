@@ -21,14 +21,21 @@ export function partitionLatest(assets: AssemblyAssetsResponse): {
   const tracks: JBrowseConfig["tracks"] = [];
   const downloads: Download[] = [];
   for (const bundle of latestBundles(assets)) {
+    const bundleTracks: JBrowseConfig["tracks"] = [];
+    const bundleDownloads: Download[] = [];
     for (const file of [...bundle.files, bundle.ro_crate]) {
       const track = buildTrack(bundle, file);
       if (track) {
-        tracks.push(track);
+        bundleTracks.push(track);
         continue;
       }
-      downloads.push(toDownload(bundle, file));
+      bundleDownloads.push(toDownload(bundle, file));
     }
+    // Two-assembly comparisons with no linear track (e.g. genome-alignment PAF)
+    // belong to the Synteny section, not the linear genome browser.
+    if (bundle.subject.compared_to && bundleTracks.length === 0) continue;
+    tracks.push(...bundleTracks);
+    downloads.push(...bundleDownloads);
   }
   const config =
     tracks.length > 0

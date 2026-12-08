@@ -44,7 +44,7 @@ from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from pydantic import TypeAdapter, ValidationError
 
-from app.models.assets import Accession, GalaxyId
+from app.models.assets import Accession, GalaxyId, LocusTag
 from app.services.asset_batch import (
     FAILED,
     INTERRUPTED,
@@ -70,7 +70,7 @@ from app.services.asset_publisher import (
 )
 from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
 from app.services.asset_store import BUNDLES_DIR
-from app.services.catalog_data import CatalogData
+from app.services.catalog_data import CatalogData, gene_model_url
 
 logger = logging.getLogger("publish_assets")
 
@@ -85,15 +85,12 @@ def _repo_catalog() -> str:
     return str(Path(__file__).resolve().parents[3] / "catalog" / "output")
 
 
-def catalog_assemblies() -> FrozenSet[str]:
-    """The accessions in the BRC assembly catalog, loaded as the backend
-    loads it, from CATALOG_PATH, else the repo's catalog."""
+def catalog_index() -> Tuple[FrozenSet[str], Dict[str, str]]:
+    """The accessions and geneModelUrls in the BRC assembly catalog, loaded as
+    the backend loads it, from CATALOG_PATH, else the repo's catalog."""
     directory = os.environ.get("CATALOG_PATH") or _repo_catalog()
-    accessions = frozenset(
-        str(a["accession"])
-        for a in CatalogData(directory).assemblies
-        if a.get("accession")
-    )
+    rows = CatalogData(directory).assemblies
+    accessions = frozenset(str(a["accession"]) for a in rows if a.get("accession"))
     # CatalogData only logs a missing file; without this every accession
     # would read as unknown.
     if not accessions:
@@ -101,6 +98,18 @@ def catalog_assemblies() -> FrozenSet[str]:
             f"no assemblies in {directory}/assemblies.json; set CATALOG_PATH "
             "to the built catalog"
         )
+    gene_models: Dict[str, str] = {}
+    for row in rows:
+        accession = row.get("accession")
+        url = gene_model_url(row)
+        if accession and url:
+            gene_models[str(accession)] = url
+    return accessions, gene_models
+
+
+def catalog_assemblies() -> FrozenSet[str]:
+    """The accessions in the BRC assembly catalog."""
+    accessions, _ = catalog_index()
     return accessions
 
 
@@ -118,6 +127,13 @@ def _galaxy_id(value: str) -> str:
         return TypeAdapter(GalaxyId).validate_python(value)
     except ValidationError:
         raise argparse.ArgumentTypeError(f"not a Galaxy id: {value}") from None
+
+
+def _locus_tag(value: str) -> str:
+    try:
+        return TypeAdapter(LocusTag).validate_python(value)
+    except ValidationError:
+        raise argparse.ArgumentTypeError(f"not a gene locus tag: {value}") from None
 
 
 def parse_inputs(values: List[str]) -> Dict[str, str]:
@@ -151,6 +167,13 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="ACCESSION",
             help="the assembly to compare with, for a producer that compares "
             "two (required for one, refused otherwise)",
+        )
+        command.add_argument(
+            "--gene",
+            type=_locus_tag,
+            metavar="LOCUS_TAG",
+            help="the gene locus tag, for a gene-scoped producer (required "
+            "for one, refused otherwise)",
         )
         command.add_argument(
             "--bundles-dir",
@@ -266,6 +289,8 @@ def _summary(result: PublishResult) -> str:
     lines = [f"bundle:     {manifest.bundle_id}"]
     if subject.compared_to is not None:
         lines.append(f"compared:   {subject.assembly} vs {subject.compared_to}")
+    if subject.gene is not None:
+        lines.append(f"gene:       {subject.gene.locus_tag} ({subject.gene.gene_uid})")
     lines += [
         f"manifest:   {path}",
         f"invocation: {manifest.galaxy.invocation_id} "
@@ -300,7 +325,10 @@ def _galaxy_settings() -> Tuple[str, str]:
 
 
 def _publisher(
-    client: GalaxyClient, args: argparse.Namespace, assemblies: FrozenSet[str]
+    client: GalaxyClient,
+    args: argparse.Namespace,
+    assemblies: FrozenSet[str],
+    gene_models: Optional[Dict[str, str]] = None,
 ) -> AssetPublisher:
     return AssetPublisher(
         client,
@@ -308,6 +336,7 @@ def _publisher(
         bundles_dir=args.bundles_dir,
         poll_interval=args.poll_interval,
         invocation_timeout=args.timeout,
+        gene_models=gene_models,
     )
 
 
@@ -315,8 +344,10 @@ def batch(args: argparse.Namespace) -> int:
     """The batch command: one line per item, then a count. Galaxy is only
     asked anything if an item runs."""
     try:
-        assemblies = catalog_assemblies()
-        loaded = load_batch(args.file, ProducerRegistry.load(), assemblies)
+        assemblies, gene_models = catalog_index()
+        loaded = load_batch(
+            args.file, ProducerRegistry.load(), assemblies, gene_models=gene_models
+        )
     except BatchError as exc:
         print(f"error: {exc.path}:", file=sys.stderr)
         for problem in exc.problems:
@@ -335,7 +366,7 @@ def batch(args: argparse.Namespace) -> int:
             return EXIT_FAILED
         with GalaxyClient(*settings) as client:
             outcomes = run_batch(
-                _publisher(client, args, assemblies),
+                _publisher(client, args, assemblies, gene_models),
                 loaded,
                 outcomes,
                 force=args.rerun,
@@ -380,13 +411,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         settings = _galaxy_settings()
         inputs = parse_inputs(args.input) if args.command == "run" else {}
         producer = ProducerRegistry.load().get(args.producer, args.version)
-        assemblies = catalog_assemblies()
+        assemblies, gene_models = catalog_index()
     except (ValueError, RegistryError, UnknownProducer) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
 
     with GalaxyClient(*settings) as client:
-        publisher = _publisher(client, args, assemblies)
+        publisher = _publisher(client, args, assemblies, gene_models)
         try:
             if args.command == "run":
                 result = publisher.run_and_publish(
@@ -397,6 +428,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     intermediate_object_store_id=args.intermediate_object_store,
                     outputs_object_store_id=args.outputs_object_store,
                     compared_to=args.compare_to,
+                    gene=args.gene,
                 )
             else:
                 result = publisher.publish(
@@ -405,6 +437,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     args.invocation,
                     force=args.force,
                     compared_to=args.compare_to,
+                    gene=args.gene,
                 )
         except AlreadyPublished as exc:
             print(f"error: {exc}", file=sys.stderr)

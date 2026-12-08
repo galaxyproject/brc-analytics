@@ -11,7 +11,7 @@ this module and nothing that reads or publishes them.
 import os
 import tempfile
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
 
@@ -44,11 +44,24 @@ def manifest_paths(bundles_dir: Path) -> List[Path]:
 
 
 def recipe_lock_path(
-    bundles_dir: Path, producer_id: str, version: int, accession: str, recipe: str
+    bundles_dir: Path,
+    producer_id: str,
+    version: int,
+    accession: str,
+    recipe: str,
+    subject: Optional[Subject] = None,
 ) -> Path:
     """The lock a publish of this recipe holds: a dotfile, not .json, so
-    nothing reading the bundles dir takes it for a manifest."""
-    return bundles_dir / accession / f".{producer_id}-v{version}-{recipe}.lock"
+    nothing reading the bundles dir takes it for a manifest. Gene-scoped and
+    comparison subjects include a discriminator so distinct subjects with
+    identical inputs don't collide on one lock."""
+    suffix = ""
+    if subject is not None:
+        if subject.gene is not None:
+            suffix = f"-{subject.gene.gene_uid}"
+        elif subject.compared_to is not None:
+            suffix = f"-vs-{subject.compared_to}"
+    return bundles_dir / accession / f".{producer_id}-v{version}-{recipe}{suffix}.lock"
 
 
 def load_manifest(path: Path) -> BundleManifest:
@@ -87,10 +100,16 @@ def _named(directory: Path, prefix: str) -> List[Path]:
 
 
 def manifests_for_recipe(
-    bundles_dir: Path, producer_id: str, version: int, accession: str, recipe: str
+    bundles_dir: Path,
+    producer_id: str,
+    version: int,
+    accession: str,
+    recipe: str,
+    subject: Optional[Subject] = None,
 ) -> List[Path]:
     """The manifests already published for a producer version run on these
-    inputs for this assembly, whatever Galaxy or invocation made them.
+    inputs for this assembly (and, when given, this exact subject), whatever
+    Galaxy or invocation made them.
 
     Matched by filename and then by the manifest's own recipe hash. A
     manifest with the right name that doesn't load is counted too: better
@@ -111,7 +130,7 @@ def manifests_for_recipe(
             manifest.subject.assembly,
             manifest.recipe.recipe_hash,
         ) == (producer_id, version, accession, recipe)
-        if same:
+        if same and (subject is None or manifest.subject == subject):
             found.append(path)
     return found
 
@@ -153,12 +172,20 @@ def write_manifest(manifest: BundleManifest, path: Path) -> Path:
     if path.name != f"{manifest.bundle_id}.json":
         raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")
     path.parent.mkdir(parents=True, exist_ok=True)
-    # compared_to is left out, not null, when nothing is compared, so such
-    # a manifest is written exactly as it was before comparisons existed.
-    exclude = (
-        {"subject": {"compared_to"}} if manifest.subject.compared_to is None else None
-    )
-    text = manifest.model_dump_json(indent=2, exclude=exclude) + "\n"
+    # compared_to, gene and properties are left out, not null, when absent, so
+    # a manifest without them is written identically to earlier schema_version 1
+    # manifests.
+    exclude: Dict[str, Any] = {}
+    unset_subject = {
+        name
+        for name in ("compared_to", "gene")
+        if getattr(manifest.subject, name) is None
+    }
+    if unset_subject:
+        exclude["subject"] = unset_subject
+    if manifest.properties is None:
+        exclude["properties"] = True
+    text = manifest.model_dump_json(indent=2, exclude=exclude or None) + "\n"
     # In the target's directory, so the link stays on one filesystem.
     fd, name = tempfile.mkstemp(
         dir=path.parent, prefix=f".{path.name}.", suffix=".partial"

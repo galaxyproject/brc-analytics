@@ -24,6 +24,7 @@ from app.services.catalog_data import CatalogData
 from app.services.ena_service import ENAService
 from app.services.galaxy_service import GalaxyService
 from app.services.gene_catalog import GeneCatalogService
+from app.services.hyphaeon_reports import HyphaeonReportStore
 from app.services.session_service import SessionService
 from app.services.sra_mirror import SRAMirrorService
 
@@ -100,6 +101,11 @@ def get_bionym_graphs() -> BionymGraphStore:
 @lru_cache(maxsize=1)
 def get_asset_catalog() -> AssetCatalog:
     return AssetCatalog.load()
+
+
+@lru_cache(maxsize=1)
+def get_hyphaeon_reports() -> HyphaeonReportStore:
+    return HyphaeonReportStore(get_asset_catalog())
 
 
 @lru_cache(maxsize=1)
@@ -355,6 +361,7 @@ def reset_all_services() -> None:
     get_gene_catalog_service.cache_clear()
     get_bionym_graphs.cache_clear()
     get_asset_catalog.cache_clear()
+    get_hyphaeon_reports.cache_clear()
     get_service_galaxy.cache_clear()
     get_assistant_agent.cache_clear()
     get_rate_limiter.cache_clear()
