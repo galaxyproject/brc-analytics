@@ -303,7 +303,9 @@ def gtf_next_to(gff3: str) -> str:
     """Where NCBI puts the GTF beside a GFF3: `_genomic.gff.gz` → `_genomic.gtf.gz`."""
     gtf = re.sub(r"\.gff3?(\.gz)?$", r".gtf\1", gff3)
     if gtf == gff3:
-        raise ValueError(f"No GTF name for {gff3}: give the GTF's address")
+        raise ValueError(
+            f"No GTF name for {gff3}: it doesn't end in .gff, .gff3 or either with .gz"
+        )
     return gtf
 
 

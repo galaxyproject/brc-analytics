@@ -14,8 +14,8 @@ How a gene snapshot reaches the servers. The gene catalog contract (#1893, secti
 
 ```json
 {
-  "build_id": "temp-GCF_000002765.6-2026-10-28T212348Z",
-  "url": "https://<bucket>.s3.<region>.amazonaws.com/snapshots/temp-GCF_000002765.6-2026-10-28T212348Z.duckdb",
+  "build_id": "temp-2026-10-28T212348Z",
+  "url": "https://<bucket>.s3.<region>.amazonaws.com/snapshots/temp-2026-10-28T212348Z.duckdb",
   "sha256": "<64 hex digits>",
   "size": 12345678,
   "schema_version": 1
@@ -23,6 +23,12 @@ How a gene snapshot reaches the servers. The gene catalog contract (#1893, secti
 ```
 
 The publish command writes it; nobody edits it by hand. It is inside the backend's Docker build context, so each image carries its own pin, and its git history is the record of which snapshot each release served.
+
+## The assemblies in a snapshot
+
+`catalog/source/gene-sources.yml` lists them: each one's accession, and the address of NCBI's GFF3. `build_gene_snapshot` reads and checks each assembly, and writes them all to one file. If one is rejected, the build stops, names it and writes nothing, so a rejected assembly can't drop out of the site unnoticed.
+
+To add an assembly that is in the catalog, add it to the list and commit that. Then build a snapshot, so that its `code_commit` names a commit with the new list, [publish](#publishing-a-snapshot) it, and commit the pin in the same pull request.
 
 ## Publishing a snapshot
 
@@ -115,17 +121,14 @@ All four S3 public-access blocks are on: S3 doesn't count a policy limited to an
 The gene data store serves only the servers, so a developer builds a snapshot from NCBI's public files instead. From `catalog/py_package`, with the catalog build's requirements installed:
 
 ```bash
-python -m catalog_build.genes.build_gene_snapshot \
-  --assembly GCF_000002765.6 \
-  --gff3 https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/002/765/GCF_000002765.6_GCA_000002765/GCF_000002765.6_GCA_000002765_genomic.gff.gz \
-  --out ~/genes-3d7.duckdb
+python -m catalog_build.genes.build_gene_snapshot --out ~/genes.duckdb
 ```
 
 Then set `GENE_SNAPSHOT_PATH` to the file's absolute path in `backend/api/.env`, and run the API outside Docker (`uv run uvicorn app.main:create_app --factory`): `docker-compose.yml` doesn't mount the file into the container. The health check shows `"source": "local"`.
 
 ## Tests
 
-The backend's tests read a small gene snapshot kept as text in `backend/api/tests/data/gene_snapshot/`: sixteen of 3D7's genes, exported with DuckDB's `EXPORT DATABASE` and imported into a temporary file when the tests start. It is a copy of the build's output at one point in time, so a change to the snapshot's tables needs it exported again; changing `SCHEMA_VERSION` without doing so fails the backend's tests, which is the reminder. To export it again, build 3D7's snapshot (see [Local development](#local-development)) and, from `backend/api`, run `uv run python scripts/export_test_gene_snapshot.py <file>`; the script lists the genes kept and what each is there to test. Gene search's tests also run against the whole 3D7 snapshot when `GENE_SNAPSHOT_3D7_PATH` names one. The build's own tests are in `catalog/py_package/tests/test_genes_build_gene_snapshot.py`.
+The backend's tests read a small gene snapshot kept as text in `backend/api/tests/data/gene_snapshot/`: sixteen of 3D7's genes, exported with DuckDB's `EXPORT DATABASE` and imported into a temporary file when the tests start. It is a copy of the build's output at one point in time, so a change to the snapshot's tables needs it exported again; changing `SCHEMA_VERSION` without doing so fails the backend's tests, which is the reminder. To export it again, build a snapshot (see [Local development](#local-development)) and, from `backend/api`, run `uv run python scripts/export_test_gene_snapshot.py <file>`; the script lists the genes kept and what each is there to test. Gene search's tests also run against the whole of 3D7 when `GENE_SNAPSHOT_3D7_PATH` names a snapshot that has it. The build's own tests are in `catalog/py_package/tests/test_genes_build_gene_snapshot.py`.
 
 ## Not yet
 

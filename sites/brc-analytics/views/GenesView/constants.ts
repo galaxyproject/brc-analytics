@@ -1,9 +1,10 @@
 import { type ExampleGene } from "./types";
 
-// Genes of P. falciparum 3D7 (GCF_000002765.6) in the temporary gene snapshot
-// (#1904), shown until a search is made. Gene UIDs are UUID5s of the
-// assembly accession and the gene's GFF3 row ID, so they don't change when the
-// snapshot is regenerated from the same release.
+// Genes in the temporary gene snapshot (#1904), shown until a search is made:
+// P. vivax P01's (GCA_900093555.2) Pvs230, and the rest P. falciparum 3D7's
+// (GCF_000002765.6). Gene UIDs are UUID5s of the assembly accession and the
+// gene's GFF3 row ID, so they don't change when the snapshot is regenerated
+// from the same release.
 export const EXAMPLE_GENES: ExampleGene[] = [
   {
     geneUid: "d9049485-ed74-5455-98c2-5dc13eef544a",
@@ -69,6 +70,12 @@ export const EXAMPLE_GENES: ExampleGene[] = [
     geneUid: "542eba05-f671-5495-94fd-f01e7083c05b",
     locusTag: "PF3D7_0115050",
     note: "A snoRNA",
+    symbol: null,
+  },
+  {
+    geneUid: "aa81e668-721e-5480-89ab-ee319c445b75",
+    locusTag: "PVP01_0415800",
+    note: "Pvs230, a P. vivax gene with a protein and no transcript listed",
     symbol: null,
   },
 ];

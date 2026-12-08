@@ -13,7 +13,7 @@ import Link from "next/link";
 import { type JSX } from "react";
 
 /**
- * Example genes of the temporary 3D7 snapshot, shown until a search is made.
+ * Example genes of the temporary gene snapshot, shown until a search is made.
  * @returns The examples' table.
  */
 export const ExampleGenes = (): JSX.Element => {

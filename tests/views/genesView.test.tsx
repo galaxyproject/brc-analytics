@@ -87,6 +87,11 @@ describe("GenesView", () => {
       "href",
       "/data/genes/detail?uid=d9049485-ed74-5455-98c2-5dc13eef544a"
     );
+    // P. vivax P01's Pvs230.
+    expect(screen.getByRole("link", { name: "PVP01_0415800" })).toHaveAttribute(
+      "href",
+      "/data/genes/detail?uid=aa81e668-721e-5480-89ab-ee319c445b75"
+    );
   });
 
   it("searches for the box's text, trimmed, when submitted", () => {

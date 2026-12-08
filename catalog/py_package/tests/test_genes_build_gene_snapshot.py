@@ -2,18 +2,25 @@ import datetime
 import gzip
 import hashlib
 import json
+import re
+import shutil
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
+import pydantic
 import pytest
+import yaml
 from catalog_build.genes import build_gene_snapshot as bgs
-from catalog_build.genes.ncbi_release import Release
+from catalog_build.genes.ncbi_release import Release, find_release
+from catalog_build.genes.publish_gene_snapshot import BUILD_ID
 
 EXCERPT = Path(__file__).parent / "data" / "ncbi_cases" / "pfalciparum_3d7.gff3"
 
 AMA1_UID = bgs.gene_uid("GCF_000002765.6", "gene-PF3D7_1133400")
+
+P01_RELEASE = Release("WTSI", None, datetime.date(2019, 8, 1))
 
 CATALOG = [
     {
@@ -56,22 +63,28 @@ def catalog(tmp_path):
     return path
 
 
+def build(accession, gff3, out, catalog):
+    """A snapshot of one assembly."""
+    source = bgs.GeneSource(accession=accession, gff3=str(gff3))
+    return bgs.build_gene_snapshot([source], out, catalog)
+
+
 def excerpt_rows(tmp_path, catalog, gff3=EXCERPT, accession="GCF_000002765.6"):
     with open(gff3, encoding="utf-8") as fh:
         annotation = bgs.read_ncbi_gff3(fh)
-    return bgs.snapshot_rows(
+    added = bgs.annotation_rows(
         annotation,
-        Release("WTSI", None, datetime.date(2019, 8, 1)),
+        P01_RELEASE,
         accession,
         bgs.fetch_gff3(str(gff3), tmp_path),
         bgs.assembly_row(catalog, accession),
-        "test",
     )
+    return {"snapshot": [bgs.snapshot_row()], **added}
 
 
 @contextmanager
 def written_case(tmp_path, catalog, name, accession):
-    """A case's snapshot, built through snapshot_rows because build_gene_snapshot
+    """A case's snapshot, built through annotation_rows because build_gene_snapshot
     needs a release, which these cases' GFF3s don't give."""
     out = tmp_path / "genes.duckdb"
     gff3 = EXCERPT.with_name(f"{name}.gff3")
@@ -83,14 +96,32 @@ def written_case(tmp_path, catalog, name, accession):
 @pytest.fixture
 def snapshot(tmp_path, catalog):
     out = tmp_path / "genes.duckdb"
-    counts = bgs.build_gene_snapshot("GCF_000002765.6", str(EXCERPT), out, catalog)
+    counts = build("GCF_000002765.6", EXCERPT, out, catalog)
     con = duckdb.connect(str(out), read_only=True)
     yield con, counts
     con.close()
 
 
+@pytest.fixture
+def old_file(tmp_path):
+    """A file that a failed build must leave as it was."""
+    out = tmp_path / "genes.duckdb"
+    out.write_bytes(b"the old file")
+    yield out
+    assert out.read_bytes() == b"the old file"
+
+
 def test_gene_uids_are_stable():
+    # The Genes page's examples link to these.
     assert AMA1_UID == uuid.UUID("d9049485-ed74-5455-98c2-5dc13eef544a")
+    pvs230 = bgs.gene_uid("GCA_900093555.2", "gene-PVP01_0415800")
+    assert pvs230 == uuid.UUID("aa81e668-721e-5480-89ab-ee319c445b75")
+
+
+def test_build_id_is_the_time_and_one_a_pin_can_name():
+    build_id = bgs.snapshot_row()["build_id"]
+    assert re.fullmatch(r"temp-\d{4}-\d\d-\d\dT\d{6}Z", build_id)
+    assert BUILD_ID.fullmatch(build_id)
 
 
 def test_counts(snapshot):
@@ -213,7 +244,7 @@ def test_gene_and_transcript_rows_are_stored_as_read(snapshot):
 def test_transcript_and_protein_products_are_stored_apart(tmp_path, catalog):
     out = tmp_path / "genes.duckdb"
     gff3 = EXCERPT.with_name("pfalciparum_3d7_products_differ.gff3")
-    bgs.build_gene_snapshot("GCF_000002765.6", str(gff3), out, catalog)
+    build("GCF_000002765.6", gff3, out, catalog)
     con = duckdb.connect(str(out), read_only=True)
     try:
         assert con.execute(
@@ -437,7 +468,7 @@ def test_a_product_word_two_transcripts_share_is_one_term(snapshot):
 def test_transcript_and_protein_products_give_their_own_words(tmp_path, catalog):
     out = tmp_path / "genes.duckdb"
     gff3 = EXCERPT.with_name("pfalciparum_3d7_products_differ.gff3")
-    bgs.build_gene_snapshot("GCF_000002765.6", str(gff3), out, catalog)
+    build("GCF_000002765.6", gff3, out, catalog)
     con = duckdb.connect(str(out), read_only=True)
     try:
         rows = con.execute(
@@ -495,33 +526,29 @@ def test_product_words(product, words):
     assert bgs.product_words(product) == words
 
 
-def test_duplicate_key_fails_and_keeps_the_old_file(tmp_path, catalog):
-    out = tmp_path / "genes.duckdb"
-    bgs.build_gene_snapshot("GCF_000002765.6", str(EXCERPT), out, catalog)
-    before = out.read_bytes()
+def test_duplicate_key_fails_and_keeps_the_old_file(tmp_path, catalog, old_file):
     rows = excerpt_rows(tmp_path, catalog)
     rows["gene"].append(rows["gene"][0])
     with pytest.raises(duckdb.ConstraintException):
-        bgs.write_snapshot(rows, out)
-    assert out.read_bytes() == before
+        bgs.write_snapshot(rows, old_file)
     assert not (tmp_path / "genes.duckdb.partial").exists()
+
+
+def copy_with_gtf(gff3, folder, old, new):
+    """A copy of a GFF3 in `folder`, with its GTF beside it, changed."""
+    gtf = gff3.with_suffix(".gtf").read_text()
+    assert old in gtf
+    (folder / gff3.name).with_suffix(".gtf").write_text(gtf.replace(old, new))
+    return shutil.copy(gff3, folder)
 
 
 def test_gff3_and_gtf_disagreeing_rejects_the_assembly(tmp_path, catalog):
     out = tmp_path / "genes.duckdb"
-    bgs.build_gene_snapshot("GCF_000002765.6", str(EXCERPT), out, catalog)
-    before = out.read_bytes()
-    gtf = tmp_path / "other.gtf"
-    gtf.write_text(
-        EXCERPT.with_suffix(".gtf").read_text().replace('gene "AMA1"', 'gene "AMA-1"')
-    )
+    gff3 = copy_with_gtf(EXCERPT, tmp_path, 'gene "AMA1"', 'gene "AMA-1"')
     with pytest.raises(
         ValueError, match="rejected(.|\n)*symbol: 1 .e.g. PF3D7_1133400"
     ):
-        bgs.build_gene_snapshot(
-            "GCF_000002765.6", str(EXCERPT), out, catalog, gtf=str(gtf)
-        )
-    assert out.read_bytes() == before
+        build("GCF_000002765.6", gff3, out, catalog)
 
 
 def test_reference_that_does_not_resolve_fails(tmp_path, catalog):
@@ -533,27 +560,21 @@ def test_reference_that_does_not_resolve_fails(tmp_path, catalog):
 
 def test_assembly_missing_from_the_catalog_fails(tmp_path, catalog):
     with pytest.raises(ValueError, match="not in the catalog"):
-        bgs.build_gene_snapshot(
-            "GCF_999999999.1", str(EXCERPT), tmp_path / "genes.duckdb", catalog
-        )
+        build("GCF_999999999.1", EXCERPT, tmp_path / "genes.duckdb", catalog)
 
 
 def test_gff3_for_another_assembly_fails(tmp_path):
     catalog = tmp_path / "assemblies.json"
     catalog.write_text(json.dumps([{**CATALOG[0], "accession": "GCF_999999999.1"}]))
     with pytest.raises(ValueError, match="is for GCF_000002765.6"):
-        bgs.build_gene_snapshot(
-            "GCF_999999999.1", str(EXCERPT), tmp_path / "genes.duckdb", catalog
-        )
+        build("GCF_999999999.1", EXCERPT, tmp_path / "genes.duckdb", catalog)
 
 
 def test_gff3_for_another_version_of_the_assembly_fails(tmp_path):
     catalog = tmp_path / "assemblies.json"
     catalog.write_text(json.dumps([{**CATALOG[0], "accession": "GCF_000002765.5"}]))
     with pytest.raises(ValueError, match="is for GCF_000002765.6"):
-        bgs.build_gene_snapshot(
-            "GCF_000002765.5", str(EXCERPT), tmp_path / "genes.duckdb", catalog
-        )
+        build("GCF_000002765.5", EXCERPT, tmp_path / "genes.duckdb", catalog)
 
 
 @pytest.mark.parametrize(
@@ -569,18 +590,9 @@ def test_gff3_for_another_version_of_the_assembly_fails(tmp_path):
 def test_gtf_of_another_release_rejects_the_assembly(
     tmp_path, catalog, header_line, changed
 ):
-    gtf = tmp_path / "other.gtf"
-    gtf.write_text(
-        EXCERPT.with_suffix(".gtf").read_text().replace(header_line, changed)
-    )
+    gff3 = copy_with_gtf(EXCERPT, tmp_path, header_line, changed)
     with pytest.raises(ValueError, match="rejected(.|\n)*header"):
-        bgs.build_gene_snapshot(
-            "GCF_000002765.6",
-            str(EXCERPT),
-            tmp_path / "genes.duckdb",
-            catalog,
-            gtf=str(gtf),
-        )
+        build("GCF_000002765.6", gff3, tmp_path / "genes.duckdb", catalog)
 
 
 def test_gff3_that_does_not_name_its_assembly_fails(tmp_path, catalog):
@@ -593,12 +605,11 @@ def test_gff3_that_does_not_name_its_assembly_fails(tmp_path, catalog):
         )
     )
     with pytest.raises(ValueError, match="doesn't name its assembly"):
-        bgs.build_gene_snapshot(
-            "GCF_000002765.6", str(gff3), tmp_path / "genes.duckdb", catalog
-        )
+        build("GCF_000002765.6", gff3, tmp_path / "genes.duckdb", catalog)
 
 
 P01_GFF3 = EXCERPT.with_name("pvivax_p01_cds_under_a_gene.gff3")
+P01_CENTROMERE_GFF3 = EXCERPT.with_name("pvivax_p01_centromere.gff3")
 
 
 def test_the_release_found_for_the_gff3_is_stored(tmp_path, catalog, monkeypatch):
@@ -612,11 +623,11 @@ def test_the_release_found_for_the_gff3_is_stored(tmp_path, catalog, monkeypatch
         assert (accession, gff3) == ("GCA_900093555.2", str(path))
         assert gff3_md5 == hashlib.md5(path.read_bytes()).hexdigest()
         assert len(annotation.genes) == 4
-        return Release("WTSI", None, datetime.date(2019, 8, 1))
+        return P01_RELEASE
 
     monkeypatch.setattr(bgs, "find_release", find_release)
     out = tmp_path / "genes.duckdb"
-    bgs.build_gene_snapshot("GCA_900093555.2", str(path), out, catalog)
+    build("GCA_900093555.2", path, out, catalog)
     with duckdb.connect(str(out), read_only=True) as con:
         assert con.execute(
             "SELECT publisher, provider, release_label, release_date"
@@ -634,5 +645,117 @@ def test_gff3_that_gives_only_part_of_its_release_fails(tmp_path, catalog):
     )
     out = tmp_path / "genes.duckdb"
     with pytest.raises(ValueError, match="only part of its release"):
-        bgs.build_gene_snapshot("GCF_000002765.6", str(gff3), out, catalog)
+        build("GCF_000002765.6", gff3, out, catalog)
     assert not out.exists()
+
+
+@pytest.fixture
+def p01_release(monkeypatch):
+    """Gives P01's excerpts, which don't give their release, P01's."""
+
+    def release(accession, gff3, gff3_md5, annotation):
+        if accession == "GCA_900093555.2":
+            return P01_RELEASE
+        return find_release(accession, gff3, gff3_md5, annotation)
+
+    monkeypatch.setattr(bgs, "find_release", release)
+
+
+def both(p01_gff3=P01_GFF3):
+    return [
+        bgs.GeneSource(accession="GCF_000002765.6", gff3=str(EXCERPT)),
+        bgs.GeneSource(accession="GCA_900093555.2", gff3=str(p01_gff3)),
+    ]
+
+
+def tables(path):
+    """Each table's rows but the snapshot table's, without the times of the build."""
+    with duckdb.connect(str(path), read_only=True) as con:
+        names = [
+            n
+            for (n,) in con.execute("SELECT table_name FROM duckdb_tables()").fetchall()
+        ]
+        times = "COLUMNS(c -> c NOT IN ('retrieved_at', 'first_seen'))"
+        return {
+            name: con.execute(f"SELECT {times} FROM {name}").fetchall()
+            for name in names
+            if name != "snapshot"
+        }
+
+
+def test_two_assemblies_are_stored_as_when_built_alone(tmp_path, catalog, p01_release):
+    out = tmp_path / "both.duckdb"
+    bgs.build_gene_snapshot(both(), out, catalog)
+    alone = []
+    for source in both():
+        path = tmp_path / f"{source.accession}.duckdb"
+        bgs.build_gene_snapshot([source], path, catalog)
+        alone.append(tables(path))
+    assert [len(rows["gene"]) for rows in alone] == [4, 4]
+    assert {name: sorted(rows, key=repr) for name, rows in tables(out).items()} == {
+        name: sorted(alone[0][name] + alone[1][name], key=repr) for name in alone[0]
+    }
+
+
+def test_one_rejected_assembly_stops_the_build(
+    tmp_path, catalog, p01_release, old_file
+):
+    gff3 = copy_with_gtf(P01_GFF3, tmp_path, "PVP01_", "PVP02_")
+    with pytest.raises(ValueError, match="GCA_900093555.2 rejected: its GFF3 and"):
+        bgs.build_gene_snapshot(both(gff3), old_file, catalog)
+
+
+def test_any_error_names_its_assembly(tmp_path, catalog, old_file):
+    with pytest.raises(FileNotFoundError) as exc_info:
+        bgs.build_gene_snapshot(both(tmp_path / "no.gff3"), old_file, catalog)
+    assert exc_info.value.__notes__ == [
+        "Nothing was written: GCA_900093555.2 can't be built"
+    ]
+
+
+def test_an_assembly_listed_twice_fails(catalog, old_file):
+    source = both()[0]
+    with pytest.raises(duckdb.ConstraintException, match='key "GCF_000002765.6"'):
+        bgs.build_gene_snapshot([source, source], old_file, catalog)
+
+
+def write_sources(path, sources):
+    listed = [source.model_dump() for source in sources]
+    path.write_text(yaml.safe_dump({"gene_sources": listed}))
+    return str(path)
+
+
+def test_the_command_builds_the_list_and_reports_each_assembly(
+    tmp_path, catalog, p01_release, capsys
+):
+    sources = write_sources(tmp_path / "sources.yml", both(P01_CENTROMERE_GFF3))
+    out = tmp_path / "genes.duckdb"
+    bgs.main(["--sources", sources, "--out", str(out), "--catalog", str(catalog)])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3] == [
+        "GCF_000002765.6: 4 genes",
+        "GCA_900093555.2: 1 genes",
+        "In all:",
+    ]
+    assert {"assembly: 2", "gene: 5", "transcript: 5"} <= set(lines[3:])
+    assert out.exists()
+
+
+def test_an_empty_list_fails(tmp_path, catalog, old_file):
+    sources = write_sources(tmp_path / "sources.yml", [])
+    with pytest.raises(pydantic.ValidationError, match="at least 1 item"):
+        bgs.main(
+            ["--sources", sources, "--out", str(old_file), "--catalog", str(catalog)]
+        )
+
+
+def test_the_command_builds_the_repos_list_by_default(tmp_path, monkeypatch):
+    built = []
+
+    def build_gene_snapshot(sources, out, catalog):
+        built.extend(source.accession for source in sources)
+        return {}
+
+    monkeypatch.setattr(bgs, "build_gene_snapshot", build_gene_snapshot)
+    bgs.main(["--out", str(tmp_path / "genes.duckdb")])
+    assert {"GCF_000002765.6", "GCA_900093555.2"} <= set(built)

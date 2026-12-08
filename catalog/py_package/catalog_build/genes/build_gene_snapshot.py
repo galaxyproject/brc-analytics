@@ -1,20 +1,18 @@
 """Write a gene snapshot: one DuckDB file holding the tables the gene API reads.
 
-    python -m catalog_build.genes.build_gene_snapshot \\
-        --assembly GCF_000002765.6 \\
-        --gff3 https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/002/765/GCF_000002765.6_GCA_000002765/GCF_000002765.6_GCA_000002765_genomic.gff.gz \\
-        --out genes-3d7.duckdb
+    python -m catalog_build.genes.build_gene_snapshot --out genes.duckdb
 
-(run from catalog/py_package).
+(run from catalog/py_package). The assemblies are those listed in
+catalog/source/gene-sources.yml, or in the file --sources names.
 
-The GFF3 is checked against NCBI's GTF of the same annotation (by default the
-GTF beside it) with check_against_ncbi_gtf, and any difference rejects the
-assembly: nothing is written and the old file stays.
+Each GFF3 is checked against NCBI's GTF of the same annotation, beside it,
+with check_against_ncbi_gtf, and any difference rejects the assembly. If one
+assembly is rejected, nothing is written and the old file stays.
 
-A stand-in for the real build (#1904): it reads one NCBI GFF3 straight from
+A stand-in for the real build (#1904): it reads NCBI's GFF3s straight from
 the publisher, not from the provenance database, so the file holds one
-annotation set version, and the columns the provenance database will fill are
-null. Two shortcuts follow from that:
+annotation set version of each assembly, and the columns the provenance
+database will fill are null. Two shortcuts follow from that:
 
   * The annotation set version is named from the file's sha256. The real
     build identifies a version by its genes (core hash and content hash), so a
@@ -44,7 +42,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import duckdb
 import pandas as pd
 import requests
+import yaml
 
+from ..generated_schema.schema import GeneSource, GeneSources
 from .check_against_ncbi_gtf import (
     compare_files,
     describe,
@@ -63,6 +63,7 @@ GENE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://brc-analytics.org/g
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CATALOG = REPO_ROOT / "catalog" / "output" / "assemblies.json"
+DEFAULT_SOURCES = REPO_ROOT / "catalog" / "source" / "gene-sources.yml"
 
 PUBLISHERS = {
     "GCF": ("NCBI RefSeq", "ncbi-refseq"),
@@ -397,31 +398,33 @@ def search_term_rows(
     ]
 
 
-def snapshot_rows(
+def snapshot_row() -> Dict[str, Any]:
+    """The snapshot table's one row."""
+    built_at = _utc_now()
+    return {
+        "build_id": f"temp-{built_at:%Y-%m-%dT%H%M%SZ}",
+        "schema_version": SCHEMA_VERSION,
+        "update": None,
+        "built_at": built_at,
+        "gene_sources_commit": None,
+        "code_commit": _code_commit(),
+        "check_report": None,
+        "search_stop_words": sorted(PRODUCT_STOP_WORDS),
+        "search_min_word_length": MIN_PRODUCT_WORD_LENGTH,
+    }
+
+
+def annotation_rows(
     annotation: Annotation,
     release: Release,
     accession: str,
     file_version: FileVersion,
     assembly: Dict[str, Any],
-    build_id: str,
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """The rows of each table, keyed by table name."""
+    """One assembly's rows of each table but snapshot, keyed by table name."""
     publisher, publisher_slug = PUBLISHERS[accession[:3]]
     asv_id = f"{publisher_slug}-{accession}-{file_version.sha256[:8]}"
     rows: Dict[str, List[Dict[str, Any]]] = {
-        "snapshot": [
-            {
-                "build_id": build_id,
-                "schema_version": SCHEMA_VERSION,
-                "update": None,
-                "built_at": _utc_now(),
-                "gene_sources_commit": None,
-                "code_commit": _code_commit(),
-                "check_report": None,
-                "search_stop_words": sorted(PRODUCT_STOP_WORDS),
-                "search_min_word_length": MIN_PRODUCT_WORD_LENGTH,
-            }
-        ],
         "assembly": [assembly],
         "annotation_set_version": [
             {
@@ -589,14 +592,20 @@ def write_snapshot(rows: Dict[str, List[Dict[str, Any]]], out: Path) -> None:
     os.replace(partial, out)
 
 
-def build_gene_snapshot(
-    accession: str,
-    gff3: str,
-    out: Path,
-    catalog: Path = DEFAULT_CATALOG,
-    gtf: Optional[str] = None,
-) -> Dict[str, int]:
-    """Build the snapshot for one assembly's NCBI GFF3, and count each table's rows."""
+def read_sources(path: Path) -> List[GeneSource]:
+    """The assemblies listed in a file such as catalog/source/gene-sources.yml.
+
+    Raises:
+        pydantic.ValidationError: The file isn't such a list, or is empty.
+    """
+    return GeneSources.model_validate(
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+    ).gene_sources
+
+
+def source_rows(source: GeneSource, catalog: Path) -> Dict[str, List[Dict[str, Any]]]:
+    """Read and check one assembly's NCBI GFF3, for its annotation_rows."""
+    accession, gff3 = source.accession, source.gff3
     assembly = assembly_row(catalog, accession)
     with tempfile.TemporaryDirectory() as workdir:
         file_version = fetch_gff3(gff3, Path(workdir))
@@ -609,34 +618,50 @@ def build_gene_snapshot(
     if stated != accession:
         raise ValueError(f"The GFF3 is for {stated}, not {accession}")
     release = find_release(accession, gff3, file_version.md5, annotation)
-    gtf_annotation = read_ncbi_gtf(text_lines(gtf or gtf_next_to(gff3)))
+    gtf_annotation = read_ncbi_gtf(text_lines(gtf_next_to(gff3)))
     differences = compare_files(annotation, gtf_annotation)
     if differences:
         raise ValueError(
             f"{accession} rejected: its GFF3 and NCBI's GTF disagree\n"
             + "\n".join(describe(differences))
         )
-    build_id = f"temp-{accession}-{file_version.retrieved_at:%Y-%m-%dT%H%M%SZ}"
-    rows = snapshot_rows(
-        annotation, release, accession, file_version, assembly, build_id
-    )
+    return annotation_rows(annotation, release, accession, file_version, assembly)
+
+
+def build_gene_snapshot(
+    sources: List[GeneSource], out: Path, catalog: Path = DEFAULT_CATALOG
+) -> Dict[str, int]:
+    """Build one snapshot of every source's genes, and count each table's rows.
+
+    An error with one source stops the build, names its assembly in a note, and
+    leaves `out` as it was.
+    """
+    rows: Dict[str, List[Dict[str, Any]]] = {"snapshot": [snapshot_row()]}
+    for source in sources:
+        try:
+            added = source_rows(source, catalog)
+        except Exception as exc:
+            exc.add_note(f"Nothing was written: {source.accession} can't be built")
+            raise
+        print(f"{source.accession}: {len(added['gene']):,} genes")
+        for table, table_rows in added.items():
+            rows.setdefault(table, []).extend(table_rows)
     write_snapshot(rows, out)
     return {table: len(table_rows) for table, table_rows in rows.items()}
 
 
 def main(argv: Optional[List[str]] = None) -> None:
     parser = argparse.ArgumentParser(
-        description="Write a gene snapshot from one assembly's NCBI GFF3."
-    )
-    parser.add_argument("--assembly", required=True, help="Assembly accession")
-    parser.add_argument(
-        "--gff3",
-        required=True,
-        help="NCBI GFF3 URL or local path. A local GFF3 that doesn't give its release"
-        " needs NCBI's file name, and NCBI's md5checksums.txt beside it",
+        description="Write a gene snapshot from the NCBI GFF3s of a list of assemblies."
     )
     parser.add_argument(
-        "--gtf", help="NCBI GTF URL or path to check against (default: next to --gff3)"
+        "--sources",
+        type=Path,
+        default=DEFAULT_SOURCES,
+        help="The list: each assembly's accession and its GFF3's URL or local path"
+        " (default: catalog/source/gene-sources.yml). NCBI's GTF must be beside each"
+        " GFF3. A local GFF3 that doesn't give its release needs NCBI's file name,"
+        " and NCBI's md5checksums.txt beside it",
     )
     parser.add_argument("--out", required=True, type=Path, help="DuckDB file to write")
     parser.add_argument(
@@ -646,9 +671,8 @@ def main(argv: Optional[List[str]] = None) -> None:
         help="The catalog's assemblies.json",
     )
     args = parser.parse_args(argv)
-    counts = build_gene_snapshot(
-        args.assembly, args.gff3, args.out, args.catalog, args.gtf
-    )
+    counts = build_gene_snapshot(read_sources(args.sources), args.out, args.catalog)
+    print("In all:")
     for table, count in counts.items():
         print(f"{table}: {count:,}")
 

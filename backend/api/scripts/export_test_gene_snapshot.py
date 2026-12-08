@@ -1,11 +1,12 @@
 """Write the backend tests' gene snapshot: a few of 3D7's genes, as text.
 
-    uv run python scripts/export_test_gene_snapshot.py ~/genes-3d7.duckdb
+    uv run python scripts/export_test_gene_snapshot.py ~/genes.duckdb
 
-(run from backend/api), where the file is 3D7's snapshot as written by
-catalog_build.genes.build_gene_snapshot. Keeps only GENES' rows and exports
-the result with EXPORT DATABASE to tests/data/gene_snapshot, which conftest.py
-imports when the tests start. Rerun it when the snapshot's tables change.
+(run from backend/api), where the file is a snapshot that has 3D7, as written by
+catalog_build.genes.build_gene_snapshot. Keeps only GENES' rows and those of
+their assembly, and exports the result with EXPORT DATABASE to
+tests/data/gene_snapshot, which conftest.py imports when the tests start. Rerun
+it when the snapshot's tables change.
 """
 
 import argparse
@@ -69,6 +70,15 @@ def export(snapshot: Path, out: Path) -> None:
                     f"DELETE FROM {table} WHERE gene_uid NOT IN"
                     " (SELECT gene_uid FROM kept)"
                 )
+            # The other assemblies, in the same order.
+            for table in ("annotation_file_version", "annotation_set_version"):
+                con.execute(
+                    f"DELETE FROM {table} WHERE asv_id NOT IN (SELECT asv_id FROM gene)"
+                )
+            con.execute(
+                "DELETE FROM assembly WHERE accession NOT IN"
+                " (SELECT assembly_accession FROM gene)"
+            )
             con.execute("DROP TABLE kept")
             if out.exists():
                 shutil.rmtree(out)
@@ -77,9 +87,9 @@ def export(snapshot: Path, out: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Write the backend tests' gene snapshot from 3D7's."
+        description="Write the backend tests' gene snapshot from a whole one."
     )
-    parser.add_argument("snapshot", type=Path, help="3D7's gene snapshot")
+    parser.add_argument("snapshot", type=Path, help="A gene snapshot that has 3D7")
     args = parser.parse_args()
     export(args.snapshot, EXPORT_DIR)
 
