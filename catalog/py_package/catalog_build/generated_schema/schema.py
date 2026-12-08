@@ -67,6 +67,7 @@ linkml_meta = LinkMLMeta({'default_prefix': 'https://github.com/galaxyproject/br
      'description': 'Combined source data schemas.',
      'id': 'https://github.com/galaxyproject/brc-analytics/blob/main/catalog/py_package/catalog_build/schema/schema.yaml#',
      'imports': ['./assemblies',
+                 './gene-sources',
                  './organisms',
                  './outbreaks',
                  './pangenomes',
@@ -312,7 +313,27 @@ class Assembly(ConfiguredBaseModel):
     """
     linkml_meta: ClassVar[LinkMLMeta] = LinkMLMeta({'from_schema': 'https://github.com/galaxyproject/brc-analytics/blob/main/catalog/py_package/catalog_build/schema/assemblies.yaml#'})
 
-    accession: str = Field(default=..., description="""The unique accession identifier for the assembly (e.g., GCA_000001405.28 for GRCh38), used to retrieve the assembly data from public repositories.""", json_schema_extra = { "linkml_meta": {'alias': 'accession', 'domain_of': ['Assembly']} })
+    accession: str = Field(default=..., description="""The unique accession identifier for the assembly (e.g., GCA_000001405.28 for GRCh38), used to retrieve the assembly data from public repositories.""", json_schema_extra = { "linkml_meta": {'alias': 'accession', 'domain_of': ['Assembly', 'GeneSource']} })
+
+
+class GeneSources(ConfiguredBaseModel):
+    """
+    Root object containing the annotation files that the gene snapshot is built from.
+    """
+    linkml_meta: ClassVar[LinkMLMeta] = LinkMLMeta({'from_schema': 'https://github.com/galaxyproject/brc-analytics/blob/main/catalog/py_package/catalog_build/schema/gene-sources.yaml#',
+         'tree_root': True})
+
+    gene_sources: List[GeneSource] = Field(default=..., description="""The annotation file of each assembly in the gene snapshot.""", min_length=1, json_schema_extra = { "linkml_meta": {'alias': 'gene_sources', 'domain_of': ['GeneSources']} })
+
+
+class GeneSource(ConfiguredBaseModel):
+    """
+    The annotation file that an assembly's genes are read from.
+    """
+    linkml_meta: ClassVar[LinkMLMeta] = LinkMLMeta({'from_schema': 'https://github.com/galaxyproject/brc-analytics/blob/main/catalog/py_package/catalog_build/schema/gene-sources.yaml#'})
+
+    accession: str = Field(default=..., description="""The accession of the assembly, with its version (e.g., GCF_000002765.6); the assembly must be in the catalog.""", json_schema_extra = { "linkml_meta": {'alias': 'accession', 'domain_of': ['Assembly', 'GeneSource']} })
+    gff3: str = Field(default=..., description="""The URL of NCBI's GFF3 for the assembly; NCBI's GTF must be beside it.""", json_schema_extra = { "linkml_meta": {'alias': 'gff3', 'domain_of': ['GeneSource']} })
 
 
 class Organisms(ConfiguredBaseModel):
@@ -563,6 +584,8 @@ class WorkflowUrlSpec(ConfiguredBaseModel):
 # see https://pydantic-docs.helpmanual.io/usage/models/#rebuilding-a-model
 Assemblies.model_rebuild()
 Assembly.model_rebuild()
+GeneSources.model_rebuild()
+GeneSource.model_rebuild()
 Organisms.model_rebuild()
 Organism.model_rebuild()
 Outbreaks.model_rebuild()

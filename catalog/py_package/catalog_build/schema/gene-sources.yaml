@@ -1,0 +1,33 @@
+id: https://github.com/galaxyproject/brc-analytics/blob/main/catalog/py_package/catalog_build/schema/gene-sources.yaml#
+name: gene-sources
+description: Schema for defining the assemblies whose genes are available in the BRC Analytics platform.
+
+prefixes:
+  linkml: https://w3id.org/linkml/
+
+imports:
+  - linkml:types
+
+classes:
+  GeneSources:
+    description: Root object containing the annotation files that the gene snapshot is built from.
+    tree_root: true
+    attributes:
+      gene_sources:
+        description: The annotation file of each assembly in the gene snapshot.
+        required: true
+        multivalued: true
+        minimum_cardinality: 1
+        range: GeneSource
+
+  GeneSource:
+    description: The annotation file that an assembly's genes are read from.
+    attributes:
+      accession:
+        description: The accession of the assembly, with its version (e.g., GCF_000002765.6); the assembly must be in the catalog.
+        required: true
+        range: string
+      gff3:
+        description: The URL of NCBI's GFF3 for the assembly; NCBI's GTF must be beside it.
+        required: true
+        range: string

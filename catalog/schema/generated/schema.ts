@@ -236,6 +236,26 @@ export interface Assembly {
 
 
 /**
+ * Root object containing the annotation files that the gene snapshot is built from.
+ */
+export interface GeneSources {
+    /** The annotation file of each assembly in the gene snapshot. */
+    gene_sources: GeneSource[],
+}
+
+
+/**
+ * The annotation file that an assembly's genes are read from.
+ */
+export interface GeneSource {
+    /** The accession of the assembly, with its version (e.g., GCF_000002765.6); the assembly must be in the catalog. */
+    accession: string,
+    /** The URL of NCBI's GFF3 for the assembly; NCBI's GTF must be beside it. */
+    gff3: string,
+}
+
+
+/**
  * Root object containing a collection of organism definitions for the BRC Analytics platform.
  */
 export interface Organisms {

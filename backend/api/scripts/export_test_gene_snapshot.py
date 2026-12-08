@@ -2,8 +2,8 @@
 
     uv run python scripts/export_test_gene_snapshot.py ~/genes-3d7.duckdb
 
-(run from backend/api), where the file is 3D7's snapshot as written by
-catalog_build.genes.build_gene_snapshot. Keeps only GENES' rows and exports
+(run from backend/api), where the file is a snapshot of 3D7 alone, as written by
+catalog_build.genes.build_gene_snapshot from a list with only 3D7. Keeps only GENES' rows and exports
 the result with EXPORT DATABASE to tests/data/gene_snapshot, which conftest.py
 imports when the tests start. Rerun it when the snapshot's tables change.
 """

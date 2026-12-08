@@ -1,0 +1,7 @@
+gene_sources:
+  # organism: Plasmodium falciparum 3D7
+  - accession: GCF_000002765.6
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/002/765/GCF_000002765.6_GCA_000002765/GCF_000002765.6_GCA_000002765_genomic.gff.gz
+  # organism: Plasmodium vivax P01
+  - accession: GCA_900093555.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/900/093/555/GCA_900093555.2_GCA_900093555/GCA_900093555.2_GCA_900093555_genomic.gff.gz
