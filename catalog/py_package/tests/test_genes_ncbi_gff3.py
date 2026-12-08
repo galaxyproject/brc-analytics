@@ -436,7 +436,19 @@ def test_any_other_type_outside_a_gene_fails(row_type):
         ),
         (
             [GENE_A, MRNA_A, "NC_1.1\tRefSeq\tintron\t1\t90\t.\t+\t.\tParent=rna-A"],
-            "Transcript rna-A has a intron row under it",
+            "Transcript rna-A has a row of type intron under it",
+        ),
+        (
+            [GENE_A, MRNA_A, FEATURE_A + ";Parent=rna-A"],
+            "Transcript rna-A has a row of type sequence_feature under it",
+        ),
+        (
+            [
+                GENE_A,
+                MRNA_A,
+                MRNA_A.replace("rna-A;Parent=gene-A", "rna-B;Parent=rna-A"),
+            ],
+            "Transcript rna-A has a row of type mRNA under it",
         ),
         (
             [GENE_A, MRNA_A, MRNA_A.replace("\t1\t90", "\t100\t190")],

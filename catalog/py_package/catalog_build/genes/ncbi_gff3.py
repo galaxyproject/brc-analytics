@@ -360,7 +360,9 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
             elif row_type == "CDS":
                 cds.setdefault(parent, set()).add(_cds_pair(attributes))
             elif row_type != "exon":
-                raise ValueError(f"Transcript {parent} has a {row_type} row under it")
+                raise ValueError(
+                    f"Transcript {parent} has a row of type {row_type} under it"
+                )
 
     if not genes:
         raise ValueError("The GFF3 has no genes")
