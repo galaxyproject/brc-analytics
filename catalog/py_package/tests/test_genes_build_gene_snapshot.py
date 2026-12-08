@@ -66,8 +66,8 @@ def excerpt_rows(tmp_path, catalog, gff3=EXCERPT, accession="GCF_000002765.6"):
 
 @contextmanager
 def written_case(tmp_path, catalog, name, accession):
-    """A snapshot of a case whose GFF3 doesn't give its release, which
-    build_gene_snapshot needs."""
+    """A case's snapshot, built through snapshot_rows because build_gene_snapshot
+    needs a release, which these cases' GFF3s don't give."""
     out = tmp_path / "genes.duckdb"
     gff3 = EXCERPT.with_name(f"{name}.gff3")
     bgs.write_snapshot(excerpt_rows(tmp_path, catalog, gff3, accession), out)

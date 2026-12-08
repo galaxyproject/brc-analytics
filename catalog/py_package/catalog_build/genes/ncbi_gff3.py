@@ -1,4 +1,5 @@
-"""Read an NCBI GFF3 (RefSeq or GenBank) into genes, transcripts and proteins.
+"""Read an NCBI GFF3 (RefSeq or GenBank) into genes, their transcripts and coding
+sequences.
 
 The rules, and the cases rejected until decided, are in gene-reading-spec.md
 beside this file.
@@ -170,7 +171,11 @@ def _cds_pair(attributes: Dict[str, List[str]]) -> CdsPair:
 
 
 def one_cds_pair(owner: str, pairs: Set[CdsPair]) -> CdsPair:
-    """The protein and product that the CDS rows of one transcript or CDS all name."""
+    """The protein and product that the CDS rows of one transcript or CDS all name.
+
+    Raises:
+        ValueError: The rows name different proteins, or different products.
+    """
     if len({protein for protein, _ in pairs}) > 1:
         raise ValueError(f"{owner}'s CDS rows name different proteins")
     if len(pairs) > 1:
