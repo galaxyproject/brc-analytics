@@ -84,6 +84,7 @@ const OLDER = readCoverage("rc-old", "2026-11-20T10:00:00Z");
 
 const ASSETS: AssemblyAssetsResponse = {
   accession: ACCESSION,
+  assembly_names: {},
   producers: [
     {
       assembly: ACCESSION,
@@ -203,7 +204,11 @@ describe("partitionLatest's tracks", () => {
     };
     expect(partitionLatest(assets).tracks).toEqual([]);
     expect(
-      partitionLatest({ accession: ACCESSION, producers: [] }).tracks
+      partitionLatest({
+        accession: ACCESSION,
+        assembly_names: {},
+        producers: [],
+      }).tracks
     ).toEqual([]);
   });
 
@@ -371,6 +376,7 @@ describe("mergeBrowserConfig", () => {
   it("shows a tabix-indexed GFF3 liftover bundle on the target side with donor provenance", () => {
     const onTarget: AssemblyAssetsResponse = {
       accession: ACCESSION,
+      assembly_names: {},
       producers: [
         {
           assembly: ACCESSION,
@@ -414,6 +420,7 @@ describe("mergeBrowserConfig", () => {
   it("skips a tabix-indexed GFF3 liftover bundle on the donor side", () => {
     const onDonor: AssemblyAssetsResponse = {
       accession: OTHER,
+      assembly_names: {},
       producers: [
         {
           assembly: ACCESSION,
@@ -473,7 +480,11 @@ describe("partitionLatest's downloads", () => {
 
   it("is empty when nothing is published", () => {
     expect(
-      partitionLatest({ accession: ACCESSION, producers: [] }).downloads
+      partitionLatest({
+        accession: ACCESSION,
+        assembly_names: {},
+        producers: [],
+      }).downloads
     ).toEqual([]);
   });
 

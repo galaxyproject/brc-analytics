@@ -13,6 +13,7 @@ const STABLE = `/api/v1/assets/files/bundles/${BUNDLE_ID}`;
 
 const PUBLISHED: AssemblyAssetsResponse = {
   accession: ACCESSION,
+  assembly_names: {},
   producers: [
     {
       assembly: ACCESSION,
@@ -227,6 +228,7 @@ test.describe("BRC Analytics - Genome browser", () => {
     page.on("pageerror", (error) => pageErrors.push(error));
     const { requestedTrackUrls, twoBitRequests } = await mockServices(page, {
       accession: ACCESSION,
+      assembly_names: {},
       producers: [],
     });
 

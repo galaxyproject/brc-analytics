@@ -20,7 +20,7 @@ import {
  * @returns The comparisons, in the API's order.
  */
 export function listComparisons(assets: AssemblyAssetsResponse): Comparison[] {
-  const names = assets.assembly_names ?? {};
+  const names = assets.assembly_names;
   return assets.producers.flatMap((entry) => {
     const { assembly, compared_to, side } = entry;
     if (!compared_to) return [];
@@ -265,7 +265,7 @@ function named(
   accession: string,
   assemblyNames: Record<string, string>
 ): ComparedAssembly {
-  const name = assemblyNames[accession]?.trim();
+  const name = assemblyNames[accession];
   return name ? { accession, name } : { accession };
 }
 
