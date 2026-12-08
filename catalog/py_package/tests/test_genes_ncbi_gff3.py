@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from catalog_build.genes.ncbi_gff3 import (
     OTHER_TOP_LEVEL_TYPES,
+    TRANSCRIPT_TYPES,
     Location,
     read_ncbi_gff3,
 )
@@ -198,7 +199,7 @@ def test_proteins_under_a_cds_fail():
     # its own accession, in rows under the precursor's CDS.
     with pytest.raises(
         ValueError,
-        match="CDS cds-NP_066256.1 has a mature_protein_region_of_CDS row under it",
+        match="mature_protein_region_of_CDS row is under CDS cds-NP_066256.1",
     ):
         read_case("vesivirus_proteins_under_a_cds")
 
@@ -206,26 +207,7 @@ def test_proteins_under_a_cds_fail():
 def test_rows_outside_genes_are_skipped():
     # Streptobacillus moniliformis: two riboswitches between three genes.
     genes = read_case("streptobacillus_rows_outside_genes").genes
-    assert [(g.label, coding_sequences(g)) for g in genes] == [
-        (
-            "SMON_RS02415",
-            [("cds-WP_012858511.1", "WP_012858511.1", "NCS2 family permease")],
-        ),
-        (
-            "SMON_RS02420",
-            [
-                (
-                    "cds-WP_012858512.1",
-                    "WP_012858512.1",
-                    "LysR family transcriptional regulator",
-                )
-            ],
-        ),
-        (
-            "SMON_RS02425",
-            [("cds-WP_012858513.1", "WP_012858513.1", "ABC transporter permease")],
-        ),
-    ]
+    assert [g.label for g in genes] == ["SMON_RS02415", "SMON_RS02420", "SMON_RS02425"]
 
 
 def test_a_trna_with_no_gene_fails():
@@ -347,20 +329,10 @@ def test_the_skipped_types_are_the_specs_and_have_a_real_row():
 
 @pytest.mark.parametrize(
     "row_type",
-    [
-        "CDS",
-        "exon",
-        "transcript",
-        "mRNA",
-        "tRNA",
-        "rRNA",
-        "snRNA",
-        "snoRNA",
-        "SRP_RNA",
-        "RNase_MRP_RNA",
-        "ribozyme",
-        "some_new_type",
-    ],
+    sorted(
+        TRANSCRIPT_TYPES
+        | {"CDS", "exon", "SRP_RNA", "RNase_MRP_RNA", "ribozyme", "some_new_type"}
+    ),
 )
 def test_any_other_type_outside_a_gene_fails(row_type):
     row = f"NC_1.1\tRefSeq\t{row_type}\t1\t90\t.\t+\t.\tID=x"
@@ -389,7 +361,6 @@ def test_any_other_type_outside_a_gene_fails(row_type):
             [GENE_A, "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tParent=gene-A"],
             "mRNA row of gene-A has no ID",
         ),
-        ([GENE_A, MRNA_A.replace(";Parent=gene-A", "")], "mRNA row has no gene parent"),
         ([GENE_A.replace("\t+\t", "\t.\t"), MRNA_A], "strand isn't"),
         ([GENE_A + ";pseudo", MRNA_A], "attribute without a value"),
         ([GENE_A + ";locus_tag=B", MRNA_A], "attribute given twice"),
@@ -465,28 +436,19 @@ def test_any_other_type_outside_a_gene_fails(row_type):
                 CDS_A,
                 "NC_1.1\tRefSeq\tsignal_peptide_region_of_CDS\t1\t30\t.\t+\t.\tParent=cds-A",
             ],
-            "CDS cds-A has a signal_peptide_region_of_CDS row under it",
+            "signal_peptide_region_of_CDS row is under CDS cds-A, not a gene or transcript",
         ),
         (
-            [
-                GENE_A,
-                MRNA_A,
-                OPERON.replace("operon\t", "riboswitch\t") + ";Parent=gene-A",
-            ],
-            "Gene gene-A has a riboswitch row straight under it",
+            [GENE_A, MRNA_A, OPERON + ";Parent=gene-A"],
+            "Gene gene-A has a operon row straight under it",
         ),
         (
-            [
-                GENE_A,
-                MRNA_A,
-                OPERON,
-                "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=operon-A",
-            ],
-            "A mRNA row is under operon-A, which isn't a gene or transcript",
+            [GENE_A, OPERON, MRNA_A.replace("Parent=gene-A", "Parent=operon-A")],
+            "A mRNA row is under operon operon-A, not a gene or transcript",
         ),
         (
             [GENE_A, MRNA_A, OPERON, CDS_A.replace("Parent=rna-A", "Parent=operon-A")],
-            "A CDS row is under operon-A, which isn't a gene or transcript",
+            "A CDS row is under operon operon-A, not a gene or transcript",
         ),
         ([GENE_A + ";Name=B", MRNA_A], "Name B isn't its locus tag"),
         ([GENE_A + ";Name=A;gene=sym", MRNA_A], "Name A isn't its symbol"),

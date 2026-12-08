@@ -242,9 +242,9 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     # Keyed by GFF3 row ID.
     genes: Dict[str, Gene] = {}
     transcripts: Dict[str, Transcript] = {}
-    # Every row ID read so far, so a row before its parent is caught.
-    row_ids: Set[str] = set()
-    cds_row_ids: Set[str] = set()
+    # The type of every row ID read so far, so a row (besides a gene) before its
+    # parent, or under one that isn't a gene or transcript, is caught.
+    row_types: Dict[str, str] = {}
     # The attributes of each gene's first row, which its other rows must repeat.
     gene_attribute_text: Dict[str, str] = {}
     # The protein and product each transcript's CDS rows name.
@@ -270,9 +270,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         attributes = _parse_attributes(attribute_text)
         row_id = one_value(attributes, "ID")
         if row_id:
-            row_ids.add(row_id)
-            if row_type == "CDS":
-                cds_row_ids.add(row_id)
+            row_types[row_id] = row_type
         location = Location(seq_name, int(start), int(end), strand)
 
         if row_type in GENE_TYPES:
@@ -303,7 +301,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         if not parents and row_type not in OTHER_TOP_LEVEL_TYPES:
             raise ValueError(f"A {row_type} row has no gene parent: {line}")
         for parent in parents:
-            if parent not in row_ids:
+            if parent not in row_types:
                 raise ValueError(f"A {row_type} row comes before its parent {parent}")
         if len(parents) > 1 and any(parent in genes for parent in parents):
             raise ValueError(f"A {row_type} row has more than one gene parent: {line}")
@@ -333,12 +331,10 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                     orig_transcript_id=one_value(attributes, "orig_transcript_id"),
                 )
                 gene.transcripts.append(transcripts[row_id])
-            elif parent in cds_row_ids:
-                raise ValueError(f"CDS {parent} has a {row_type} row under it")
             elif parent not in transcripts:
                 raise ValueError(
-                    f"A {row_type} row is under {parent}, which isn't a gene or"
-                    " transcript"
+                    f"A {row_type} row is under {row_types[parent]} {parent},"
+                    " not a gene or transcript"
                 )
             elif row_type == "CDS":
                 cds.setdefault(parent, set()).add(_cds_pair(attributes))
