@@ -2,9 +2,9 @@ import { type ExampleGene } from "./types";
 
 // Genes in the temporary gene snapshot (#1904), shown until a search is made:
 // P. vivax P01's (GCA_900093555.2) Pvs230, and the rest P. falciparum 3D7's
-// (GCF_000002765.6). Gene UIDs are UUID5s of the
-// assembly accession and the gene's GFF3 row ID, so they don't change when the
-// snapshot is regenerated from the same release.
+// (GCF_000002765.6). Gene UIDs are UUID5s of the assembly accession and the
+// gene's GFF3 row ID, so they don't change when the snapshot is regenerated
+// from the same release.
 export const EXAMPLE_GENES: ExampleGene[] = [
   {
     geneUid: "d9049485-ed74-5455-98c2-5dc13eef544a",

@@ -103,13 +103,12 @@ def snapshot(tmp_path, catalog):
 
 
 @pytest.fixture
-def old_file(tmp_path, catalog):
-    """A snapshot that a failed build must leave as it was."""
+def old_file(tmp_path):
+    """A file that a failed build must leave as it was."""
     out = tmp_path / "genes.duckdb"
-    build("GCF_000002765.6", EXCERPT, out, catalog)
-    before = out.read_bytes()
+    out.write_bytes(b"the old file")
     yield out
-    assert out.read_bytes() == before
+    assert out.read_bytes() == b"the old file"
 
 
 def test_gene_uids_are_stable():
