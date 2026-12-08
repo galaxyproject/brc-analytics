@@ -1,13 +1,10 @@
 """The release of an NCBI annotation: who provided it, its label and its dates.
 
 They come from the GFF3's header. One without them, as from GenBank, gets them
-from NCBI's Datasets API and from the files beside the GFF3, which are checked
-against what was read (gene-reading-spec.md).
+from NCBI's Datasets API, checked against the GFF3 (gene-reading-spec.md).
 """
 
-import csv
 import datetime
-import hashlib
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
@@ -28,8 +25,6 @@ class Release:
     provider: Optional[str]
     label: Optional[str]
     date: datetime.date
-    # The day the genes last changed; None for a release with a label.
-    genes_as_of: Optional[datetime.date] = None
 
 
 def _gene_kind(gene: Gene) -> str:
@@ -71,21 +66,6 @@ def submitted_annotation(
     return provider, datetime.date.fromisoformat(date)
 
 
-def features_last_changed(accession: str, annotation_hashes: str) -> datetime.date:
-    """The day in an annotation_hashes.txt on which any feature last changed.
-
-    Raises:
-        ValueError: The file isn't for this assembly.
-    """
-    rows = csv.DictReader(annotation_hashes.splitlines(), delimiter="\t")
-    row = next(rows, None)
-    if row is None or row["# Assembly accession"] != accession:
-        raise ValueError(f"annotation_hashes.txt isn't for {accession}")
-    # NCBI writes 2020-06-17 06:08:00 in some files and 2020/02/25 20:05:00 in others.
-    day = row["Features last changed"].partition(" ")[0]
-    return datetime.date.fromisoformat(day.replace("/", "-"))
-
-
 def check_md5(md5checksums: str, name: str, md5: str) -> None:
     """Check that an NCBI folder's md5checksums.txt lists a file with this md5.
 
@@ -113,23 +93,18 @@ def fetch_dataset_report(accession: str) -> Dict[str, Any]:
     return reports[0]
 
 
-def _read_bytes(source: str) -> bytes:
-    with open_source(source) as fh:
-        return fh.read()
-
-
 def find_release(
     accession: str, gff3: str, gff3_md5: str, annotation: Annotation
 ) -> Release:
     """The release of the annotation read from the GFF3 at a URL or path.
 
     If the GFF3 doesn't give it, the GFF3 must have NCBI's file name, and
-    NCBI's md5checksums.txt and annotation_hashes.txt beside it.
+    NCBI's md5checksums.txt beside it.
 
     Raises:
         ValueError: The header gives only part of it, or what NCBI says
             elsewhere is missing or doesn't match the GFF3.
-        OSError: A request to NCBI failed, or a file beside a local GFF3 is missing.
+        OSError: A request to NCBI failed, or a local GFF3 has no md5checksums.txt.
     """
     header = annotation.header
     if header.release_label is not None and header.release_date is not None:
@@ -142,13 +117,6 @@ def find_release(
         accession, fetch_dataset_report(accession), annotation.genes
     )
     folder, slash, name = gff3.rpartition("/")
-    md5checksums = _read_bytes(f"{folder}{slash}md5checksums.txt").decode("utf-8")
-    annotation_hashes = _read_bytes(f"{folder}{slash}annotation_hashes.txt")
-    check_md5(md5checksums, name, gff3_md5)
-    check_md5(
-        md5checksums,
-        "annotation_hashes.txt",
-        hashlib.md5(annotation_hashes).hexdigest(),
-    )
-    genes_as_of = features_last_changed(accession, annotation_hashes.decode("utf-8"))
-    return Release(provider, None, date, genes_as_of)
+    with open_source(f"{folder}{slash}md5checksums.txt") as fh:
+        check_md5(fh.read().decode("utf-8"), name, gff3_md5)
+    return Release(provider, None, date)

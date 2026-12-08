@@ -605,26 +605,16 @@ def test_the_release_found_for_the_gff3_is_stored(tmp_path, catalog, monkeypatch
         assert (accession, gff3) == ("GCA_900093555.2", str(P01_GFF3))
         assert gff3_md5 == hashlib.md5(P01_GFF3.read_bytes()).hexdigest()
         assert len(annotation.genes) == 4
-        return Release(
-            "WTSI", None, datetime.date(2019, 8, 1), datetime.date(2020, 6, 17)
-        )
+        return Release("WTSI", None, datetime.date(2019, 8, 1))
 
     monkeypatch.setattr(bgs, "find_release", find_release)
     out = tmp_path / "genes.duckdb"
     bgs.build_gene_snapshot("GCA_900093555.2", str(P01_GFF3), out, catalog)
     with duckdb.connect(str(out), read_only=True) as con:
         assert con.execute(
-            "SELECT publisher, provider, release_label, release_date, genes_as_of"
+            "SELECT publisher, provider, release_label, release_date"
             " FROM annotation_set_version"
-        ).fetchall() == [
-            (
-                "NCBI GenBank",
-                "WTSI",
-                None,
-                datetime.date(2019, 8, 1),
-                datetime.date(2020, 6, 17),
-            )
-        ]
+        ).fetchall() == [("NCBI GenBank", "WTSI", None, datetime.date(2019, 8, 1))]
 
 
 def test_gff3_that_does_not_give_its_release_fails(tmp_path, catalog):

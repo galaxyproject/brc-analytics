@@ -431,7 +431,7 @@ def snapshot_rows(
                 "provider": release.provider,
                 "release_label": release.label,
                 "release_date": release.date,
-                "genes_as_of": release.genes_as_of,
+                "genes_as_of": None,
                 "version": 1,
                 "core_hash": None,
                 "content_hash": None,
@@ -633,8 +633,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         "--gff3",
         required=True,
         help="NCBI GFF3 URL or local path. A local GFF3 that doesn't give its release"
-        " needs NCBI's file name, and NCBI's md5checksums.txt and"
-        " annotation_hashes.txt beside it",
+        " needs NCBI's file name, and NCBI's md5checksums.txt beside it",
     )
     parser.add_argument(
         "--gtf", help="NCBI GTF URL or path to check against (default: next to --gff3)"

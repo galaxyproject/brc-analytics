@@ -1,2 +1,0 @@
-# Assembly accession	Descriptors hash	Descriptors last changed	Features hash	Features last changed	Locations hash	Locations last change	Protein names hash	Protein names last changed
-GCA_900093555.2	9E612615C5481B30FCCF501D9C28E9DB	2024-02-13 09:55:00	172F8FE574185109CA269D7C1A809098	2020-06-17 06:08:00	14E1FE1A0962EA102B206EA8FB18FFD3	2020-06-17 06:08:00	5C320A52648805DBA9D72B232A59F18E	2020-06-17 06:08:00

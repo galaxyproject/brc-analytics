@@ -11,7 +11,6 @@ from catalog_build.genes.ncbi_gff3 import read_ncbi_gff3
 from catalog_build.genes.ncbi_release import (
     Release,
     check_md5,
-    features_last_changed,
     find_release,
     submitted_annotation,
 )
@@ -110,31 +109,9 @@ def test_an_annotation_not_named_by_its_provider_fails():
         submitted_annotation("GCF_002204515.2", {"annotation_info": info}, [])
 
 
-@pytest.mark.parametrize(
-    "accession, day",
-    [
-        (P01, datetime.date(2020, 6, 17)),
-        # Leishmania infantum: written 2020/02/25; its locations last changed in 2015.
-        ("GCF_000002875.2", datetime.date(2020, 2, 25)),
-    ],
-)
-def test_genes_as_of_is_when_features_last_changed(accession, day):
-    hashes = ncbi_text(accession, "annotation_hashes.txt")
-    assert features_last_changed(accession, hashes) == day
-
-
-def test_hashes_that_are_not_the_assemblys_fail():
-    others = ncbi_text("GCF_000002875.2", "annotation_hashes.txt")
-    for hashes in (others, others.splitlines()[0], ""):
-        with pytest.raises(ValueError, match="isn't for GCA_900093555.2"):
-            features_last_changed(P01, hashes)
-
-
 def test_md5s_are_checked_against_ncbis():
     checksums = ncbi_text(P01, "md5checksums.txt")
-    hashes = (NCBI / P01 / "annotation_hashes.txt").read_bytes()
     check_md5(checksums, P01_GFF3, "669800b06cbf5ea177ed65d35cb6f8bd")
-    check_md5(checksums, "annotation_hashes.txt", hashlib.md5(hashes).hexdigest())
     with pytest.raises(ValueError, match="isn't the file in NCBI's md5checksums.txt"):
         check_md5(checksums, P01_GFF3, "0" * 32)
     with pytest.raises(ValueError, match="other.gff.gz isn't the file"):
@@ -146,11 +123,8 @@ def p01(tmp_path, monkeypatch):
     """A folder like NCBI's for four of P01's genes, and NCBI's report on them."""
     gff3 = tmp_path / P01_GFF3
     shutil.copy(DATA / "ncbi_cases" / "pvivax_p01_cds_under_a_gene.gff3", gff3)
-    hashes = tmp_path / "annotation_hashes.txt"
-    shutil.copy(NCBI / P01 / "annotation_hashes.txt", hashes)
-    md5s = {f.name: hashlib.md5(f.read_bytes()).hexdigest() for f in (gff3, hashes)}
-    checksums = "".join(f"{md5}  ./{name}\n" for name, md5 in md5s.items())
-    (tmp_path / "md5checksums.txt").write_text(checksums)
+    md5 = hashlib.md5(gff3.read_bytes()).hexdigest()
+    (tmp_path / "md5checksums.txt").write_text(f"{md5}  ./{P01_GFF3}\n")
     report = ncbi_report(P01)
     counts = {"total": 4, "protein_coding": 2, "pseudogene": 2}
     report["annotation_info"]["stats"]["gene_counts"] = counts
@@ -165,12 +139,10 @@ def p01(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(ncbi_release.requests, "post", post)
-    return SimpleNamespace(gff3=gff3, md5=md5s[P01_GFF3], answer=answer)
+    return SimpleNamespace(gff3=gff3, md5=md5, answer=answer)
 
 
-P01_RELEASE = Release(
-    "WTSI", None, datetime.date(2019, 8, 1), datetime.date(2020, 6, 17)
-)
+P01_RELEASE = Release("WTSI", None, datetime.date(2019, 8, 1))
 
 
 def release_of(p01, header=(), md5=None):
@@ -209,10 +181,3 @@ def test_an_accession_ncbi_has_no_report_for_fails(p01):
 def test_a_gff3_that_is_not_ncbis_fails(p01):
     with pytest.raises(ValueError, match=f"{P01_GFF3} isn't the file"):
         release_of(p01, md5="0" * 32)
-
-
-def test_annotation_hashes_that_are_not_ncbis_fail(p01):
-    hashes = p01.gff3.with_name("annotation_hashes.txt")
-    hashes.write_text(hashes.read_text().replace("2020-06-17", "2020-06-18"))
-    with pytest.raises(ValueError, match="annotation_hashes.txt isn't the file"):
-        release_of(p01)

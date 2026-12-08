@@ -1,2 +1,0 @@
-# Assembly accession	Descriptors hash	Descriptors last changed	Features hash	Features last changed	Locations hash	Locations last change	Protein names hash	Protein names last changed
-GCF_000002875.2	792CB67348559B417468D36A652E6441	2020/10/13 20:21:00	7BD2C83E9AA605C910FA896D88FCF983	2020/02/25 20:05:00	E29D16577D34A96EB1549BDFE506D2FC	2015/07/19 14:44:00	9BF8D3E3AD90F1D4534347160737F23C	2016/06/16 02:35:00
