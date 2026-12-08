@@ -174,12 +174,12 @@ def one_cds_pair(owner: str, pairs: Set[CdsPair]) -> CdsPair:
     """The protein and product that the CDS rows of one transcript or CDS all name.
 
     Raises:
-        ValueError: The rows name different proteins, or different products.
+        ValueError: The rows don't all name the same protein, or the same product.
     """
     if len({protein for protein, _ in pairs}) > 1:
-        raise ValueError(f"{owner}'s CDS rows name different proteins")
+        raise ValueError(f"{owner}'s CDS rows don't all name the same protein")
     if len(pairs) > 1:
-        raise ValueError(f"{owner}'s CDS rows name different products")
+        raise ValueError(f"{owner}'s CDS rows don't all name the same product")
     return next(iter(pairs))
 
 
@@ -359,6 +359,10 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 )
             elif row_type == "CDS":
                 cds.setdefault(parent, set()).add(_cds_pair(attributes))
+            elif row_type != "exon":
+                raise ValueError(
+                    f"Transcript {parent} has a row of type {row_type} under it"
+                )
 
     if not genes:
         raise ValueError("The GFF3 has no genes")

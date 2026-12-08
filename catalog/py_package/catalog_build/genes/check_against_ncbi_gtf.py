@@ -245,7 +245,8 @@ def _transcripts_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
     rest = [i for i in gtf_gene.transcripts if i not in named]
     if not all(_UNASSIGNED.match(i) for i in rest):
         return False
-    # A coding sequence that names no protein or product has an empty record.
+    # A coding sequence that names no protein or product has an empty record, so
+    # it could match a GTF transcript that has no CDS rows and names nothing.
     if gene.coding_sequences and not all(gtf_gene.transcripts[i].has_cds for i in rest):
         return False
     return sorted(unnamed) == sorted(_record(gtf_gene.transcripts[i]) for i in rest)
