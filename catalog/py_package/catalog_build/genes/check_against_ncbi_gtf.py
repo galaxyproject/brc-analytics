@@ -6,10 +6,11 @@
 NCBI publishes each annotation as a GFF3 and as a GTF, converting between them
 with its own code. So where both files say something about a gene, reading the
 GFF3 with ncbi_gff3 should give what the GTF says: the gene's location, locus
-tag, symbol, NCBI Gene ID, biotype and old locus tags, and each of its
-transcripts' ID, biotype, location, protein and products; and both files'
-headers should name the same assembly and release. The GTF's gene IDs aren't
-compared: it makes repeated gene names unique (`Trnaa-ggc_1`).
+tag, symbol, NCBI Gene ID, biotype and old locus tags, each of its transcripts'
+ID, biotype, location, protein and products, and each of its coding sequences'
+protein and product; and both files' headers should name the same assembly and
+release. The GTF's gene IDs aren't compared: it makes repeated gene names unique
+(`Trnaa-ggc_1`).
 
 The GTF defaults to the GFF3's address with `.gff.gz` replaced by `.gtf.gz`.
 Prints each kind of difference with a count and examples, and exits 1 if there
@@ -136,7 +137,7 @@ def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
     for (gene_id, transcript_id), pairs in cds.items():
         transcript = genes[gene_id].transcripts[transcript_id]
         transcript.protein_accession, transcript.protein_product = one_cds_pair(
-            transcript_id, pairs
+            f"Transcript {transcript_id}", pairs
         )
     return GtfAnnotation(header, list(genes.values()))
 
@@ -239,6 +240,22 @@ def _transcripts_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
     return sorted(unnamed) == sorted(_record(gtf_gene.transcripts[i]) for i in rest)
 
 
+def _coding_sequences_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
+    """Whether the gene's coding sequences have the GTF's proteins and products.
+
+    The GTF writes a CDS with no transcript as an unassigned_transcript_N with
+    CDS rows and no transcript row, so with no biotype, location or transcript
+    product.
+    """
+    if not all(_UNASSIGNED.match(i) for i in gtf_gene.transcripts):
+        return False
+    ours: List[TranscriptRecord] = [
+        ("", None, c.protein_accession or "", "", c.protein_product or "")
+        for c in gene.coding_sequences
+    ]
+    return sorted(ours) == sorted(_record(t) for t in gtf_gene.transcripts.values())
+
+
 def compare(genes: List[Gene], gtf_genes: List[GtfGene]) -> Dict[str, List[str]]:
     """Each kind of difference, with the genes that have it."""
     differences: Dict[str, List[str]] = defaultdict(list)
@@ -254,7 +271,10 @@ def compare(genes: List[Gene], gtf_genes: List[GtfGene]) -> Dict[str, List[str]]
         gtf_gene = candidates.pop(0)
         ours, theirs = _gff3_facts(gene), _gtf_facts(gtf_gene)
         differences_here = [fact for fact in ours if ours[fact] != theirs[fact]]
-        if not _transcripts_agree(gene, gtf_gene):
+        if gene.coding_sequences:
+            if not _coding_sequences_agree(gene, gtf_gene):
+                differences_here.append("coding sequences")
+        elif not _transcripts_agree(gene, gtf_gene):
             differences_here.append("transcripts")
         for fact in differences_here:
             differences[fact].append(gene.label)

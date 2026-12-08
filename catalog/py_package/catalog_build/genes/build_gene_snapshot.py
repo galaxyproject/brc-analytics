@@ -56,7 +56,7 @@ from .check_against_ncbi_gtf import (
 )
 from .ncbi_gff3 import Annotation, read_ncbi_gff3
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 GENE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://brc-analytics.org/genes")
 
@@ -180,6 +180,18 @@ CREATE TABLE transcript (
     FOREIGN KEY (gene_uid, asv_id) REFERENCES gene (gene_uid, asv_id)
 );
 
+-- The CDS features straight under a gene that has no transcripts.
+CREATE TABLE coding_sequence (
+    gene_uid UUID NOT NULL,
+    asv_id VARCHAR NOT NULL,
+    gff3_row_id VARCHAR NOT NULL,
+    protein_accession VARCHAR,
+    protein_product VARCHAR,
+    latest BOOLEAN NOT NULL,
+    PRIMARY KEY (gene_uid, asv_id, gff3_row_id),
+    FOREIGN KEY (gene_uid, asv_id) REFERENCES gene (gene_uid, asv_id)
+);
+
 CREATE TABLE alt_id (
     value VARCHAR NOT NULL,
     type VARCHAR NOT NULL,
@@ -196,10 +208,10 @@ CREATE TABLE alt_id (
 
 -- What gene search matches, one row per term, type and gene, from the latest
 -- annotation set versions only: each alias (an accession also without its
--- version), and each word of the gene's transcripts' products. Sorted by term,
--- so a prefix is a range of rows. No primary key: search reads ranges, never
--- keys, and the index would be most of the table's size; search_term_rows
--- keeps each row once.
+-- version), and each word of the products of the gene's transcripts or coding
+-- sequences. Sorted by term, so a prefix is a range of rows. No primary key:
+-- search reads ranges, never keys, and the index would be most of the table's
+-- size; search_term_rows keeps each row once.
 CREATE TABLE search_term (
     term VARCHAR NOT NULL,
     type VARCHAR NOT NULL,
@@ -441,6 +453,7 @@ def snapshot_rows(
         ],
         "gene": [],
         "transcript": [],
+        "coding_sequence": [],
         "alt_id": [],
         "search_term": [],
     }
@@ -494,6 +507,20 @@ def snapshot_rows(
                 products.append((transcript.transcript_product, "transcript_product"))
             if transcript.protein_product:
                 products.append((transcript.protein_product, "protein_product"))
+        for coding_sequence in gene.coding_sequences:
+            rows["coding_sequence"].append(
+                {
+                    "gene_uid": uid,
+                    "asv_id": asv_id,
+                    "gff3_row_id": coding_sequence.row_id,
+                    "protein_accession": coding_sequence.protein_accession,
+                    "protein_product": coding_sequence.protein_product,
+                    "latest": True,
+                }
+            )
+            aliases.append((coding_sequence.protein_accession, "protein_accession"))
+            if coding_sequence.protein_product:
+                products.append((coding_sequence.protein_product, "protein_product"))
         aliases.extend((tag, "old_locus_tag") for tag in gene.old_locus_tags)
         present_aliases = [(v, t) for v, t in dict.fromkeys(aliases) if v]
         for value, alias_type in present_aliases:

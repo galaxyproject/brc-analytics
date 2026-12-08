@@ -1,4 +1,4 @@
-"""Read an NCBI GFF3 (RefSeq or GenBank) into genes and their transcripts.
+"""Read an NCBI GFF3 (RefSeq or GenBank) into genes, transcripts and proteins.
 
 The rules, and the cases rejected until decided, are in gene-reading-spec.md
 beside this file.
@@ -17,7 +17,7 @@ GENE_TYPES = {"gene", "pseudogene"}
 OTHER_TOP_LEVEL_TYPES = {"region"}
 
 # Rows read as a gene's transcripts: the types 3D7's genes have. Any other row
-# straight under a gene rejects the file (spec: "Cases we reject").
+# straight under a gene, but a CDS, rejects the file (spec: "Cases we reject").
 TRANSCRIPT_TYPES = {"mRNA", "transcript", "ncRNA", "tRNA", "rRNA", "snRNA", "snoRNA"}
 
 # `#!annotation-source Community Annotation GCF_000002765.6-RS_2026_09`
@@ -64,6 +64,17 @@ class Transcript:
     orig_transcript_id: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class CodingSequence:
+    """A CDS straight under a gene, with no transcript row between them."""
+
+    # The GFF3 `ID` its CDS rows share.
+    row_id: str
+    # Its rows' `protein_id` and `product`; a pseudogene's often have neither.
+    protein_accession: Optional[str]
+    protein_product: Optional[str]
+
+
 @dataclass
 class Gene:
     # The gene row's GFF3 `ID`: unique in the file, and shared by the rows of
@@ -79,7 +90,9 @@ class Gene:
     location: Location
     ncbi_gene_id: Optional[str]
     old_locus_tags: List[str]
+    # A gene has transcripts or coding sequences, not both.
     transcripts: List[Transcript] = field(default_factory=list)
+    coding_sequences: List[CodingSequence] = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -128,13 +141,26 @@ def one_value(attributes: Dict[str, List[str]], key: str) -> Optional[str]:
 CdsPair = Tuple[Optional[str], Optional[str]]
 
 
-def one_cds_pair(transcript: str, pairs: Set[CdsPair]) -> CdsPair:
-    """The protein and product a transcript's CDS rows all name."""
+def _cds_pair(attributes: Dict[str, List[str]]) -> CdsPair:
+    return one_value(attributes, "protein_id"), one_value(attributes, "product")
+
+
+def one_cds_pair(owner: str, pairs: Set[CdsPair]) -> CdsPair:
+    """The protein and product that the CDS rows of one transcript or CDS all name."""
     if len({protein for protein, _ in pairs}) > 1:
-        raise ValueError(f"Transcript {transcript}'s CDS rows name different proteins")
+        raise ValueError(f"{owner}'s CDS rows name different proteins")
     if len(pairs) > 1:
-        raise ValueError(f"Transcript {transcript}'s CDS rows name different products")
+        raise ValueError(f"{owner}'s CDS rows name different products")
     return next(iter(pairs))
+
+
+def _is_inside(location: Location, gene: Gene) -> bool:
+    return (
+        location.seq_name == gene.location.seq_name
+        and location.strand == gene.location.strand
+        and gene.location.start <= location.start
+        and location.end <= gene.location.end
+    )
 
 
 def read_header_line(line: str, header: Header) -> None:
@@ -198,6 +224,10 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     gene_attribute_text: Dict[str, str] = {}
     # The protein and product each transcript's CDS rows name.
     cds: Dict[str, Set[CdsPair]] = {}
+    # The same for the CDS rows straight under each gene, by their own row ID,
+    # and where those rows are.
+    gene_cds: Dict[str, Dict[str, Set[CdsPair]]] = {}
+    gene_cds_locations: Dict[str, List[Location]] = {}
 
     for raw in lines:
         line = raw.rstrip("\n")
@@ -253,12 +283,18 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         for parent in parents:
             if parent in genes:
                 gene = genes[parent]
-                if row_type not in TRANSCRIPT_TYPES:
+                if row_type != "CDS" and row_type not in TRANSCRIPT_TYPES:
                     raise ValueError(
                         f"Gene {parent} has a {row_type} row straight under it"
                     )
                 if row_id is None:
                     raise ValueError(f"A {row_type} row of {parent} has no ID")
+                if row_type == "CDS":
+                    gene_cds.setdefault(parent, {}).setdefault(row_id, set()).add(
+                        _cds_pair(attributes)
+                    )
+                    gene_cds_locations.setdefault(parent, []).append(location)
+                    continue
                 if row_id in transcripts:
                     raise ValueError(f"Transcript {row_id} is written as several rows")
                 transcripts[row_id] = Transcript(
@@ -271,31 +307,32 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 )
                 gene.transcripts.append(transcripts[row_id])
             elif row_type == "CDS" and parent in transcripts:
-                cds.setdefault(parent, set()).add(
-                    (
-                        one_value(attributes, "protein_id"),
-                        one_value(attributes, "product"),
-                    )
-                )
+                cds.setdefault(parent, set()).add(_cds_pair(attributes))
 
     if not genes:
         raise ValueError("The GFF3 has no genes")
     for row_id, pairs in cds.items():
         transcript = transcripts[row_id]
         transcript.protein_accession, transcript.protein_product = one_cds_pair(
-            row_id, pairs
+            f"Transcript {row_id}", pairs
         )
-    for gene in genes.values():
-        if not gene.transcripts:
-            raise ValueError(f"Gene {gene.row_id} has no transcript rows")
-        for transcript in gene.transcripts:
-            inside = (
-                transcript.location.seq_name == gene.location.seq_name
-                and transcript.location.strand == gene.location.strand
-                and gene.location.start <= transcript.location.start
-                and transcript.location.end <= gene.location.end
+    for gene_row_id, by_cds in gene_cds.items():
+        gene = genes[gene_row_id]
+        if gene.transcripts:
+            raise ValueError(
+                f"Gene {gene_row_id} has CDS rows straight under it beside a transcript"
             )
-            if not inside:
+        if not all(_is_inside(loc, gene) for loc in gene_cds_locations[gene_row_id]):
+            raise ValueError(f"A CDS row is outside its gene {gene_row_id}")
+        gene.coding_sequences = [
+            CodingSequence(row_id, *one_cds_pair(f"CDS {row_id}", pairs))
+            for row_id, pairs in by_cds.items()
+        ]
+    for gene in genes.values():
+        if not gene.transcripts and not gene.coding_sequences:
+            raise ValueError(f"Gene {gene.row_id} has no transcript or CDS rows")
+        for transcript in gene.transcripts:
+            if not _is_inside(transcript.location, gene):
                 raise ValueError(
                     f"Transcript {transcript.row_id} is outside its gene {gene.row_id}"
                 )
