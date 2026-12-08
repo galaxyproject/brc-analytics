@@ -315,13 +315,21 @@ describe("GeneDetailView", () => {
     );
   });
 
-  it("adds the date the annotation's genes last changed, when known", () => {
+  it("names an annotation that has no release label by its provider and dates", () => {
+    // P. vivax P01's.
     renderGene({
       ...GENE,
-      provenance: { ...GENE.provenance, genesAsOf: "2026-10-01" },
+      provenance: {
+        ...GENE.provenance,
+        genesAsOf: "2020-06-17",
+        provider: "WTSI",
+        publisher: "NCBI GenBank",
+        releaseDate: "2019-08-01",
+        releaseLabel: null,
+      },
     });
     expect(getFieldValue("Annotation")).toHaveTextContent(
-      "(Community Annotation, RS_2026_09, released 2026-09-18; genes as of 2026-10-01)"
+      /^NCBI GenBank \(WTSI, released 2019-08-01; genes as of 2020-06-17\), retrieved 2026-11-03$/
     );
   });
 

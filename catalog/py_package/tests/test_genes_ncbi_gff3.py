@@ -37,6 +37,18 @@ def test_header_gives_the_release():
     assert annotation.header.release_date == datetime.date(2026, 9, 18)
 
 
+def test_release_date_can_have_a_time_after_it():
+    # Streptobacillus moniliformis (GCF_000024565.1).
+    rows = ["#!annotation-date 12/10/2025 09:00:47", GENE_A, MRNA_A]
+    release_date = read_ncbi_gff3(rows).header.release_date
+    assert release_date == datetime.date(2025, 12, 10)
+
+
+def test_an_annotation_date_that_is_not_a_date_fails():
+    with pytest.raises(ValueError, match="isn't a date: December 2025"):
+        read_ncbi_gff3(["#!annotation-date December 2025", GENE_A, MRNA_A])
+
+
 def test_genes_are_read_in_file_order():
     annotation, _ = read_3d7()
     assert [gene.label for gene in annotation.genes] == [
