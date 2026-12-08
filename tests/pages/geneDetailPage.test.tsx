@@ -26,6 +26,10 @@ jest.mock("@repo/shared/hooks/useGeneBionym", () => ({
   useGeneBionym: (): undefined => undefined,
 }));
 
+jest.mock("@repo/shared/hooks/useGeneSelection", () => ({
+  useGeneSelection: (): null => null,
+}));
+
 const theme = createTheme();
 
 /**
