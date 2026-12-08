@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 HYPHAEON_PRODUCER = "hyphaeon-selection"
 REPORT_JSON_ROLE = "selection-report"
 REPORT_CSV_ROLE = "selection-table"
+MSA_FASTA_ROLE = "codon-alignment"
 ASSETS_PREFIX = "/api/v1/assets"
 
 # Refuse a report larger than 16 MiB even if a manifest claims more; real
@@ -161,11 +162,17 @@ def _downloads(manifest: BundleManifest) -> HyphaeonDownloads:
             f"bundle {manifest.bundle_id} has no {REPORT_JSON_ROLE} file"
         )
     csv_file = next((f for f in manifest.files if f.role == REPORT_CSV_ROLE), None)
+    msa_file = next((f for f in manifest.files if f.role == MSA_FASTA_ROLE), None)
     return HyphaeonDownloads(
         report_json=_stable_url(manifest.bundle_id, json_file.filename),
         report_csv=(
             _stable_url(manifest.bundle_id, csv_file.filename)
             if csv_file is not None
+            else None
+        ),
+        msa_fasta=(
+            _stable_url(manifest.bundle_id, msa_file.filename)
+            if msa_file is not None
             else None
         ),
         ro_crate=_stable_url(manifest.bundle_id, manifest.ro_crate.filename),

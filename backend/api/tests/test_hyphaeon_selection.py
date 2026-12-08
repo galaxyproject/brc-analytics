@@ -604,3 +604,76 @@ def test_report_store_handles_null_collections_rejects_nan_and_bounds_lru():
     # NaN in optional runtime_sec raises SelectionUnavailable (503), never 500.
     with pytest.raises(SelectionUnavailable):
         store.get_report(gene_uid(PVP01, "PVP01_0526600"))
+
+
+def test_selection_report_panel_orthogroup_context_and_msa_download():
+    from app.models.selection import OrthogroupMemberGene
+    from app.services.hyphaeon_reports import build_selection_report
+
+    raw = _real_meme_bytes()
+    base_manifest = _gene_bundle(raw)
+    msa_file = BundleFile(
+        role="codon-alignment",
+        filename="OG0001234.codon.fa",
+        datatype="fasta",
+        dataset_id="7777777777777777",
+        url="https://usegalaxy.org/api/datasets/7777777777777777/display",
+        size=4096,
+        sha256="d" * 64,
+    )
+    manifest = base_manifest.model_copy(
+        update={"files": [*base_manifest.files, msa_file]}
+    )
+
+    report = build_selection_report(manifest, raw)
+    assert report.panel_id is None
+    assert report.orthogroup_id is None
+    assert report.member_genes == []
+    assert report.downloads.msa_fasta is not None
+    assert report.downloads.msa_fasta.endswith("/OG0001234.codon.fa")
+
+    enriched = report.model_copy(
+        update={
+            "panel_id": "p-vivax-8strain",
+            "panel_title": "P. vivax 8-strain panel",
+            "orthogroup_id": "OG0001234",
+            "orthogroup_class": "CORE-1:1",
+            "member_genes": [
+                OrthogroupMemberGene(
+                    assembly=PVP01,
+                    locus_tag=LOCUS,
+                    gene_uid=gene_uid(PVP01, LOCUS),
+                    taxon="PvP01",
+                    in_gene_catalog=True,
+                ),
+                OrthogroupMemberGene(
+                    assembly="GCA_029691175.1",
+                    locus_tag="PVSY56_0104700",
+                    taxon="PvSY56",
+                    in_gene_catalog=False,
+                ),
+            ],
+        }
+    )
+    dumped = enriched.model_dump(by_alias=True, mode="json")
+    assert dumped["panelId"] == "p-vivax-8strain"
+    assert dumped["panelTitle"] == "P. vivax 8-strain panel"
+    assert dumped["orthogroupId"] == "OG0001234"
+    assert dumped["orthogroupClass"] == "CORE-1:1"
+    assert dumped["downloads"]["msaFasta"].endswith("/OG0001234.codon.fa")
+    assert dumped["memberGenes"] == [
+        {
+            "assembly": PVP01,
+            "locusTag": LOCUS,
+            "geneUid": str(gene_uid(PVP01, LOCUS)),
+            "taxon": "PvP01",
+            "inGeneCatalog": True,
+        },
+        {
+            "assembly": "GCA_029691175.1",
+            "locusTag": "PVSY56_0104700",
+            "geneUid": None,
+            "taxon": "PvSY56",
+            "inGeneCatalog": False,
+        },
+    ]

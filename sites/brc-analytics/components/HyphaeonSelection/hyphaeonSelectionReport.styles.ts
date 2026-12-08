@@ -51,6 +51,14 @@ export const DetailCard = styled(Box)`
   padding: 12px 16px;
 `;
 
+export const CaveatNote = styled(Box)`
+  background: #f4f7fa;
+  border: 1px solid #d9e2ec;
+  border-left: 3px solid #6b84a3;
+  border-radius: 4px;
+  padding: 8px 12px;
+`;
+
 export const LegendRow = styled.div`
   display: flex;
   flex-wrap: wrap;

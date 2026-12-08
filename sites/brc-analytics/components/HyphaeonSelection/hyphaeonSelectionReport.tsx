@@ -1,4 +1,5 @@
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
+import { replaceParameters } from "@databiosphere/findable-ui/lib/utils/replaceParameters";
 import {
   Chip,
   Link as MuiLink,
@@ -13,10 +14,13 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import { sanitizeEntityId } from "@repo/shared/apis/utils";
+import { ROUTES } from "@repo/shared/routes/constants";
 import {
   type HyphaeonSelectionReport,
   type HyphaeonSite,
   type HyphaeonSiteAttribution,
+  type OrthogroupMemberGene,
 } from "@repo/shared/services/genes/selectionTypes";
 import { formatDate } from "@repo/shared/utils/date-fns/utils";
 import { parseISO } from "date-fns";
@@ -24,6 +28,7 @@ import Link from "next/link";
 import { type JSX, useMemo, useState } from "react";
 import { SelectionPlot } from "./components/SelectionPlot/selectionPlot";
 import {
+  CaveatNote,
   DetailCard,
   MetricCard,
   ReportStack,
@@ -62,6 +67,15 @@ function attributionSummaryText(
     return `${driver.taxon} (${driver.consensusAa}${site.site}${driver.observedAa}, ${driver.pctSignalExplained.toFixed(0)}%)`;
   }
   return attr.whenSelectionOccurred?.evolutionaryEpoch ?? "Attributed";
+}
+
+function memberGeneHref(member: OrthogroupMemberGene): string {
+  if (member.inGeneCatalog && member.geneUid) {
+    return `${ROUTES.GENE_DETAIL}?uid=${encodeURIComponent(member.geneUid)}`;
+  }
+  return replaceParameters(ROUTES.GENOME, {
+    entityId: sanitizeEntityId(member.assembly),
+  });
 }
 
 /**
@@ -121,6 +135,11 @@ export const HyphaeonSelectionReportView = ({
     : [];
 
   const outcomeColor = outcomeChipColor(outcome);
+  const panelLabel = report.panelTitle || report.panelId || null;
+  const memberGenes = report.memberGenes ?? [];
+  const hasOrthogroupContext = Boolean(
+    panelLabel || report.orthogroupId || report.orthogroupClass
+  );
 
   return (
     <ReportStack>
@@ -144,6 +163,27 @@ export const HyphaeonSelectionReportView = ({
             label={formatOutcomeLabel(outcome)}
             size="small"
           />
+          {hasOrthogroupContext && (
+            <>
+              {panelLabel && (
+                <Chip label={panelLabel} size="small" variant="outlined" />
+              )}
+              {report.orthogroupId && (
+                <Chip
+                  label={report.orthogroupId}
+                  size="small"
+                  variant="outlined"
+                />
+              )}
+              {report.orthogroupClass && (
+                <Chip
+                  label={report.orthogroupClass}
+                  size="small"
+                  variant="outlined"
+                />
+              )}
+            </>
+          )}
           {flags.map((flag) => (
             <Chip
               key={flag}
@@ -176,6 +216,16 @@ export const HyphaeonSelectionReportView = ({
           <ToggleButton value="negLog10P">-log10(p)</ToggleButton>
         </ToggleButtonGroup>
       </Stack>
+
+      <CaveatNote role="note">
+        <Typography
+          color={TYPOGRAPHY_PROPS.COLOR.INK_LIGHT}
+          variant={TYPOGRAPHY_PROPS.VARIANT.BODY_SMALL_400}
+        >
+          Tree-free HyphAeon MEME v0: site-level episodic selection only -- no
+          gene-level test or recombination correction.
+        </Typography>
+      </CaveatNote>
 
       <SummaryGrid>
         <MetricCard>
@@ -385,6 +435,31 @@ export const HyphaeonSelectionReportView = ({
         </div>
       )}
 
+      {memberGenes.length > 0 && (
+        <DetailCard aria-label="Orthogroup member genes">
+          <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_500}>
+            Orthogroup members ({memberGenes.length})
+          </Typography>
+          <Stack direction="row" flexWrap="wrap" spacing={1.5} useFlexGap>
+            {memberGenes.map((member) => {
+              const label = member.taxon
+                ? `${member.taxon} (${member.locusTag})`
+                : `${member.locusTag} (${member.assembly})`;
+              return (
+                <MuiLink
+                  component={Link}
+                  href={memberGeneHref(member)}
+                  key={`${member.assembly}:${member.locusTag}`}
+                  variant="body2"
+                >
+                  {label}
+                </MuiLink>
+              );
+            })}
+          </Stack>
+        </DetailCard>
+      )}
+
       <Stack
         alignItems="center"
         direction="row"
@@ -414,6 +489,16 @@ export const HyphaeonSelectionReportView = ({
             variant="body2"
           >
             Site table (CSV)
+          </MuiLink>
+        )}
+        {report.downloads.msaFasta && (
+          <MuiLink
+            href={resolveDownloadUrl(report.downloads.msaFasta)}
+            rel="noopener noreferrer"
+            target="_blank"
+            variant="body2"
+          >
+            Codon MSA (FASTA)
           </MuiLink>
         )}
         <MuiLink

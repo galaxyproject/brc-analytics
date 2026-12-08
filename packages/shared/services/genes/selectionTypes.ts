@@ -39,9 +39,18 @@ export interface HyphaeonSiteAttribution {
 }
 
 export interface HyphaeonDownloads {
+  msaFasta?: string | null;
   reportCsv: string | null;
   reportJson: string;
   roCrate: string;
+}
+
+export interface OrthogroupMemberGene {
+  assembly: string;
+  geneUid?: string | null;
+  inGeneCatalog?: boolean;
+  locusTag: string;
+  taxon?: string | null;
 }
 
 export interface HyphaeonSelectionReport {
@@ -55,6 +64,11 @@ export interface HyphaeonSelectionReport {
   filterEnabled: boolean;
   geneUid: string;
   locusTag: string;
+  memberGenes?: OrthogroupMemberGene[];
+  orthogroupClass?: string | null;
+  orthogroupId?: string | null;
+  panelId?: string | null;
+  panelTitle?: string | null;
   producerVersion: number;
   properties: Record<string, SelectionPropertyValue>;
   publishedAt: string;

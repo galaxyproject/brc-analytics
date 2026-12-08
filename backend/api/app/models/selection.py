@@ -68,7 +68,18 @@ class HyphaeonDownloads(_CamelModel):
 
     report_json: str
     report_csv: Optional[str] = None
+    msa_fasta: Optional[str] = None
     ro_crate: str
+
+
+class OrthogroupMemberGene(_CamelModel):
+    """One member gene belonging to the same comparative-panel orthogroup."""
+
+    assembly: str
+    locus_tag: str
+    gene_uid: Optional[UUID] = None
+    taxon: Optional[str] = None
+    in_gene_catalog: bool = False
 
 
 class HyphaeonSelectionReport(_CamelModel):
@@ -90,6 +101,13 @@ class HyphaeonSelectionReport(_CamelModel):
     attributions: Dict[str, HyphaeonSiteAttribution] = Field(default_factory=dict)
     sites: List[HyphaeonSite]
     downloads: HyphaeonDownloads
+    # Optional comparative-panel / orthogroup context populated when served from
+    # a multi-genome curated dataset bundle.
+    panel_id: Optional[str] = None
+    panel_title: Optional[str] = None
+    orthogroup_id: Optional[str] = None
+    orthogroup_class: Optional[str] = None
+    member_genes: List[OrthogroupMemberGene] = Field(default_factory=list)
 
 
 class AssemblySelectionGene(_CamelModel):

@@ -219,6 +219,65 @@ describe("HyphaeonSelectionReportView", () => {
     expect(
       screen.getByRole("link", { name: "About HyphAeon & PrimAeon" })
     ).toHaveAttribute("href", "/learn/primaeon");
+    expect(screen.getByRole("note")).toHaveTextContent(
+      /Tree-free HyphAeon MEME v0/
+    );
+    expect(
+      screen.queryByLabelText("Orthogroup member genes")
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Codon MSA (FASTA)" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders optional panel/orthogroup context, member links, and MSA download", () => {
+    renderReport({
+      ...REPORT,
+      downloads: {
+        ...REPORT.downloads,
+        msaFasta:
+          "/api/v1/assets/files/bundles/hyphaeon-selection-v1-GCA_900093555.2-abcdef123456-12345678/OG0001234.codon.fa",
+      },
+      memberGenes: [
+        {
+          assembly: "GCA_900093555.2",
+          geneUid: "11111111-2222-5333-8444-555555555555",
+          inGeneCatalog: true,
+          locusTag: "PVP01_0104700",
+          taxon: "PvP01",
+        },
+        {
+          assembly: "GCA_029691175.1",
+          geneUid: null,
+          inGeneCatalog: false,
+          locusTag: "PVSY56_0104700",
+          taxon: "PvSY56",
+        },
+      ],
+      orthogroupClass: "CORE-1:1",
+      orthogroupId: "OG0001234",
+      panelId: "p-vivax-8strain",
+      panelTitle: "P. vivax 8-strain panel",
+    });
+
+    expect(screen.getByText("P. vivax 8-strain panel")).toBeInTheDocument();
+    expect(screen.getByText("OG0001234")).toBeInTheDocument();
+    expect(screen.getByText("CORE-1:1")).toBeInTheDocument();
+
+    const members = screen.getByLabelText("Orthogroup member genes");
+    expect(
+      within(members).getByRole("link", { name: "PvP01 (PVP01_0104700)" })
+    ).toHaveAttribute(
+      "href",
+      "/data/genes/detail?uid=11111111-2222-5333-8444-555555555555"
+    );
+    expect(
+      within(members).getByRole("link", { name: "PvSY56 (PVSY56_0104700)" })
+    ).toHaveAttribute("href", "/data/assemblies/GCA_029691175_1");
+
+    expect(
+      screen.getByRole("link", { name: "Codon MSA (FASTA)" })
+    ).toHaveAttribute("href", expect.stringContaining("/OG0001234.codon.fa"));
   });
 
   it("switches plot y-axis between LRT and -log10(p) and updates selected site on click", () => {
