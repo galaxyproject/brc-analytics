@@ -15,8 +15,8 @@ import { GENE_INDEXES } from "./constants";
  * The search form's starting values for a gene's coding DNA.
  * @param gene - The gene.
  * @param codingDna - Its coding DNA.
- * @returns The first bases of the DNA, up to the most a search takes, as FASTA, e.g. ">PVP01_0415800 coding DNA, bases 1-5000 of
- * 8178", and the indexes to search.
+ * @returns The indexes to search, and the first bases of the DNA, up to the most
+ * a search takes, as FASTA: ">PVP01_0415800 coding DNA, bases 1-5000 of 8178".
  */
 export function getGeneSearch(
   gene: Pick<Gene, "locusTag" | "name">,

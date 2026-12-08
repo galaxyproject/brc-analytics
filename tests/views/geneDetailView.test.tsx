@@ -505,11 +505,11 @@ describe("GeneDetailView's Analyze this gene section", () => {
   });
 
   it.each([
-    [1869, "Uses all 1,869 bases of the gene's coding DNA."],
-    [5000, "Uses all 5,000 bases of the gene's coding DNA."],
+    [1869, "Uses the gene's longest coding sequence, 1,869 bases."],
+    [5000, "Uses the gene's longest coding sequence, 5,000 bases."],
     [
       8178,
-      "This gene's coding DNA is 8,178 bases. Logan Search takes up to 5,000, so it uses the first 5,000.",
+      "This gene's longest coding sequence is 8,178 bases. Logan Search takes up to 5,000, so it uses the first 5,000.",
     ],
   ])("says how much of %i bases is used", (codingDnaBases, text) => {
     renderGene({ ...GENE, codingDnaBases });
