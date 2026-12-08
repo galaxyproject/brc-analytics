@@ -137,7 +137,7 @@ def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
     for (gene_id, transcript_id), pairs in cds.items():
         transcript = genes[gene_id].transcripts[transcript_id]
         transcript.protein_accession, transcript.protein_product = one_cds_pair(
-            f"Transcript {transcript_id}", pairs
+            f"GTF transcript {transcript_id}", pairs
         )
     return GtfAnnotation(header, list(genes.values()))
 
@@ -213,15 +213,21 @@ def _gtf_name(transcript: Transcript) -> Optional[str]:
 
 
 def _transcripts_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
-    """Whether each transcript has the same biotype, location, protein and products.
+    """Whether each transcript has the same biotype, location, protein and
+    products, and each coding sequence the same protein and product.
 
     A transcript is matched to the GTF transcript of the ID the GFF3 implies
     for it (_gtf_name). The ones with none are matched as a whole against the
-    GTF's unassigned_transcript_N. Any GTF transcript left over is a
-    difference, so a transcript ID the reader drops can't pass.
+    GTF's unassigned_transcript_N, and so are coding sequences: the GTF writes
+    a CDS with no transcript or transcript ID as one with CDS rows and no
+    transcript row, so with no biotype, location or transcript product. Any GTF transcript left
+    over is a difference, so a transcript ID the reader drops can't pass.
     """
     named: Dict[str, Transcript] = {}
-    unnamed: List[TranscriptRecord] = []
+    unnamed: List[TranscriptRecord] = [
+        ("", None, c.protein_accession or "", "", c.protein_product or "")
+        for c in gene.coding_sequences
+    ]
     for transcript in gene.transcripts:
         name = _gtf_name(transcript)
         if name is None:
@@ -240,22 +246,6 @@ def _transcripts_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
     return sorted(unnamed) == sorted(_record(gtf_gene.transcripts[i]) for i in rest)
 
 
-def _coding_sequences_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
-    """Whether the gene's coding sequences have the GTF's proteins and products.
-
-    The GTF writes a CDS with no transcript as an unassigned_transcript_N with
-    CDS rows and no transcript row, so with no biotype, location or transcript
-    product.
-    """
-    if not all(_UNASSIGNED.match(i) for i in gtf_gene.transcripts):
-        return False
-    ours: List[TranscriptRecord] = [
-        ("", None, c.protein_accession or "", "", c.protein_product or "")
-        for c in gene.coding_sequences
-    ]
-    return sorted(ours) == sorted(_record(t) for t in gtf_gene.transcripts.values())
-
-
 def compare(genes: List[Gene], gtf_genes: List[GtfGene]) -> Dict[str, List[str]]:
     """Each kind of difference, with the genes that have it."""
     differences: Dict[str, List[str]] = defaultdict(list)
@@ -271,11 +261,10 @@ def compare(genes: List[Gene], gtf_genes: List[GtfGene]) -> Dict[str, List[str]]
         gtf_gene = candidates.pop(0)
         ours, theirs = _gff3_facts(gene), _gtf_facts(gtf_gene)
         differences_here = [fact for fact in ours if ours[fact] != theirs[fact]]
-        if gene.coding_sequences:
-            if not _coding_sequences_agree(gene, gtf_gene):
-                differences_here.append("coding sequences")
-        elif not _transcripts_agree(gene, gtf_gene):
-            differences_here.append("transcripts")
+        if not _transcripts_agree(gene, gtf_gene):
+            differences_here.append(
+                "coding sequences" if gene.coding_sequences else "transcripts"
+            )
         for fact in differences_here:
             differences[fact].append(gene.label)
     unpaired = [g.gene_id for remaining in by_location.values() for g in remaining]

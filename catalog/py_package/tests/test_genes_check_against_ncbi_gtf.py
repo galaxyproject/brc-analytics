@@ -79,10 +79,7 @@ def test_proteins_swapped_between_transcripts_are_a_difference():
 
 def test_a_coding_sequence_that_differs_is_reported():
     genes, gtf_genes = read_pair("pvivax_p01_cds_under_a_gene")
-    [coding_sequence] = genes[1].coding_sequences
-    genes[1].coding_sequences = [
-        dataclasses.replace(coding_sequence, protein_accession="VUZ_WRONG.1")
-    ]
+    _change_coding_sequence(genes[1], protein_accession="VUZ_WRONG.1")
     assert compare(genes, gtf_genes) == {"coding sequences": ["PVP01_0415800"]}
 
 
@@ -134,7 +131,9 @@ def test_gtf_cds_rows_naming_different_proteins_fail():
     gtf = (CASES / "pfalciparum_3d7.gtf").read_text(encoding="utf-8")
     first_cds = next(line for line in gtf.splitlines() if "\tCDS\t" in line)
     changed = first_cds.replace('protein_id "', 'protein_id "WRONG')
-    with pytest.raises(ValueError, match="CDS rows name different proteins"):
+    with pytest.raises(
+        ValueError, match="GTF transcript .*CDS rows name different proteins"
+    ):
         read_ncbi_gtf([*gtf.splitlines(keepends=True), changed + "\n"])
 
 
@@ -191,10 +190,6 @@ def test_gtf_next_to_needs_a_gff3_name():
 
 # Planted bugs: each breaks one gene's reading in one way, as a reader bug
 # would. Each returns False when it can't apply to the gene.
-def _has_transcript_id(gene):
-    return bool(gene.transcripts) and gene.transcripts[0].transcript_id is not None
-
-
 def _swap(transcripts, field):
     pair = [t for t in transcripts if getattr(t, field)]
     if len(pair) < 2 or getattr(pair[0], field) == getattr(pair[1], field):
@@ -213,8 +208,6 @@ def _set(obj, field, value):
 
 
 def _change_coding_sequence(gene, **changes):
-    if not gene.coding_sequences:
-        return False
     first, *rest = gene.coding_sequences
     changed = dataclasses.replace(first, **changes)
     gene.coding_sequences = [changed, *rest]
@@ -233,8 +226,6 @@ def _swap_coding_sequence_proteins(gene):
 
 
 def _coding_sequence_to_transcript(gene):
-    if not gene.coding_sequences:
-        return False
     gene.transcripts = [
         Transcript(
             row_id=c.row_id,
@@ -261,54 +252,66 @@ def _swap_products(transcripts):
     return False
 
 
-PLANTED_BUGS = {
+GENE_BUGS = {
     "locus tag changed": lambda g: _set(g, "locus_tag", "WRONG_1"),
     "symbol changed": lambda g: _set(g, "symbol", "WRONG"),
     "biotype changed": lambda g: _set(g, "biotype", "misc_RNA"),
     "NCBI Gene ID changed": lambda g: _set(g, "ncbi_gene_id", "1"),
     "old locus tag added": lambda g: g.old_locus_tags.append("WRONG.1") or True,
     "location shifted": lambda g: _set(g.location, "end", g.location.end + 1),
-    "transcript dropped": lambda g: bool(g.transcripts and g.transcripts.pop()),
-    "transcript duplicated": lambda g: bool(g.transcripts)
-    and (g.transcripts.append(copy.deepcopy(g.transcripts[0])) or True),
-    "proteins swapped": lambda g: _swap(g.transcripts, "protein_accession"),
-    "transcript products swapped": lambda g: _swap(g.transcripts, "transcript_product"),
-    "protein products swapped": lambda g: _swap(g.transcripts, "protein_product"),
-    "a transcript's two products swapped": lambda g: _swap_products(g.transcripts),
-    "protein changed": lambda g: bool(g.transcripts)
-    and _set(g.transcripts[0], "protein_accession", "XP_WRONG.1"),
-    "transcript product changed": lambda g: bool(g.transcripts)
-    and _set(g.transcripts[0], "transcript_product", "wrong"),
-    "transcript ID changed": lambda g: _has_transcript_id(g)
-    and _set(g.transcripts[0], "transcript_id", "XM_WRONG.1"),
-    "transcript ID dropped": lambda g: _has_transcript_id(g)
-    and _set(g.transcripts[0], "transcript_id", None),
     "symbol dropped": lambda g: bool(g.symbol) and _set(g, "symbol", None),
     "locus tag dropped": lambda g: bool(g.locus_tag and g.name)
     and _set(g, "locus_tag", None),
     "NCBI Gene ID dropped": lambda g: bool(g.ncbi_gene_id)
     and _set(g, "ncbi_gene_id", None),
-    "transcript invented": lambda g: bool(g.transcripts)
-    and (
-        g.transcripts.append(
-            dataclasses.replace(
-                g.transcripts[0], row_id="rna-NEW", transcript_id="XM_NEW.1"
-            )
-        )
-        or True
+}
+
+# Planted only in genes with transcripts.
+TRANSCRIPT_BUGS = {
+    "transcript dropped": lambda g: bool(g.transcripts.pop()),
+    "transcript duplicated": lambda g: g.transcripts.append(
+        copy.deepcopy(g.transcripts[0])
+    )
+    or True,
+    "proteins swapped": lambda g: _swap(g.transcripts, "protein_accession"),
+    "transcript products swapped": lambda g: _swap(g.transcripts, "transcript_product"),
+    "protein products swapped": lambda g: _swap(g.transcripts, "protein_product"),
+    "a transcript's two products swapped": lambda g: _swap_products(g.transcripts),
+    "protein changed": lambda g: _set(
+        g.transcripts[0], "protein_accession", "XP_WRONG.1"
     ),
-    "transcript loses both its IDs": lambda g: _has_transcript_id(g)
+    "transcript product changed": lambda g: _set(
+        g.transcripts[0], "transcript_product", "wrong"
+    ),
+    "transcript ID changed": lambda g: g.transcripts[0].transcript_id is not None
+    and _set(g.transcripts[0], "transcript_id", "XM_WRONG.1"),
+    "transcript ID dropped": lambda g: g.transcripts[0].transcript_id is not None
+    and _set(g.transcripts[0], "transcript_id", None),
+    "transcript invented": lambda g: g.transcripts.append(
+        dataclasses.replace(
+            g.transcripts[0], row_id="rna-NEW", transcript_id="XM_NEW.1"
+        )
+    )
+    or True,
+    "transcript loses both its IDs": lambda g: g.transcripts[0].transcript_id
+    is not None
     and _set(g.transcripts[0], "transcript_id", None)
     and _set(g.transcripts[0], "orig_transcript_id", None),
-    "transcript biotype changed": lambda g: bool(g.transcripts)
-    and _set(g.transcripts[0], "biotype", "misc_RNA"),
-    "transcript location shifted": lambda g: bool(g.transcripts)
-    and _set(g.transcripts[0].location, "start", g.transcripts[0].location.start + 1),
-    "coding sequence dropped": lambda g: bool(
-        g.coding_sequences and g.coding_sequences.pop()
+    "transcript biotype changed": lambda g: _set(
+        g.transcripts[0], "biotype", "misc_RNA"
     ),
-    "coding sequence duplicated": lambda g: bool(g.coding_sequences)
-    and (g.coding_sequences.append(g.coding_sequences[0]) or True),
+    "transcript location shifted": lambda g: _set(
+        g.transcripts[0].location, "start", g.transcripts[0].location.start + 1
+    ),
+}
+
+# Planted only in genes with coding sequences.
+CODING_SEQUENCE_BUGS = {
+    "coding sequence dropped": lambda g: bool(g.coding_sequences.pop()),
+    "coding sequence duplicated": lambda g: g.coding_sequences.append(
+        g.coding_sequences[0]
+    )
+    or True,
     "coding sequence's protein changed": lambda g: _change_coding_sequence(
         g, protein_accession="XP_WRONG.1"
     ),
@@ -322,6 +325,16 @@ PLANTED_BUGS = {
     "coding sequence read as a transcript": _coding_sequence_to_transcript,
 }
 
+PLANTED_BUGS = {**GENE_BUGS, **TRANSCRIPT_BUGS, **CODING_SEQUENCE_BUGS}
+
+
+def _plant(bug, gene):
+    if bug in TRANSCRIPT_BUGS and not gene.transcripts:
+        return False
+    if bug in CODING_SEQUENCE_BUGS and not gene.coding_sequences:
+        return False
+    return PLANTED_BUGS[bug](gene)
+
 
 @pytest.mark.parametrize("bug", PLANTED_BUGS)
 def test_check_catches_each_planted_bug_in_every_gene(bug):
@@ -331,7 +344,7 @@ def test_check_catches_each_planted_bug_in_every_gene(bug):
         count = len(read_pair(name)[0])
         for i in range(count):
             genes, gtf_genes = read_pair(name)
-            if not PLANTED_BUGS[bug](genes[i]):
+            if not _plant(bug, genes[i]):
                 continue
             planted += 1
             if not compare(genes, gtf_genes):

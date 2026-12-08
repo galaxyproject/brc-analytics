@@ -47,8 +47,7 @@ export interface GeneTranscript {
 export interface GeneCodingSequence {
   // The CDS's GFF3 row ID: unique within the gene.
   gff3RowId: string;
-  // Null when the annotation names no protein, as for pseudogenes in NCBI's
-  // files.
+  // Null when the annotation names none, as for some pseudogenes.
   proteinAccession: string | null;
   proteinProduct: string | null;
 }

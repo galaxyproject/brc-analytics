@@ -56,8 +56,7 @@ class GeneCodingSequence(_CamelModel):
 
     # The CDS's GFF3 row ID: unique within the gene.
     gff3_row_id: str
-    # Null when the annotation names no protein, as for pseudogenes in NCBI's
-    # files.
+    # Null when the annotation names none, as for some pseudogenes.
     protein_accession: Optional[str]
     protein_product: Optional[str]
 
