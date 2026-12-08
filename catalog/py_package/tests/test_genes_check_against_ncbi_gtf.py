@@ -83,6 +83,17 @@ def test_a_coding_sequence_that_differs_is_reported():
     assert compare(genes, gtf_genes) == {"coding sequences": ["PVP01_0415800"]}
 
 
+def test_a_coding_sequence_needs_cds_rows_in_the_gtf():
+    # PVP01_0005470's CDS names no protein or product. Without its CDS row, its
+    # start and stop codon rows are left.
+    genes, _ = read_pair("pvivax_p01_cds_under_a_gene")
+    lines = (CASES / "pvivax_p01_cds_under_a_gene.gtf").read_text().splitlines()
+    kept = [x for x in lines if not ("\tCDS\t" in x and "PVP01_0005470" in x)]
+    assert len(kept) == len(lines) - 1
+    differences = compare(genes, read_ncbi_gtf(kept).genes)
+    assert differences == {"coding sequences": ["PVP01_0005470"]}
+
+
 def test_a_gtf_transcript_with_an_id_is_not_a_coding_sequence():
     # Made up: the GTF names the transcript the GFF3 doesn't have.
     genes, gtf_genes = read_pair("metapneumovirus_two_proteins")

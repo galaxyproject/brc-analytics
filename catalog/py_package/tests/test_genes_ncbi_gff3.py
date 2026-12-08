@@ -188,6 +188,16 @@ def test_cds_rows_beside_a_transcript_fail():
         read_case("vitrella_cds_beside_an_mrna")
 
 
+def test_proteins_under_a_cds_fail():
+    # The virus's capsid protein precursor is cut into two proteins, each with
+    # its own accession, in rows under the precursor's CDS.
+    with pytest.raises(
+        ValueError,
+        match="CDS cds-NP_066256.1 has a mature_protein_region_of_CDS row under it",
+    ):
+        read_case("vesivirus_proteins_under_a_cds")
+
+
 def test_genes_sharing_a_name_stay_separate():
     # Two of Aedes aegypti's tRNA genes (GCF_002204515.2): RefSeq's host and
     # vector files have no locus tags, and genes can share a name.
@@ -364,6 +374,15 @@ GENE_CDS_A = CDS_A.replace("Parent=rna-A", "Parent=gene-A")
                 "NC_1.1\tRefSeq\ttRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=gene-A,rna-A",
             ],
             "more than one gene parent",
+        ),
+        (
+            [
+                GENE_A,
+                MRNA_A,
+                CDS_A,
+                "NC_1.1\tRefSeq\tsignal_peptide_region_of_CDS\t1\t30\t.\t+\t.\tParent=cds-A",
+            ],
+            "CDS cds-A has a signal_peptide_region_of_CDS row under it",
         ),
         ([GENE_A + ";Name=B", MRNA_A], "Name B isn't its locus tag"),
         ([GENE_A + ";Name=A;gene=sym", MRNA_A], "Name A isn't its symbol"),

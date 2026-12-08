@@ -1,0 +1,10 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ViralProj14704
+#!genome-build-accession NCBI_Assembly:GCF_000847705.1
+# Rows copied verbatim from GCF_000847705.1_ViralProj14704_genomic.gff.gz
+NC_002551.1	RefSeq	gene	5671	7776	.	+	.	ID=gene-VESVgp2;Dbxref=GeneID:911832;Name=VESVgp2;gbkey=Gene;gene_biotype=protein_coding;locus_tag=VESVgp2
+NC_002551.1	RefSeq	CDS	5671	7776	.	+	0	ID=cds-NP_066256.1;Parent=gene-VESVgp2;Dbxref=GenBank:NP_066256.1,GeneID:911832;Name=NP_066256.1;gbkey=CDS;locus_tag=VESVgp2;product=capsid protein precursor;protein_id=NP_066256.1
+NC_002551.1	RefSeq	mature_protein_region_of_CDS	5671	6126	.	+	.	ID=id-NP_066256.1:1..152;Parent=cds-NP_066256.1;gbkey=Prot;product=leader of the capsid (LC);protein_id=NP_786888.1
+NC_002551.1	RefSeq	mature_protein_region_of_CDS	6127	7773	.	+	.	ID=id-NP_066256.1:153..701;Parent=cds-NP_066256.1;gbkey=Prot;product=capsid protein;protein_id=NP_786889.1

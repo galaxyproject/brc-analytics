@@ -65,6 +65,7 @@ class GtfTranscript:
     transcript_product: Optional[str] = None
     protein_accession: Optional[str] = None
     protein_product: Optional[str] = None
+    has_cds: bool = False
 
 
 @dataclass
@@ -131,6 +132,7 @@ def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
             transcript.location = location
             transcript.transcript_product = transcript.transcript_product or product
         elif row_type == "CDS":
+            transcript.has_cds = True
             cds[(gene_id, transcript_id)].add(
                 (one_value(attributes, "protein_id"), product)
             )
@@ -242,6 +244,9 @@ def _transcripts_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
             return False
     rest = [i for i in gtf_gene.transcripts if i not in named]
     if not all(_UNASSIGNED.match(i) for i in rest):
+        return False
+    # A coding sequence that names no protein or product has an empty record.
+    if gene.coding_sequences and not all(gtf_gene.transcripts[i].has_cds for i in rest):
         return False
     return sorted(unnamed) == sorted(_record(gtf_gene.transcripts[i]) for i in rest)
 

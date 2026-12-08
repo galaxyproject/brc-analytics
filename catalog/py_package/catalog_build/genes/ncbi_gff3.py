@@ -220,6 +220,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     transcripts: Dict[str, Transcript] = {}
     # Every row ID read so far, so a row before its parent is caught.
     row_ids: Set[str] = set()
+    cds_row_ids: Set[str] = set()
     # The attributes of each gene's first row, which its other rows must repeat.
     gene_attribute_text: Dict[str, str] = {}
     # The protein and product each transcript's CDS rows name.
@@ -246,6 +247,8 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         row_id = one_value(attributes, "ID")
         if row_id:
             row_ids.add(row_id)
+            if row_type == "CDS":
+                cds_row_ids.add(row_id)
         location = Location(seq_name, int(start), int(end), strand)
 
         if row_type in GENE_TYPES:
@@ -306,6 +309,8 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                     orig_transcript_id=one_value(attributes, "orig_transcript_id"),
                 )
                 gene.transcripts.append(transcripts[row_id])
+            elif parent in cds_row_ids:
+                raise ValueError(f"CDS {parent} has a {row_type} row under it")
             elif row_type == "CDS" and parent in transcripts:
                 cds.setdefault(parent, set()).add(_cds_pair(attributes))
 
