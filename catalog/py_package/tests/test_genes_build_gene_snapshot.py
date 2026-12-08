@@ -1,4 +1,5 @@
 import datetime
+import gzip
 import hashlib
 import json
 import uuid
@@ -601,15 +602,21 @@ P01_GFF3 = EXCERPT.with_name("pvivax_p01_cds_under_a_gene.gff3")
 
 
 def test_the_release_found_for_the_gff3_is_stored(tmp_path, catalog, monkeypatch):
+    # Compressed, as NCBI's are: its md5 is the compressed file's.
+    path = tmp_path / "p01.gff.gz"
+    path.write_bytes(gzip.compress(P01_GFF3.read_bytes()))
+    gtf = P01_GFF3.with_suffix(".gtf").read_bytes()
+    (tmp_path / "p01.gtf.gz").write_bytes(gzip.compress(gtf))
+
     def find_release(accession, gff3, gff3_md5, annotation):
-        assert (accession, gff3) == ("GCA_900093555.2", str(P01_GFF3))
-        assert gff3_md5 == hashlib.md5(P01_GFF3.read_bytes()).hexdigest()
+        assert (accession, gff3) == ("GCA_900093555.2", str(path))
+        assert gff3_md5 == hashlib.md5(path.read_bytes()).hexdigest()
         assert len(annotation.genes) == 4
         return Release("WTSI", None, datetime.date(2019, 8, 1))
 
     monkeypatch.setattr(bgs, "find_release", find_release)
     out = tmp_path / "genes.duckdb"
-    bgs.build_gene_snapshot("GCA_900093555.2", str(P01_GFF3), out, catalog)
+    bgs.build_gene_snapshot("GCA_900093555.2", str(path), out, catalog)
     with duckdb.connect(str(out), read_only=True) as con:
         assert con.execute(
             "SELECT publisher, provider, release_label, release_date"
@@ -617,7 +624,7 @@ def test_the_release_found_for_the_gff3_is_stored(tmp_path, catalog, monkeypatch
         ).fetchall() == [("NCBI GenBank", "WTSI", None, datetime.date(2019, 8, 1))]
 
 
-def test_gff3_that_does_not_give_its_release_fails(tmp_path, catalog):
+def test_gff3_that_gives_only_part_of_its_release_fails(tmp_path, catalog):
     gff3 = tmp_path / "x_genomic.gff3"
     gff3.write_text(
         EXCERPT.read_text().replace(
@@ -626,6 +633,6 @@ def test_gff3_that_does_not_give_its_release_fails(tmp_path, catalog):
         )
     )
     out = tmp_path / "genes.duckdb"
-    with pytest.raises(ValueError, match="doesn't give its release"):
+    with pytest.raises(ValueError, match="only part of its release"):
         bgs.build_gene_snapshot("GCF_000002765.6", str(gff3), out, catalog)
     assert not out.exists()

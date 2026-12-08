@@ -1,4 +1,4 @@
-"""The release of an NCBI annotation: who provided it, its label and its dates.
+"""The release of an NCBI annotation: who provided it, its label and its date.
 
 They come from the GFF3's header. One without them, as from GenBank, gets them
 from NCBI's Datasets API, checked against the GFF3 (gene-reading-spec.md).
@@ -111,7 +111,8 @@ def find_release(
         return Release(header.provider, header.release_label, header.release_date)
     if header.release_label is not None or header.release_date is not None:
         raise ValueError(
-            "The GFF3 doesn't give its release (#!annotation-source, #!annotation-date)"
+            "The GFF3 gives only part of its release"
+            " (#!annotation-source, #!annotation-date)"
         )
     provider, date = submitted_annotation(
         accession, fetch_dataset_report(accession), annotation.genes

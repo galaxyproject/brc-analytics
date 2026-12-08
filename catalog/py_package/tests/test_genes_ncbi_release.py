@@ -167,7 +167,7 @@ def test_a_source_without_a_label_or_date_gets_ncbis(p01):
     ],
 )
 def test_part_of_a_release_in_the_header_fails(p01, header):
-    with pytest.raises(ValueError, match="doesn't give its release"):
+    with pytest.raises(ValueError, match="only part of its release"):
         release_of(p01, header)
 
 
