@@ -26,7 +26,12 @@ from app.models.assets import (
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
     BundleManifest,
+    PanelSubject,
     Producer,
+    ProducerInput,
+    RecipeCollectionInput,
+    RecipeInput,
+    RecipeParameterValue,
     Subject,
     check_properties,
 )
@@ -359,76 +364,37 @@ def bound_inputs(
     return bound
 
 
-def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
-    """Check a manifest publishes exactly what its producer declares.
-
-    The manifest model checks the manifest is consistent with itself; this
-    checks it against the producer: the same inputs, and for every output
-    the same role, filename, datatype and index, and a compared assembly
-    exactly when the producer compares two. A genome input must be recorded
-    as fetched from the URL its accession names, and a donor GTF input from a
-    non-AUGUSTUS GTF on the compared assembly's UCSC hub, so a subject edited
-    to name another assembly doesn't load. Declared properties are checked
-    against the producer's property specs. Its RO-Crate is published under
-    the reserved role and filename every bundle's crate has.
-    """
-    where = f"bundle {manifest.bundle_id}"
-    if (manifest.producer.id, manifest.producer.version) != (
-        producer.id,
-        producer.version,
-    ):
-        raise RegistryError(f"{where}: made by a different producer")
-    try:
-        _check_subject_compares(producer, manifest.subject)
-    except RegistryError as exc:
-        raise RegistryError(f"{where}: {exc}") from None
-    dataset_specs = {i.label: i for i in producer.inputs if i.kind == "dataset"}
-    collection_specs = {i.label: i for i in producer.inputs if i.kind == "collection"}
-    param_specs = {i.label: i for i in producer.inputs if i.kind == "parameter"}
-    optional_labels = {
-        label
-        for label, spec in {**dataset_specs, **collection_specs}.items()
-        if spec.optional
-    }
-
-    omitted = set(manifest.recipe.omitted_inputs)
-    bad_omitted = sorted(omitted - optional_labels)
-    if bad_omitted:
+def _require_exact_labels(
+    where: str, kind: str, actual: Iterable[str], expected: Iterable[str]
+) -> None:
+    actual_set = set(actual)
+    expected_set = set(expected)
+    if actual_set != expected_set:
         raise RegistryError(
-            f"{where}: omitted_inputs names non-optional or unknown input(s) "
-            f"{', '.join(bad_omitted)}"
+            f"{where}: its {kind} are {sorted(actual_set)}, "
+            f"but the producer's are {sorted(expected_set)}"
         )
 
-    present_datasets = set(manifest.recipe.inputs)
-    expected_datasets = set(dataset_specs) - (omitted & set(dataset_specs))
-    if present_datasets != expected_datasets:
-        raise RegistryError(
-            f"{where}: its inputs are {sorted(present_datasets)}, "
-            f"but the producer's are {sorted(expected_datasets)}"
-        )
 
-    present_collections = set(manifest.recipe.collections)
-    expected_collections = set(collection_specs) - (omitted & set(collection_specs))
-    if present_collections != expected_collections:
-        raise RegistryError(
-            f"{where}: its collections are {sorted(present_collections)}, "
-            f"but the producer's are {sorted(expected_collections)}"
-        )
+def _require_panel(where: str, subject: Subject) -> PanelSubject:
+    if subject.panel is None:
+        raise RegistryError(f"{where}: requires a panel subject")
+    return subject.panel
 
-    present_params = set(manifest.recipe.parameters)
-    expected_params = set(param_specs)
-    if present_params != expected_params:
-        raise RegistryError(
-            f"{where}: its parameters are {sorted(present_params)}, "
-            f"but the producer's are {sorted(expected_params)}"
-        )
 
-    for label, spec in dataset_specs.items():
+def _check_recipe_datasets(
+    where: str,
+    subject: Subject,
+    specs: Mapping[str, ProducerInput],
+    recorded_inputs: Mapping[str, RecipeInput],
+    omitted: Set[str],
+) -> None:
+    for label, spec in specs.items():
         if label in omitted:
             continue
-        recorded = manifest.recipe.inputs[label]
+        recorded = recorded_inputs[label]
         if spec.source in BOUND_SOURCES:
-            accession = _bound_accession(spec.source, manifest.subject)
+            accession = _bound_accession(spec.source, subject)
             if accession is None:
                 raise RegistryError(
                     f"{where}: input {label} requires subject.compared_to"
@@ -459,18 +425,25 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                 f"but its source is {spec.source!r}"
             )
 
-    for label, spec in collection_specs.items():
+
+def _check_recipe_collections(
+    where: str,
+    subject: Subject,
+    specs: Mapping[str, ProducerInput],
+    recorded_collections: Mapping[str, RecipeCollectionInput],
+    omitted: Set[str],
+) -> None:
+    for label, spec in specs.items():
         if label in omitted:
             continue
-        col = manifest.recipe.collections[label]
+        col = recorded_collections[label]
         if col.collection_type != spec.collection_type:
             raise RegistryError(
                 f"{where}: collection {label} has type {col.collection_type!r}, "
                 f"expected {spec.collection_type!r}"
             )
         if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
-            assert manifest.subject.panel is not None
-            panel = manifest.subject.panel
+            panel = _require_panel(where, subject)
             if len(col.elements) != len(panel.members):
                 raise RegistryError(
                     f"{where}: collection {label} has {len(col.elements)} "
@@ -485,8 +458,8 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                         f"{member.label!r} ({expected_url})"
                     )
         elif spec.match_panel_members != "none":
-            assert manifest.subject.panel is not None
-            member_labels = [m.label for m in manifest.subject.panel.members]
+            panel = _require_panel(where, subject)
+            member_labels = [m.label for m in panel.members]
             element_labels = [el.identifier for el in col.elements]
             if spec.match_panel_members == "exact" and element_labels != member_labels:
                 raise RegistryError(
@@ -498,11 +471,18 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                 if unknown:
                     raise RegistryError(
                         f"{where}: collection {label} has identifier(s) not in panel "
-                        f"{manifest.subject.panel.panel_id}: {', '.join(unknown)}"
+                        f"{panel.panel_id}: {', '.join(unknown)}"
                     )
 
-    for label, spec in param_specs.items():
-        actual = manifest.recipe.parameters[label]
+
+def _check_recipe_parameters(
+    where: str,
+    subject: Subject,
+    specs: Mapping[str, ProducerInput],
+    recorded_params: Mapping[str, RecipeParameterValue],
+) -> None:
+    for label, spec in specs.items():
+        actual = recorded_params[label]
         if spec.source == OPERATOR_SOURCE:
             if type(actual) is not type(spec.value) or actual != spec.value:
                 raise RegistryError(
@@ -510,15 +490,15 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                     f"but the producer pins {spec.value!r}"
                 )
         elif spec.source == PANEL_ID_SOURCE:
-            assert manifest.subject.panel is not None
-            if actual != manifest.subject.panel.panel_id:
+            panel = _require_panel(where, subject)
+            if actual != panel.panel_id:
                 raise RegistryError(
                     f"{where}: parameter {label} is {actual!r}, "
-                    f"but panel_id is {manifest.subject.panel.panel_id!r}"
+                    f"but panel_id is {panel.panel_id!r}"
                 )
         elif spec.source == PANEL_REFERENCE_LABEL_SOURCE:
-            assert manifest.subject.panel is not None
-            ref_label = manifest.subject.panel.reference_label
+            panel = _require_panel(where, subject)
+            ref_label = panel.reference_label
             if ref_label is None:
                 raise RegistryError(
                     f"{where}: parameter {label} requires panel reference_assembly"
@@ -528,13 +508,76 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
                     f"{where}: parameter {label} is {actual!r}, "
                     f"but panel reference label is {ref_label!r}"
                 )
-    files = {f.role: f for f in manifest.files}
-    expected_roles = {o.role for o in producer.outputs}
-    if set(files) != expected_roles:
+
+
+def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
+    """Check a manifest publishes exactly what its producer declares.
+
+    The manifest model checks the manifest is consistent with itself; this
+    checks it against the producer: the same inputs, and for every output
+    the same role, filename, datatype and index, and a compared assembly
+    exactly when the producer compares two. A genome input must be recorded
+    as fetched from the URL its accession names, and a donor GTF input from a
+    non-AUGUSTUS GTF on the compared assembly's UCSC hub, so a subject edited
+    to name another assembly doesn't load. Declared properties are checked
+    against the producer's property specs. Its RO-Crate is published under
+    the reserved role and filename every bundle's crate has.
+    """
+    where = f"bundle {manifest.bundle_id}"
+    if (manifest.producer.id, manifest.producer.version) != (
+        producer.id,
+        producer.version,
+    ):
+        raise RegistryError(f"{where}: made by a different producer")
+    try:
+        _check_subject_compares(producer, manifest.subject)
+    except RegistryError as exc:
+        raise RegistryError(f"{where}: {exc}") from None
+
+    dataset_specs = {i.label: i for i in producer.inputs if i.kind == "dataset"}
+    collection_specs = {i.label: i for i in producer.inputs if i.kind == "collection"}
+    param_specs = {i.label: i for i in producer.inputs if i.kind == "parameter"}
+    optional_labels = {
+        label
+        for label, spec in {**dataset_specs, **collection_specs}.items()
+        if spec.optional
+    }
+
+    omitted = set(manifest.recipe.omitted_inputs)
+    bad_omitted = sorted(omitted - optional_labels)
+    if bad_omitted:
         raise RegistryError(
-            f"{where}: its roles are {sorted(files)}, "
-            f"but the producer's are {sorted(expected_roles)}"
+            f"{where}: omitted_inputs names non-optional or unknown input(s) "
+            f"{', '.join(bad_omitted)}"
         )
+
+    _require_exact_labels(
+        where, "inputs", manifest.recipe.inputs, set(dataset_specs) - omitted
+    )
+    _require_exact_labels(
+        where,
+        "collections",
+        manifest.recipe.collections,
+        set(collection_specs) - omitted,
+    )
+    _require_exact_labels(where, "parameters", manifest.recipe.parameters, param_specs)
+
+    _check_recipe_datasets(
+        where, manifest.subject, dataset_specs, manifest.recipe.inputs, omitted
+    )
+    _check_recipe_collections(
+        where,
+        manifest.subject,
+        collection_specs,
+        manifest.recipe.collections,
+        omitted,
+    )
+    _check_recipe_parameters(
+        where, manifest.subject, param_specs, manifest.recipe.parameters
+    )
+
+    files = {f.role: f for f in manifest.files}
+    _require_exact_labels(where, "roles", files, (o.role for o in producer.outputs))
     for output in producer.outputs:
         file = files[output.role]
         if (file.filename, file.datatype) != (output.filename, output.datatype):
