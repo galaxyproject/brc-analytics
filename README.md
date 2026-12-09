@@ -46,24 +46,13 @@ Note: The backend uses `backend/api/.env.example` for default configuration. To 
 
 ## Building the data source files
 
-Using Python version 3.12.4 is recommended.
-
-Create a Python virtual environment and install requirements:
-
-```shell
-python3 -m venv ./venv
-source ./venv/bin/activate
-pip install -r ./catalog/build/py/requirements.txt
-```
-
-Then run the script:
+The catalog build's Python dependencies are managed with [uv](https://docs.astral.sh/uv/) and locked in `uv.lock`. [Install uv](https://docs.astral.sh/uv/getting-started/installation/), then run the script:
 
 ```shell
 npm run build-brc-from-ncbi
 ```
 
-The environment can be deactivated by running `deactivate`, and re-activated by running `source ./venv/bin/activate`
-again.
+The npm scripts run Python through `uv run`, which creates `.venv` with the locked dependencies on first use, keeps it in sync after that, and installs Python 3.12 if needed. To install the environment without running anything, run `uv sync`.
 
 ## Building the catalog data
 

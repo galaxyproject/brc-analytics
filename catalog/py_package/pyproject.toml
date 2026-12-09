@@ -1,18 +1,18 @@
 [project]
 authors = [{"name" = "The BRC Analytics Team"}]
 dependencies = [
-    "pandas==2.3.1",
+    "pandas==2.2.2",
     "requests==2.33.0",
     "PyYAML==6.0.2",
-    "beautifulsoup4==4.13.4",
+    "beautifulsoup4==4.13.3",
     "soupsieve (>=4.1,<5.0.0)",
     "lxml==6.1.0",
     "dlt[parquet] (>=1.28.1,<2.0.0)",
     "duckdb (>=1.5.4,<2.0.0)",
     "dbt-core (>=1.11.0,<2.0.0)",
     "dbt-duckdb (>=1.10.1,<2.0.0)",
-    "linkml (>=1.11.1,<2.0.0)",
-    "linkml-runtime (>=1.11.1,<2.0.0)",
+    "linkml (>=1.8.6,<2.0.0)",
+    "linkml-runtime (>=1.8.3,<2.0.0)",
     "boto3 (>=1.43.0,<2.0.0)"
 ]
 description = "The package provides modules that can be used to run scripts to manage the catalog and schema; it may be desirable to set up shortcuts for running these."
@@ -27,14 +27,21 @@ repository = "https://github.com/galaxyproject/brc-analytics/tree/main/catalog/p
 documentation = "https://github.com/galaxyproject/brc-analytics/tree/main/catalog/py_package/README.md"
 issues = "https://github.com/galaxyproject/brc-analytics/issues"
 
-[tool.poetry]
-packages = [
-    { include = "catalog_build" }
-]
-
 [build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "catalog_build"
+module-root = ""
+# uv_build doesn't read .gitignore; keep dbt's local artifacts out of the package.
+source-exclude = [
+    "catalog_build/transform/dbt/target",
+    "catalog_build/transform/dbt/logs",
+    "catalog_build/transform/dbt/dbt_packages",
+    "catalog_build/transform/dbt/.user.yml",
+    "**/.DS_Store",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

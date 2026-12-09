@@ -5,11 +5,11 @@
 failed=()
 
 echo "Running Ruff linter..."
-ruff check catalog/ || failed+=("Ruff")
+uv run ruff check catalog/ || failed+=("Ruff")
 
 echo ""
 echo "Running mypy type checker..."
-mypy catalog/py_package/ || failed+=("mypy")
+uv run mypy catalog/py_package/ || failed+=("mypy")
 
 if [ ${#failed[@]} -gt 0 ]; then
   echo ""

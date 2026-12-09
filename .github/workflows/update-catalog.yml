@@ -15,19 +15,22 @@ jobs:
       contents: write
       pull-requests: write
     runs-on: ubuntu-latest
+    env:
+      # Fail any uv command that would change uv.lock, so the catalog PR never includes lock changes.
+      UV_LOCKED: 1
     steps:
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          architecture: "x64"
       - name: Checkout
         uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: ".nvmrc"
           cache: "npm"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
       - name: Install python dependencies
-        run: pip install -r ./catalog/build/py/requirements.txt
+        run: uv sync
       - name: Install npm dependencies
         run: npm ci
       - name: Run catalog script
