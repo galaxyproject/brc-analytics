@@ -1,5 +1,5 @@
 """Tests for PanelRegistry, schema_version 2 panel manifests, typed recipes,
-and panel catalog indexing/validation."""
+and panel catalog/API routes."""
 
 from datetime import datetime, timezone
 from pathlib import Path
@@ -7,8 +7,12 @@ from typing import Dict, List, Optional
 
 import pytest
 import yaml
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.api.v1 import assets as assets_api
+from app.core.dependencies import get_asset_catalog
 from app.models.assets import (
     BundleFile,
     BundleManifest,
@@ -727,3 +731,94 @@ def test_catalog_panel_drift_and_upstream_chain_validation(tmp_path: Path):
     write_manifest(bad_sha, manifest_path(bundles_dir, bad_sha))
     with pytest.raises(RegistryError, match="doesn't match upstream"):
         AssetCatalog.load(bundles_dir, registry=registry, panels=panels, strict=True)
+
+
+# ---------- Panel API and resolver routes ----------
+
+
+def test_panel_api_and_resolver_routes():
+    panel_v1 = _panel_def()
+    panel_v2 = _panel_def(
+        members=[
+            PanelMember(accession=PVP01, label="PvP01"),
+            PanelMember(accession=SALI, label="Sal-I"),
+            PanelMember(accession=PVW1, label="PvW1"),
+        ]
+    )
+    qc_v1 = _qc_bundle(panel_v1, version=1, invocation_id="1" * 16)
+    qc_v2 = _qc_bundle(
+        panel_v2,
+        version=2,
+        invocation_id="2" * 16,
+        published_at=datetime(2026, 12, 8, 14, 0, tzinfo=timezone.utc),
+    )
+    catalog = AssetCatalog([qc_v1, qc_v2], panels=PanelRegistry([panel_v2]))
+
+    app = FastAPI()
+    app.include_router(assets_api.router, prefix=PREFIX)
+    app.dependency_overrides[get_asset_catalog] = lambda: catalog
+    client = TestClient(app)
+
+    # List panels and filter by member assembly.
+    resp = client.get(f"{PREFIX}/panels")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["panels"]) == 1
+    assert body["panels"][0]["panel_id"] == "p-vivax"
+    assert body["panels"][0]["member_count"] == 3
+    assert body["panels"][0]["producers"][0]["latest"] == qc_v2.bundle_id
+    assert body["panels"][0]["producers"][0]["is_current_composition"] is True
+
+    by_asm = client.get(f"{PREFIX}/panels", params={"assembly": PVW1})
+    assert by_asm.status_code == 200
+    assert [p["panel_id"] for p in by_asm.json()["panels"]] == ["p-vivax"]
+
+    # Invalid assembly query param returns 404.
+    assert client.get(f"{PREFIX}/panels", params={"assembly": "bad"}).status_code == 404
+
+    # Assembly assets endpoint does NOT leak panel bundles into producers.
+    asm_resp = client.get(f"{PREFIX}/assemblies/{PVP01}")
+    assert asm_resp.status_code == 200
+    assert asm_resp.json()["producers"] == []
+
+    # Panel detail shows both versions with accurate is_current_composition flags.
+    detail = client.get(f"{PREFIX}/panels/p-vivax")
+    assert detail.status_code == 200
+    d_body = detail.json()
+    assert d_body["title"] == "Plasmodium vivax comparative panel"
+    bundles = d_body["producers"][0]["bundles"]
+    assert [b["bundle_id"] for b in bundles] == [qc_v2.bundle_id, qc_v1.bundle_id]
+    assert [b["is_current_composition"] for b in bundles] == [True, False]
+    assert "assembly" not in bundles[0]["subject"]
+    assert bundles[0]["subject"]["panel"]["panel_id"] == "p-vivax"
+
+    assert client.get(f"{PREFIX}/panels/no-such-panel").status_code == 404
+    assert client.get(f"{PREFIX}/panels/INVALID_SLUG").status_code == 404
+
+    # Panel file resolvers (GET & HEAD, latest + version + bundle_id).
+    for method in ("GET", "HEAD"):
+        r_latest = client.request(
+            method,
+            f"{PREFIX}/files/panels/p-vivax/comparative-panel-qc/latest/jaccard.csv",
+            follow_redirects=False,
+        )
+        assert r_latest.status_code == 302
+        assert r_latest.headers["location"] == qc_v2.files[0].url
+        assert r_latest.headers["cache-control"] == "public, max-age=300"
+
+        r_v1 = client.request(
+            method,
+            f"{PREFIX}/files/panels/p-vivax/comparative-panel-qc/v1/jaccard.csv",
+            follow_redirects=False,
+        )
+        assert r_v1.status_code == 302
+        assert r_v1.headers["location"] == qc_v1.files[0].url
+        assert r_v1.headers["cache-control"] == "public, max-age=3600"
+
+        r_bundle = client.request(
+            method,
+            f"{PREFIX}/files/bundles/{qc_v1.bundle_id}/jaccard.csv",
+            follow_redirects=False,
+        )
+        assert r_bundle.status_code == 302
+        assert r_bundle.headers["location"] == qc_v1.files[0].url

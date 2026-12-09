@@ -23,7 +23,7 @@ doesn't match, or isn't published, is a 404.
 import re
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse
 from pydantic import TypeAdapter, ValidationError
 
@@ -34,6 +34,11 @@ from app.models.assets import (
     BundleManifest,
     BundleResponse,
     Filename,
+    PanelAssetsResponse,
+    PanelBundleResponse,
+    PanelProducerBundles,
+    PanelsListResponse,
+    PanelSummary,
     ProducerBundles,
     ResolvedFile,
     ResolvedIndexFile,
@@ -129,6 +134,139 @@ def get_assembly_assets(
     return AssemblyAssetsResponse(accession=accession, producers=producers)
 
 
+def _resolved_panel_bundle(
+    catalog: AssetCatalog, manifest: BundleManifest
+) -> PanelBundleResponse:
+    base = _resolved(manifest)
+    return PanelBundleResponse(
+        **base.model_dump(),
+        is_current_composition=catalog.is_current_composition(manifest),
+    )
+
+
+def _panel_producer_bundles(
+    catalog: AssetCatalog, panel_id: str
+) -> list[PanelProducerBundles]:
+    producers = []
+    for group in catalog.panel_groups(panel_id):
+        resolved = [_resolved_panel_bundle(catalog, m) for m in group.bundles]
+        producers.append(
+            PanelProducerBundles(
+                producer=group.producer,
+                latest=group.bundles[0].bundle_id,
+                is_current_composition=resolved[0].is_current_composition,
+                bundles=resolved,
+            )
+        )
+    return producers
+
+
+def _panel_metadata(catalog: AssetCatalog, panel_id: str):
+    definition = catalog.panel_definition(panel_id)
+    if definition is not None:
+        return (
+            definition.title,
+            definition.description,
+            definition.rank,
+            definition.taxon_id,
+            definition.reference_assembly,
+            list(definition.members),
+            definition.membership_sha256,
+            definition.ucsc_hub_url,
+        )
+    groups = catalog.panel_groups(panel_id)
+    snapshot = groups[0].bundles[0].subject.panel
+    assert snapshot is not None
+    return (
+        panel_id,
+        None,
+        snapshot.rank,
+        snapshot.taxon_id,
+        snapshot.reference_assembly,
+        list(snapshot.members),
+        snapshot.membership_sha256,
+        None,
+    )
+
+
+@router.get("/panels", response_model=PanelsListResponse)
+def list_panels(
+    assembly: Optional[str] = Query(
+        default=None,
+        description="Filter panels to those containing this assembly accession",
+    ),
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> PanelsListResponse:
+    """Published comparative panels, optionally filtered by member assembly."""
+    if assembly is not None:
+        _check_accession(assembly)
+        panel_ids = catalog.assembly_panels(assembly)
+    else:
+        panel_ids = catalog.published_panel_ids()
+    summaries = []
+    for panel_id in panel_ids:
+        (
+            title,
+            description,
+            rank,
+            taxon_id,
+            reference_assembly,
+            members,
+            membership_hash,
+            ucsc_hub_url,
+        ) = _panel_metadata(catalog, panel_id)
+        summaries.append(
+            PanelSummary(
+                panel_id=panel_id,
+                title=title,
+                description=description,
+                rank=rank,
+                taxon_id=taxon_id,
+                reference_assembly=reference_assembly,
+                member_count=len(members),
+                membership_sha256=membership_hash,
+                ucsc_hub_url=ucsc_hub_url,
+                producers=_panel_producer_bundles(catalog, panel_id),
+            )
+        )
+    return PanelsListResponse(panels=summaries)
+
+
+@router.get("/panels/{panel_id}", response_model=PanelAssetsResponse)
+def get_panel_assets(
+    panel_id: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> PanelAssetsResponse:
+    """Full curated panel metadata and every producer's published bundles."""
+    if not _valid(_slug, panel_id):
+        raise _not_found("Not a panel id")
+    producers = _panel_producer_bundles(catalog, panel_id)
+    if not producers:
+        raise _not_found("No such panel")
+    (
+        title,
+        description,
+        rank,
+        taxon_id,
+        reference_assembly,
+        members,
+        membership_hash,
+        ucsc_hub_url,
+    ) = _panel_metadata(catalog, panel_id)
+    return PanelAssetsResponse(
+        panel_id=panel_id,
+        title=title,
+        description=description,
+        rank=rank,
+        taxon_id=taxon_id,
+        reference_assembly=reference_assembly,
+        members=members,
+        membership_sha256=membership_hash,
+        ucsc_hub_url=ucsc_hub_url,
+        producers=producers,
+    )
+
+
 @router.get("/bundles/{bundle_id}", response_model=BundleResponse)
 def get_bundle(
     bundle_id: str,
@@ -186,6 +324,59 @@ def _producer_bundle(
         return None
     bundles = catalog.version_bundles(accession, producer, int(version), other)
     return bundles[0] if bundles else None
+
+
+def _panel_producer_bundle(
+    catalog: AssetCatalog,
+    panel_id: str,
+    producer: str,
+    version: Optional[str],
+) -> Optional[BundleManifest]:
+    if not (_valid(_slug, panel_id) and _valid(_slug, producer)):
+        return None
+    if version is None:
+        return catalog.panel_latest(panel_id, producer)
+    if not _VERSION.fullmatch(version):
+        return None
+    bundles = catalog.panel_version_bundles(panel_id, producer, int(version))
+    return bundles[0] if bundles else None
+
+
+# Registered before /files/{accession}/... so "panels" is never treated as an
+# assembly accession.
+@router.head(
+    "/files/panels/{panel_id}/{producer}/latest/{filename}", include_in_schema=False
+)
+@router.get("/files/panels/{panel_id}/{producer}/latest/{filename}", status_code=302)
+def resolve_panel_latest_file(
+    panel_id: str,
+    producer: str,
+    filename: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> RedirectResponse:
+    """Redirect to a file of the producer's latest bundle for the panel."""
+    manifest = _panel_producer_bundle(catalog, panel_id, producer, None)
+    return _redirect(catalog, manifest, filename, LATEST_CACHE)
+
+
+@router.head(
+    "/files/panels/{panel_id}/{producer}/v{version}/{filename}",
+    include_in_schema=False,
+)
+@router.get(
+    "/files/panels/{panel_id}/{producer}/v{version}/{filename}", status_code=302
+)
+def resolve_panel_version_file(
+    panel_id: str,
+    producer: str,
+    version: str,
+    filename: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> RedirectResponse:
+    """Redirect to a file of the newest bundle of one producer version for
+    the panel."""
+    manifest = _panel_producer_bundle(catalog, panel_id, producer, version)
+    return _redirect(catalog, manifest, filename, VERSION_CACHE)
 
 
 @router.head("/files/{accession}/{producer}/latest/{filename}", include_in_schema=False)
