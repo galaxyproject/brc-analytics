@@ -1293,3 +1293,102 @@ def test_check_bundle_and_upstream_error_edges(tmp_path: Path):
     panels = PanelRegistry([panel, other_panel])
     with pytest.raises(RegistryError, match="belongs to panel p-other"):
         AssetCatalog.load(bundles_dir, registry=reg, panels=panels, strict=True)
+
+
+def test_panel_api_edge_cases_fallback_and_404s():
+    # Snapshot fallback when panel_id is absent from PanelRegistry, plus
+    # unpublished registered panel (omitted from /panels, 404 on /panels/{id}),
+    # reference_assembly=None genus panel, mixed assembly+panel sharing producer id,
+    # multiple producers with mixed composition, and multiple bundles per version.
+    genus = _panel_def("plasmodium-genus", reference_assembly=None, rank="genus")
+    unpublished = _panel_def("unpublished-panel")
+    v1_panel = _panel_def("p-vivax")
+    v2_panel = _panel_def(
+        "p-vivax",
+        members=[
+            PanelMember(accession=PVP01, label="PvP01"),
+            PanelMember(accession=SALI, label="Sal-I"),
+            PanelMember(accession=PVW1, label="PvW1"),
+        ],
+    )
+    qc_v1_old = _qc_bundle(
+        v1_panel,
+        invocation_id="1" * 16,
+        published_at=datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc),
+    )
+    qc_v1_new = _qc_bundle(
+        v1_panel,
+        invocation_id="2" * 16,
+        published_at=datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc),
+    )
+    sel_v2 = _downstream_bundle(
+        v2_panel, _qc_bundle(v2_panel, invocation_id="3" * 16), invocation_id="4" * 16
+    )
+    genus_bundle = _qc_bundle(genus, invocation_id="5" * 16)
+    # Assembly bundle reusing the same producer id must not bleed into panel routes.
+    asm_same_prod = make_manifest(producer_id="comparative-panel-qc")
+
+    catalog = AssetCatalog(
+        [qc_v1_old, qc_v1_new, sel_v2, genus_bundle, asm_same_prod],
+        # Intentionally omit "p-vivax" to test _panel_metadata snapshot fallback.
+        panels=PanelRegistry([genus, unpublished]),
+    )
+    app = FastAPI()
+    app.include_router(assets_api.router, prefix=PREFIX)
+    app.dependency_overrides[get_asset_catalog] = lambda: catalog
+    client = TestClient(app)
+
+    listing = client.get(f"{PREFIX}/panels").json()["panels"]
+    assert [p["panel_id"] for p in listing] == ["p-vivax", "plasmodium-genus"]
+    assert listing[0]["title"] == "p-vivax"
+    assert listing[1]["reference_assembly"] is None
+    assert client.get(f"{PREFIX}/panels/unpublished-panel").status_code == 404
+
+    # ?assembly= matches snapshot members even without PanelDefinition, or [].
+    assert [
+        p["panel_id"]
+        for p in client.get(f"{PREFIX}/panels", params={"assembly": PVW1}).json()[
+            "panels"
+        ]
+    ] == ["p-vivax"]
+    assert (
+        client.get(f"{PREFIX}/panels", params={"assembly": "GCF_000001405.40"}).json()[
+            "panels"
+        ]
+        == []
+    )
+
+    # Assembly route returns only the assembly bundle, not the panel bundles.
+    asm_prods = client.get(
+        f"{PREFIX}/assemblies/{asm_same_prod.subject.assembly}"
+    ).json()["producers"]
+    assert [b["bundle_id"] for b in asm_prods[0]["bundles"]] == [
+        asm_same_prod.bundle_id
+    ]
+
+    # /bundles/{panel_bundle_id} resolves panel bundle manifest.
+    b_resp = client.get(f"{PREFIX}/bundles/{qc_v1_new.bundle_id}")
+    assert b_resp.status_code == 200
+    assert b_resp.json()["subject"]["panel"]["panel_id"] == "p-vivax"
+
+    # ro-crate.zip panel redirect works, and malformed/missing panel paths 404.
+    r_crate = client.get(
+        f"{PREFIX}/files/panels/p-vivax/comparative-panel-qc/v1/ro-crate.zip",
+        follow_redirects=False,
+    )
+    assert r_crate.status_code == 302
+    assert r_crate.headers["location"] == qc_v1_new.ro_crate.url
+
+    for bad_path in [
+        "files/panels/no-such-panel/comparative-panel-qc/latest/jaccard.csv",
+        "files/panels/p-vivax/no-such-producer/latest/jaccard.csv",
+        "files/panels/p-vivax/comparative-panel-qc/v99/jaccard.csv",
+        "files/panels/p-vivax/comparative-panel-qc/latest/nope.csv",
+        "files/panels/BAD_SLUG/comparative-panel-qc/latest/jaccard.csv",
+        "files/panels/p-vivax/comparative-panel-qc/v0/jaccard.csv",
+        "files/panels/p-vivax/comparative-panel-qc/v01/jaccard.csv",
+        "files/panels/p-vivax/comparative-panel-qc/latest/.hidden",
+    ]:
+        r = client.get(f"{PREFIX}/{bad_path}", follow_redirects=False)
+        assert r.status_code == 404
+        assert "location" not in r.headers
