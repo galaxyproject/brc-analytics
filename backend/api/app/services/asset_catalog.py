@@ -116,29 +116,35 @@ def load_bundle(
     expected = manifest_path(bundles_dir, manifest)
     if path != expected:
         raise RegistryError(f"{path}: should be at {expected}")
-    if manifest.subject.panel is not None and panels is not None:
-        # Require the panel_id to exist in the panel registry, but allow
-        # membership_sha256 to differ so historical bundles stay valid when
-        # the panel YAML evolves.
-        panels.get(manifest.subject.panel.panel_id)
+    if manifest.subject.panel is not None:
+        panel_registry = (
+            panels if panels is not None else PanelRegistry.load(ASSETS_DIR)
+        )
+        panel_registry.get(manifest.subject.panel.panel_id)
     check_bundle(
         manifest, registry.get(manifest.producer.id, manifest.producer.version)
     )
     return manifest
 
 
-def _check_upstream_links(
+def _check_upstream_link_errors(
     manifests: List[BundleManifest],
     registry: ProducerRegistry,
-) -> Tuple[List[BundleManifest], List[str]]:
+) -> Tuple[List[BundleManifest], Dict[str, str]]:
     """Verify bundle_output inputs point at a loaded upstream bundle on the
-    same panel with matching producer, role, sha256, and membership_sha256."""
-    by_id: Dict[str, BundleManifest] = {m.bundle_id: m for m in manifests}
-    producers_by_bundle: Dict[str, Producer] = {
-        m.bundle_id: registry.get(m.producer.id, m.producer.version) for m in manifests
-    }
-    valid: Dict[str, BundleManifest] = dict(by_id)
-    failures: List[str] = []
+    same panel with matching producer, role, sha256, size, and
+    membership_sha256. Returns (valid_manifests, {bundle_id: error_msg})."""
+    producers_by_bundle: Dict[str, Producer] = {}
+    errors: Dict[str, str] = {}
+    valid: Dict[str, BundleManifest] = {}
+    for manifest in manifests:
+        try:
+            producers_by_bundle[manifest.bundle_id] = registry.get(
+                manifest.producer.id, manifest.producer.version
+            )
+            valid[manifest.bundle_id] = manifest
+        except UnknownProducer as exc:
+            errors[manifest.bundle_id] = str(exc)
 
     # Repeat until fixed point so a downstream bundle depending on an invalid
     # upstream bundle is also dropped.
@@ -148,14 +154,22 @@ def _check_upstream_links(
             producer = producers_by_bundle[b_id]
             error = _upstream_error(manifest, producer, valid)
             if error is not None:
-                failures.append(f"bundle {b_id}: {error}")
+                errors[b_id] = error
                 dropped.append(b_id)
         if not dropped:
             break
         for b_id in dropped:
             valid.pop(b_id, None)
 
-    return [m for m in manifests if m.bundle_id in valid], failures
+    return [m for m in manifests if m.bundle_id in valid], errors
+
+
+def _check_upstream_links(
+    manifests: List[BundleManifest],
+    registry: ProducerRegistry,
+) -> Tuple[List[BundleManifest], List[str]]:
+    valid, errors = _check_upstream_link_errors(manifests, registry)
+    return valid, [f"bundle {b_id}: {err}" for b_id, err in sorted(errors.items())]
 
 
 def _upstream_error(
@@ -168,7 +182,9 @@ def _upstream_error(
             continue
         if spec.label in manifest.recipe.omitted_inputs:
             continue
-        recorded = manifest.recipe.inputs[spec.label]
+        recorded = manifest.recipe.inputs.get(spec.label)
+        if recorded is None:
+            return f"input {spec.label} is missing from recipe.inputs"
         upstream_id = recorded.upstream_bundle_id
         if upstream_id is None:
             return f"input {spec.label} is missing upstream_bundle_id"
@@ -209,10 +225,14 @@ def _upstream_error(
                 f"input {spec.label} upstream bundle {upstream_id} has no "
                 f"{spec.upstream_role} output"
             )
-        if matched_file.sha256 != recorded.sha256:
+        if (matched_file.sha256, matched_file.size) != (
+            recorded.sha256,
+            recorded.size,
+        ):
             return (
-                f"input {spec.label} sha256 {recorded.sha256} doesn't match "
-                f"upstream {upstream_id} {spec.upstream_role} ({matched_file.sha256})"
+                f"input {spec.label} ({recorded.sha256}, {recorded.size} bytes) "
+                f"doesn't match upstream {upstream_id} {spec.upstream_role} "
+                f"({matched_file.sha256}, {matched_file.size} bytes)"
             )
     return None
 

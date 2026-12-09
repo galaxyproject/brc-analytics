@@ -876,6 +876,127 @@ def test_catalog_panel_drift_and_upstream_chain_validation(tmp_path: Path):
     with pytest.raises(RegistryError, match="doesn't match upstream"):
         AssetCatalog.load(bundles_dir, registry=registry, panels=panels, strict=True)
 
+    # Size mismatch against upstream bundle (even with matching sha256) is rejected.
+    manifest_path(bundles_dir, bad_sha).unlink()
+    bad_size = _downstream_bundle(panel_v1, qc_v1, invocation_id="6" * 16)
+    bad_inp = bad_size.recipe.inputs["QC matrix"].model_copy(update={"size": 99999})
+    bad_inputs = {"QC matrix": bad_inp}
+    bad_hash = recipe_hash(
+        "panel-selection",
+        1,
+        bad_inputs,
+        parameters=bad_size.recipe.parameters,
+    )
+    bad_size = bad_size.model_copy(
+        update={
+            "bundle_id": bundle_id(
+                "panel-selection",
+                1,
+                panel_v1.id,
+                bad_hash,
+                run_hash(BASE_URL, bad_size.galaxy.invocation_id),
+            ),
+            "recipe": bad_size.recipe.model_copy(
+                update={"inputs": bad_inputs, "recipe_hash": bad_hash}
+            ),
+        }
+    )
+    write_manifest(bad_size, manifest_path(bundles_dir, bad_size))
+    with pytest.raises(RegistryError, match="doesn't match upstream"):
+        AssetCatalog.load(bundles_dir, registry=registry, panels=panels, strict=True)
+    manifest_path(bundles_dir, bad_size).unlink()
+
+    # UnknownPanel rejected in strict mode and skipped in non-strict mode.
+    empty_panels = PanelRegistry([])
+    with pytest.raises(RegistryError, match="no panel p-vivax"):
+        AssetCatalog.load(
+            bundles_dir, registry=registry, panels=empty_panels, strict=True
+        )
+    assert (
+        len(
+            AssetCatalog.load(
+                bundles_dir, registry=registry, panels=empty_panels, strict=False
+            )
+        )
+        == 0
+    )
+
+    # Fixed-point transitive drop: A (bad) -> B -> C drops both B and C.
+    third_prod = Producer(
+        id="panel-hub",
+        version=1,
+        title="Panel hub",
+        scope="panel",
+        workflow=ProducerWorkflow(file="workflows/hub.gxwf.yml"),
+        inputs=[
+            ProducerInput(
+                label="Selection table",
+                kind="dataset",
+                datatype="tabular",
+                source="bundle_output",
+                upstream_producer="panel-selection",
+                upstream_role="selection-table",
+            )
+        ],
+        outputs=[
+            ProducerOutput(label="Hub", role="hub", filename="hub.txt", datatype="txt")
+        ],
+    )
+    sel_file = sel_v1.files[0]
+    hub_inputs = {
+        "Selection table": RecipeInput(
+            sha256=sel_file.sha256,
+            size=sel_file.size,
+            source=f"{BASE_URL}/api/datasets/{sel_file.dataset_id}/display",
+            upstream_bundle_id=sel_v1.bundle_id,
+        )
+    }
+    hub_hash = recipe_hash("panel-hub", 1, hub_inputs)
+    hub_v1 = BundleManifest(
+        schema_version=2,
+        bundle_id=bundle_id(
+            "panel-hub", 1, panel_v1.id, hub_hash, run_hash(BASE_URL, "7" * 16)
+        ),
+        published_at=datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc),
+        producer=ManifestProducer(id="panel-hub", version=1),
+        subject=Subject(panel=panel_v1.to_subject()),
+        recipe=Recipe(inputs=hub_inputs, recipe_hash=hub_hash),
+        galaxy=GalaxyRun(
+            base_url=BASE_URL,
+            invocation_id="7" * 16,
+            history_id="8" * 16,
+            workflow_id="9" * 16,
+        ),
+        files=[
+            BundleFile(
+                role="hub",
+                filename="hub.txt",
+                datatype="txt",
+                dataset_id="c" * 16,
+                url=f"{BASE_URL}/api/datasets/{'c' * 16}/display",
+                size=10,
+                sha256="e" * 64,
+            )
+        ],
+        ro_crate=BundleFile(
+            role="ro-crate",
+            filename="ro-crate.zip",
+            datatype="zip",
+            dataset_id="d" * 16,
+            url=f"{BASE_URL}/api/datasets/{'d' * 16}/display",
+            size=10,
+            sha256="f" * 64,
+        ),
+    )
+    write_manifest(hub_v1, manifest_path(bundles_dir, hub_v1))
+    # Delete upstream qc_v1 so sel_v1 drops on pass 1 and hub_v1 drops on pass 2.
+    manifest_path(bundles_dir, qc_v1).unlink()
+    reg3 = ProducerRegistry([_qc_producer(), _downstream_producer(), third_prod])
+    transitive = AssetCatalog.load(
+        bundles_dir, registry=reg3, panels=panels, strict=False
+    )
+    assert list(transitive._bundles) == [qc_v2.bundle_id]
+
 
 # ---------- Panel API and resolver routes ----------
 
