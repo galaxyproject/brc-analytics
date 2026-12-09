@@ -16,7 +16,6 @@ import time
 import zipfile
 from email.parser import BytesParser
 from email.policy import HTTP
-from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -228,6 +227,8 @@ class FakeGalaxy:
         self.datasets = {}
         self.workflows = []
         self.invocations = {}
+        self.collections = {}
+        self.collection_contents = {}
         self.jobs = {}
         self.storage = {}
         self.requests = []
@@ -554,6 +555,22 @@ class FakeGalaxy:
             self.invoked_workflows.append(stored["id"])
             invocation = self.invoke(stored["instance"], json.loads(request.content))
             return httpx.Response(200, json=[invocation])
+
+        match = re.fullmatch(
+            r"/api/dataset_collections/(\w+)(?:/contents/(\w+))?", path
+        )
+        if match:
+            hdca_id, parent_id = match.groups()
+            if parent_id is None:
+                entry = self.collections.get(hdca_id)
+                if entry is None:
+                    return httpx.Response(404, json={"err_msg": "no such collection"})
+                payload = entry.pop(0) if isinstance(entry, list) else entry
+                return httpx.Response(200, json=payload)
+            elements = self.collection_contents.get((hdca_id, parent_id), [])
+            offset = int(request.url.params.get("offset", 0))
+            limit = int(request.url.params.get("limit", len(elements)))
+            return httpx.Response(200, json=elements[offset : offset + limit])
 
         match = re.fullmatch(
             r"/api/invocations/(\w+)(?:/(prepare_store_download|request))?", path
@@ -2736,171 +2753,237 @@ def test_cli_compare_to_must_be_an_accession(capsys):
 # Galaxy 26.x AssetPublisher.wait() completion & output collection checks
 
 
-def _mock_wait_publisher(routes):
-    client = MagicMock()
-    client.base_url = GALAXY
-
-    def fake_get(path, params=None):
-        if params and "offset" in params:
-            key = f"{path}?offset={params['offset']}"
-            if key in routes:
-                val = routes[key]
-                return val.pop(0) if isinstance(val, list) else val
-        val = routes[path]
-        return val.pop(0) if isinstance(val, list) else val
-
-    client.get.side_effect = fake_get
-    return AssetPublisher(
-        client,
-        assemblies={ACCESSION},
-        gene_models={},
-        poll_interval=0.0,
-        invocation_timeout=5.0,
-    )
-
-
-def test_wait_fails_fast_on_paused_job_while_sibling_still_running():
-    pub = _mock_wait_publisher(
-        {
-            "/api/invocations/inv1": [
-                {"id": "inv1", "state": "scheduled", "steps": [], "outputs": {}}
-            ],
-            "/api/jobs": [
-                [
-                    {"id": "j1", "state": "running"},
-                    {"id": "j2", "state": "paused"},
-                ]
-            ],
+def _add_wait_invocation(
+    galaxy: FakeGalaxy,
+    invocation_id: str,
+    job_states: list[str],
+    *,
+    state: str = "completed",
+    outputs: dict | None = None,
+    output_collections: dict | None = None,
+    subworkflow_job_states: list[str] | None = None,
+    subworkflow_state: str = "completed",
+) -> None:
+    steps = []
+    jobs = [{"id": galaxy.new_id(), "state": s} for s in job_states]
+    galaxy.jobs[invocation_id] = jobs
+    steps.extend(galaxy.step(job_id=j["id"]) for j in jobs)
+    if subworkflow_job_states is not None:
+        sub_id = galaxy.new_id()
+        galaxy.subinvocations.add(sub_id)
+        sub_jobs = [{"id": galaxy.new_id(), "state": s} for s in subworkflow_job_states]
+        galaxy.jobs[sub_id] = sub_jobs
+        galaxy.invocations[sub_id] = {
+            "id": sub_id,
+            "state": subworkflow_state,
+            "steps": [galaxy.step(job_id=j["id"]) for j in sub_jobs],
+            "outputs": {},
+            "request": {},
         }
-    )
-    with pytest.raises(InvocationFailed, match="job j2 is paused") as exc_info:
+        galaxy.subworkflow_state = subworkflow_state
+        steps.append(galaxy.step(subworkflow_invocation_id=sub_id))
+    galaxy.invocation_state = state
+    galaxy.invocations[invocation_id] = {
+        "id": invocation_id,
+        "state": state,
+        "steps": steps,
+        "outputs": outputs or {},
+        "output_collections": output_collections or {},
+        "request": {},
+    }
+
+
+def test_wait_fails_fast_on_paused_job_while_sibling_still_running(galaxy, bundles_dir):
+    _add_wait_invocation(galaxy, "inv1", ["running", "paused"], state="scheduled")
+    paused_id = galaxy.jobs["inv1"][1]["id"]
+    pub = make_publisher(galaxy, bundles_dir)
+    with pytest.raises(
+        InvocationFailed, match=f"job {paused_id} is paused"
+    ) as exc_info:
         pub.wait("inv1")
-    assert exc_info.value.job_ids == ["j2"]
+    assert exc_info.value.job_ids == [paused_id]
+    assert galaxy.job_polls == 1
 
 
-def test_wait_accepts_completed_state_and_skipped_conditional_job():
-    pub = _mock_wait_publisher(
-        {
-            "/api/invocations/inv1": [
-                {
-                    "id": "inv1",
-                    "state": "completed",
-                    "steps": [],
-                    "outputs": {"out": {"id": "ds1", "src": "hda"}},
-                }
-            ],
-            "/api/jobs": [
-                [
-                    {"id": "j1", "state": "ok"},
-                    {"id": "j2", "state": "skipped"},
-                ]
-            ],
-            "/api/datasets/ds1": {"id": "ds1", "state": "ok"},
-        }
+def test_wait_accepts_completed_state_and_skipped_conditional_job(galaxy, bundles_dir):
+    ds_id = galaxy.add_dataset(b"out", "txt", "h1")
+    galaxy.datasets[ds_id]["state"] = "ok"
+    _add_wait_invocation(
+        galaxy,
+        "inv1",
+        ["ok", "skipped"],
+        state="completed",
+        outputs={"out": {"id": ds_id, "src": "hda"}},
     )
+    pub = make_publisher(galaxy, bundles_dir)
     inv = pub.wait("inv1")
     assert inv["state"] == "completed"
 
 
-def test_wait_checks_output_collections_and_leaf_datasets():
+def test_wait_checks_output_collections_and_leaf_datasets(galaxy, bundles_dir):
     # First poll: collection still populating ("new"); second poll: ok with ok leaf.
-    pub = _mock_wait_publisher(
-        {
-            "/api/invocations/inv1": [
-                {
-                    "id": "inv1",
-                    "state": "scheduled",
-                    "steps": [],
-                    "outputs": {},
-                    "output_collections": {
-                        "per_og": {"id": "hdca1", "src": "hdca"},
-                    },
-                },
-                {
-                    "id": "inv1",
-                    "state": "completed",
-                    "steps": [],
-                    "outputs": {},
-                    "output_collections": {
-                        "per_og": {"id": "hdca1", "src": "hdca"},
-                    },
-                },
-            ],
-            "/api/jobs": [
-                [{"id": "j1", "state": "ok"}],
-                [{"id": "j1", "state": "ok"}],
-            ],
-            "/api/dataset_collections/hdca1": [
-                {"id": "hdca1", "populated_state": "new", "collection_id": "col1"},
-                {"id": "hdca1", "populated_state": "ok", "collection_id": "col1"},
-            ],
-            "/api/dataset_collections/hdca1/contents/col1?offset=0": [
-                [
-                    {
-                        "element_type": "hda",
-                        "object": {"id": "leaf1", "state": "ok"},
-                    }
-                ]
-            ],
-        }
+    _add_wait_invocation(
+        galaxy,
+        "inv1",
+        ["ok"],
+        state="completed",
+        output_collections={"per_og": {"id": "hdca1", "src": "hdca"}},
     )
-    inv = pub.wait("inv1")
-    assert inv["id"] == "inv1"
+    galaxy.collections["hdca1"] = [
+        {"id": "hdca1", "populated_state": "new", "collection_id": "col1"},
+        {"id": "hdca1", "populated_state": "ok", "collection_id": "col1"},
+    ]
+    galaxy.collection_contents[("hdca1", "col1")] = [
+        {"element_type": "hda", "object": {"id": "leaf1", "state": "ok"}}
+    ]
+    pub = make_publisher(galaxy, bundles_dir)
+    assert pub.wait("inv1")["id"] == "inv1"
 
     # Failed leaf inside populated output collection raises InvocationFailed.
-    pub_err = _mock_wait_publisher(
-        {
-            "/api/invocations/inv2": [
-                {
-                    "id": "inv2",
-                    "state": "completed",
-                    "steps": [],
-                    "outputs": {},
-                    "output_collections": {
-                        "per_og": {"id": "hdca2", "src": "hdca"},
-                    },
-                }
-            ],
-            "/api/jobs": [[{"id": "j1", "state": "ok"}]],
-            "/api/dataset_collections/hdca2": [
-                {"id": "hdca2", "populated_state": "ok", "collection_id": "col2"}
-            ],
-            "/api/dataset_collections/hdca2/contents/col2?offset=0": [
-                [
-                    {
-                        "element_type": "hda",
-                        "object": {"id": "leaf_bad", "state": "error"},
-                    }
-                ]
-            ],
-        }
+    _add_wait_invocation(
+        galaxy,
+        "inv2",
+        ["ok"],
+        state="completed",
+        output_collections={"per_og": {"id": "hdca2", "src": "hdca"}},
     )
+    galaxy.collections["hdca2"] = {
+        "id": "hdca2",
+        "populated_state": "ok",
+        "collection_id": "col2",
+    }
+    galaxy.collection_contents[("hdca2", "col2")] = [
+        {"element_type": "hda", "object": {"id": "leaf_bad", "state": "error"}}
+    ]
     with pytest.raises(InvocationFailed, match="leaf_bad is error"):
-        pub_err.wait("inv2")
+        pub.wait("inv2")
 
     # Failed collection population raises InvocationFailed.
-    pub_pop = _mock_wait_publisher(
-        {
-            "/api/invocations/inv3": [
-                {
-                    "id": "inv3",
-                    "state": "completed",
-                    "steps": [],
-                    "outputs": {},
-                    "output_collections": {
-                        "per_og": {"id": "hdca3", "src": "hdca"},
-                    },
-                }
-            ],
-            "/api/jobs": [[{"id": "j1", "state": "ok"}]],
-            "/api/dataset_collections/hdca3": [
-                {
-                    "id": "hdca3",
-                    "populated_state": "failed",
-                    "populated_state_message": "boom",
-                }
-            ],
-        }
+    _add_wait_invocation(
+        galaxy,
+        "inv3",
+        ["ok"],
+        state="completed",
+        output_collections={"per_og": {"id": "hdca3", "src": "hdca"}},
     )
+    galaxy.collections["hdca3"] = {
+        "id": "hdca3",
+        "populated_state": "failed",
+        "populated_state_message": "boom",
+    }
     with pytest.raises(InvocationFailed, match="failed to populate: boom"):
-        pub_pop.wait("inv3")
+        pub.wait("inv3")
+
+
+def test_wait_checks_nested_galaxy_output_collections_and_pagination(
+    galaxy, bundles_dir, monkeypatch
+):
+    monkeypatch.setattr(asset_publisher, "COLLECTION_PAGE", 2)
+    _add_wait_invocation(
+        galaxy,
+        "inv_nested_ok",
+        ["ok"],
+        state="completed",
+        output_collections={"nested": {"id": "hdca_nested", "src": "hdca"}},
+    )
+    # Galaxy /contents/{parent_id} returns DCObject with id + populated (bool),
+    # no populated_state, no collection_id, and no inline elements.
+    galaxy.collections["hdca_nested"] = {
+        "id": "hdca_nested",
+        "populated_state": "ok",
+        "collection_id": "col_outer",
+    }
+    galaxy.collection_contents[("hdca_nested", "col_outer")] = [
+        {
+            "id": "dce_1",
+            "element_type": "dataset_collection",
+            "object": {
+                "id": "col_inner_1",
+                "collection_type": "paired",
+                "populated": True,
+            },
+        },
+        {
+            "id": "dce_2",
+            "element_type": "dataset_collection",
+            "object": {
+                "id": "col_inner_2",
+                "collection_type": "paired",
+                "populated": True,
+            },
+        },
+        {
+            "id": "dce_3",
+            "element_type": "dataset_collection",
+            "object": {
+                "id": "col_inner_3",
+                "collection_type": "paired",
+                "populated": True,
+            },
+        },
+    ]
+    galaxy.collection_contents[("hdca_nested", "col_inner_1")] = [
+        {"id": "dce_1a", "element_type": "hda", "object": {"id": "l1", "state": "ok"}},
+    ]
+    galaxy.collection_contents[("hdca_nested", "col_inner_2")] = [
+        {"id": "dce_2a", "element_type": "hda", "object": {"id": "l2", "state": "ok"}},
+    ]
+    galaxy.collection_contents[("hdca_nested", "col_inner_3")] = [
+        {"id": "dce_3a", "element_type": "hda", "object": {"id": "l3", "state": "ok"}},
+    ]
+    pub = make_publisher(galaxy, bundles_dir, invocation_timeout=0.05)
+    assert pub.wait("inv_nested_ok")["id"] == "inv_nested_ok"
+
+    # A failed leaf on page 2 of a nested subcollection fails wait().
+    galaxy.collection_contents[("hdca_nested", "col_inner_3")] = [
+        {"id": "dce_3a", "element_type": "hda", "object": {"id": "l3", "state": "ok"}},
+        {"id": "dce_3b", "element_type": "hda", "object": {"id": "l4", "state": "ok"}},
+        {
+            "id": "dce_3c",
+            "element_type": "hda",
+            "object": {"id": "l_err", "state": "error"},
+        },
+    ]
+    with pytest.raises(InvocationFailed, match="l_err is error"):
+        pub.wait("inv_nested_ok")
+
+
+def test_wait_rejects_collection_hda_without_object_id(galaxy, bundles_dir):
+    _add_wait_invocation(
+        galaxy,
+        "inv_no_obj",
+        ["ok"],
+        state="completed",
+        output_collections={"col": {"id": "hdca_no_obj", "src": "hdca"}},
+    )
+    galaxy.collections["hdca_no_obj"] = {
+        "id": "hdca_no_obj",
+        "populated_state": "ok",
+        "collection_id": "col_no_obj",
+    }
+    # elem["id"] is the DCE id, not an HDA id; querying /api/datasets/dce_only 404s.
+    galaxy.collection_contents[("hdca_no_obj", "col_no_obj")] = [
+        {"id": "dce_only", "element_type": "hda", "object": None}
+    ]
+    pub = make_publisher(galaxy, bundles_dir)
+    with pytest.raises(InvocationFailed, match="no dataset id"):
+        pub.wait("inv_no_obj")
+
+
+def test_wait_supports_inline_elements_and_missing_leaf_state(galaxy, bundles_dir):
+    ds_id = galaxy.add_dataset(b"leaf", "txt", "h1")
+    galaxy.datasets[ds_id]["state"] = "ok"
+    _add_wait_invocation(
+        galaxy,
+        "inv_inline",
+        ["ok"],
+        state="completed",
+        output_collections={"col": {"id": "hdca_inline", "src": "hdca"}},
+    )
+    galaxy.collections["hdca_inline"] = {
+        "id": "hdca_inline",
+        "populated_state": "ok",
+        "elements": [{"element_type": "hda", "object": {"id": ds_id}}],
+    }
+    pub = make_publisher(galaxy, bundles_dir)
+    assert pub.wait("inv_inline")["id"] == "inv_inline"

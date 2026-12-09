@@ -851,24 +851,33 @@ class AssetPublisher:
                 return elements
 
     def _collection_leaf_states(
-        self, hdca_id: str, collection: Mapping[str, Any]
+        self, hdca_id: str, collection: Mapping[str, Any], *, is_root: bool = True
     ) -> Optional[List[Tuple[str, str]]]:
         """Leaf (dataset_id, state) pairs for an output collection, or None if
         the collection is still being populated. Raises InvocationFailed if
         population failed."""
-        populated = collection.get("populated_state")
-        if populated == "failed":
+        populated_state = collection.get("populated_state")
+        if populated_state == "failed":
             msg = collection.get("populated_state_message") or ""
             raise InvocationFailed(
                 f"output collection {hdca_id} failed to populate"
                 + (f": {msg}" if msg else "")
             )
-        if populated != "ok":
+        if populated_state is not None:
+            if populated_state != "ok":
+                return None
+        elif is_root or collection.get("populated") is not True:
             return None
 
         # Prefer paginated /contents/{parent_id} so large collections aren't
-        # truncated, falling back to inline elements when collection_id is absent.
-        parent_id = collection.get("collection_id")
+        # truncated, falling back to inline elements when collection id is absent.
+        # On nested DCObject items returned by /contents/{parent_id}, the
+        # collection id is in "id" rather than "collection_id".
+        parent_id = (
+            collection.get("collection_id")
+            if is_root
+            else (collection.get("collection_id") or collection.get("id"))
+        )
         if parent_id:
             elements = self._collection_contents(hdca_id, str(parent_id))
         else:
@@ -883,14 +892,22 @@ class AssetPublisher:
                 else "hda"
             )
             if elem_type == "dataset_collection":
-                nested = self._collection_leaf_states(hdca_id, obj)
+                if not obj:
+                    raise InvocationFailed(
+                        f"output collection {hdca_id} has an empty nested collection"
+                    )
+                nested = self._collection_leaf_states(hdca_id, obj, is_root=False)
                 if nested is None:
                     return None
                 leaves.extend(nested)
             else:
-                ds_id = obj.get("id") or elem.get("id") or ""
+                ds_id = obj.get("id") or elem.get("hda_id") or ""
+                if not ds_id:
+                    raise InvocationFailed(
+                        f"output collection {hdca_id} has an element with no dataset id"
+                    )
                 state = obj.get("state") or ""
-                if not state and ds_id:
+                if not state:
                     state = self._dataset(str(ds_id)).get("state") or ""
                 leaves.append((str(ds_id), str(state)))
         return leaves
