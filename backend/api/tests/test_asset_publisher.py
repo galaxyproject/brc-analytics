@@ -567,7 +567,8 @@ class FakeGalaxy:
                     return httpx.Response(404, json={"err_msg": "no such collection"})
                 payload = entry.pop(0) if isinstance(entry, list) else entry
                 return httpx.Response(200, json=payload)
-            elements = self.collection_contents.get((hdca_id, parent_id), [])
+            entry = self.collection_contents.get((hdca_id, parent_id), [])
+            elements = entry.pop(0) if entry and isinstance(entry[0], list) else entry
             offset = int(request.url.params.get("offset", 0))
             limit = int(request.url.params.get("limit", len(elements)))
             return httpx.Response(200, json=elements[offset : offset + limit])
@@ -2987,3 +2988,99 @@ def test_wait_supports_inline_elements_and_missing_leaf_state(galaxy, bundles_di
     }
     pub = make_publisher(galaxy, bundles_dir)
     assert pub.wait("inv_inline")["id"] == "inv_inline"
+
+
+@pytest.mark.parametrize(
+    "bad_state",
+    ["skipped", "empty", "deferred", "failed_metadata", "discarded", "paused"],
+)
+def test_wait_fails_fast_on_terminal_non_ok_collection_leaf(
+    galaxy, bundles_dir, bad_state
+):
+    _add_wait_invocation(
+        galaxy,
+        "inv_bad_leaf",
+        ["ok"],
+        state="completed",
+        output_collections={"col": {"id": "hdca_bad", "src": "hdca"}},
+    )
+    galaxy.collections["hdca_bad"] = {
+        "id": "hdca_bad",
+        "populated_state": "ok",
+        "collection_id": "col_bad",
+    }
+    galaxy.collection_contents[("hdca_bad", "col_bad")] = [
+        {"element_type": "hda", "object": {"id": "leaf_x", "state": bad_state}}
+    ]
+    pub = make_publisher(galaxy, bundles_dir, invocation_timeout=0.05)
+    with pytest.raises(InvocationFailed, match=f"leaf_x is {bad_state}"):
+        pub.wait("inv_bad_leaf")
+    assert galaxy.job_polls == 1
+
+
+def test_wait_rejects_skipped_scalar_output_dataset(galaxy, bundles_dir):
+    ds_id = galaxy.add_dataset(b"null", "expression.json", "h1")
+    galaxy.datasets[ds_id]["state"] = "skipped"
+    _add_wait_invocation(
+        galaxy,
+        "inv_skip_out",
+        ["ok", "skipped"],
+        state="completed",
+        outputs={"out": {"id": ds_id, "src": "hda"}},
+    )
+    pub = make_publisher(galaxy, bundles_dir)
+    with pytest.raises(InvocationFailed, match=f"output out \\({ds_id}\\) is skipped"):
+        pub.wait("inv_skip_out")
+
+
+def test_wait_polls_running_collection_leaf_until_ok(galaxy, bundles_dir):
+    _add_wait_invocation(
+        galaxy,
+        "inv_leaf_poll",
+        ["ok"],
+        state="completed",
+        output_collections={"col": {"id": "hdca_poll", "src": "hdca"}},
+    )
+    galaxy.collections["hdca_poll"] = {
+        "id": "hdca_poll",
+        "populated_state": "ok",
+        "collection_id": "col_poll",
+    }
+    contents = [
+        [{"element_type": "hda", "object": {"id": "leaf_run", "state": "running"}}],
+        [{"element_type": "hda", "object": {"id": "leaf_run", "state": "ok"}}],
+    ]
+    galaxy.collection_contents[("hdca_poll", "col_poll")] = contents
+    pub = make_publisher(galaxy, bundles_dir)
+    assert pub.wait("inv_leaf_poll")["id"] == "inv_leaf_poll"
+    assert galaxy.job_polls == 2
+
+
+@pytest.mark.parametrize("bad_job_state", ["stopped", "deleting", "failed", "deleted"])
+def test_wait_fails_fast_on_terminal_or_deleting_job_states(
+    galaxy, bundles_dir, bad_job_state
+):
+    _add_wait_invocation(
+        galaxy, "inv_job", ["running", bad_job_state], state="scheduled"
+    )
+    bad_id = galaxy.jobs["inv_job"][1]["id"]
+    pub = make_publisher(galaxy, bundles_dir)
+    with pytest.raises(InvocationFailed, match=f"job {bad_id} is {bad_job_state}"):
+        pub.wait("inv_job")
+    assert galaxy.job_polls == 1
+
+
+def test_wait_fails_fast_on_paused_subworkflow_job(galaxy, bundles_dir):
+    _add_wait_invocation(
+        galaxy,
+        "inv_sub",
+        ["running"],
+        state="scheduled",
+        subworkflow_job_states=["paused"],
+        subworkflow_state="scheduled",
+    )
+    sub_job_id = galaxy.jobs[next(iter(galaxy.subinvocations))][0]["id"]
+    pub = make_publisher(galaxy, bundles_dir)
+    with pytest.raises(InvocationFailed, match=f"job {sub_job_id} is paused"):
+        pub.wait("inv_sub")
+    assert galaxy.job_polls == 2

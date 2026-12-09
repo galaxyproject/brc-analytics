@@ -70,7 +70,7 @@ from app.models.assets import (
     recipe_hash,
     run_hash,
 )
-from app.models.galaxy import TERMINAL_JOB_STATES
+from app.models.galaxy import TERMINAL_JOB_STATES, GalaxyJobState
 from app.services.asset_crate import CrateError, property_value_entities, strip_crate
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
 from app.services.asset_properties import EXTRACTORS, PropertyExtractionError
@@ -96,11 +96,14 @@ T = TypeVar("T")
 
 # Dataset states that will never become ok.
 FAILED_DATASET_STATES = {"error", "failed_metadata", "discarded", "deleted", "paused"}
+# Dataset states that can still transition to ok.
+IN_PROGRESS_DATASET_STATES = frozenset(
+    {"new", "upload", "queued", "running", "setting_metadata", "placeholder", ""}
+)
+# Conditional workflow steps can legitimately skip unused jobs.
+OK_JOB_STATES = frozenset({GalaxyJobState.OK, GalaxyJobState.SKIPPED})
 # Job states that fail fast rather than waiting for sibling jobs to finish.
-FAILED_JOB_STATES = {"error", "failed", "deleted", "deleted_new", "deleting", "paused"}
-# Job and output states treated as non-failing in wait(); conditional workflow
-# steps can legitimately skip unused branches.
-OK_JOB_STATES = {"ok", "skipped"}
+FAILED_JOB_STATES = (TERMINAL_JOB_STATES - OK_JOB_STATES) | {GalaxyJobState.DELETING}
 JOBS_PAGE = 500
 COLLECTION_PAGE = 500
 # What every BAI index starts with, and what every BGZF-compressed tabix
@@ -781,24 +784,33 @@ class AssetPublisher:
 
     # wait
 
+    def _paginate(
+        self,
+        path: str,
+        page_size: int,
+        params: Optional[Mapping[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        items: List[Dict[str, Any]] = []
+        base = dict(params or {})
+        while True:
+            page = self.client.get(
+                path,
+                params={**base, "limit": page_size, "offset": len(items)},
+            )
+            page_items = page or []
+            items.extend(page_items)
+            if len(page_items) < page_size:
+                return items
+
     def _invocation_jobs(self, invocation_id: str) -> List[Dict[str, Any]]:
         # Galaxy returns at most `limit` jobs per call. Ordered by creation
         # time, which never changes: Galaxy's default, update_time, can move
         # a job updated between two pages onto one already read.
-        jobs: List[Dict[str, Any]] = []
-        while True:
-            page = self.client.get(
-                "/api/jobs",
-                params={
-                    "invocation_id": invocation_id,
-                    "order_by": "create_time",
-                    "limit": JOBS_PAGE,
-                    "offset": len(jobs),
-                },
-            )
-            jobs.extend(page or [])
-            if len(page or []) < JOBS_PAGE:
-                return jobs
+        return self._paginate(
+            "/api/jobs",
+            JOBS_PAGE,
+            {"invocation_id": invocation_id, "order_by": "create_time"},
+        )
 
     def _scheduled_jobs(
         self, invocation: Mapping[str, Any], what: str
@@ -839,16 +851,10 @@ class AssetPublisher:
         self, hdca_id: str, parent_id: str
     ) -> List[Dict[str, Any]]:
         """Paginated elements of a Galaxy dataset collection."""
-        elements: List[Dict[str, Any]] = []
-        while True:
-            page = self.client.get(
-                f"/api/dataset_collections/{hdca_id}/contents/{parent_id}",
-                params={"limit": COLLECTION_PAGE, "offset": len(elements)},
-            )
-            page_items = page or []
-            elements.extend(page_items)
-            if len(page_items) < COLLECTION_PAGE:
-                return elements
+        return self._paginate(
+            f"/api/dataset_collections/{hdca_id}/contents/{parent_id}",
+            COLLECTION_PAGE,
+        )
 
     def _collection_leaf_states(
         self, hdca_id: str, collection: Mapping[str, Any], *, is_root: bool = True
@@ -925,13 +931,14 @@ class AssetPublisher:
             if leaves is None:
                 return False
             for ds_id, state in leaves:
-                if state in FAILED_DATASET_STATES:
-                    raise InvocationFailed(
-                        f"invocation {invocation_id}: output collection {label} "
-                        f"({hdca_id}) element {ds_id} is {state}"
-                    )
-                if state not in OK_JOB_STATES:
+                if state == "ok":
+                    continue
+                if state in IN_PROGRESS_DATASET_STATES:
                     return False
+                raise InvocationFailed(
+                    f"invocation {invocation_id}: output collection {label} "
+                    f"({hdca_id}) element {ds_id} is {state}"
+                )
         return True
 
     def wait(self, invocation_id: str) -> Dict[str, Any]:
@@ -975,7 +982,7 @@ class AssetPublisher:
             )
         for label, ref in sorted((invocation.get("outputs") or {}).items()):
             dataset = self._dataset(ref["id"])
-            if dataset.get("state") not in OK_JOB_STATES:
+            if dataset.get("state") != "ok":
                 raise InvocationFailed(
                     f"invocation {invocation_id}: output {label} ({ref['id']}) "
                     f"is {dataset.get('state')}"
