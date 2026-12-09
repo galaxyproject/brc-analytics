@@ -32,6 +32,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
     StrictBool,
     StrictInt,
     StrictStr,
@@ -854,11 +856,18 @@ class Subject(_Record):
         assert self.assembly is not None
         return self.assembly
 
-    @model_serializer(mode="plain")
-    def _serialize(self) -> Dict[str, Any]:
+    @model_serializer(mode="wrap")
+    def _serialize(
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> Dict[str, Any]:
+        del info
+        data: Dict[str, Any] = handler(self)
         if self.panel is not None:
-            return {"panel": self.panel.model_dump(mode="python")}
-        return {"assembly": self.assembly, "compared_to": self.compared_to}
+            data.pop("assembly", None)
+            data.pop("compared_to", None)
+        else:
+            data.pop("panel", None)
+        return data
 
 
 class Recipe(_Record):

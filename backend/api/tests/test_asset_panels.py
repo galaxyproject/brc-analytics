@@ -624,6 +624,49 @@ def test_producer_input_validation_guards():
 # ---------- Store, check_bundle, AssetCatalog, composition drift, chains ----------
 
 
+def test_manifest_serialization_byte_identity_and_subject_options(tmp_path: Path):
+    # Subject serializer must honor exclude_none and mode="json".
+    assert Subject(assembly=PVP01).model_dump(exclude_none=True) == {"assembly": PVP01}
+
+    # Pilot schema_version 1 manifests survive write_manifest byte-for-byte.
+    pilot_dir = Path(__file__).parent / "data" / "assets" / "bundles"
+    for src in sorted(pilot_dir.rglob("*.json")):
+        loaded = load_manifest(src)
+        dest = manifest_path(tmp_path / "pilot", loaded)
+        write_manifest(loaded, dest)
+        assert dest.read_bytes() == src.read_bytes()
+
+    # Pydantic JSON formatting (literal UTF-8 and exponent floats) is preserved.
+    sample = load_manifest(next(pilot_dir.rglob("*.json")))
+    v1_props = sample.model_copy(update={"properties": {"note": "café", "pval": 1e-7}})
+    v1_path = manifest_path(tmp_path / "props", v1_props)
+    write_manifest(v1_props, v1_path)
+    text = v1_path.read_text(encoding="utf-8")
+    assert '"note": "café"' in text
+    assert '"pval": 1e-7' in text
+    assert '"panel"' not in text and '"collections"' not in text
+
+    # v2 panel manifest omits assembly/compared_to and empty v2 fields on disk.
+    panel = _panel_def()
+    qc = _qc_bundle(panel)
+    sel = _downstream_bundle(panel, qc)
+    sel_path = manifest_path(tmp_path / "v2", sel)
+    write_manifest(sel, sel_path)
+    raw = sel_path.read_text(encoding="utf-8")
+    assert '"assembly"' not in raw
+    assert '"compared_to"' not in raw
+    assert '"collections"' not in raw
+    assert '"omitted_inputs"' not in raw
+    assert manifests_for_recipe(
+        tmp_path / "v2",
+        "panel-selection",
+        1,
+        "",
+        sel.recipe.recipe_hash,
+        subject=sel.subject,
+    ) == [sel_path]
+
+
 def test_panel_store_and_check_bundle(tmp_path: Path):
     panel = _panel_def()
     producer = _qc_producer()

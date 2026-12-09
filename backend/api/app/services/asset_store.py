@@ -8,11 +8,10 @@ knows this layout is here, so keeping bundles somewhere else means changing
 this module and nothing that reads or publishes them.
 """
 
-import json
 import os
 import tempfile
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
 
@@ -28,24 +27,25 @@ BUNDLES_DIR = ASSETS_DIR / "bundles"
 PANELS_SUBDIR = "panels"
 
 
+def _root_dir(bundles_dir: Path, root_key: str, *, is_panel: bool = False) -> Path:
+    if is_panel:
+        return bundles_dir / PANELS_SUBDIR / root_key
+    return bundles_dir / root_key
+
+
 def subject_dir(bundles_dir: Path, subject: Subject) -> Path:
     """Directory holding manifests for subject:
     bundles_dir/<accession> or bundles_dir/panels/<panel_id>."""
-    if subject.is_panel:
-        return bundles_dir / PANELS_SUBDIR / subject.root_key
-    return bundles_dir / subject.root_key
+    return _root_dir(bundles_dir, subject.root_key, is_panel=subject.is_panel)
 
 
 def bundle_path(
-    bundles_dir: Path, accession: str, bundle: str, *, is_panel: bool = False
+    bundles_dir: Path, root_key: str, bundle: str, *, is_panel: bool = False
 ) -> Path:
     """Where a bundle's manifest belongs:
     bundles_dir/<accession>/<bundle_id>.json or
     bundles_dir/panels/<panel_id>/<bundle_id>.json."""
-    base = (
-        bundles_dir / PANELS_SUBDIR / accession if is_panel else bundles_dir / accession
-    )
-    return base / f"{bundle}.json"
+    return _root_dir(bundles_dir, root_key, is_panel=is_panel) / f"{bundle}.json"
 
 
 def manifest_path(bundles_dir: Path, manifest: BundleManifest) -> Path:
@@ -63,16 +63,14 @@ def recipe_lock_path(
     bundles_dir: Path,
     producer_id: str,
     version: int,
-    accession: str,
+    root_key: str,
     recipe: str,
     *,
     is_panel: bool = False,
 ) -> Path:
     """The lock a publish of this recipe holds: a dotfile, not .json, so
     nothing reading the bundles dir takes it for a manifest."""
-    base = (
-        bundles_dir / PANELS_SUBDIR / accession if is_panel else bundles_dir / accession
-    )
+    base = _root_dir(bundles_dir, root_key, is_panel=is_panel)
     return base / f".{producer_id}-v{version}-{recipe}.lock"
 
 
@@ -131,7 +129,7 @@ def manifests_for_recipe(
     """
     panel_flag = subject.is_panel if subject is not None else is_panel
     root = subject.root_key if subject is not None else accession
-    directory = bundles_dir / PANELS_SUBDIR / root if panel_flag else bundles_dir / root
+    directory = _root_dir(bundles_dir, root, is_panel=panel_flag)
     prefix = recipe_id_prefix(producer_id, version, root, recipe)
     found = []
     for path in _named(directory, prefix):
@@ -181,28 +179,33 @@ def manifests_for_subject(
 def _dump_manifest(manifest: BundleManifest) -> str:
     """Serialize a manifest cleanly, keeping schema_version 1 byte-identical to
     earlier manifests by omitting empty/absent v2 and optional fields."""
-    data = manifest.model_dump(mode="json")
-    subject = data["subject"]
+    exclude: Dict[str, Any] = {}
     if manifest.subject.is_panel:
-        subject.pop("assembly", None)
-        subject.pop("compared_to", None)
+        exclude["subject"] = {"assembly", "compared_to"}
     else:
-        subject.pop("panel", None)
+        subject_excl = {"panel"}
         if manifest.subject.compared_to is None:
-            subject.pop("compared_to", None)
-    recipe = data["recipe"]
+            subject_excl.add("compared_to")
+        exclude["subject"] = subject_excl
+    recipe_excl: Dict[str, Any] = {}
     if not manifest.recipe.collections:
-        recipe.pop("collections", None)
+        recipe_excl["collections"] = True
     if not manifest.recipe.parameters:
-        recipe.pop("parameters", None)
+        recipe_excl["parameters"] = True
     if not manifest.recipe.omitted_inputs:
-        recipe.pop("omitted_inputs", None)
-    for inp in recipe.get("inputs", {}).values():
-        if inp.get("upstream_bundle_id") is None:
-            inp.pop("upstream_bundle_id", None)
+        recipe_excl["omitted_inputs"] = True
+    no_upstream = {
+        label: {"upstream_bundle_id"}
+        for label, inp in manifest.recipe.inputs.items()
+        if inp.upstream_bundle_id is None
+    }
+    if no_upstream:
+        recipe_excl["inputs"] = no_upstream
+    if recipe_excl:
+        exclude["recipe"] = recipe_excl
     if manifest.properties is None:
-        data.pop("properties", None)
-    return json.dumps(data, indent=2) + "\n"
+        exclude["properties"] = True
+    return manifest.model_dump_json(indent=2, exclude=exclude or None) + "\n"
 
 
 def write_manifest(manifest: BundleManifest, path: Path) -> Path:
