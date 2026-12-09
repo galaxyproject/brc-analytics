@@ -497,24 +497,19 @@ describe("GeneDetailView's protein name", () => {
 });
 
 describe("GeneDetailView's Analyze this gene section", () => {
-  it("links to Logan Search with the gene's DNA", () => {
+  it("links to Logan Search for the gene", () => {
     renderGene(GENE);
     const link = screen.getByRole("link", { name: "Search with Logan" });
     expect(link).toHaveAttribute("href", `/logan-search?gene=${GENE.geneUid}`);
     expect(link).not.toHaveAttribute("target");
   });
 
-  it.each([
-    [1869, "Uses the gene's longest coding sequence, 1,869 bases."],
-    [5000, "Uses the gene's longest coding sequence, 5,000 bases."],
-    [
-      8178,
-      "This gene's longest coding sequence is 8,178 bases. Logan Search takes up to 5,000, so it uses the first 5,000.",
-    ],
-  ])("says how much of %i bases is used", (codingDnaBases, text) => {
-    renderGene({ ...GENE, codingDnaBases });
+  it("says the search uses the whole of the gene's longest coding sequence", () => {
+    renderGene({ ...GENE, codingDnaBases: 8178 });
     const section = screen.getByRole("region", { name: "Analyze this gene" });
-    expect(section).toHaveTextContent(text);
+    expect(section).toHaveTextContent(
+      "Uses the gene's longest coding sequence, 8,178 bases."
+    );
   });
 
   it("isn't shown for a gene with no coding DNA", () => {

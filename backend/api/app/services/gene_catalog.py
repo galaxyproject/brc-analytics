@@ -23,12 +23,7 @@ from uuid import UUID
 
 import duckdb
 
-from app.models.genes import (
-    Gene,
-    GeneCodingDna,
-    GeneSearchResult,
-    GeneSnapshotInfo,
-)
+from app.models.genes import Gene, GeneSearchResult, GeneSnapshotInfo
 from app.services.gene_snapshot import (
     DownloadStopped,
     SnapshotRejected,
@@ -139,7 +134,7 @@ ORDER BY protein_accession NULLS LAST, gff3_row_id
 
 # From the annotation set version _GENE_SQL reads the gene from.
 _CODING_DNA_SQL = """
-SELECT c.dna
+SELECT coalesce(g.locus_tag, g.name) AS label, c.bases, c.dna
 FROM gene g
 JOIN annotation_set_version v ON v.asv_id = g.asv_id
 LEFT JOIN coding_dna c ON c.gene_uid = g.gene_uid AND c.asv_id = g.asv_id
@@ -429,13 +424,15 @@ class GeneCatalogService:
             }
         )
 
-    def get_coding_dna(self, gene_uid: UUID) -> Optional[GeneCodingDna]:
-        """The gene's coding DNA, or None if the snapshot has none for it."""
+    def get_coding_dna(self, gene_uid: UUID) -> Optional[str]:
+        """The gene's longest coding sequence, whole, as one FASTA record named
+        after the gene; None if the snapshot has none for it."""
         with self._cursor() as cur:
-            rows = _records(cur.execute(_CODING_DNA_SQL, [gene_uid]))
-        if not rows or rows[0]["dna"] is None:
+            row = cur.execute(_CODING_DNA_SQL, [gene_uid]).fetchone()
+        if row is None or row[2] is None:
             return None
-        return GeneCodingDna.model_validate({**rows[0], "gene_uid": gene_uid})
+        label, bases, dna = row
+        return f">{label} longest coding sequence, {bases} bases\n{dna}\n"
 
     def search_words(self, query: str) -> List[str]:
         """The words of a query that search matches, normalized as the

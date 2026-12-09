@@ -226,14 +226,19 @@ export interface KmindexJobStatus {
   stderr?: string;
 }
 
-export interface KmindexSubmission {
+interface KmindexSettings {
   indexes: string[];
   // Email this address once the search finishes. Anonymous searches only.
   notify_email?: string;
-  sequence: string;
   threshold: number;
   zvalue: number;
 }
+
+// What to search for: a FASTA sequence, or a gene whose DNA the backend looks
+// up.
+type KmindexQuery = { gene_uid: string } | { sequence: string };
+
+export type KmindexSubmission = KmindexQuery & KmindexSettings;
 
 interface KmindexSearchState {
   error: string | null;
@@ -605,8 +610,8 @@ function syncHoldParam(holdId: string | null): void {
 
 /**
  * Drives a Logan/kmindex sequence search: lists the available indexes, submits
- * a FASTA query, polls the resulting Galaxy job, and pages through the merged
- * hits once it completes.
+ * a FASTA query or a gene, polls the resulting Galaxy job, and pages through
+ * the merged hits once it completes.
  * @param filterQuery - f.* filter parameters as a query string, sent with
  * every results request; "" (the default) sends exactly what it always has.
  * @returns Search state and actions.
@@ -1271,8 +1276,9 @@ export const useKmindexSearch = (
       const generation = pollGenerationRef.current;
 
       try {
+        const route = "gene_uid" in submission ? "submit-gene" : "submit";
         const answer = await ky
-          .post(`${API_BASE_URL}/galaxy/kmindex/submit`, {
+          .post(`${API_BASE_URL}/galaxy/kmindex/${route}`, {
             credentials: "include",
             json: submission,
             timeout: 120000,

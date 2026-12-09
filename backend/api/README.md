@@ -85,7 +85,6 @@ Read from the gene snapshot (see [Gene data (local)](#gene-data-local)); 503 whi
 
 - `GET /api/v1/genes/search?q=&assembly=&limit=` - Genes found by the start of their locus tag, name, symbol, old locus tag, NCBI Gene ID, transcript ID or protein accession (accessions with or without their version), or of a word of the products of their transcripts or coding sequences. Case-insensitive, and surrounding punctuation is ignored; with several words, each must match, the last as a prefix, except stop words and words of 1 or 2 characters, which are left out. Best match first, each gene once, with what it matched on; `limit` is 10 by default and at most 50, and `truncated` says there were more.
 - `GET /api/v1/genes/{gene_uid}` - One gene
-- `GET /api/v1/genes/{gene_uid}/coding-dna` - A gene's longest coding sequence, without introns; 404 when the gene has none
 - `GET /api/v1/genes/{gene_uid}/bionym` - The claims in a gene's BioNym graph
 
 ### Assets
@@ -104,6 +103,13 @@ The three file routes answer HEAD too.
 
 - `GET /api/docs` - Interactive Swagger UI
 - `GET /api/redoc` - ReDoc API documentation
+
+### Logan search submission
+
+- `POST /api/v1/galaxy/kmindex/submit` - search for a sequence, up to 5,000 bases
+- `POST /api/v1/galaxy/kmindex/submit-gene` - search for a gene, by its
+  `gene_uid`. Its longest coding sequence is read from the gene snapshot and
+  sent whole, whatever its length; 404 when the gene has none.
 
 ### Logan search downloads
 

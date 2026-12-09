@@ -241,37 +241,35 @@ def test_a_gene_with_no_transcripts_or_coding_sequences(
     assert (gene["transcripts"], gene["codingSequences"]) == ([], [])
 
 
-def test_coding_dna(gene_client, gene_uid):
+def test_coding_dna(gene_client, gene_service, gene_uid):
     uid = gene_uid("PF3D7_1133400")
-    response = gene_client.get(f"/api/v1/genes/{uid}/coding-dna")
-    assert response.status_code == 200
-    body = response.json()
-    dna = body.pop("dna")
-    assert body == {"geneUid": str(uid)}
+    header, dna = gene_service.get_coding_dna(uid).splitlines()
+    assert header == ">PF3D7_1133400 longest coding sequence, 1869 bases"
     gene = gene_client.get(f"/api/v1/genes/{uid}").json()["gene"]
     assert len(dna) == gene["codingDnaBases"] == 1869
     assert dna.startswith("ATGAGAAAATTATACTGCGTATTA")
     assert dna.endswith("TAA")
 
 
-def test_a_gene_without_coding_dna(gene_client, gene_uid):
+def test_coding_dna_of_a_gene_with_no_locus_tag(tmp_path, gene_snapshot_path, gene_uid):
+    uid = gene_uid("PF3D7_1133400")
+    service = altered_snapshot(
+        tmp_path,
+        gene_snapshot_path,
+        f"UPDATE gene SET locus_tag = NULL WHERE gene_uid = '{uid}'",
+    )
+    assert service.get_coding_dna(uid).startswith(">AMA1 longest")
+
+
+def test_a_gene_without_coding_dna(gene_client, gene_service, gene_uid):
     uid = gene_uid("PF3D7_0203500")
     gene = gene_client.get(f"/api/v1/genes/{uid}").json()["gene"]
     assert gene["codingDnaBases"] is None
-    response = gene_client.get(f"/api/v1/genes/{uid}/coding-dna")
-    assert response.status_code == 404
-    assert response.json()["detail"] == f"Gene {uid} has no coding DNA"
+    assert gene_service.get_coding_dna(uid) is None
 
 
-def test_coding_dna_of_an_unknown_gene(gene_client):
-    response = gene_client.get(f"/api/v1/genes/{uuid.uuid4()}/coding-dna")
-    assert response.status_code == 404
-
-
-def test_coding_dna_without_a_snapshot(tmp_path):
-    service = GeneCatalogService.local(str(tmp_path / "none.duckdb"), "")
-    response = make_client(service).get(f"/api/v1/genes/{uuid.uuid4()}/coding-dna")
-    assert response.status_code == 503
+def test_coding_dna_of_an_unknown_gene(gene_service):
+    assert gene_service.get_coding_dna(uuid.uuid4()) is None
 
 
 def test_concurrent_requests(gene_service, gene_uid):

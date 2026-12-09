@@ -4,7 +4,6 @@ import { waitForBrowserId } from "@repo/shared/services/assistant-api-client";
 import {
   type BionymClaims,
   type BionymGraph,
-  type GeneCodingDna,
   type GeneResponse,
   type GeneSearchResponse,
 } from "@repo/shared/services/genes/types";
@@ -116,18 +115,6 @@ export const apiClient = {
     // ky doesn't retry; useGeneBionymGraph's query does.
     return httpClient
       .get(`genes/${encodeURIComponent(geneUid)}/bionym/graph`, {
-        retry: 0,
-        signal,
-      })
-      .json();
-  },
-  getGeneCodingDna: async (
-    geneUid: string,
-    signal?: AbortSignal
-  ): Promise<GeneCodingDna> => {
-    // ky doesn't retry; useGeneCodingDna's query does.
-    return httpClient
-      .get(`genes/${encodeURIComponent(geneUid)}/coding-dna`, {
         retry: 0,
         signal,
       })

@@ -1,13 +1,10 @@
 import { type JSX, useCallback, useEffect, useRef } from "react";
-import {
-  LoganSearchForm,
-  type LoganSearchFormInitial,
-} from "./LoganSearchForm/loganSearchForm";
+import { LoganSearchForm } from "./LoganSearchForm/loganSearchForm";
 import { LoganSearchHistory } from "./LoganSearchHistory/loganSearchHistory";
 import { type RecentSearch } from "./LoganSearchHistory/recentSearches";
 import { useRecentSearches } from "./LoganSearchHistory/useRecentSearches";
 import { LoganSearchJob } from "./LoganSearchJob/loganSearchJob";
-import { type LoganSearchRoutes } from "./types";
+import { type LoganSearchGene, type LoganSearchRoutes } from "./types";
 import { useLoganSearch } from "./useLoganSearch";
 
 /**
@@ -25,8 +22,8 @@ function revealElement(element: HTMLElement | null): void {
 }
 
 interface LoganSearchProps {
-  // What the form starts with instead of the sample query; read on mount only.
-  initial?: LoganSearchFormInitial;
+  // The gene to search for, instead of a pasted sequence.
+  gene?: LoganSearchGene;
   routes: LoganSearchRoutes;
 }
 
@@ -35,12 +32,12 @@ interface LoganSearchProps {
  * results, cohort and recent searches. The Logan site splits the form and the
  * results across two pages instead and builds them from the same parts.
  * @param props - Component props.
- * @param props.initial - What the form starts with, if not the sample query.
+ * @param props.gene - The gene to search for, if not a pasted sequence.
  * @param props.routes - Where the search links to on the mounting site.
  * @returns The search.
  */
 export const LoganSearch = ({
-  initial,
+  gene,
   routes,
 }: LoganSearchProps): JSX.Element => {
   const { filtering, filtersEnabled, search } = useLoganSearch();
@@ -104,11 +101,7 @@ export const LoganSearch = ({
 
   return (
     <div>
-      <LoganSearchForm
-        initial={initial}
-        onSubmitted={onSubmitted}
-        search={search}
-      />
+      <LoganSearchForm gene={gene} onSubmitted={onSubmitted} search={search} />
       <LoganSearchJob
         assistantHref={routes.assistantHref}
         filtering={filtering}

@@ -1,17 +1,20 @@
-import { LOGAN_ROUTES } from "@brc/views/LoganSearchView/constants";
-import { getGeneSearch } from "@brc/views/LoganSearchView/utils";
+import {
+  GENE_INDEXES,
+  LOGAN_ROUTES,
+} from "@brc/views/LoganSearchView/constants";
 import { Alert, Link, Typography } from "@mui/material";
 import { LoganSearch } from "@repo/shared/components/LoganSearch/loganSearch";
-import { useGeneCodingDna } from "@repo/shared/hooks/useGeneCodingDna";
+import { useGene } from "@repo/shared/hooks/useGene";
 import { ROUTES } from "@repo/shared/routes/constants";
-import { geneTitle } from "@repo/shared/services/genes/label";
+import { geneLabel, geneTitle } from "@repo/shared/services/genes/label";
+import { formatNumber } from "@repo/shared/viewModelBuilders/viewModelBuilders";
 import NextLink from "next/link";
-import { Fragment, type JSX } from "react";
+import { type JSX } from "react";
 import { type GeneLoganSearchProps } from "./types";
 
 /**
- * Logan Search with a gene's coding DNA filled in, ready to send. If the DNA
- * can't be loaded, it says so above the usual form.
+ * Logan Search for a gene's longest coding sequence, ready to send. The backend
+ * looks the sequence up, so the form names the gene and has no box to paste in.
  * @param props - Component props.
  * @param props.geneUid - The gene's UID.
  * @returns The search.
@@ -19,36 +22,53 @@ import { type GeneLoganSearchProps } from "./types";
 export const GeneLoganSearch = ({
   geneUid,
 }: GeneLoganSearchProps): JSX.Element => {
-  const result = useGeneCodingDna(geneUid);
+  const result = useGene(geneUid);
   if (result.status === "loading")
-    return <Typography>Loading the gene&apos;s DNA…</Typography>;
-  if (result.status === "unavailable")
+    return <Typography>Loading the gene…</Typography>;
+  const ownSequenceLink = (
+    <Link component={NextLink} href={LOGAN_ROUTES.searchPath}>
+      Paste your own sequence instead
+    </Link>
+  );
+  if (result.status !== "found")
     return (
-      <Fragment>
-        <Alert severity="warning">
-          The gene&apos;s DNA couldn&apos;t be loaded. You can paste a sequence
-          below instead.
-        </Alert>
-        <LoganSearch routes={LOGAN_ROUTES} />
-      </Fragment>
+      <Alert severity="warning">
+        The gene couldn&apos;t be loaded. {ownSequenceLink}.
+      </Alert>
     );
-  const { codingDna, gene } = result;
+  const { gene } = result;
+  if (gene.codingDnaBases === null)
+    return (
+      <Alert severity="info">
+        {geneTitle(gene)} has no coding sequence to search for.{" "}
+        {ownSequenceLink}.
+      </Alert>
+    );
   return (
-    <Fragment>
-      <Typography>
-        Filled in with the coding DNA of{" "}
-        <Link
-          component={NextLink}
-          href={`${ROUTES.GENE_DETAIL}?uid=${geneUid}`}
-        >
-          {geneTitle(gene)}
-        </Link>
-        , {gene.organism.name}.
-      </Typography>
-      <LoganSearch
-        initial={getGeneSearch(gene, codingDna)}
-        routes={LOGAN_ROUTES}
-      />
-    </Fragment>
+    <LoganSearch
+      gene={{
+        indexes: GENE_INDEXES,
+        name: geneLabel(gene),
+        summary: (
+          <div>
+            <Typography>
+              <Link
+                component={NextLink}
+                href={`${ROUTES.GENE_DETAIL}?uid=${geneUid}`}
+              >
+                {geneTitle(gene)}
+              </Link>
+              , {gene.organism.name}
+            </Typography>
+            <Typography color="textSecondary" variant="body2">
+              The gene&apos;s longest coding sequence,{" "}
+              {formatNumber(gene.codingDnaBases)} bases. {ownSequenceLink}.
+            </Typography>
+          </div>
+        ),
+        uid: geneUid,
+      }}
+      routes={LOGAN_ROUTES}
+    />
   );
 };

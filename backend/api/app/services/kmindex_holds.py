@@ -15,7 +15,7 @@ from app.core.config import get_settings
 from app.core.galaxy_credential import GalaxyCredential
 from app.db.crud import get_hold, hold_search, waiting_hold
 from app.db.session import db_session
-from app.models.galaxy import KmindexHoldStatus, KmindexQuerySubmission
+from app.models.galaxy import KmindexHoldStatus, KmindexSearch
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ def can_hold(credential: Optional[GalaxyCredential]) -> bool:
 
 
 async def hold_for_outage(
-    search_key: str, submission: KmindexQuerySubmission, *, maybe_sent: bool = False
+    search_key: str, submission: KmindexSearch, *, maybe_sent: bool = False
 ) -> Optional[uuid.UUID]:
     """
     Keep the search to send later.

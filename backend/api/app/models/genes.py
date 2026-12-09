@@ -109,13 +109,6 @@ class GeneResponse(_CamelModel):
     gene: Gene
 
 
-class GeneCodingDna(_CamelModel):
-    """A gene's coding DNA: its longest coding sequence, without introns."""
-
-    gene_uid: UUID
-    dna: str
-
-
 class GeneSearchMatch(_CamelModel):
     """What a search matched a gene on."""
 

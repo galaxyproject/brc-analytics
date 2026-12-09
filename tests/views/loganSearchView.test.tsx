@@ -2,7 +2,8 @@ import { LoganSearchView } from "@brc/views/LoganSearchView/loganSearchView";
 import { ThemeProvider as EmotionThemeProvider } from "@emotion/react";
 import { createTheme, ThemeProvider } from "@mui/material";
 import { LOGAN_EXAMPLES } from "@repo/shared/components/LoganSearch/LoganSearchForm/examples";
-import { type GeneCodingDnaState } from "@repo/shared/hooks/useGeneCodingDna";
+import { readRecentSearches } from "@repo/shared/components/LoganSearch/LoganSearchHistory/recentSearches";
+import { type GeneState } from "@repo/shared/hooks/useGene";
 import { type Gene } from "@repo/shared/services/genes/types";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import ky from "ky";
@@ -35,9 +36,9 @@ jest.mock("next/router", () => ({
 }));
 
 // The gene the page asks for, and the answer.
-const mockUseGeneCodingDna = jest.fn();
-jest.mock("@repo/shared/hooks/useGeneCodingDna", () => ({
-  useGeneCodingDna: (uid: string): unknown => mockUseGeneCodingDna(uid),
+const mockUseGene = jest.fn();
+jest.mock("@repo/shared/hooks/useGene", () => ({
+  useGene: (uid: string): unknown => mockUseGene(uid),
 }));
 
 jest.mock("@repo/shared/components/layout/SectionHero/sectionHero", () => ({
@@ -49,20 +50,15 @@ const theme = createTheme();
 const mockKy = ky as unknown as { get: jest.Mock; post: jest.Mock };
 
 const UID = "aa81e668-721e-5480-89ab-ee319c445b75";
-// As long as Pvs230's coding DNA.
-const DNA = "ACGTTGCA".repeat(1023).slice(0, 8178);
-const FOUND: GeneCodingDnaState = {
-  codingDna: { dna: DNA, geneUid: UID },
-  gene: {
-    geneUid: UID,
-    locusTag: "PVP01_0415800",
-    name: "PVP01_0415800",
-    organism: { name: "Plasmodium vivax" },
-    symbol: null,
-  } as Gene,
-  status: "found",
-};
-const SEQUENCE = `>PVP01_0415800 coding DNA, bases 1-5000 of 8178\n${DNA.slice(0, 5000)}`;
+const GENE = {
+  codingDnaBases: 8178,
+  geneUid: UID,
+  locusTag: "PVP01_0415800",
+  name: "PVP01_0415800",
+  organism: { name: "Plasmodium vivax" },
+  symbol: null,
+} as Gene;
+const FOUND: GeneState = { gene: GENE, status: "found" };
 const SAMPLE = LOGAN_EXAMPLES[0].sequence;
 
 /**
@@ -96,20 +92,29 @@ async function renderPage(
 }
 
 /**
- * The search form's text box.
- * @returns The box.
+ * What is in the search form's box for a sequence.
+ * @returns The sequence, or undefined when there is no box.
  */
-function getQueryBox(): HTMLTextAreaElement {
-  const box = screen
-    .getAllByRole<HTMLTextAreaElement>("textbox")
-    .find(({ value }) => value.startsWith(">"));
-  if (!box) throw new Error("No query box");
-  return box;
+function getPastedSequence(): string | undefined {
+  return screen
+    .queryAllByRole<HTMLTextAreaElement>("textbox")
+    .find(({ value }) => value.startsWith(">"))?.value;
+}
+
+/**
+ * Send the search.
+ */
+async function clickSearch(): Promise<void> {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Search Logan" }));
+  });
 }
 
 beforeEach(() => {
   window.localStorage.clear();
-  mockUseGeneCodingDna.mockReset().mockReturnValue(FOUND);
+  // A search that was sent leaves its job in the address.
+  window.history.replaceState(null, "", "/logan-search");
+  mockUseGene.mockReset().mockReturnValue(FOUND);
   mockKy.post.mockReset().mockReturnValue({
     json: () => Promise.resolve({ job_id: "1", status: "submitted" }),
   });
@@ -130,55 +135,93 @@ beforeEach(() => {
 describe("LoganSearchView", () => {
   it("starts with the sample query, and asks for no gene, without ?gene=", async () => {
     await renderPage({});
-    expect(getQueryBox().value).toBe(SAMPLE);
-    expect(mockUseGeneCodingDna).not.toHaveBeenCalled();
-    expect(screen.queryByText(/Filled in with/)).not.toBeInTheDocument();
+    expect(getPastedSequence()).toBe(SAMPLE);
+    expect(mockUseGene).not.toHaveBeenCalled();
   });
 
-  it("fills in the gene's DNA and names the gene", async () => {
+  it("names the gene and the length of its sequence, with no box to paste in", async () => {
     await renderPage({ gene: UID });
-    expect(mockUseGeneCodingDna).toHaveBeenCalledWith(UID);
-    expect(getQueryBox().value).toBe(SEQUENCE);
+    expect(mockUseGene).toHaveBeenCalledWith(UID);
     const link = screen.getByRole("link", { name: "PVP01_0415800" });
     expect(link).toHaveAttribute("href", `/data/genes/detail?uid=${UID}`);
     expect(link.parentElement).toHaveTextContent(
-      /^Filled in with the coding DNA of PVP01_0415800, Plasmodium vivax\.$/
+      /^PVP01_0415800, Plasmodium vivax$/
     );
+    expect(
+      screen.getByText(/longest coding sequence, 8,178 bases\./)
+    ).toBeInTheDocument();
+    expect(getPastedSequence()).toBeUndefined();
+    expect(screen.queryByText("Examples")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Load FASTA/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Paste your own sequence instead" })
+    ).toHaveAttribute("href", "/logan-search");
   });
 
-  it.each([
-    [1869, "bases 1-1869 of 1869"],
-    [5000, "bases 1-5000 of 5000"],
-    [5001, "bases 1-5000 of 5001"],
-  ])("fills in up to 5,000 of %i bases", async (bases, range) => {
-    const dna = DNA.slice(0, bases);
-    mockUseGeneCodingDna.mockReturnValue({
-      ...FOUND,
-      codingDna: { dna, geneUid: UID },
-    });
-    await renderPage({ gene: UID });
-    expect(getQueryBox().value).toBe(
-      `>PVP01_0415800 coding DNA, ${range}\n${dna.slice(0, 5000)}`
-    );
-  });
-
-  it("fills it in when the router's query comes after the first render", async () => {
+  it("shows the gene when the router's query comes after the first render", async () => {
     const navigate = await renderPage({});
-    expect(getQueryBox().value).toBe(SAMPLE);
+    expect(getPastedSequence()).toBe(SAMPLE);
     await navigate({ gene: UID });
-    expect(getQueryBox().value).toBe(SEQUENCE);
+    expect(getPastedSequence()).toBeUndefined();
+    await navigate({});
+    expect(getPastedSequence()).toBe(SAMPLE);
   });
 
-  it("sends nothing until asked, then the DNA and the two indexes", async () => {
+  it("sends nothing until asked, then the gene's ID and the two indexes", async () => {
     await renderPage({ gene: UID });
     expect(mockKy.post).not.toHaveBeenCalled();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Search Logan" }));
-    });
+    await clickSearch();
     expect(mockKy.post).toHaveBeenCalledTimes(1);
-    expect(mockKy.post.mock.calls[0][1].json).toEqual({
+    const [url, { json }] = mockKy.post.mock.calls[0];
+    expect(url).toMatch(/\/galaxy\/kmindex\/submit-gene$/);
+    expect(json).toEqual({
+      gene_uid: UID,
       indexes: ["GENOMIC_INV", "TRANSCRIPTOMIC_INV"],
-      sequence: SEQUENCE,
+      threshold: 0.5,
+      zvalue: 6,
+    });
+  });
+
+  it("lists a gene's search by the gene's name", async () => {
+    await renderPage({ gene: UID });
+    await clickSearch();
+    expect(readRecentSearches()).toEqual({
+      searches: [
+        {
+          indexes: ["GENOMIC_INV", "TRANSCRIPTOMIC_INV"],
+          jobId: "1",
+          queryName: "PVP01_0415800",
+          submittedAt: expect.any(String),
+          threshold: 0.5,
+        },
+      ],
+      status: "ok",
+    });
+  });
+
+  it("starts again for another gene", async () => {
+    const other = "03d42699-47fc-5cfb-b7ac-985e170b5e9e";
+    const navigate = await renderPage({ gene: UID });
+    await clickSearch();
+    expect(
+      screen.queryByRole("button", { name: "Search Logan" })
+    ).not.toBeInTheDocument();
+    window.history.replaceState(null, "", `/logan-search?gene=${other}`);
+    await navigate({ gene: other });
+    await clickSearch();
+    expect(mockKy.post.mock.calls.map(([, { json }]) => json.gene_uid)).toEqual(
+      [UID, other]
+    );
+  });
+
+  it("sends a pasted sequence as it is, without a gene", async () => {
+    await renderPage({});
+    await clickSearch();
+    const [url, { json }] = mockKy.post.mock.calls[0];
+    expect(url).toMatch(/\/galaxy\/kmindex\/submit$/);
+    expect(json).toEqual({
+      indexes: ["GENOMIC_INV"],
+      sequence: SAMPLE,
       threshold: 0.5,
       zvalue: 6,
     });
@@ -200,26 +243,38 @@ describe("LoganSearchView", () => {
     expect(screen.getByText(/^Searching \d/)).toHaveTextContent(indexes);
   });
 
-  it("says the gene's DNA is loading, with no form to fill in yet", async () => {
-    mockUseGeneCodingDna.mockReturnValue({ status: "loading" });
+  it.each<[string, GeneState, string]>([
+    ["is loading", { status: "loading" }, "Loading the gene…"],
+    [
+      "can't be loaded",
+      { status: "unavailable" },
+      "The gene couldn't be loaded. Paste your own sequence instead.",
+    ],
+    [
+      "doesn't exist",
+      { status: "not_found" },
+      "The gene couldn't be loaded. Paste your own sequence instead.",
+    ],
+    [
+      "has no coding sequence",
+      { gene: { ...GENE, codingDnaBases: null }, status: "found" },
+      "PVP01_0415800 has no coding sequence to search for. Paste your own sequence instead.",
+    ],
+  ])("says so, with no form, when the gene %s", async (_, state, text) => {
+    mockUseGene.mockReturnValue(state);
     await renderPage({ gene: UID });
-    expect(screen.getByText("Loading the gene's DNA…")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-  });
-
-  it("says so above the usual form when the DNA can't be loaded", async () => {
-    mockUseGeneCodingDna.mockReturnValue({ status: "unavailable" });
-    await renderPage({ gene: UID });
-    expect(screen.getByText(/DNA couldn't be loaded/)).toBeInTheDocument();
-    expect(getQueryBox().value).toBe(SAMPLE);
+    expect(document.body).toHaveTextContent(text);
+    expect(
+      screen.queryByRole("button", { name: "Search Logan" })
+    ).not.toBeInTheDocument();
   });
 
   it.each(["job", "request", "hold"])(
     "ignores the gene on a link that has ?%s= too",
     async (param) => {
       await renderPage({ gene: UID, [param]: "1" });
-      expect(mockUseGeneCodingDna).not.toHaveBeenCalled();
-      expect(getQueryBox().value).toBe(SAMPLE);
+      expect(mockUseGene).not.toHaveBeenCalled();
+      expect(getPastedSequence()).toBe(SAMPLE);
     }
   );
 });

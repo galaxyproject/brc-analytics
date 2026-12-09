@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 from app.core.cache import CacheService
 from app.core.galaxy_credential import GalaxyCredential
-from app.models.galaxy import KmindexQuerySubmission
+from app.models.galaxy import KmindexSearch
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ async def held_request_ids(cache: CacheService, limit: int) -> list[str]:
 async def remember(
     cache: CacheService,
     tool_request_id: str,
-    submission: KmindexQuerySubmission,
+    submission: KmindexSearch,
     credential: Optional[GalaxyCredential],
     search: str,
 ) -> None:
