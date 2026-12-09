@@ -55,6 +55,7 @@ from app.models.assets import (
     BundleFile,
     BundleIndexFile,
     BundleManifest,
+    DatasetProducerInput,
     GalaxyRun,
     InputDigest,
     InputSource,
@@ -351,15 +352,20 @@ def check_subject(
     return subject
 
 
-def _check_supported_inputs(producer: Producer) -> None:
+def _dataset_inputs(producer: Producer) -> List[DatasetProducerInput]:
+    """Return all inputs when every input is a required single dataset, or
+    raise InputError until panel/collection/parameter publishing lands."""
     unsupported = [
-        i.label for i in producer.inputs if i.kind != "dataset" or i.optional
+        i.label
+        for i in producer.inputs
+        if not isinstance(i, DatasetProducerInput) or i.optional
     ]
     if unsupported:
         raise InputError(
             f"{producer.id} v{producer.version} has unsupported input(s) "
             f"{', '.join(unsupported)}"
         )
+    return [i for i in producer.inputs if isinstance(i, DatasetProducerInput)]
 
 
 def check_run_request(
@@ -376,7 +382,7 @@ def check_run_request(
     a file or a URL a manifest can record. Needs no Galaxy, so a batch can
     check all its items before running any."""
     subject = check_subject(producer, assemblies, accession, compared_to)
-    _check_supported_inputs(producer)
+    _dataset_inputs(producer)
     try:
         bound = bound_inputs(producer, subject, gene_models=gene_models)
     except RegistryError as exc:
@@ -759,8 +765,7 @@ class AssetPublisher:
         logger.info("Created history %s", history_id)
 
         datasets: Dict[str, Dict[str, Any]] = {}
-        for spec in producer.inputs:
-            assert spec.datatype is not None
+        for spec in _dataset_inputs(producer):
             if spec.label in bound:
                 dataset = self._upload(
                     history_id, bound[spec.label][1], spec.datatype, decompress=True
@@ -1039,7 +1044,7 @@ class AssetPublisher:
         compared assembly, must have been fetched from exactly the URL that
         accession names.
         """
-        _check_supported_inputs(producer)
+        _dataset_inputs(producer)
         entries = list((invocation.get("inputs") or {}).values())
         refs = {entry.get("label"): entry for entry in entries}
         expected = {i.label for i in producer.inputs}

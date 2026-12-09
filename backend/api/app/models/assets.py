@@ -31,12 +31,14 @@ from pydantic import (
     AwareDatetime,
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     SerializationInfo,
     SerializerFunctionWrapHandler,
     StrictBool,
     StrictInt,
     StrictStr,
+    Tag,
     model_serializer,
     model_validator,
 )
@@ -130,14 +132,18 @@ class ProducerWorkflow(_Record):
 
 # Where a producer input comes from: given by whoever runs the producer, or
 # bound to the assembly / compared assembly / panel via the catalog.
-OPERATOR_SOURCE = "operator"
-ASSEMBLY_FASTA_SOURCE = "assembly_fasta"
-COMPARED_ASSEMBLY_FASTA_SOURCE = "compared_assembly_fasta"
-COMPARED_GENE_MODEL_GTF_SOURCE = "compared_gene_model_gtf"
-PANEL_ASSEMBLY_FASTAS_SOURCE = "panel_assembly_fastas"
-BUNDLE_OUTPUT_SOURCE = "bundle_output"
-PANEL_ID_SOURCE = "panel_id"
-PANEL_REFERENCE_LABEL_SOURCE = "panel_reference_label"
+OPERATOR_SOURCE: Literal["operator"] = "operator"
+ASSEMBLY_FASTA_SOURCE: Literal["assembly_fasta"] = "assembly_fasta"
+COMPARED_ASSEMBLY_FASTA_SOURCE: Literal["compared_assembly_fasta"] = (
+    "compared_assembly_fasta"
+)
+COMPARED_GENE_MODEL_GTF_SOURCE: Literal["compared_gene_model_gtf"] = (
+    "compared_gene_model_gtf"
+)
+PANEL_ASSEMBLY_FASTAS_SOURCE: Literal["panel_assembly_fastas"] = "panel_assembly_fastas"
+BUNDLE_OUTPUT_SOURCE: Literal["bundle_output"] = "bundle_output"
+PANEL_ID_SOURCE: Literal["panel_id"] = "panel_id"
+PANEL_REFERENCE_LABEL_SOURCE: Literal["panel_reference_label"] = "panel_reference_label"
 PANEL_ONLY_SOURCES = frozenset(
     {
         PANEL_ASSEMBLY_FASTAS_SOURCE,
@@ -153,15 +159,17 @@ GENE_MODEL_GTF_DATATYPE = "gtf"
 
 ProducerInputKind = Literal["dataset", "collection", "parameter"]
 ProducerParameterType = Literal["string", "integer", "boolean"]
-ProducerInputSource = Literal[
+DatasetInputSource = Literal[
     "operator",
     "assembly_fasta",
     "compared_assembly_fasta",
     "compared_gene_model_gtf",
-    "panel_assembly_fastas",
     "bundle_output",
-    "panel_id",
-    "panel_reference_label",
+]
+CollectionInputSource = Literal["operator", "panel_assembly_fastas"]
+ParameterInputSource = Literal["operator", "panel_id", "panel_reference_label"]
+ProducerInputSource = Union[
+    DatasetInputSource, CollectionInputSource, ParameterInputSource
 ]
 MatchPanelMembers = Literal["none", "exact", "subset"]
 # Strict workflow parameter scalar: bool, int (not bool), or str.
@@ -332,105 +340,20 @@ def _parameter_type_name(value: Any, where: str) -> ProducerParameterType:
     )
 
 
-class ProducerInput(_Record):
-    """A workflow input the publisher must supply."""
+class DatasetProducerInput(_Record):
+    """A single-dataset workflow input the publisher must supply."""
 
+    kind: Literal["dataset"] = "dataset"
     label: Label
-    kind: ProducerInputKind = "dataset"
-    datatype: Optional[Datatype] = None
-    source: ProducerInputSource = OPERATOR_SOURCE
+    datatype: Datatype
+    source: DatasetInputSource = OPERATOR_SOURCE
     optional: bool = False
-    collection_type: Optional[Literal["list"]] = None
-    match_panel_members: MatchPanelMembers = "none"
     upstream_producer: Optional[Slug] = None
     upstream_role: Optional[Slug] = None
-    param_type: Optional[ProducerParameterType] = None
-    value: Optional[RecipeParameterValue] = None
 
     @model_validator(mode="after")
-    def _validate_kind_and_source(self) -> "ProducerInput":
+    def _validate_source(self) -> "DatasetProducerInput":
         where = f"input {self.label}"
-        if self.kind == "parameter":
-            if self.datatype is not None:
-                raise ValueError(f"{where}: a parameter input has no datatype")
-            if self.optional:
-                raise ValueError(f"{where}: a parameter input cannot be optional")
-            if self.collection_type is not None or self.match_panel_members != "none":
-                raise ValueError(
-                    f"{where}: collection fields are invalid on parameters"
-                )
-            if self.upstream_producer is not None or self.upstream_role is not None:
-                raise ValueError(f"{where}: upstream fields are invalid on parameters")
-            if self.param_type is None:
-                raise ValueError(f"{where}: a parameter input requires param_type")
-            if self.source == OPERATOR_SOURCE:
-                if self.value is None:
-                    raise ValueError(
-                        f"{where}: a fixed parameter input requires a value"
-                    )
-                actual = _parameter_type_name(self.value, where)
-                if actual != self.param_type:
-                    raise ValueError(
-                        f"{where}: value must be {self.param_type}, not {actual}"
-                    )
-            elif self.source in {PANEL_ID_SOURCE, PANEL_REFERENCE_LABEL_SOURCE}:
-                if self.param_type != "string":
-                    raise ValueError(
-                        f"{where}: {self.source} requires param_type 'string'"
-                    )
-                if self.value is not None:
-                    raise ValueError(
-                        f"{where}: {self.source} cannot also set a fixed value"
-                    )
-            else:
-                raise ValueError(
-                    f"{where}: source {self.source!r} is invalid for a parameter input"
-                )
-            return self
-
-        if self.param_type is not None or self.value is not None:
-            raise ValueError(
-                f"{where}: param_type and value are only valid on parameter inputs"
-            )
-        if self.datatype is None:
-            raise ValueError(f"{where}: a {self.kind} input requires a datatype")
-
-        if self.kind == "collection":
-            if self.collection_type is None:
-                object.__setattr__(self, "collection_type", "list")
-            if self.upstream_producer is not None or self.upstream_role is not None:
-                raise ValueError(
-                    f"{where}: upstream fields are only valid on dataset inputs"
-                )
-            if self.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
-                if self.datatype != ASSEMBLY_FASTA_DATATYPE:
-                    raise ValueError(
-                        f"{where}: a {self.source} input is "
-                        f"{ASSEMBLY_FASTA_DATATYPE}, not {self.datatype}"
-                    )
-                if self.optional:
-                    raise ValueError(
-                        f"{where}: a {self.source} input cannot be optional"
-                    )
-                if self.match_panel_members != "none":
-                    raise ValueError(
-                        f"{where}: a {self.source} input cannot set match_panel_members"
-                    )
-            elif self.source != OPERATOR_SOURCE:
-                raise ValueError(
-                    f"{where}: source {self.source!r} is invalid for a collection input"
-                )
-            return self
-
-        # kind == "dataset"
-        if self.collection_type is not None or self.match_panel_members != "none":
-            raise ValueError(
-                f"{where}: collection fields are only valid on collection inputs"
-            )
-        if self.source in PANEL_ONLY_SOURCES:
-            raise ValueError(
-                f"{where}: source {self.source!r} is invalid for a dataset input"
-            )
         if self.source == BUNDLE_OUTPUT_SOURCE:
             if self.upstream_producer is None or self.upstream_role is None:
                 raise ValueError(
@@ -449,6 +372,86 @@ class ProducerInput(_Record):
                 f"{spec.datatype}, not {self.datatype}"
             )
         return self
+
+
+class CollectionProducerInput(_Record):
+    """A dataset-collection workflow input the publisher must supply."""
+
+    kind: Literal["collection"] = "collection"
+    label: Label
+    datatype: Datatype
+    source: CollectionInputSource = OPERATOR_SOURCE
+    optional: bool = False
+    collection_type: Literal["list"] = "list"
+    match_panel_members: MatchPanelMembers = "none"
+
+    @model_validator(mode="after")
+    def _validate_source(self) -> "CollectionProducerInput":
+        where = f"input {self.label}"
+        if self.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
+            if self.datatype != ASSEMBLY_FASTA_DATATYPE:
+                raise ValueError(
+                    f"{where}: a {self.source} input is "
+                    f"{ASSEMBLY_FASTA_DATATYPE}, not {self.datatype}"
+                )
+            if self.optional:
+                raise ValueError(f"{where}: a {self.source} input cannot be optional")
+            if self.match_panel_members != "none":
+                raise ValueError(
+                    f"{where}: a {self.source} input cannot set match_panel_members"
+                )
+        return self
+
+
+class ParameterProducerInput(_Record):
+    """A scalar workflow parameter input (fixed or bound to panel metadata)."""
+
+    kind: Literal["parameter"] = "parameter"
+    label: Label
+    source: ParameterInputSource = OPERATOR_SOURCE
+    param_type: ProducerParameterType
+    value: Optional[RecipeParameterValue] = None
+
+    @model_validator(mode="after")
+    def _validate_source(self) -> "ParameterProducerInput":
+        where = f"input {self.label}"
+        if self.source == OPERATOR_SOURCE:
+            if self.value is None:
+                raise ValueError(f"{where}: a fixed parameter input requires a value")
+            actual = _parameter_type_name(self.value, where)
+            if actual != self.param_type:
+                raise ValueError(
+                    f"{where}: value must be {self.param_type}, not {actual}"
+                )
+        else:
+            if self.param_type != "string":
+                raise ValueError(
+                    f"{where}: {self.source} requires param_type 'string'"
+                )
+            if self.value is not None:
+                raise ValueError(
+                    f"{where}: {self.source} cannot also set a fixed value"
+                )
+        return self
+
+
+def _producer_input_kind(value: Any) -> Optional[str]:
+    # Legacy producer YAMLs omit `kind` for single-dataset inputs.
+    if isinstance(value, Mapping):
+        kind = value.get("kind", "dataset")
+        return kind if isinstance(kind, str) else None
+    kind = getattr(value, "kind", None)
+    return kind if isinstance(kind, str) else None
+
+
+ProducerInput = Annotated[
+    Union[
+        Annotated[DatasetProducerInput, Tag("dataset")],
+        Annotated[CollectionProducerInput, Tag("collection")],
+        Annotated[ParameterProducerInput, Tag("parameter")],
+    ],
+    Discriminator(_producer_input_kind),
+]
 
 
 class ProducerOutputIndex(_Record):
@@ -507,7 +510,10 @@ class Producer(_Record):
             raise ValueError(
                 f"filename {RO_CRATE_FILENAME} is reserved for the RO-Crate"
             )
-        if not any(i.kind in {"dataset", "collection"} for i in self.inputs):
+        if not any(
+            isinstance(i, (DatasetProducerInput, CollectionProducerInput))
+            for i in self.inputs
+        ):
             raise ValueError(
                 "a producer must declare at least one dataset or collection input"
             )
@@ -523,7 +529,10 @@ class Producer(_Record):
                 if (
                     inp.source in PANEL_ONLY_SOURCES
                     or inp.source == BUNDLE_OUTPUT_SOURCE
-                    or inp.match_panel_members != "none"
+                    or (
+                        isinstance(inp, CollectionProducerInput)
+                        and inp.match_panel_members != "none"
+                    )
                 ):
                     raise ValueError(
                         f"assembly producer input {inp.label} cannot use panel "

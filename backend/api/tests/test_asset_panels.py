@@ -10,7 +10,7 @@ import pytest
 import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from app.api.v1 import assets as assets_api
 from app.core.dependencies import get_asset_catalog
@@ -18,11 +18,14 @@ from app.models.assets import (
     BundleFile,
     BundleManifest,
     CollectionElementDigest,
+    CollectionProducerInput,
+    DatasetProducerInput,
     GalaxyRun,
     ManifestProducer,
     PanelDefinition,
     PanelMember,
     PanelSubject,
+    ParameterProducerInput,
     Producer,
     ProducerInput,
     ProducerOutput,
@@ -105,28 +108,24 @@ def _qc_producer(version: int = 1) -> Producer:
         scope="panel",
         workflow=ProducerWorkflow(file="workflows/qc.gxwf.yml"),
         inputs=[
-            ProducerInput(
+            CollectionProducerInput(
                 label="Genome assemblies",
-                kind="collection",
                 datatype="fasta",
                 source="panel_assembly_fastas",
             ),
-            ProducerInput(
+            CollectionProducerInput(
                 label="Annotated proteomes",
-                kind="collection",
                 datatype="fasta",
                 source="operator",
                 match_panel_members="subset",
             ),
-            ProducerInput(
+            ParameterProducerInput(
                 label="BUSCO lineage",
-                kind="parameter",
                 param_type="string",
                 value="eukaryota_odb10",
             ),
-            ProducerInput(
+            DatasetProducerInput(
                 label="Optional notes",
-                kind="dataset",
                 datatype="tabular",
                 source="operator",
                 optional=True,
@@ -151,23 +150,20 @@ def _downstream_producer(version: int = 1) -> Producer:
         scope="panel",
         workflow=ProducerWorkflow(file="workflows/sel.gxwf.yml"),
         inputs=[
-            ProducerInput(
+            DatasetProducerInput(
                 label="QC matrix",
-                kind="dataset",
                 datatype="csv",
                 source="bundle_output",
                 upstream_producer="comparative-panel-qc",
                 upstream_role="jaccard-matrix",
             ),
-            ProducerInput(
+            ParameterProducerInput(
                 label="bundle_id",
-                kind="parameter",
                 source="panel_id",
                 param_type="string",
             ),
-            ProducerInput(
+            ParameterProducerInput(
                 label="ref_name",
-                kind="parameter",
                 source="panel_reference_label",
                 param_type="string",
             ),
@@ -616,14 +612,34 @@ def test_schema_version_1_rejects_panel_and_v2_recipe_features():
 
 
 def test_producer_input_validation_guards():
+    adapter: TypeAdapter[ProducerInput] = TypeAdapter(ProducerInput)
+
+    # Legacy producer YAML omitting kind defaults to DatasetProducerInput.
+    legacy = adapter.validate_python({"label": "reads", "datatype": "fastqsanger"})
+    assert isinstance(legacy, DatasetProducerInput)
+    assert legacy.kind == "dataset"
+
+    # Collection defaults collection_type to "list" cleanly without mutation.
+    col = adapter.validate_python(
+        {"label": "genomes", "kind": "collection", "datatype": "fasta"}
+    )
+    assert isinstance(col, CollectionProducerInput)
+    assert col.collection_type == "list"
+
+    # Unknown kind rejected cleanly.
+    with pytest.raises(ValidationError):
+        adapter.validate_python({"label": "x", "kind": "mystery", "datatype": "txt"})
+
     # Bool-as-int parameter rejected.
     with pytest.raises(ValidationError, match="integer, not boolean"):
-        ProducerInput(label="n", kind="parameter", param_type="integer", value=True)
-    # Float-as-bool parameter rejected in both ProducerInput and Recipe.
+        ParameterProducerInput(label="n", param_type="integer", value=True)
+    # Float-as-bool parameter rejected in both ParameterProducerInput and Recipe.
     for bad_float in (1.0, 0.0, 1.5):
         with pytest.raises(ValidationError):
-            ProducerInput(
-                label="b", kind="parameter", param_type="boolean", value=bad_float
+            ParameterProducerInput(
+                label="b",
+                param_type="boolean",
+                value=bad_float,  # type: ignore[arg-type]
             )
         with pytest.raises(ValidationError):
             Recipe.model_validate(
@@ -647,26 +663,36 @@ def test_producer_input_validation_guards():
             )
     # panel_assembly_fastas cannot also set match_panel_members.
     with pytest.raises(ValidationError, match="match_panel_members"):
-        ProducerInput(
+        CollectionProducerInput(
             label="g",
-            kind="collection",
             datatype="fasta",
             source="panel_assembly_fastas",
             match_panel_members="subset",
         )
-    # Parameter with datatype rejected.
-    with pytest.raises(ValidationError, match="has no datatype"):
-        ProducerInput(
-            label="s", kind="parameter", datatype="txt", param_type="string", value="x"
+    # Cross-kind fields (datatype / optional on parameter) rejected via extra="forbid".
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        adapter.validate_python(
+            {
+                "label": "s",
+                "kind": "parameter",
+                "datatype": "txt",
+                "param_type": "string",
+                "value": "x",
+            }
         )
-    # Optional parameter rejected.
-    with pytest.raises(ValidationError, match="cannot be optional"):
-        ProducerInput(
-            label="s", kind="parameter", param_type="string", value="x", optional=True
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        adapter.validate_python(
+            {
+                "label": "s",
+                "kind": "parameter",
+                "param_type": "string",
+                "value": "x",
+                "optional": True,
+            }
         )
     # bundle_output without upstream_producer/role rejected.
     with pytest.raises(ValidationError, match="upstream_producer"):
-        ProducerInput(label="d", kind="dataset", datatype="tsv", source="bundle_output")
+        DatasetProducerInput(label="d", datatype="tsv", source="bundle_output")
     # Assembly producer cannot use panel_assembly_fastas.
     with pytest.raises(ValidationError, match="cannot use panel binding"):
         Producer(
@@ -676,9 +702,8 @@ def test_producer_input_validation_guards():
             scope="assembly",
             workflow=ProducerWorkflow(file="workflows/x.gxwf.yml"),
             inputs=[
-                ProducerInput(
+                CollectionProducerInput(
                     label="g",
-                    kind="collection",
                     datatype="fasta",
                     source="panel_assembly_fastas",
                 )
@@ -698,8 +723,8 @@ def test_producer_input_validation_guards():
             scope="panel",
             workflow=ProducerWorkflow(file="workflows/x.gxwf.yml"),
             inputs=[
-                ProducerInput(
-                    label="g", kind="dataset", datatype="fasta", source="assembly_fasta"
+                DatasetProducerInput(
+                    label="g", datatype="fasta", source="assembly_fasta"
                 )
             ],
             outputs=[
@@ -949,9 +974,8 @@ def test_catalog_panel_drift_and_upstream_chain_validation(tmp_path: Path):
         scope="panel",
         workflow=ProducerWorkflow(file="workflows/hub.gxwf.yml"),
         inputs=[
-            ProducerInput(
+            DatasetProducerInput(
                 label="Selection table",
-                kind="dataset",
                 datatype="tabular",
                 source="bundle_output",
                 upstream_producer="panel-selection",
@@ -1119,9 +1143,7 @@ def test_model_and_panel_registry_edge_cases(tmp_path: Path):
             scope="panel",
             workflow=ProducerWorkflow(file="workflows/x.gxwf.yml"),
             inputs=[
-                ProducerInput(
-                    label="p", kind="parameter", param_type="string", value="x"
-                )
+                ParameterProducerInput(label="p", param_type="string", value="x")
             ],
             outputs=[
                 ProducerOutput(
@@ -1140,7 +1162,7 @@ def test_model_and_panel_registry_edge_cases(tmp_path: Path):
         )
     # Parameter string hygiene (_check_clean_string) applies.
     with pytest.raises(ValidationError, match="HTML characters"):
-        ProducerInput(label="p", kind="parameter", param_type="string", value="<bad>")
+        ParameterProducerInput(label="p", param_type="string", value="<bad>")
 
     # PanelRegistry.panels() sorts by id; load_panel rejects bad UTF-8 and YAML.
     _write_panel_yaml(tmp_path, _panel_def("p-zeta"))
@@ -1226,9 +1248,7 @@ def test_check_bundle_and_upstream_error_edges(tmp_path: Path):
         update={
             "inputs": [
                 down_prod.inputs[0],
-                ProducerInput(
-                    label="flag", kind="parameter", param_type="integer", value=1
-                ),
+                ParameterProducerInput(label="flag", param_type="integer", value=1),
             ]
         }
     )

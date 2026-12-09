@@ -23,10 +23,10 @@ from app.models.assets import (
     BundleFile,
     BundleIndexFile,
     BundleManifest,
+    DatasetProducerInput,
     GalaxyRun,
     ManifestProducer,
     Producer,
-    ProducerInput,
     ProducerOutput,
     ProducerProperty,
     ProducerWorkflow,
@@ -250,7 +250,9 @@ def test_producer_rejects_properties_without_extractor():
             title="Demo",
             workflow=ProducerWorkflow(file="workflows/genome-alignment.gxwf.yml"),
             inputs=[
-                ProducerInput(label="target", datatype="fasta", source="assembly_fasta")
+                DatasetProducerInput(
+                    label="target", datatype="fasta", source="assembly_fasta"
+                )
             ],
             outputs=[
                 ProducerOutput(

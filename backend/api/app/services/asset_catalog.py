@@ -24,6 +24,7 @@ from typing import Dict, Iterable, List, Literal, Optional, Set, Tuple, Union
 from app.models.assets import (
     BUNDLE_OUTPUT_SOURCE,
     BundleManifest,
+    DatasetProducerInput,
     PanelDefinition,
     Producer,
 )
@@ -178,7 +179,10 @@ def _upstream_error(
     loaded: Dict[str, BundleManifest],
 ) -> Optional[str]:
     for spec in producer.inputs:
-        if spec.source != BUNDLE_OUTPUT_SOURCE:
+        if (
+            not isinstance(spec, DatasetProducerInput)
+            or spec.source != BUNDLE_OUTPUT_SOURCE
+        ):
             continue
         if spec.label in manifest.recipe.omitted_inputs:
             continue

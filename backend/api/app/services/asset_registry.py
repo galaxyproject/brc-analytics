@@ -26,9 +26,11 @@ from app.models.assets import (
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
     BundleManifest,
+    CollectionProducerInput,
+    DatasetProducerInput,
     PanelSubject,
+    ParameterProducerInput,
     Producer,
-    ProducerInput,
     RecipeCollectionInput,
     RecipeInput,
     RecipeParameterValue,
@@ -385,7 +387,7 @@ def _require_panel(where: str, subject: Subject) -> PanelSubject:
 def _check_recipe_datasets(
     where: str,
     subject: Subject,
-    specs: Mapping[str, ProducerInput],
+    specs: Mapping[str, DatasetProducerInput],
     recorded_inputs: Mapping[str, RecipeInput],
     omitted: Set[str],
 ) -> None:
@@ -429,7 +431,7 @@ def _check_recipe_datasets(
 def _check_recipe_collections(
     where: str,
     subject: Subject,
-    specs: Mapping[str, ProducerInput],
+    specs: Mapping[str, CollectionProducerInput],
     recorded_collections: Mapping[str, RecipeCollectionInput],
     omitted: Set[str],
 ) -> None:
@@ -478,7 +480,7 @@ def _check_recipe_collections(
 def _check_recipe_parameters(
     where: str,
     subject: Subject,
-    specs: Mapping[str, ProducerInput],
+    specs: Mapping[str, ParameterProducerInput],
     recorded_params: Mapping[str, RecipeParameterValue],
 ) -> None:
     for label, spec in specs.items():
@@ -534,13 +536,18 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
     except RegistryError as exc:
         raise RegistryError(f"{where}: {exc}") from None
 
-    dataset_specs = {i.label: i for i in producer.inputs if i.kind == "dataset"}
-    collection_specs = {i.label: i for i in producer.inputs if i.kind == "collection"}
-    param_specs = {i.label: i for i in producer.inputs if i.kind == "parameter"}
+    dataset_specs = {
+        i.label: i for i in producer.inputs if isinstance(i, DatasetProducerInput)
+    }
+    collection_specs = {
+        i.label: i for i in producer.inputs if isinstance(i, CollectionProducerInput)
+    }
+    param_specs = {
+        i.label: i for i in producer.inputs if isinstance(i, ParameterProducerInput)
+    }
     optional_labels = {
-        label
-        for label, spec in {**dataset_specs, **collection_specs}.items()
-        if spec.optional
+        *(label for label, spec in dataset_specs.items() if spec.optional),
+        *(label for label, spec in collection_specs.items() if spec.optional),
     }
 
     omitted = set(manifest.recipe.omitted_inputs)
