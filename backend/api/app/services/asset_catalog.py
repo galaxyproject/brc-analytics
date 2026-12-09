@@ -396,13 +396,22 @@ class AssetCatalog:
             )
         return groups
 
+    def _bundles_for(self, key: GroupKey) -> List[BundleManifest]:
+        return list(self._groups.get(key, []))
+
+    def _version_bundles_for(self, key: GroupKey, version: int) -> List[BundleManifest]:
+        return list(self._by_version.get((key, version), []))
+
+    def _latest_for(self, key: GroupKey) -> Optional[BundleManifest]:
+        bundles = self._groups.get(key)
+        return bundles[0] if bundles else None
+
     def bundles(
         self, accession: str, producer_id: str, compared_to: Optional[str] = None
     ) -> List[BundleManifest]:
         """A producer's bundles for an assembly, compared with compared_to
         (None for a producer that compares nothing), latest first."""
-        key: AssemblyGroupKey = ("assembly", accession, producer_id, compared_to)
-        return list(self._groups.get(key, []))
+        return self._bundles_for(("assembly", accession, producer_id, compared_to))
 
     def version_bundles(
         self,
@@ -414,17 +423,16 @@ class AssetCatalog:
         """A producer version's bundles for an assembly, compared with
         compared_to, newest first. More than one when the version was re-run
         on other inputs."""
-        key: AssemblyGroupKey = ("assembly", accession, producer_id, compared_to)
-        return list(self._by_version.get((key, version), []))
+        return self._version_bundles_for(
+            ("assembly", accession, producer_id, compared_to), version
+        )
 
     def latest(
         self, accession: str, producer_id: str, compared_to: Optional[str] = None
     ) -> Optional[BundleManifest]:
         """The highest producer version's newest bundle for an assembly,
         compared with compared_to."""
-        key: AssemblyGroupKey = ("assembly", accession, producer_id, compared_to)
-        bundles = self._groups.get(key)
-        return bundles[0] if bundles else None
+        return self._latest_for(("assembly", accession, producer_id, compared_to))
 
     # Panel queries
 
@@ -450,21 +458,17 @@ class AssetCatalog:
 
     def panel_bundles(self, panel_id: str, producer_id: str) -> List[BundleManifest]:
         """A producer's bundles for a panel, latest first."""
-        key: PanelGroupKey = ("panel", panel_id, producer_id)
-        return list(self._groups.get(key, []))
+        return self._bundles_for(("panel", panel_id, producer_id))
 
     def panel_version_bundles(
         self, panel_id: str, producer_id: str, version: int
     ) -> List[BundleManifest]:
         """A producer version's bundles for a panel, newest first."""
-        key: PanelGroupKey = ("panel", panel_id, producer_id)
-        return list(self._by_version.get((key, version), []))
+        return self._version_bundles_for(("panel", panel_id, producer_id), version)
 
     def panel_latest(self, panel_id: str, producer_id: str) -> Optional[BundleManifest]:
         """The highest producer version's newest bundle for a panel."""
-        key: PanelGroupKey = ("panel", panel_id, producer_id)
-        bundles = self._groups.get(key)
-        return bundles[0] if bundles else None
+        return self._latest_for(("panel", panel_id, producer_id))
 
     def assembly_panels(self, accession: str) -> List[str]:
         """Sorted ids of published panels that include accession."""

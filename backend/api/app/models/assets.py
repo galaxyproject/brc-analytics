@@ -1077,34 +1077,28 @@ class PanelProducerBundles(_Record):
     bundles: List[PanelBundleResponse]
 
 
-class PanelAssetsResponse(_Record):
+class _PanelResponseBase(_Record):
+    panel_id: Slug
+    title: str
+    description: Optional[str] = None
+    rank: Optional[PanelRank] = None
+    taxon_id: Optional[TaxonId] = None
+    reference_assembly: Optional[Accession] = None
+    membership_sha256: Sha256
+    ucsc_hub_url: Optional[Url] = None
+    producers: List[PanelProducerBundles]
+
+
+class PanelAssetsResponse(_PanelResponseBase):
     """Full curated panel metadata and published bundles by producer."""
 
-    panel_id: Slug
-    title: str
-    description: Optional[str] = None
-    rank: Optional[PanelRank] = None
-    taxon_id: Optional[TaxonId] = None
-    reference_assembly: Optional[Accession] = None
     members: List[PanelMember]
-    membership_sha256: Sha256
-    ucsc_hub_url: Optional[Url] = None
-    producers: List[PanelProducerBundles]
 
 
-class PanelSummary(_Record):
+class PanelSummary(_PanelResponseBase):
     """Summary of a published panel for listing and assembly cross-links."""
 
-    panel_id: Slug
-    title: str
-    description: Optional[str] = None
-    rank: Optional[PanelRank] = None
-    taxon_id: Optional[TaxonId] = None
-    reference_assembly: Optional[Accession] = None
     member_count: int
-    membership_sha256: Sha256
-    ucsc_hub_url: Optional[Url] = None
-    producers: List[PanelProducerBundles]
 
 
 class PanelsListResponse(_Record):
