@@ -351,6 +351,17 @@ def check_subject(
     return subject
 
 
+def _check_supported_inputs(producer: Producer) -> None:
+    unsupported = [
+        i.label for i in producer.inputs if i.kind != "dataset" or i.optional
+    ]
+    if unsupported:
+        raise InputError(
+            f"{producer.id} v{producer.version} has unsupported input(s) "
+            f"{', '.join(unsupported)}"
+        )
+
+
 def check_run_request(
     producer: Producer,
     assemblies: Collection[str],
@@ -365,6 +376,7 @@ def check_run_request(
     a file or a URL a manifest can record. Needs no Galaxy, so a batch can
     check all its items before running any."""
     subject = check_subject(producer, assemblies, accession, compared_to)
+    _check_supported_inputs(producer)
     try:
         bound = bound_inputs(producer, subject, gene_models=gene_models)
     except RegistryError as exc:
@@ -545,11 +557,16 @@ class AssetPublisher:
         return dataset
 
     def _published_for_recipe(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, accession: str, recipe: str, *, is_panel: bool = False
     ) -> List[Path]:
         try:
             return manifests_for_recipe(
-                self.bundles_dir, producer.id, producer.version, accession, recipe
+                self.bundles_dir,
+                producer.id,
+                producer.version,
+                accession,
+                recipe,
+                is_panel=is_panel,
             )
         except OSError as exc:
             raise PublishError(
@@ -557,21 +574,31 @@ class AssetPublisher:
             ) from exc
 
     def _refuse_published_recipe(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, accession: str, recipe: str, *, is_panel: bool = False
     ) -> None:
-        existing = self._published_for_recipe(producer, accession, recipe)
+        existing = self._published_for_recipe(
+            producer, accession, recipe, is_panel=is_panel
+        )
         if existing:
             raise AlreadyPublished(existing[-1], same_run=False)
 
     def _refuse_published_invocation(
-        self, producer: Producer, accession: str, recipe: str, invocation_id: str
+        self,
+        producer: Producer,
+        accession: str,
+        recipe: str,
+        invocation_id: str,
+        *,
+        is_panel: bool = False,
     ) -> None:
         """Refuse a run already published under another bundle id. The run
         hash covers the base URL as given, so the same Galaxy spelled
         another way (case, a default port) names the same invocation
         differently; invocation ids don't collide in practice. A manifest
         that won't load might be this run, so it refuses too."""
-        for path in self._published_for_recipe(producer, accession, recipe):
+        for path in self._published_for_recipe(
+            producer, accession, recipe, is_panel=is_panel
+        ):
             try:
                 manifest = load_manifest(path)
             except (RegistryError, OSError) as exc:
@@ -584,7 +611,7 @@ class AssetPublisher:
 
     @contextmanager
     def _recipe_lock(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, accession: str, recipe: str, *, is_panel: bool = False
     ) -> Iterator[Path]:
         """Hold the lock file for publishing this recipe: created, or
         refused if it exists, in one step, and removed once the publish
@@ -595,7 +622,12 @@ class AssetPublisher:
         there to stop.
         """
         path = recipe_lock_path(
-            self.bundles_dir, producer.id, producer.version, accession, recipe
+            self.bundles_dir,
+            producer.id,
+            producer.version,
+            accession,
+            recipe,
+            is_panel=is_panel,
         )
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -1007,6 +1039,7 @@ class AssetPublisher:
         compared assembly, must have been fetched from exactly the URL that
         accession names.
         """
+        _check_supported_inputs(producer)
         entries = list((invocation.get("inputs") or {}).values())
         refs = {entry.get("label"): entry for entry in entries}
         expected = {i.label for i in producer.inputs}
@@ -1325,7 +1358,9 @@ class AssetPublisher:
         )
         # Held from the recipe check to the manifest, so two publishers of
         # one recipe (from different runs) can't both pass the check.
-        with self._recipe_lock(producer, accession, recipe):
+        with self._recipe_lock(
+            producer, subject.root_key, recipe, is_panel=subject.is_panel
+        ):
             return self._publish(
                 producer,
                 subject,
@@ -1377,15 +1412,19 @@ class AssetPublisher:
     ) -> PublishResult:
         invocation_id = invocation["id"]
         accession = subject.root_key
-        path = bundle_path(self.bundles_dir, accession, bundle)
+        path = bundle_path(
+            self.bundles_dir, accession, bundle, is_panel=subject.is_panel
+        )
         if path.exists():
             raise AlreadyPublished(path, same_run=True)
         if force:
             self._refuse_published_invocation(
-                producer, accession, recipe, invocation_id
+                producer, accession, recipe, invocation_id, is_panel=subject.is_panel
             )
         else:
-            self._refuse_published_recipe(producer, accession, recipe)
+            self._refuse_published_recipe(
+                producer, accession, recipe, is_panel=subject.is_panel
+            )
 
         outputs = invocation.get("outputs") or {}
         datasets = {}

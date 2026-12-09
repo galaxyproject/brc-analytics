@@ -3084,3 +3084,23 @@ def test_wait_fails_fast_on_paused_subworkflow_job(galaxy, bundles_dir):
     with pytest.raises(InvocationFailed, match=f"job {sub_job_id} is paused"):
         pub.wait("inv_sub")
     assert galaxy.job_polls == 2
+
+
+def test_publisher_rejects_non_dataset_or_optional_inputs_before_pr1b(
+    galaxy, producer, inputs, bundles_dir
+):
+    data = producer.model_dump()
+    data["inputs"].append(
+        {
+            "label": "threads",
+            "kind": "parameter",
+            "param_type": "integer",
+            "value": 4,
+        }
+    )
+    param_producer = Producer.model_validate(data)
+    pub = make_publisher(galaxy, bundles_dir)
+    with pytest.raises(InputError, match="unsupported input"):
+        pub.run(
+            param_producer, ACCESSION, {**inputs, "threads": "https://example.org/t"}
+        )
