@@ -1,5 +1,14 @@
 import { ASSISTANT_INPUT_PLACEHOLDER } from "@repo/shared/views/AssistantView/constants";
-import { REPLY_PLACEHOLDER } from "./constants";
+import { MAX_ROWS, REPLY_PLACEHOLDER } from "./constants";
+
+/**
+ * Returns the most lines the field shows before it scrolls.
+ * @param value - Composer text.
+ * @returns One while the field is empty; four once it holds text.
+ */
+export function getMaxRows(value: string): number {
+  return value ? MAX_ROWS.WRITING : MAX_ROWS.EMPTY;
+}
 
 /**
  * Returns the composer placeholder. An empty conversation asks the question
