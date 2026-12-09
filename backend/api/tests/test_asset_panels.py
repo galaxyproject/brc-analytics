@@ -1107,3 +1107,189 @@ def test_panel_api_and_resolver_routes():
         )
         assert r_bundle.status_code == 302
         assert r_bundle.headers["location"] == qc_v1.files[0].url
+
+
+def test_model_and_panel_registry_edge_cases(tmp_path: Path):
+    # Producer without dataset or collection inputs rejected; empty Recipe rejected.
+    with pytest.raises(ValidationError, match="dataset or collection"):
+        Producer(
+            id="param-only",
+            version=1,
+            title="Param only",
+            scope="panel",
+            workflow=ProducerWorkflow(file="workflows/x.gxwf.yml"),
+            inputs=[
+                ProducerInput(
+                    label="p", kind="parameter", param_type="string", value="x"
+                )
+            ],
+            outputs=[
+                ProducerOutput(
+                    label="o", role="o", filename="o.tsv", datatype="tabular"
+                )
+            ],
+        )
+    with pytest.raises(ValidationError, match="at least one dataset or collection"):
+        Recipe(parameters={"p": "x"}, recipe_hash="a" * 64)
+    # Duplicate label across disjoint Recipe fields rejected.
+    with pytest.raises(ValidationError, match="recipe input labels"):
+        Recipe(
+            inputs={"x": RecipeInput(sha256="a" * 64, size=1, source="x.fa")},
+            parameters={"x": "v"},
+            recipe_hash="a" * 64,
+        )
+    # Parameter string hygiene (_check_clean_string) applies.
+    with pytest.raises(ValidationError, match="HTML characters"):
+        ProducerInput(label="p", kind="parameter", param_type="string", value="<bad>")
+
+    # PanelRegistry.panels() sorts by id; load_panel rejects bad UTF-8 and YAML.
+    _write_panel_yaml(tmp_path, _panel_def("p-zeta"))
+    _write_panel_yaml(tmp_path, _panel_def("p-alpha"))
+    reg = PanelRegistry.load(tmp_path)
+    assert [p.id for p in reg.panels()] == ["p-alpha", "p-zeta"]
+    (tmp_path / "panels" / "bad-utf8.yml").write_bytes(b"id: p\ntitle: caf\xe9\n")
+    with pytest.raises(RegistryError, match="not UTF-8"):
+        load_panel(tmp_path / "panels" / "bad-utf8.yml")
+    (tmp_path / "panels" / "bad-yaml.yml").write_text("id: [unclosed", encoding="utf-8")
+    with pytest.raises(RegistryError, match="not valid YAML"):
+        load_panel(tmp_path / "panels" / "bad-yaml.yml")
+
+
+def test_check_bundle_and_upstream_error_edges(tmp_path: Path):
+    panel = _panel_def()
+    qc_prod = _qc_producer()
+    qc = _qc_bundle(panel)
+    down_prod = _downstream_producer()
+    sel = _downstream_bundle(panel, qc)
+
+    # Scope mismatch between producer and manifest subject.
+    asm_manifest = make_manifest(producer_id="comparative-panel-qc")
+    with pytest.raises(RegistryError, match="comparative panel"):
+        check_bundle(asm_manifest, qc_prod)
+    asm_prod = make_registry(producer_id="comparative-panel-qc").get(
+        "comparative-panel-qc", 1
+    )
+    with pytest.raises(RegistryError, match="works on an assembly"):
+        check_bundle(qc, asm_prod)
+
+    # panel_assembly_fastas URL / count mismatch.
+    bad_url_cols = dict(qc.recipe.collections)
+    el0 = bad_url_cols["Genome assemblies"].elements[0]
+    bad_url_cols["Genome assemblies"] = RecipeCollectionInput(
+        elements=[
+            el0.model_copy(update={"source": "https://example.org/wrong.fa"}),
+            bad_url_cols["Genome assemblies"].elements[1],
+        ]
+    )
+    rh_bad_url = recipe_hash(
+        "comparative-panel-qc",
+        1,
+        {},
+        collections=bad_url_cols,
+        parameters=qc.recipe.parameters,
+        omitted_inputs=qc.recipe.omitted_inputs,
+    )
+    bad_url = qc.model_copy(
+        update={
+            "bundle_id": bundle_id(
+                "comparative-panel-qc",
+                1,
+                panel.id,
+                rh_bad_url,
+                run_hash(BASE_URL, qc.galaxy.invocation_id),
+            ),
+            "recipe": qc.recipe.model_copy(
+                update={"collections": bad_url_cols, "recipe_hash": rh_bad_url}
+            ),
+        }
+    )
+    with pytest.raises(RegistryError, match="doesn't match panel member"):
+        check_bundle(bad_url, qc_prod)
+
+    # match_panel_members="exact" enforces order and membership; "none" allows custom.
+    exact_prod = qc_prod.model_copy(
+        update={
+            "inputs": [
+                i.model_copy(update={"match_panel_members": "exact"})
+                if i.label == "Annotated proteomes"
+                else i
+                for i in qc_prod.inputs
+            ]
+        }
+    )
+    with pytest.raises(RegistryError, match="must match panel members"):
+        check_bundle(qc, exact_prod)
+    check_bundle(_qc_bundle(panel, proteome_labels=["PvP01", "Sal-I"]), exact_prod)
+
+    # Parameter type/value mismatch (bool vs int) and unset panel reference_assembly.
+    bool_prod = down_prod.model_copy(
+        update={
+            "inputs": [
+                down_prod.inputs[0],
+                ProducerInput(
+                    label="flag", kind="parameter", param_type="integer", value=1
+                ),
+            ]
+        }
+    )
+    bad_param_rh = recipe_hash(
+        "panel-selection", 1, sel.recipe.inputs, parameters={"flag": True}
+    )
+    bad_param = sel.model_copy(
+        update={
+            "bundle_id": bundle_id(
+                "panel-selection",
+                1,
+                panel.id,
+                bad_param_rh,
+                run_hash(BASE_URL, sel.galaxy.invocation_id),
+            ),
+            "recipe": sel.recipe.model_copy(
+                update={"parameters": {"flag": True}, "recipe_hash": bad_param_rh}
+            ),
+        }
+    )
+    with pytest.raises(RegistryError, match="producer pins"):
+        check_bundle(bad_param, bool_prod)
+
+    no_ref_panel = _panel_def(reference_assembly=None)
+    no_ref_sel = _downstream_bundle(no_ref_panel, _qc_bundle(no_ref_panel))
+    with pytest.raises(RegistryError, match="requires panel reference_assembly"):
+        check_bundle(no_ref_sel, down_prod)
+
+    # bundle_output missing upstream_bundle_id fails check_bundle; catalog checks
+    # wrong upstream producer, cross-panel upstream, and missing upstream role.
+    no_up_inputs = {
+        "QC matrix": sel.recipe.inputs["QC matrix"].model_copy(
+            update={"upstream_bundle_id": None}
+        )
+    }
+    no_up_rh = recipe_hash(
+        "panel-selection", 1, no_up_inputs, parameters=sel.recipe.parameters
+    )
+    no_up = sel.model_copy(
+        update={
+            "bundle_id": bundle_id(
+                "panel-selection",
+                1,
+                panel.id,
+                no_up_rh,
+                run_hash(BASE_URL, sel.galaxy.invocation_id),
+            ),
+            "recipe": sel.recipe.model_copy(
+                update={"inputs": no_up_inputs, "recipe_hash": no_up_rh}
+            ),
+        }
+    )
+    with pytest.raises(RegistryError, match="must record upstream_bundle_id"):
+        check_bundle(no_up, down_prod)
+
+    other_panel = _panel_def("p-other")
+    other_qc = _qc_bundle(other_panel, invocation_id="e" * 16)
+    cross_sel = _downstream_bundle(panel, other_qc, invocation_id="f" * 16)
+    bundles_dir = tmp_path / "bundles"
+    write_all(bundles_dir, other_qc, cross_sel)
+    reg = ProducerRegistry([qc_prod, down_prod])
+    panels = PanelRegistry([panel, other_panel])
+    with pytest.raises(RegistryError, match="belongs to panel p-other"):
+        AssetCatalog.load(bundles_dir, registry=reg, panels=panels, strict=True)
