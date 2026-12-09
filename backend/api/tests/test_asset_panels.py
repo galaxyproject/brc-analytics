@@ -19,7 +19,6 @@ from app.models.assets import (
     BundleManifest,
     CollectionElementDigest,
     GalaxyRun,
-    InputDigest,
     ManifestProducer,
     PanelDefinition,
     PanelMember,
@@ -54,20 +53,14 @@ from app.services.asset_store import (
     write_manifest,
 )
 from app.services.catalog_data import assembly_fasta_url
+from tests.test_asset_catalog import make_manifest, make_registry, write_all
+from tests.test_asset_models import GOLDEN_RECIPE_HASH, INPUTS
 
 PREFIX = "/api/v1/assets"
 PVP01 = "GCA_900093555.2"
 SALI = "GCA_000002415.2"
 PVW1 = "GCA_914969965.1"
 BASE_URL = "https://usegalaxy.org"
-
-# Golden v1 recipe hash from test_asset_models.py -- must never drift.
-LEGACY_SHA = "a" * 64
-LEGACY_RECIPE_HASH = recipe_hash(
-    "read-coverage",
-    1,
-    {"reads": InputDigest(sha256=LEGACY_SHA, size=100)},
-)
 
 
 def _panel_def(
@@ -359,7 +352,7 @@ def _downstream_bundle(
 
 
 def test_legacy_recipe_hash_unchanged_with_empty_v2_fields():
-    inputs = {"reads": InputDigest(sha256=LEGACY_SHA, size=100)}
+    inputs = {k: RecipeInput(**v) for k, v in INPUTS.items()}
     assert (
         recipe_hash(
             "read-coverage",
@@ -369,7 +362,39 @@ def test_legacy_recipe_hash_unchanged_with_empty_v2_fields():
             parameters={},
             omitted_inputs=[],
         )
-        == LEGACY_RECIPE_HASH
+        == GOLDEN_RECIPE_HASH
+    )
+    assert recipe_hash("read-coverage", 1, inputs) == GOLDEN_RECIPE_HASH
+
+    # Non-hash fields (source, upstream_bundle_id) and omitted_inputs order/dups
+    # do not change recipe_hash, while 0 / False / "0" stay distinct.
+    with_meta = {
+        k: RecipeInput(**v, upstream_bundle_id="up-1") for k, v in INPUTS.items()
+    }
+    assert recipe_hash("read-coverage", 1, with_meta) == GOLDEN_RECIPE_HASH
+    el1 = CollectionElementDigest(
+        identifier="A", sha256="1" * 64, size=10, source="a.fa"
+    )
+    el2 = CollectionElementDigest(
+        identifier="A", sha256="1" * 64, size=10, source="other.fa"
+    )
+    assert recipe_hash(
+        "p", 1, {}, collections={"c": RecipeCollectionInput(elements=[el1])}
+    ) == recipe_hash(
+        "p", 1, {}, collections={"c": RecipeCollectionInput(elements=[el2])}
+    )
+    assert recipe_hash("p", 1, {}, omitted_inputs=["b", "a", "a"]) == recipe_hash(
+        "p", 1, {}, omitted_inputs=["a", "b"]
+    )
+    assert (
+        len(
+            {
+                recipe_hash("p", 1, {}, parameters={"k": 0}),
+                recipe_hash("p", 1, {}, parameters={"k": False}),
+                recipe_hash("p", 1, {}, parameters={"k": "0"}),
+            }
+        )
+        == 3
     )
 
 
@@ -474,8 +499,6 @@ def test_load_panel_rejects_credentials_without_leaking_them(
 def test_catalog_load_uses_shipped_assets_and_preserves_assemblies_on_bad_panel(
     tmp_path: Path, monkeypatch
 ):
-    from tests.test_asset_catalog import make_manifest, make_registry, write_all
-
     # A custom bundles_dir must NOT read panels/ from bundles_dir.parent.
     bundles_dir = tmp_path / "custom" / "bundles"
     asm_manifest = make_manifest()
@@ -775,25 +798,21 @@ def test_panel_store_and_check_bundle(tmp_path: Path):
     with pytest.raises(RegistryError, match="not in panel p-vivax"):
         check_bundle(bad_prot, producer)
 
-    # Non-optional input listed in omitted_inputs fails check_bundle.
-    with pytest.raises(RegistryError, match="omitted_inputs"):
+    # Both unknown labels and declared non-optional inputs in omitted_inputs fail.
+    non_optional_cols = {
+        k: v for k, v in manifest.recipe.collections.items() if k != "Genome assemblies"
+    }
+    for cols, bad_omitted in [
+        (manifest.recipe.collections, ["Not an input"]),
+        (non_optional_cols, ["Genome assemblies"]),
+    ]:
         bad_recipe_hash = recipe_hash(
             "comparative-panel-qc",
             1,
             {},
-            collections=manifest.recipe.collections,
+            collections=cols,
             parameters=manifest.recipe.parameters,
-            omitted_inputs=["Genome assemblies"],
-        )
-        # Disjoint check rejects Genome assemblies in both collections and omitted;
-        # test an unknown optional label instead.
-        bad_recipe_hash = recipe_hash(
-            "comparative-panel-qc",
-            1,
-            {},
-            collections=manifest.recipe.collections,
-            parameters=manifest.recipe.parameters,
-            omitted_inputs=["Not an input"],
+            omitted_inputs=bad_omitted,
         )
         bad_manifest = manifest.model_copy(
             update={
@@ -806,14 +825,15 @@ def test_panel_store_and_check_bundle(tmp_path: Path):
                 ),
                 "recipe": Recipe(
                     inputs={},
-                    collections=manifest.recipe.collections,
+                    collections=cols,
                     parameters=manifest.recipe.parameters,
-                    omitted_inputs=["Not an input"],
+                    omitted_inputs=bad_omitted,
                     recipe_hash=bad_recipe_hash,
                 ),
             }
         )
-        check_bundle(bad_manifest, producer)
+        with pytest.raises(RegistryError, match="omitted_inputs"):
+            check_bundle(bad_manifest, producer)
 
 
 def test_catalog_panel_drift_and_upstream_chain_validation(tmp_path: Path):
