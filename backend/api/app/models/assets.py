@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import (
     Annotated,
+    Any,
     Dict,
     Iterable,
     Iterator,
@@ -32,6 +33,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictInt,
+    model_serializer,
     model_validator,
 )
 
@@ -42,6 +44,12 @@ Accession = Annotated[str, Field(pattern=ACCESSION_PATTERN)]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # Producer ids and roles.
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]
+# Panel member identifiers (Galaxy HDCA element identifiers and ortholog columns).
+PanelMemberLabel = Annotated[
+    str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$", max_length=64)
+]
+PanelRank = Literal["species", "genus", "clade", "custom"]
+TaxonId = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,11}$")]
 # Galaxy datatype extensions, e.g. fastqsanger.gz.
 Datatype = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
 # Galaxy metadata element names, e.g. bam_index.
@@ -117,16 +125,43 @@ class ProducerWorkflow(_Record):
 
 
 # Where a producer input comes from: given by whoever runs the producer, or
-# bound to the assembly / compared assembly via the catalog's UCSC URLs.
+# bound to the assembly / compared assembly / panel via the catalog.
 OPERATOR_SOURCE = "operator"
 ASSEMBLY_FASTA_SOURCE = "assembly_fasta"
 COMPARED_ASSEMBLY_FASTA_SOURCE = "compared_assembly_fasta"
 COMPARED_GENE_MODEL_GTF_SOURCE = "compared_gene_model_gtf"
+PANEL_ASSEMBLY_FASTAS_SOURCE = "panel_assembly_fastas"
+BUNDLE_OUTPUT_SOURCE = "bundle_output"
+PANEL_ID_SOURCE = "panel_id"
+PANEL_REFERENCE_LABEL_SOURCE = "panel_reference_label"
+PANEL_ONLY_SOURCES = frozenset(
+    {
+        PANEL_ASSEMBLY_FASTAS_SOURCE,
+        PANEL_ID_SOURCE,
+        PANEL_REFERENCE_LABEL_SOURCE,
+    }
+)
 # What a bound genome or gene-model input is stored as. The hub serves gzip;
 # the publisher has Galaxy decompress it, since tools take plain FASTA/GTF and
 # an implicit conversion would run a job the workflow doesn't pin.
 ASSEMBLY_FASTA_DATATYPE = "fasta"
 GENE_MODEL_GTF_DATATYPE = "gtf"
+
+ProducerInputKind = Literal["dataset", "collection", "parameter"]
+ProducerParameterType = Literal["string", "integer", "boolean"]
+ProducerInputSource = Literal[
+    "operator",
+    "assembly_fasta",
+    "compared_assembly_fasta",
+    "compared_gene_model_gtf",
+    "panel_assembly_fastas",
+    "bundle_output",
+    "panel_id",
+    "panel_reference_label",
+]
+MatchPanelMembers = Literal["none", "exact", "subset"]
+# Strict workflow parameter scalar: bool, int (not bool), or str.
+RecipeParameterValue = Union[bool, StrictInt, str]
 
 
 @dataclass(frozen=True)
@@ -275,25 +310,138 @@ class ProducerProperty(_Record):
         return self
 
 
+def _parameter_type_name(value: Any, where: str) -> ProducerParameterType:
+    """Strict runtime type tag for a workflow parameter value.
+
+    Checks bool before int because bool subclasses int in Python, and rejects
+    floats and non-scalars outright so parameter hashes never collide.
+    """
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, str):
+        _check_clean_string(value, where)
+        return "string"
+    raise ValueError(
+        f"{where} must be a string, integer, or boolean, got {type(value).__name__}"
+    )
+
+
 class ProducerInput(_Record):
     """A workflow input the publisher must supply."""
 
     label: Label
-    datatype: Datatype
-    source: Literal[
-        "operator",
-        "assembly_fasta",
-        "compared_assembly_fasta",
-        "compared_gene_model_gtf",
-    ] = OPERATOR_SOURCE
+    kind: ProducerInputKind = "dataset"
+    datatype: Optional[Datatype] = None
+    source: ProducerInputSource = OPERATOR_SOURCE
+    optional: bool = False
+    collection_type: Optional[Literal["list"]] = None
+    match_panel_members: MatchPanelMembers = "none"
+    upstream_producer: Optional[Slug] = None
+    upstream_role: Optional[Slug] = None
+    param_type: Optional[ProducerParameterType] = None
+    value: Optional[RecipeParameterValue] = None
 
     @model_validator(mode="after")
-    def _bound_datatype(self) -> "ProducerInput":
+    def _validate_kind_and_source(self) -> "ProducerInput":
+        where = f"input {self.label}"
+        if self.kind == "parameter":
+            if self.datatype is not None:
+                raise ValueError(f"{where}: a parameter input has no datatype")
+            if self.optional:
+                raise ValueError(f"{where}: a parameter input cannot be optional")
+            if self.collection_type is not None or self.match_panel_members != "none":
+                raise ValueError(
+                    f"{where}: collection fields are invalid on parameters"
+                )
+            if self.upstream_producer is not None or self.upstream_role is not None:
+                raise ValueError(f"{where}: upstream fields are invalid on parameters")
+            if self.param_type is None:
+                raise ValueError(f"{where}: a parameter input requires param_type")
+            if self.source == OPERATOR_SOURCE:
+                if self.value is None:
+                    raise ValueError(
+                        f"{where}: a fixed parameter input requires a value"
+                    )
+                actual = _parameter_type_name(self.value, where)
+                if actual != self.param_type:
+                    raise ValueError(
+                        f"{where}: value must be {self.param_type}, not {actual}"
+                    )
+            elif self.source in {PANEL_ID_SOURCE, PANEL_REFERENCE_LABEL_SOURCE}:
+                if self.param_type != "string":
+                    raise ValueError(
+                        f"{where}: {self.source} requires param_type 'string'"
+                    )
+                if self.value is not None:
+                    raise ValueError(
+                        f"{where}: {self.source} cannot also set a fixed value"
+                    )
+            else:
+                raise ValueError(
+                    f"{where}: source {self.source!r} is invalid for a parameter input"
+                )
+            return self
+
+        if self.param_type is not None or self.value is not None:
+            raise ValueError(
+                f"{where}: param_type and value are only valid on parameter inputs"
+            )
+        if self.datatype is None:
+            raise ValueError(f"{where}: a {self.kind} input requires a datatype")
+
+        if self.kind == "collection":
+            if self.collection_type is None:
+                object.__setattr__(self, "collection_type", "list")
+            if self.upstream_producer is not None or self.upstream_role is not None:
+                raise ValueError(
+                    f"{where}: upstream fields are only valid on dataset inputs"
+                )
+            if self.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
+                if self.datatype != ASSEMBLY_FASTA_DATATYPE:
+                    raise ValueError(
+                        f"{where}: a {self.source} input is "
+                        f"{ASSEMBLY_FASTA_DATATYPE}, not {self.datatype}"
+                    )
+                if self.optional:
+                    raise ValueError(
+                        f"{where}: a {self.source} input cannot be optional"
+                    )
+            elif self.source != OPERATOR_SOURCE:
+                raise ValueError(
+                    f"{where}: source {self.source!r} is invalid for a collection input"
+                )
+            return self
+
+        # kind == "dataset"
+        if self.collection_type is not None or self.match_panel_members != "none":
+            raise ValueError(
+                f"{where}: collection fields are only valid on collection inputs"
+            )
+        if self.source in {
+            PANEL_ASSEMBLY_FASTAS_SOURCE,
+            PANEL_ID_SOURCE,
+            PANEL_REFERENCE_LABEL_SOURCE,
+        }:
+            raise ValueError(
+                f"{where}: source {self.source!r} is invalid for a dataset input"
+            )
+        if self.source == BUNDLE_OUTPUT_SOURCE:
+            if self.upstream_producer is None or self.upstream_role is None:
+                raise ValueError(
+                    f"{where}: bundle_output requires upstream_producer and "
+                    "upstream_role"
+                )
+        elif self.upstream_producer is not None or self.upstream_role is not None:
+            raise ValueError(
+                f"{where}: upstream_producer/upstream_role require source bundle_output"
+            )
         spec = BOUND_SOURCES.get(self.source)
         if spec is not None and self.datatype != spec.datatype:
             article = "an" if self.source[0] in "aeiou" else "a"
             raise ValueError(
-                f"input {self.label}: {article} {self.source} input is "
+                f"{where}: {article} {self.source} input is "
                 f"{spec.datatype}, not {self.datatype}"
             )
         return self
@@ -323,6 +471,7 @@ class Producer(_Record):
     # Bumped whenever the workflow, its tools or its parameters change.
     version: Version
     title: Annotated[str, Field(min_length=1)]
+    scope: Literal["assembly", "panel"] = "assembly"
     workflow: ProducerWorkflow
     inputs: Annotated[List[ProducerInput], Field(min_length=1)]
     outputs: Annotated[List[ProducerOutput], Field(min_length=1)]
@@ -354,7 +503,34 @@ class Producer(_Record):
             raise ValueError(
                 f"filename {RO_CRATE_FILENAME} is reserved for the RO-Crate"
             )
+        if not any(i.kind in {"dataset", "collection"} for i in self.inputs):
+            raise ValueError(
+                "a producer must declare at least one dataset or collection input"
+            )
+        if self.for_panel:
+            for inp in self.inputs:
+                if inp.source in BOUND_SOURCES:
+                    raise ValueError(
+                        f"panel producer input {inp.label} cannot use assembly "
+                        f"source {inp.source!r}"
+                    )
+        else:
+            for inp in self.inputs:
+                if (
+                    inp.source in PANEL_ONLY_SOURCES
+                    or inp.source == BUNDLE_OUTPUT_SOURCE
+                    or inp.match_panel_members != "none"
+                ):
+                    raise ValueError(
+                        f"assembly producer input {inp.label} cannot use panel "
+                        f"binding {inp.source!r}"
+                    )
         return self
+
+    @property
+    def for_panel(self) -> bool:
+        """Whether the producer targets a curated comparative panel."""
+        return self.scope == "panel"
 
     @property
     def compares(self) -> bool:
@@ -415,27 +591,83 @@ InputSource = Annotated[
 
 class RecipeInput(InputDigest):
     """An input as a manifest records it: its digest, and its source. The
-    source isn't part of the recipe hash, which covers only the digest."""
+    source and optional upstream_bundle_id aren't part of the recipe hash,
+    which covers only the digest."""
 
+    source: InputSource
+    upstream_bundle_id: Optional[
+        Annotated[str, Field(min_length=1, max_length=256)]
+    ] = None
+
+
+class CollectionElementDigest(InputDigest):
+    """One ordered element of a list dataset collection input."""
+
+    identifier: PanelMemberLabel
     source: InputSource
 
 
+class RecipeCollectionInput(_Record):
+    """An ordered list collection input as a manifest records it."""
+
+    collection_type: Literal["list"] = "list"
+    elements: Annotated[List[CollectionElementDigest], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def _unique_identifiers(self) -> "RecipeCollectionInput":
+        _require_unique("element identifiers", (e.identifier for e in self.elements))
+        return self
+
+
 def recipe_hash(
-    producer_id: str, version: int, inputs: Mapping[str, InputDigest]
+    producer_id: str,
+    version: int,
+    inputs: Mapping[str, InputDigest],
+    *,
+    collections: Optional[Mapping[str, RecipeCollectionInput]] = None,
+    parameters: Optional[Mapping[str, RecipeParameterValue]] = None,
+    omitted_inputs: Optional[Iterable[str]] = None,
 ) -> str:
     """The sha256 identifying a run of a producer version on these inputs.
 
-    Bundle ids embed it and are persisted, so the canonical form (these key
-    names, sorted keys, no whitespace, json.dumps' default ASCII escaping)
-    must never change.
+    Bundle ids embed it and are persisted, so the canonical form for legacy
+    dataset-only bundles (`inputs` and `producer`, sorted keys, no whitespace,
+    json.dumps' default ASCII escaping) must never change. Collection,
+    parameter, and omitted-input sections are included only when non-empty.
     """
-    canonical = {
+    canonical: Dict[str, Any] = {
         "inputs": {
             label: {"sha256": digest.sha256, "size": digest.size}
             for label, digest in inputs.items()
         },
         "producer": {"id": producer_id, "version": version},
     }
+    if collections:
+        canonical["collections"] = {
+            label: {
+                "collection_type": col.collection_type,
+                "elements": [
+                    {
+                        "identifier": element.identifier,
+                        "sha256": element.sha256,
+                        "size": element.size,
+                    }
+                    for element in col.elements
+                ],
+            }
+            for label, col in collections.items()
+        }
+    if parameters:
+        canonical["parameters"] = {
+            label: {
+                "type": _parameter_type_name(value, f"parameter {label}"),
+                "value": value,
+            }
+            for label, value in parameters.items()
+        }
+    omitted = sorted(set(omitted_inputs or ()))
+    if omitted:
+        canonical["omitted_inputs"] = omitted
     text = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -484,26 +716,182 @@ class ManifestProducer(_Record):
     version: Version
 
 
-class Subject(_Record):
-    """What a bundle is about: its assembly, and for a producer that
-    compares two, the assembly it's compared with. The bundle belongs to
-    the assembly, and is listed under both."""
+class PanelMember(_Record):
+    """One genome assembly belonging to a comparative panel, with its stable
+    short label used for collection element identifiers and table headers."""
 
-    assembly: Accession
-    compared_to: Optional[Accession] = None
+    accession: Accession
+    label: PanelMemberLabel
+
+
+def membership_sha256(
+    members: Iterable[PanelMember], reference_assembly: Optional[str] = None
+) -> str:
+    """Canonical sha256 over a panel's ordered member list and optional
+    reference assembly. Used to detect composition drift between a panel's
+    current registry definition and historical published bundles."""
+    canonical: Dict[str, Any] = {
+        "members": [{"accession": m.accession, "label": m.label} for m in members]
+    }
+    if reference_assembly is not None:
+        canonical["reference_assembly"] = reference_assembly
+    text = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _validate_panel_members(
+    members: List[PanelMember], reference_assembly: Optional[str]
+) -> None:
+    _require_unique("panel accessions", (m.accession for m in members))
+    _require_unique("panel member labels", (m.label for m in members))
+    if reference_assembly is not None and reference_assembly not in {
+        m.accession for m in members
+    }:
+        raise ValueError(
+            f"reference_assembly {reference_assembly} isn't in panel members"
+        )
+
+
+class PanelDefinition(_Record):
+    """A curated comparative panel, as registered in app/data/assets/panels/."""
+
+    id: Slug
+    title: Annotated[str, Field(min_length=1, max_length=256)]
+    description: Optional[Annotated[str, Field(min_length=1, max_length=1024)]] = None
+    rank: Optional[PanelRank] = None
+    taxon_id: Optional[TaxonId] = None
+    reference_assembly: Optional[Accession] = None
+    members: Annotated[List[PanelMember], Field(min_length=2)]
+    ucsc_hub_url: Optional[Url] = None
 
     @model_validator(mode="after")
-    def _two_assemblies(self) -> "Subject":
+    def _consistent(self) -> "PanelDefinition":
+        _validate_panel_members(self.members, self.reference_assembly)
+        return self
+
+    @property
+    def membership_sha256(self) -> str:
+        return membership_sha256(self.members, self.reference_assembly)
+
+    def to_subject(self) -> "PanelSubject":
+        """Build a self-describing manifest snapshot for this panel."""
+        return PanelSubject(
+            panel_id=self.id,
+            members=list(self.members),
+            reference_assembly=self.reference_assembly,
+            taxon_id=self.taxon_id,
+            rank=self.rank,
+            membership_sha256=self.membership_sha256,
+        )
+
+
+class PanelSubject(_Record):
+    """Snapshot of a comparative panel recorded on a published bundle manifest."""
+
+    panel_id: Slug
+    members: Annotated[List[PanelMember], Field(min_length=2)]
+    reference_assembly: Optional[Accession] = None
+    taxon_id: Optional[TaxonId] = None
+    rank: Optional[PanelRank] = None
+    membership_sha256: Sha256
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "PanelSubject":
+        _validate_panel_members(self.members, self.reference_assembly)
+        expected = membership_sha256(self.members, self.reference_assembly)
+        if self.membership_sha256 != expected:
+            raise ValueError(
+                f"membership_sha256 is {self.membership_sha256}, "
+                f"but the panel members hash to {expected}"
+            )
+        return self
+
+    def member_by_accession(self, accession: str) -> Optional[PanelMember]:
+        return next((m for m in self.members if m.accession == accession), None)
+
+    @property
+    def reference_label(self) -> Optional[str]:
+        if self.reference_assembly is None:
+            return None
+        member = self.member_by_accession(self.reference_assembly)
+        return member.label if member is not None else None
+
+
+class Subject(_Record):
+    """What a bundle is about: either an assembly (optionally compared with
+    another assembly) or a comparative panel. Exactly one root is set."""
+
+    assembly: Optional[Accession] = None
+    compared_to: Optional[Accession] = None
+    panel: Optional[PanelSubject] = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "Subject":
+        if self.assembly is None and self.panel is None:
+            raise ValueError("a subject must name an assembly or a panel")
+        if self.assembly is not None and self.panel is not None:
+            raise ValueError("a subject is an assembly or a panel, not both")
+        if self.panel is not None:
+            if self.compared_to is not None:
+                raise ValueError("a panel subject can't also set compared_to")
+            return self
         if self.compared_to == self.assembly:
             raise ValueError("an assembly can't be compared with itself")
         return self
+
+    @property
+    def is_panel(self) -> bool:
+        return self.panel is not None
+
+    @property
+    def root_key(self) -> str:
+        """Canonical non-empty identifier for bundle ids, paths, and locks:
+        the assembly accession for assembly bundles, or panel_id for panels."""
+        if self.panel is not None:
+            return self.panel.panel_id
+        assert self.assembly is not None
+        return self.assembly
+
+    @model_serializer(mode="plain")
+    def _serialize(self) -> Dict[str, Any]:
+        if self.panel is not None:
+            return {"panel": self.panel.model_dump(mode="python")}
+        return {"assembly": self.assembly, "compared_to": self.compared_to}
 
 
 class Recipe(_Record):
     """The inputs a bundle was made from, by workflow input label."""
 
-    inputs: Annotated[Dict[Label, RecipeInput], Field(min_length=1)]
+    inputs: Dict[Label, RecipeInput] = Field(default_factory=dict)
+    collections: Dict[Label, RecipeCollectionInput] = Field(default_factory=dict)
+    parameters: Dict[Label, RecipeParameterValue] = Field(default_factory=dict)
+    omitted_inputs: List[Label] = Field(default_factory=list)
     recipe_hash: Sha256
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "Recipe":
+        if not self.inputs and not self.collections:
+            raise ValueError("a recipe must record at least one dataset or collection")
+        _require_unique("omitted_inputs", self.omitted_inputs)
+        all_labels = [
+            *self.inputs.keys(),
+            *self.collections.keys(),
+            *self.parameters.keys(),
+            *self.omitted_inputs,
+        ]
+        _require_unique("recipe input labels", all_labels)
+        for label, value in self.parameters.items():
+            _parameter_type_name(value, f"parameter {label}")
+        return self
+
+    @property
+    def uses_v2_features(self) -> bool:
+        return bool(
+            self.collections
+            or self.parameters
+            or self.omitted_inputs
+            or any(i.upstream_bundle_id is not None for i in self.inputs.values())
+        )
 
 
 class GalaxyRun(_Record):
@@ -538,7 +926,7 @@ class BundleFile(_Record):
 class BundleManifest(_Record):
     """A published bundle, as written to app/data/assets/bundles/."""
 
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
     bundle_id: str
     published_at: AwareDatetime
     producer: ManifestProducer
@@ -554,8 +942,19 @@ class BundleManifest(_Record):
 
     @model_validator(mode="after")
     def _consistent(self) -> "BundleManifest":
+        if self.schema_version == 1 and (
+            self.subject.is_panel or self.recipe.uses_v2_features
+        ):
+            raise ValueError(
+                "panel subjects and typed recipes require schema_version 2"
+            )
         expected_hash = recipe_hash(
-            self.producer.id, self.producer.version, self.recipe.inputs
+            self.producer.id,
+            self.producer.version,
+            self.recipe.inputs,
+            collections=self.recipe.collections,
+            parameters=self.recipe.parameters,
+            omitted_inputs=self.recipe.omitted_inputs,
         )
         if self.recipe.recipe_hash != expected_hash:
             raise ValueError(
@@ -565,7 +964,7 @@ class BundleManifest(_Record):
         expected_id = bundle_id(
             self.producer.id,
             self.producer.version,
-            self.subject.assembly,
+            self.subject.root_key,
             self.recipe.recipe_hash,
             run_hash(self.galaxy.base_url, self.galaxy.invocation_id),
         )
@@ -650,3 +1049,54 @@ class AssemblyAssetsResponse(_Record):
 
     accession: Accession
     producers: List[ProducerBundles]
+
+
+class PanelBundleResponse(BundleResponse):
+    """A published panel bundle with resolver URLs and composition status."""
+
+    is_current_composition: bool
+
+
+class PanelProducerBundles(_Record):
+    """One producer's published bundles for a comparative panel, latest first."""
+
+    producer: Slug
+    latest: str
+    is_current_composition: bool
+    bundles: List[PanelBundleResponse]
+
+
+class PanelAssetsResponse(_Record):
+    """Full curated panel metadata and published bundles by producer."""
+
+    panel_id: Slug
+    title: str
+    description: Optional[str] = None
+    rank: Optional[PanelRank] = None
+    taxon_id: Optional[TaxonId] = None
+    reference_assembly: Optional[Accession] = None
+    members: List[PanelMember]
+    membership_sha256: Sha256
+    ucsc_hub_url: Optional[Url] = None
+    producers: List[PanelProducerBundles]
+
+
+class PanelSummary(_Record):
+    """Summary of a published panel for listing and assembly cross-links."""
+
+    panel_id: Slug
+    title: str
+    description: Optional[str] = None
+    rank: Optional[PanelRank] = None
+    taxon_id: Optional[TaxonId] = None
+    reference_assembly: Optional[Accession] = None
+    member_count: int
+    membership_sha256: Sha256
+    ucsc_hub_url: Optional[Url] = None
+    producers: List[PanelProducerBundles]
+
+
+class PanelsListResponse(_Record):
+    """Published comparative panels in the asset catalog."""
+
+    panels: List[PanelSummary]

@@ -725,6 +725,7 @@ class AssetPublisher:
 
         datasets: Dict[str, Dict[str, Any]] = {}
         for spec in producer.inputs:
+            assert spec.datatype is not None
             if spec.label in bound:
                 dataset = self._upload(
                     history_id, bound[spec.label][1], spec.datatype, decompress=True
@@ -1351,7 +1352,7 @@ class AssetPublisher:
         force: bool,
     ) -> PublishResult:
         invocation_id = invocation["id"]
-        accession = subject.assembly
+        accession = subject.root_key
         path = bundle_path(self.bundles_dir, accession, bundle)
         if path.exists():
             raise AlreadyPublished(path, same_run=True)

@@ -8,10 +8,11 @@ knows this layout is here, so keeping bundles somewhere else means changing
 this module and nothing that reads or publishes them.
 """
 
+import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import List, Optional
 
 from pydantic import ValidationError
 
@@ -24,17 +25,32 @@ from app.models.assets import (
 from app.services.asset_registry import ASSETS_DIR, RegistryError
 
 BUNDLES_DIR = ASSETS_DIR / "bundles"
+PANELS_SUBDIR = "panels"
 
 
-def bundle_path(bundles_dir: Path, accession: str, bundle: str) -> Path:
+def subject_dir(bundles_dir: Path, subject: Subject) -> Path:
+    """Directory holding manifests for subject:
+    bundles_dir/<accession> or bundles_dir/panels/<panel_id>."""
+    if subject.is_panel:
+        return bundles_dir / PANELS_SUBDIR / subject.root_key
+    return bundles_dir / subject.root_key
+
+
+def bundle_path(
+    bundles_dir: Path, accession: str, bundle: str, *, is_panel: bool = False
+) -> Path:
     """Where a bundle's manifest belongs:
-    bundles_dir/<accession>/<bundle_id>.json."""
-    return bundles_dir / accession / f"{bundle}.json"
+    bundles_dir/<accession>/<bundle_id>.json or
+    bundles_dir/panels/<panel_id>/<bundle_id>.json."""
+    base = (
+        bundles_dir / PANELS_SUBDIR / accession if is_panel else bundles_dir / accession
+    )
+    return base / f"{bundle}.json"
 
 
 def manifest_path(bundles_dir: Path, manifest: BundleManifest) -> Path:
-    """Where a manifest belongs: bundles_dir/<accession>/<bundle_id>.json."""
-    return bundle_path(bundles_dir, manifest.subject.assembly, manifest.bundle_id)
+    """Where a manifest belongs under bundles_dir."""
+    return subject_dir(bundles_dir, manifest.subject) / f"{manifest.bundle_id}.json"
 
 
 def manifest_paths(bundles_dir: Path) -> List[Path]:
@@ -44,11 +60,20 @@ def manifest_paths(bundles_dir: Path) -> List[Path]:
 
 
 def recipe_lock_path(
-    bundles_dir: Path, producer_id: str, version: int, accession: str, recipe: str
+    bundles_dir: Path,
+    producer_id: str,
+    version: int,
+    accession: str,
+    recipe: str,
+    *,
+    is_panel: bool = False,
 ) -> Path:
     """The lock a publish of this recipe holds: a dotfile, not .json, so
     nothing reading the bundles dir takes it for a manifest."""
-    return bundles_dir / accession / f".{producer_id}-v{version}-{recipe}.lock"
+    base = (
+        bundles_dir / PANELS_SUBDIR / accession if is_panel else bundles_dir / accession
+    )
+    return base / f".{producer_id}-v{version}-{recipe}.lock"
 
 
 def load_manifest(path: Path) -> BundleManifest:
@@ -87,19 +112,29 @@ def _named(directory: Path, prefix: str) -> List[Path]:
 
 
 def manifests_for_recipe(
-    bundles_dir: Path, producer_id: str, version: int, accession: str, recipe: str
+    bundles_dir: Path,
+    producer_id: str,
+    version: int,
+    accession: str,
+    recipe: str,
+    *,
+    is_panel: bool = False,
+    subject: Optional[Subject] = None,
 ) -> List[Path]:
     """The manifests already published for a producer version run on these
-    inputs for this assembly, whatever Galaxy or invocation made them.
+    inputs for this assembly or panel, whatever Galaxy or invocation made them.
 
     Matched by filename and then by the manifest's own recipe hash. A
     manifest with the right name that doesn't load is counted too: better
     to refuse a publish than to miss that it's a duplicate. A directory
     that can't be read raises OSError, for the same reason.
     """
-    prefix = recipe_id_prefix(producer_id, version, accession, recipe)
+    panel_flag = subject.is_panel if subject is not None else is_panel
+    root = subject.root_key if subject is not None else accession
+    directory = bundles_dir / PANELS_SUBDIR / root if panel_flag else bundles_dir / root
+    prefix = recipe_id_prefix(producer_id, version, root, recipe)
     found = []
-    for path in _named(bundles_dir / accession, prefix):
+    for path in _named(directory, prefix):
         try:
             manifest = load_manifest(path)
         except (RegistryError, OSError):
@@ -108,10 +143,11 @@ def manifests_for_recipe(
         same = (
             manifest.producer.id,
             manifest.producer.version,
-            manifest.subject.assembly,
+            manifest.subject.is_panel,
+            manifest.subject.root_key,
             manifest.recipe.recipe_hash,
-        ) == (producer_id, version, accession, recipe)
-        if same:
+        ) == (producer_id, version, panel_flag, root, recipe)
+        if same and (subject is None or manifest.subject == subject):
             found.append(path)
     return found
 
@@ -120,17 +156,17 @@ def manifests_for_subject(
     bundles_dir: Path, producer_id: str, version: int, subject: Subject
 ) -> List[BundleManifest]:
     """The manifests already published for a producer version about this
-    subject (the assembly, and the compared one for a comparison), whatever
-    inputs they were made from, oldest first.
+    subject (assembly, comparison, or panel), whatever inputs they were made
+    from, oldest first.
 
-    A manifest named for this producer version and assembly that doesn't
+    A manifest named for this producer version and subject root that doesn't
     load raises RegistryError rather than being skipped: it might be this
     subject's, and either guess could be wrong. For the same reason, a
     directory that can't be read raises OSError.
     """
-    prefix = assembly_id_prefix(producer_id, version, subject.assembly)
+    prefix = assembly_id_prefix(producer_id, version, subject.root_key)
     found = []
-    for path in _named(bundles_dir / subject.assembly, prefix):
+    for path in _named(subject_dir(bundles_dir, subject), prefix):
         manifest = load_manifest(path)
         same = (
             manifest.producer.id,
@@ -140,6 +176,33 @@ def manifests_for_subject(
         if same:
             found.append(manifest)
     return sorted(found, key=lambda m: m.published_at)
+
+
+def _dump_manifest(manifest: BundleManifest) -> str:
+    """Serialize a manifest cleanly, keeping schema_version 1 byte-identical to
+    earlier manifests by omitting empty/absent v2 and optional fields."""
+    data = manifest.model_dump(mode="json")
+    subject = data["subject"]
+    if manifest.subject.is_panel:
+        subject.pop("assembly", None)
+        subject.pop("compared_to", None)
+    else:
+        subject.pop("panel", None)
+        if manifest.subject.compared_to is None:
+            subject.pop("compared_to", None)
+    recipe = data["recipe"]
+    if not manifest.recipe.collections:
+        recipe.pop("collections", None)
+    if not manifest.recipe.parameters:
+        recipe.pop("parameters", None)
+    if not manifest.recipe.omitted_inputs:
+        recipe.pop("omitted_inputs", None)
+    for inp in recipe.get("inputs", {}).values():
+        if inp.get("upstream_bundle_id") is None:
+            inp.pop("upstream_bundle_id", None)
+    if manifest.properties is None:
+        data.pop("properties", None)
+    return json.dumps(data, indent=2) + "\n"
 
 
 def write_manifest(manifest: BundleManifest, path: Path) -> Path:
@@ -153,15 +216,7 @@ def write_manifest(manifest: BundleManifest, path: Path) -> Path:
     if path.name != f"{manifest.bundle_id}.json":
         raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")
     path.parent.mkdir(parents=True, exist_ok=True)
-    # compared_to and properties are left out, not null, when absent, so a
-    # manifest without them is written identically to earlier schema_version 1
-    # manifests.
-    exclude: Dict[str, Any] = {}
-    if manifest.subject.compared_to is None:
-        exclude["subject"] = {"compared_to"}
-    if manifest.properties is None:
-        exclude["properties"] = True
-    text = manifest.model_dump_json(indent=2, exclude=exclude or None) + "\n"
+    text = _dump_manifest(manifest)
     # In the target's directory, so the link stays on one filesystem.
     fd, name = tempfile.mkstemp(
         dir=path.parent, prefix=f".{path.name}.", suffix=".partial"

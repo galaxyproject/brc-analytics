@@ -1,0 +1,729 @@
+"""Tests for PanelRegistry, schema_version 2 panel manifests, typed recipes,
+and panel catalog indexing/validation."""
+
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from app.models.assets import (
+    BundleFile,
+    BundleManifest,
+    CollectionElementDigest,
+    GalaxyRun,
+    InputDigest,
+    ManifestProducer,
+    PanelDefinition,
+    PanelMember,
+    PanelSubject,
+    Producer,
+    ProducerInput,
+    ProducerOutput,
+    ProducerWorkflow,
+    Recipe,
+    RecipeCollectionInput,
+    RecipeInput,
+    Subject,
+    bundle_id,
+    membership_sha256,
+    recipe_hash,
+    run_hash,
+)
+from app.services.asset_catalog import AssetCatalog
+from app.services.asset_panels import PanelRegistry, UnknownPanel, load_panel
+from app.services.asset_registry import (
+    ProducerRegistry,
+    RegistryError,
+    check_bundle,
+)
+from app.services.asset_store import (
+    load_manifest,
+    manifest_path,
+    manifests_for_recipe,
+    manifests_for_subject,
+    recipe_lock_path,
+    write_manifest,
+)
+from app.services.catalog_data import assembly_fasta_url
+
+PREFIX = "/api/v1/assets"
+PVP01 = "GCA_900093555.2"
+SALI = "GCA_000002415.2"
+PVW1 = "GCA_914969965.1"
+BASE_URL = "https://usegalaxy.org"
+
+# Golden v1 recipe hash from test_asset_models.py -- must never drift.
+LEGACY_SHA = "a" * 64
+LEGACY_RECIPE_HASH = recipe_hash(
+    "read-coverage",
+    1,
+    {"reads": InputDigest(sha256=LEGACY_SHA, size=100)},
+)
+
+
+def _panel_def(
+    panel_id: str = "p-vivax",
+    members: Optional[List[PanelMember]] = None,
+    reference_assembly: Optional[str] = PVP01,
+    rank: str = "species",
+    taxon_id: str = "5855",
+) -> PanelDefinition:
+    return PanelDefinition(
+        id=panel_id,
+        title="Plasmodium vivax comparative panel",
+        description="Curated P. vivax comparative panel.",
+        rank=rank,
+        taxon_id=taxon_id,
+        reference_assembly=reference_assembly,
+        members=members
+        or [
+            PanelMember(accession=PVP01, label="PvP01"),
+            PanelMember(accession=SALI, label="Sal-I"),
+        ],
+        ucsc_hub_url="https://genome.ucsc.edu/hubspace/p-vivax/hub.txt",
+    )
+
+
+def _write_panel_yaml(assets_dir: Path, panel: PanelDefinition) -> Path:
+    panels_dir = assets_dir / "panels"
+    panels_dir.mkdir(parents=True, exist_ok=True)
+    path = panels_dir / f"{panel.id}.yml"
+    path.write_text(
+        yaml.safe_dump(panel.model_dump(mode="json", exclude_none=True)),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _qc_producer(version: int = 1) -> Producer:
+    return Producer(
+        id="comparative-panel-qc",
+        version=version,
+        title="Comparative panel QC",
+        scope="panel",
+        workflow=ProducerWorkflow(file="workflows/qc.gxwf.yml"),
+        inputs=[
+            ProducerInput(
+                label="Genome assemblies",
+                kind="collection",
+                datatype="fasta",
+                source="panel_assembly_fastas",
+            ),
+            ProducerInput(
+                label="Annotated proteomes",
+                kind="collection",
+                datatype="fasta",
+                source="operator",
+                match_panel_members="subset",
+            ),
+            ProducerInput(
+                label="BUSCO lineage",
+                kind="parameter",
+                param_type="string",
+                value="eukaryota_odb10",
+            ),
+            ProducerInput(
+                label="Optional notes",
+                kind="dataset",
+                datatype="tabular",
+                source="operator",
+                optional=True,
+            ),
+        ],
+        outputs=[
+            ProducerOutput(
+                label="Jaccard similarity matrix CSV",
+                role="jaccard-matrix",
+                filename="jaccard.csv",
+                datatype="csv",
+            ),
+        ],
+    )
+
+
+def _downstream_producer(version: int = 1) -> Producer:
+    return Producer(
+        id="panel-selection",
+        version=version,
+        title="Panel selection",
+        scope="panel",
+        workflow=ProducerWorkflow(file="workflows/sel.gxwf.yml"),
+        inputs=[
+            ProducerInput(
+                label="QC matrix",
+                kind="dataset",
+                datatype="csv",
+                source="bundle_output",
+                upstream_producer="comparative-panel-qc",
+                upstream_role="jaccard-matrix",
+            ),
+            ProducerInput(
+                label="bundle_id",
+                kind="parameter",
+                source="panel_id",
+                param_type="string",
+            ),
+            ProducerInput(
+                label="ref_name",
+                kind="parameter",
+                source="panel_reference_label",
+                param_type="string",
+            ),
+        ],
+        outputs=[
+            ProducerOutput(
+                label="Selection summary",
+                role="selection-table",
+                filename="gene_selection.tsv",
+                datatype="tabular",
+            ),
+        ],
+    )
+
+
+def _qc_bundle(
+    panel: PanelDefinition,
+    *,
+    version: int = 1,
+    invocation_id: str = "1" * 16,
+    published_at: datetime = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc),
+    output_sha: str = "d" * 64,
+    omit_optional: bool = True,
+    proteome_labels: Optional[List[str]] = None,
+) -> BundleManifest:
+    subject = Subject(panel=panel.to_subject())
+    genome_elements = [
+        CollectionElementDigest(
+            identifier=m.label,
+            sha256=f"{idx:064x}",
+            size=1000 + idx,
+            source=assembly_fasta_url(m.accession),
+        )
+        for idx, m in enumerate(panel.members, start=1)
+    ]
+    prot_labels = proteome_labels or [panel.members[0].label]
+    prot_elements = [
+        CollectionElementDigest(
+            identifier=lbl,
+            sha256=f"{100 + idx:064x}",
+            size=500 + idx,
+            source=f"{lbl}.faa",
+        )
+        for idx, lbl in enumerate(prot_labels, start=1)
+    ]
+    inputs: Dict[str, RecipeInput] = {}
+    omitted: List[str] = []
+    if omit_optional:
+        omitted = ["Optional notes"]
+    else:
+        inputs["Optional notes"] = RecipeInput(
+            sha256="e" * 64, size=42, source="notes.tsv"
+        )
+    collections = {
+        "Genome assemblies": RecipeCollectionInput(elements=genome_elements),
+        "Annotated proteomes": RecipeCollectionInput(elements=prot_elements),
+    }
+    parameters = {"BUSCO lineage": "eukaryota_odb10"}
+    r_hash = recipe_hash(
+        "comparative-panel-qc",
+        version,
+        inputs,
+        collections=collections,
+        parameters=parameters,
+        omitted_inputs=omitted,
+    )
+    b_id = bundle_id(
+        "comparative-panel-qc",
+        version,
+        panel.id,
+        r_hash,
+        run_hash(BASE_URL, invocation_id),
+    )
+    return BundleManifest(
+        schema_version=2,
+        bundle_id=b_id,
+        published_at=published_at,
+        producer=ManifestProducer(id="comparative-panel-qc", version=version),
+        subject=subject,
+        recipe=Recipe(
+            inputs=inputs,
+            collections=collections,
+            parameters=parameters,
+            omitted_inputs=omitted,
+            recipe_hash=r_hash,
+        ),
+        galaxy=GalaxyRun(
+            base_url=BASE_URL,
+            invocation_id=invocation_id,
+            history_id="2" * 16,
+            workflow_id="3" * 16,
+        ),
+        files=[
+            BundleFile(
+                role="jaccard-matrix",
+                filename="jaccard.csv",
+                datatype="csv",
+                dataset_id="4" * 16,
+                url=f"{BASE_URL}/api/datasets/{'4' * 16}/display?to_ext=csv",
+                size=256,
+                sha256=output_sha,
+            )
+        ],
+        ro_crate=BundleFile(
+            role="ro-crate",
+            filename="ro-crate.zip",
+            datatype="zip",
+            dataset_id="5" * 16,
+            url=f"{BASE_URL}/api/datasets/{'5' * 16}/display?to_ext=zip",
+            size=1024,
+            sha256="f" * 64,
+        ),
+    )
+
+
+def _downstream_bundle(
+    panel: PanelDefinition,
+    upstream: BundleManifest,
+    *,
+    invocation_id: str = "9" * 16,
+    sha_override: Optional[str] = None,
+    upstream_id_override: Optional[str] = None,
+) -> BundleManifest:
+    matrix = upstream.files[0]
+    inputs = {
+        "QC matrix": RecipeInput(
+            sha256=sha_override or matrix.sha256,
+            size=matrix.size,
+            source=f"{BASE_URL}/api/datasets/{matrix.dataset_id}/display",
+            upstream_bundle_id=upstream_id_override or upstream.bundle_id,
+        )
+    }
+    parameters = {
+        "bundle_id": panel.id,
+        "ref_name": panel.to_subject().reference_label or "",
+    }
+    r_hash = recipe_hash("panel-selection", 1, inputs, parameters=parameters)
+    b_id = bundle_id(
+        "panel-selection",
+        1,
+        panel.id,
+        r_hash,
+        run_hash(BASE_URL, invocation_id),
+    )
+    return BundleManifest(
+        schema_version=2,
+        bundle_id=b_id,
+        published_at=datetime(2026, 12, 8, 13, 0, tzinfo=timezone.utc),
+        producer=ManifestProducer(id="panel-selection", version=1),
+        subject=Subject(panel=panel.to_subject()),
+        recipe=Recipe(inputs=inputs, parameters=parameters, recipe_hash=r_hash),
+        galaxy=GalaxyRun(
+            base_url=BASE_URL,
+            invocation_id=invocation_id,
+            history_id="6" * 16,
+            workflow_id="7" * 16,
+        ),
+        files=[
+            BundleFile(
+                role="selection-table",
+                filename="gene_selection.tsv",
+                datatype="tabular",
+                dataset_id="8" * 16,
+                url=f"{BASE_URL}/api/datasets/{'8' * 16}/display?to_ext=tabular",
+                size=512,
+                sha256="a" * 64,
+            )
+        ],
+        ro_crate=BundleFile(
+            role="ro-crate",
+            filename="ro-crate.zip",
+            datatype="zip",
+            dataset_id="b" * 16,
+            url=f"{BASE_URL}/api/datasets/{'b' * 16}/display?to_ext=zip",
+            size=1024,
+            sha256="c" * 64,
+        ),
+    )
+
+
+# ---------- Golden v1 compatibility & typed recipe_hash ----------
+
+
+def test_legacy_recipe_hash_unchanged_with_empty_v2_fields():
+    inputs = {"reads": InputDigest(sha256=LEGACY_SHA, size=100)}
+    assert (
+        recipe_hash(
+            "read-coverage",
+            1,
+            inputs,
+            collections={},
+            parameters={},
+            omitted_inputs=[],
+        )
+        == LEGACY_RECIPE_HASH
+    )
+
+
+def test_recipe_hash_distinguishes_element_order_labels_and_param_types():
+    el_a = CollectionElementDigest(
+        identifier="A", sha256="1" * 64, size=10, source="a.fa"
+    )
+    el_b = CollectionElementDigest(
+        identifier="B", sha256="2" * 64, size=20, source="b.fa"
+    )
+    el_a_renamed = CollectionElementDigest(
+        identifier="A2", sha256="1" * 64, size=10, source="a.fa"
+    )
+    h_ab = recipe_hash(
+        "p", 1, {}, collections={"c": RecipeCollectionInput(elements=[el_a, el_b])}
+    )
+    h_ba = recipe_hash(
+        "p", 1, {}, collections={"c": RecipeCollectionInput(elements=[el_b, el_a])}
+    )
+    h_renamed = recipe_hash(
+        "p",
+        1,
+        {},
+        collections={"c": RecipeCollectionInput(elements=[el_a_renamed, el_b])},
+    )
+    assert len({h_ab, h_ba, h_renamed}) == 3
+
+    # "1", 1, and True must never hash identically.
+    h_str = recipe_hash("p", 1, {}, parameters={"k": "1"})
+    h_int = recipe_hash("p", 1, {}, parameters={"k": 1})
+    h_bool = recipe_hash("p", 1, {}, parameters={"k": True})
+    assert len({h_str, h_int, h_bool}) == 3
+
+    # Omitted optional input affects the hash.
+    h_no_omit = recipe_hash("p", 1, {})
+    h_omit = recipe_hash("p", 1, {}, omitted_inputs=["opt"])
+    assert h_no_omit != h_omit
+
+    # Float parameters are rejected outright.
+    with pytest.raises(ValueError, match="string, integer, or boolean"):
+        recipe_hash("p", 1, {}, parameters={"k": 1.5})  # type: ignore[dict-item]
+
+
+# ---------- PanelRegistry, PanelSubject, Subject, Producer validation ----------
+
+
+def test_panel_registry_loads_and_validates(tmp_path: Path):
+    # Missing panels/ directory loads an empty registry cleanly.
+    assert len(PanelRegistry.load(tmp_path)) == 0
+
+    panel = _panel_def()
+    path = _write_panel_yaml(tmp_path, panel)
+    reg = PanelRegistry.load(tmp_path)
+    assert len(reg) == 1
+    assert "p-vivax" in reg
+    assert reg.get("p-vivax") == panel
+
+    with pytest.raises(UnknownPanel):
+        reg.get("missing-panel")
+
+    # Filename mismatch rejected.
+    bad_path = tmp_path / "panels" / "wrong-name.yml"
+    bad_path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(RegistryError, match="must be named p-vivax.yml"):
+        load_panel(bad_path)
+
+    # Duplicate panel id rejected.
+    with pytest.raises(RegistryError, match="registered twice"):
+        PanelRegistry([panel, panel])
+
+
+def test_panel_and_subject_invariants():
+    with pytest.raises(ValidationError):
+        Subject()  # neither assembly nor panel
+    with pytest.raises(ValidationError):
+        Subject(assembly=PVP01, panel=_panel_def().to_subject())
+    with pytest.raises(ValidationError):
+        Subject(compared_to=SALI, panel=_panel_def().to_subject())
+
+    # Duplicate accession or label, <2 members, or missing reference rejected.
+    with pytest.raises(ValidationError):
+        _panel_def(members=[PanelMember(accession=PVP01, label="PvP01")])
+    with pytest.raises(ValidationError):
+        _panel_def(
+            members=[
+                PanelMember(accession=PVP01, label="A"),
+                PanelMember(accession=PVP01, label="B"),
+            ]
+        )
+    with pytest.raises(ValidationError):
+        _panel_def(
+            members=[
+                PanelMember(accession=PVP01, label="Same"),
+                PanelMember(accession=SALI, label="Same"),
+            ]
+        )
+    with pytest.raises(ValidationError):
+        _panel_def(reference_assembly=PVW1)
+
+    # Tampered membership_sha256 rejected.
+    snap = _panel_def().to_subject()
+    with pytest.raises(ValidationError, match="membership_sha256"):
+        PanelSubject(**{**snap.model_dump(), "membership_sha256": "0" * 64})
+
+    # Reordered members produce a different membership_sha256.
+    m1 = PanelMember(accession=PVP01, label="PvP01")
+    m2 = PanelMember(accession=SALI, label="Sal-I")
+    assert membership_sha256([m1, m2]) != membership_sha256([m2, m1])
+
+
+def test_schema_version_1_rejects_panel_and_v2_recipe_features():
+    panel = _panel_def()
+    bundle = _qc_bundle(panel)
+    with pytest.raises(ValidationError, match="schema_version 2"):
+        BundleManifest.model_validate({**bundle.model_dump(), "schema_version": 1})
+
+    # Assembly bundle with parameters also requires schema_version 2.
+    inp = {"reads": RecipeInput(sha256="a" * 64, size=10, source="r.fq")}
+    params = {"flag": True}
+    rh = recipe_hash("read-coverage", 1, inp, parameters=params)
+    bid = bundle_id("read-coverage", 1, PVP01, rh, run_hash(BASE_URL, "1" * 16))
+    with pytest.raises(ValidationError, match="schema_version 2"):
+        BundleManifest(
+            schema_version=1,
+            bundle_id=bid,
+            published_at=datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc),
+            producer=ManifestProducer(id="read-coverage", version=1),
+            subject=Subject(assembly=PVP01),
+            recipe=Recipe(inputs=inp, parameters=params, recipe_hash=rh),
+            galaxy=GalaxyRun(
+                base_url=BASE_URL,
+                invocation_id="1" * 16,
+                history_id="2" * 16,
+                workflow_id="3" * 16,
+            ),
+            files=[
+                BundleFile(
+                    role="cov",
+                    filename="cov.bw",
+                    datatype="bigwig",
+                    dataset_id="4" * 16,
+                    url=f"{BASE_URL}/api/datasets/{'4' * 16}/display",
+                    size=10,
+                    sha256="b" * 64,
+                )
+            ],
+            ro_crate=BundleFile(
+                role="ro-crate",
+                filename="ro-crate.zip",
+                datatype="zip",
+                dataset_id="5" * 16,
+                url=f"{BASE_URL}/api/datasets/{'5' * 16}/display",
+                size=10,
+                sha256="c" * 64,
+            ),
+        )
+
+
+def test_producer_input_validation_guards():
+    # Bool-as-int parameter rejected.
+    with pytest.raises(ValidationError, match="integer, not boolean"):
+        ProducerInput(label="n", kind="parameter", param_type="integer", value=True)
+    # Parameter with datatype rejected.
+    with pytest.raises(ValidationError, match="has no datatype"):
+        ProducerInput(
+            label="s", kind="parameter", datatype="txt", param_type="string", value="x"
+        )
+    # Optional parameter rejected.
+    with pytest.raises(ValidationError, match="cannot be optional"):
+        ProducerInput(
+            label="s", kind="parameter", param_type="string", value="x", optional=True
+        )
+    # bundle_output without upstream_producer/role rejected.
+    with pytest.raises(ValidationError, match="upstream_producer"):
+        ProducerInput(label="d", kind="dataset", datatype="tsv", source="bundle_output")
+    # Assembly producer cannot use panel_assembly_fastas.
+    with pytest.raises(ValidationError, match="cannot use panel binding"):
+        Producer(
+            id="bad",
+            version=1,
+            title="Bad",
+            scope="assembly",
+            workflow=ProducerWorkflow(file="workflows/x.gxwf.yml"),
+            inputs=[
+                ProducerInput(
+                    label="g",
+                    kind="collection",
+                    datatype="fasta",
+                    source="panel_assembly_fastas",
+                )
+            ],
+            outputs=[
+                ProducerOutput(
+                    label="o", role="o", filename="o.tsv", datatype="tabular"
+                )
+            ],
+        )
+    # Panel producer cannot use assembly_fasta.
+    with pytest.raises(ValidationError, match="cannot use assembly source"):
+        Producer(
+            id="bad",
+            version=1,
+            title="Bad",
+            scope="panel",
+            workflow=ProducerWorkflow(file="workflows/x.gxwf.yml"),
+            inputs=[
+                ProducerInput(
+                    label="g", kind="dataset", datatype="fasta", source="assembly_fasta"
+                )
+            ],
+            outputs=[
+                ProducerOutput(
+                    label="o", role="o", filename="o.tsv", datatype="tabular"
+                )
+            ],
+        )
+
+
+# ---------- Store, check_bundle, AssetCatalog, composition drift, chains ----------
+
+
+def test_panel_store_and_check_bundle(tmp_path: Path):
+    panel = _panel_def()
+    producer = _qc_producer()
+    manifest = _qc_bundle(panel)
+    check_bundle(manifest, producer)
+
+    out = manifest_path(tmp_path, manifest)
+    assert out == tmp_path / "panels" / "p-vivax" / f"{manifest.bundle_id}.json"
+    write_manifest(manifest, out)
+    assert load_manifest(out) == manifest
+
+    # Overwriting an existing manifest raises FileExistsError.
+    with pytest.raises(FileExistsError):
+        write_manifest(manifest, out)
+
+    # Lock path and recipe lookup stay under panels/<panel_id>.
+    lock = recipe_lock_path(
+        tmp_path,
+        "comparative-panel-qc",
+        1,
+        "p-vivax",
+        manifest.recipe.recipe_hash,
+        is_panel=True,
+    )
+    assert lock.parent == tmp_path / "panels" / "p-vivax"
+    assert manifests_for_recipe(
+        tmp_path,
+        "comparative-panel-qc",
+        1,
+        "p-vivax",
+        manifest.recipe.recipe_hash,
+        is_panel=True,
+    ) == [out]
+    assert manifests_for_subject(
+        tmp_path, "comparative-panel-qc", 1, manifest.subject
+    ) == [manifest]
+
+    # Wrong subset label fails check_bundle.
+    bad_prot = _qc_bundle(panel, proteome_labels=["UNKNOWN_STRAIN"])
+    with pytest.raises(RegistryError, match="not in panel p-vivax"):
+        check_bundle(bad_prot, producer)
+
+    # Non-optional input listed in omitted_inputs fails check_bundle.
+    with pytest.raises(RegistryError, match="omitted_inputs"):
+        bad_recipe_hash = recipe_hash(
+            "comparative-panel-qc",
+            1,
+            {},
+            collections=manifest.recipe.collections,
+            parameters=manifest.recipe.parameters,
+            omitted_inputs=["Genome assemblies"],
+        )
+        # Disjoint check rejects Genome assemblies in both collections and omitted;
+        # test an unknown optional label instead.
+        bad_recipe_hash = recipe_hash(
+            "comparative-panel-qc",
+            1,
+            {},
+            collections=manifest.recipe.collections,
+            parameters=manifest.recipe.parameters,
+            omitted_inputs=["Not an input"],
+        )
+        bad_manifest = manifest.model_copy(
+            update={
+                "bundle_id": bundle_id(
+                    "comparative-panel-qc",
+                    1,
+                    panel.id,
+                    bad_recipe_hash,
+                    run_hash(BASE_URL, manifest.galaxy.invocation_id),
+                ),
+                "recipe": Recipe(
+                    inputs={},
+                    collections=manifest.recipe.collections,
+                    parameters=manifest.recipe.parameters,
+                    omitted_inputs=["Not an input"],
+                    recipe_hash=bad_recipe_hash,
+                ),
+            }
+        )
+        check_bundle(bad_manifest, producer)
+
+
+def test_catalog_panel_drift_and_upstream_chain_validation(tmp_path: Path):
+    panel_v1 = _panel_def()
+    # Panel YAML later evolves to 3 strains (adds PVW1).
+    panel_v2 = _panel_def(
+        members=[
+            PanelMember(accession=PVP01, label="PvP01"),
+            PanelMember(accession=SALI, label="Sal-I"),
+            PanelMember(accession=PVW1, label="PvW1"),
+        ]
+    )
+    _write_panel_yaml(tmp_path, panel_v2)
+
+    bundles_dir = tmp_path / "bundles"
+    qc_v1 = _qc_bundle(panel_v1, invocation_id="1" * 16)
+    sel_v1 = _downstream_bundle(panel_v1, qc_v1, invocation_id="2" * 16)
+    qc_v2 = _qc_bundle(
+        panel_v2,
+        invocation_id="3" * 16,
+        published_at=datetime(2026, 12, 8, 14, 0, tzinfo=timezone.utc),
+    )
+
+    for m in (qc_v1, sel_v1, qc_v2):
+        write_manifest(m, manifest_path(bundles_dir, m))
+
+    registry = ProducerRegistry([_qc_producer(), _downstream_producer()])
+    panels = PanelRegistry.load(tmp_path)
+
+    # Strict load succeeds even though qc_v1/sel_v1 predate the 3-strain YAML!
+    catalog = AssetCatalog.load(
+        bundles_dir, registry=registry, panels=panels, strict=True
+    )
+    assert len(catalog) == 3
+    assert catalog.is_current_composition(qc_v2) is True
+    assert catalog.is_current_composition(qc_v1) is False
+    assert catalog.is_current_composition(sel_v1) is False
+    assert catalog.assembly_panels(PVP01) == ["p-vivax"]
+    assert catalog.assembly_panels(PVW1) == ["p-vivax"]
+
+    # Mixed-composition downstream chain (panel_v2 referencing panel_v1 upstream) fails!
+    bad_mixed = _downstream_bundle(panel_v2, qc_v1, invocation_id="4" * 16)
+    write_manifest(bad_mixed, manifest_path(bundles_dir, bad_mixed))
+    with pytest.raises(RegistryError, match="mixed-composition chain"):
+        AssetCatalog.load(bundles_dir, registry=registry, panels=panels, strict=True)
+
+    # Non-strict skips only the bad downstream bundle.
+    non_strict = AssetCatalog.load(
+        bundles_dir, registry=registry, panels=panels, strict=False
+    )
+    assert len(non_strict) == 3
+    assert non_strict.bundle(bad_mixed.bundle_id) is None
+
+    # Sha256 mismatch against upstream bundle also rejected.
+    manifest_path(bundles_dir, bad_mixed).unlink()
+    bad_sha = _downstream_bundle(
+        panel_v1, qc_v1, invocation_id="5" * 16, sha_override="0" * 64
+    )
+    write_manifest(bad_sha, manifest_path(bundles_dir, bad_sha))
+    with pytest.raises(RegistryError, match="doesn't match upstream"):
+        AssetCatalog.load(bundles_dir, registry=registry, panels=panels, strict=True)

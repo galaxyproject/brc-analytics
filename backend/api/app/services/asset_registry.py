@@ -16,7 +16,12 @@ from pydantic import ValidationError
 from app.models.assets import (
     ASSEMBLY_FASTA_DATATYPE,
     BOUND_SOURCES,
+    BUNDLE_OUTPUT_SOURCE,
     COMPARED_GENE_MODEL_GTF_SOURCE,
+    OPERATOR_SOURCE,
+    PANEL_ASSEMBLY_FASTAS_SOURCE,
+    PANEL_ID_SOURCE,
+    PANEL_REFERENCE_LABEL_SOURCE,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
@@ -254,6 +259,16 @@ def is_valid_donor_gene_model_url(accession: str, url: str) -> bool:
 
 def _check_subject_compares(producer: Producer, subject: Subject) -> None:
     name = f"{producer.id} v{producer.version}"
+    if producer.for_panel:
+        if not subject.is_panel:
+            raise RegistryError(
+                f"{name} works on a comparative panel; name a panel subject"
+            )
+        return
+    if subject.is_panel:
+        raise RegistryError(
+            f"{name} works on an assembly, not panel {subject.root_key}"
+        )
     if producer.compares and subject.compared_to is None:
         raise RegistryError(
             f"{name} compares the assembly with another; name the other assembly"
@@ -267,7 +282,7 @@ def _check_subject_compares(producer: Producer, subject: Subject) -> None:
 
 def _bound_accession(source: str, subject: Subject) -> Optional[str]:
     spec = BOUND_SOURCES.get(source)
-    if spec is None:
+    if spec is None or subject.is_panel:
         return None
     return subject.compared_to if spec.compares else subject.assembly
 
@@ -359,33 +374,151 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
         _check_subject_compares(producer, manifest.subject)
     except RegistryError as exc:
         raise RegistryError(f"{where}: {exc}") from None
-    expected_inputs = {i.label for i in producer.inputs}
-    if set(manifest.recipe.inputs) != expected_inputs:
+    dataset_specs = {i.label: i for i in producer.inputs if i.kind == "dataset"}
+    collection_specs = {i.label: i for i in producer.inputs if i.kind == "collection"}
+    param_specs = {i.label: i for i in producer.inputs if i.kind == "parameter"}
+    optional_labels = {
+        label
+        for label, spec in {**dataset_specs, **collection_specs}.items()
+        if spec.optional
+    }
+
+    omitted = set(manifest.recipe.omitted_inputs)
+    bad_omitted = sorted(omitted - optional_labels)
+    if bad_omitted:
         raise RegistryError(
-            f"{where}: its inputs are {sorted(manifest.recipe.inputs)}, "
-            f"but the producer's are {sorted(expected_inputs)}"
+            f"{where}: omitted_inputs names non-optional or unknown input(s) "
+            f"{', '.join(bad_omitted)}"
         )
-    for spec in producer.inputs:
-        if spec.source not in BOUND_SOURCES:
+
+    present_datasets = set(manifest.recipe.inputs)
+    expected_datasets = set(dataset_specs) - (omitted & set(dataset_specs))
+    if present_datasets != expected_datasets:
+        raise RegistryError(
+            f"{where}: its inputs are {sorted(present_datasets)}, "
+            f"but the producer's are {sorted(expected_datasets)}"
+        )
+
+    present_collections = set(manifest.recipe.collections)
+    expected_collections = set(collection_specs) - (omitted & set(collection_specs))
+    if present_collections != expected_collections:
+        raise RegistryError(
+            f"{where}: its collections are {sorted(present_collections)}, "
+            f"but the producer's are {sorted(expected_collections)}"
+        )
+
+    present_params = set(manifest.recipe.parameters)
+    expected_params = set(param_specs)
+    if present_params != expected_params:
+        raise RegistryError(
+            f"{where}: its parameters are {sorted(present_params)}, "
+            f"but the producer's are {sorted(expected_params)}"
+        )
+
+    for label, spec in dataset_specs.items():
+        if label in omitted:
             continue
-        accession = _bound_accession(spec.source, manifest.subject)
-        if accession is None:
-            raise RegistryError(
-                f"{where}: input {spec.label} requires subject.compared_to"
-            )
-        source = manifest.recipe.inputs[spec.label].source
-        if spec.source == COMPARED_GENE_MODEL_GTF_SOURCE:
-            if not is_valid_donor_gene_model_url(accession, source):
+        recorded = manifest.recipe.inputs[label]
+        if spec.source in BOUND_SOURCES:
+            accession = _bound_accession(spec.source, manifest.subject)
+            if accession is None:
                 raise RegistryError(
-                    f"{where}: input {spec.label} is from {source}, which isn't a "
-                    f"curated NCBI UCSC GenArk GTF for {accession}"
+                    f"{where}: input {label} requires subject.compared_to"
                 )
-        else:
-            expected_source = assembly_fasta_url(accession)
-            if source != expected_source:
+            source = recorded.source
+            if spec.source == COMPARED_GENE_MODEL_GTF_SOURCE:
+                if not is_valid_donor_gene_model_url(accession, source):
+                    raise RegistryError(
+                        f"{where}: input {label} is from {source}, which isn't a "
+                        f"curated NCBI UCSC GenArk GTF for {accession}"
+                    )
+            else:
+                expected_source = assembly_fasta_url(accession)
+                if source != expected_source:
+                    raise RegistryError(
+                        f"{where}: input {label} is from {source}, but "
+                        f"{accession}'s genome is {expected_source}"
+                    )
+        elif spec.source == BUNDLE_OUTPUT_SOURCE:
+            if recorded.upstream_bundle_id is None:
                 raise RegistryError(
-                    f"{where}: input {spec.label} is from {source}, but "
-                    f"{accession}'s genome is {expected_source}"
+                    f"{where}: input {label} is a bundle_output and must record "
+                    "upstream_bundle_id"
+                )
+        elif recorded.upstream_bundle_id is not None:
+            raise RegistryError(
+                f"{where}: input {label} records upstream_bundle_id, "
+                f"but its source is {spec.source!r}"
+            )
+
+    for label, spec in collection_specs.items():
+        if label in omitted:
+            continue
+        col = manifest.recipe.collections[label]
+        if col.collection_type != spec.collection_type:
+            raise RegistryError(
+                f"{where}: collection {label} has type {col.collection_type!r}, "
+                f"expected {spec.collection_type!r}"
+            )
+        if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
+            assert manifest.subject.panel is not None
+            panel = manifest.subject.panel
+            if len(col.elements) != len(panel.members):
+                raise RegistryError(
+                    f"{where}: collection {label} has {len(col.elements)} "
+                    f"element(s), but panel {panel.panel_id} has {len(panel.members)}"
+                )
+            for element, member in zip(col.elements, panel.members, strict=True):
+                expected_url = assembly_fasta_url(member.accession)
+                if element.identifier != member.label or element.source != expected_url:
+                    raise RegistryError(
+                        f"{where}: collection {label} element {element.identifier!r} "
+                        f"({element.source}) doesn't match panel member "
+                        f"{member.label!r} ({expected_url})"
+                    )
+        elif spec.match_panel_members != "none":
+            assert manifest.subject.panel is not None
+            member_labels = [m.label for m in manifest.subject.panel.members]
+            element_labels = [el.identifier for el in col.elements]
+            if spec.match_panel_members == "exact" and element_labels != member_labels:
+                raise RegistryError(
+                    f"{where}: collection {label} identifiers {element_labels} "
+                    f"must match panel members {member_labels} in order"
+                )
+            if spec.match_panel_members == "subset":
+                unknown = sorted(set(element_labels) - set(member_labels))
+                if unknown:
+                    raise RegistryError(
+                        f"{where}: collection {label} has identifier(s) not in panel "
+                        f"{manifest.subject.panel.panel_id}: {', '.join(unknown)}"
+                    )
+
+    for label, spec in param_specs.items():
+        actual = manifest.recipe.parameters[label]
+        if spec.source == OPERATOR_SOURCE:
+            if type(actual) is not type(spec.value) or actual != spec.value:
+                raise RegistryError(
+                    f"{where}: parameter {label} is {actual!r}, "
+                    f"but the producer pins {spec.value!r}"
+                )
+        elif spec.source == PANEL_ID_SOURCE:
+            assert manifest.subject.panel is not None
+            if actual != manifest.subject.panel.panel_id:
+                raise RegistryError(
+                    f"{where}: parameter {label} is {actual!r}, "
+                    f"but panel_id is {manifest.subject.panel.panel_id!r}"
+                )
+        elif spec.source == PANEL_REFERENCE_LABEL_SOURCE:
+            assert manifest.subject.panel is not None
+            ref_label = manifest.subject.panel.reference_label
+            if ref_label is None:
+                raise RegistryError(
+                    f"{where}: parameter {label} requires panel reference_assembly"
+                )
+            if actual != ref_label:
+                raise RegistryError(
+                    f"{where}: parameter {label} is {actual!r}, "
+                    f"but panel reference label is {ref_label!r}"
                 )
     files = {f.role: f for f in manifest.files}
     expected_roles = {o.role for o in producer.outputs}
