@@ -12,7 +12,11 @@ import {
   ARIA_LABEL,
   MAX_ROWS,
 } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/constants";
-import { HEADING as SUGGESTIONS_HEADING } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/constants";
+import { ARIA_LABEL as SUGGESTION_INPUT_ARIA_LABEL } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/components/SuggestionInput/constants";
+import {
+  SKIP_LABEL,
+  HEADING as SUGGESTIONS_HEADING,
+} from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/constants";
 import { TABS_LABEL } from "@repo/shared/views/AssistantView/components/Layout/constants";
 import { expect, test } from "./utils/fixtures";
 
@@ -58,6 +62,18 @@ const COMPLETE_REPLY: AssistantChatResponse = {
 const COMPLETE_REPLY_WITH_SUGGESTION: AssistantChatResponse = {
   ...COMPLETE_REPLY,
   suggestions: [{ label: "What's next?", message: "What's next?" }],
+};
+
+const SUGGESTION_LABEL = "Use public reads from ENA";
+
+// A reply that asks a question, offering suggested answers, before the setup
+// is complete.
+const QUESTION_REPLY: AssistantChatResponse = {
+  ...COMPLETE_REPLY,
+  handoff_url: null,
+  is_complete: false,
+  reply: "Where will your reads come from?",
+  suggestions: [{ label: SUGGESTION_LABEL, message: SUGGESTION_LABEL }],
 };
 
 /**
@@ -140,18 +156,27 @@ async function mockBackend(
 }
 
 /**
- * Opens the assistant and asks a question whose reply completes the
- * setup.
+ * Finds the composer's field.
  * @param page - The Playwright page.
- * @param reply - The reply that completes the setup.
+ * @returns The composer's field.
  */
-async function completeSetup(
+function getComposer(page: Page): Locator {
+  return page.getByRole("textbox", { name: ARIA_LABEL.INPUT });
+}
+
+/**
+ * Opens the assistant and asks a question, from the composer.
+ * @param page - The Playwright page.
+ * @param reply - The assistant's reply; by default, one that completes the
+ * setup.
+ */
+async function ask(
   page: Page,
   reply: AssistantChatResponse = COMPLETE_REPLY
 ): Promise<void> {
   await mockBackend(page, reply);
   await page.goto(ASSISTANT_URL);
-  const field = page.getByRole("textbox", { name: ARIA_LABEL.INPUT });
+  const field = getComposer(page);
   // Waited for before typing: the send button enables only once React has read
   // the typed value, so it reports that the page has hydrated.
   await field.fill(QUESTION);
@@ -159,7 +184,7 @@ async function completeSetup(
     page.getByRole("button", { name: ARIA_LABEL.SUBMIT })
   ).toBeEnabled();
   await field.press("Enter");
-  await expect(page.getByText(REPLY)).toBeVisible();
+  await expect(page.getByText(reply.reply)).toBeVisible();
 }
 
 /**
@@ -193,17 +218,19 @@ test.describe("BRC Analytics - Assistant, completed setup", () => {
     test("offers the handoff in the chat in place of the suggestions", async ({
       page,
     }) => {
-      await completeSetup(page, COMPLETE_REPLY_WITH_SUGGESTION);
+      await ask(page, COMPLETE_REPLY_WITH_SUGGESTION);
       await expect(
         page.getByRole("heading", { name: COMPLETION_HEADING })
       ).toBeVisible();
       await expect(
         page.getByRole("heading", { name: SUGGESTIONS_HEADING })
       ).toBeHidden();
+      // The card is hidden there, so the composer stays.
+      await expect(getComposer(page)).toBeVisible();
     });
 
     test("shows the setup tab from 'View analysis setup'", async ({ page }) => {
-      await completeSetup(page);
+      await ask(page);
       await page.getByRole("button", { name: VIEW_SETUP_LABEL }).click();
       await expect(
         page.getByRole("tab", { name: /Setup/, selected: true })
@@ -218,7 +245,7 @@ test.describe("BRC Analytics - Assistant, completed setup", () => {
     test("leaves the handoff to the setup panel, with no suggestions", async ({
       page,
     }) => {
-      await completeSetup(page);
+      await ask(page);
       await expect(
         page.getByRole("button", { name: CONTINUE_LABEL })
       ).toBeVisible();
@@ -276,6 +303,63 @@ test.describe("BRC Analytics - Assistant, composer", () => {
           (element) => element.scrollHeight > element.clientHeight
         )
       ).toBe(true);
+    });
+  });
+});
+
+test.describe("BRC Analytics - Assistant, suggestions card", () => {
+  test.describe("on a phone", () => {
+    test.use({ viewport: { height: 852, width: 393 } });
+
+    test("is the only input while a question is open", async ({ page }) => {
+      await ask(page, QUESTION_REPLY);
+      await expect(
+        page.getByRole("heading", { name: SUGGESTIONS_HEADING })
+      ).toBeVisible();
+      await expect(getComposer(page)).toBeHidden();
+    });
+  });
+
+  test.describe("on a desktop", () => {
+    test.use({ viewport: { height: 900, width: 1440 } });
+
+    test("is the only input while a question is open, and takes focus from the composer", async ({
+      page,
+    }) => {
+      await ask(page, QUESTION_REPLY);
+      await expect(getComposer(page)).toBeHidden();
+      await expect(
+        page.getByRole("textbox", { name: SUGGESTION_INPUT_ARIA_LABEL.INPUT })
+      ).toBeFocused();
+    });
+
+    test("brings the composer back, focused, from Skip", async ({ page }) => {
+      await ask(page, QUESTION_REPLY);
+      await page.getByRole("button", { name: SKIP_LABEL }).click();
+      await expect(
+        page.getByRole("heading", { name: SUGGESTIONS_HEADING })
+      ).toBeHidden();
+      await expect(getComposer(page)).toBeFocused();
+    });
+
+    // Until the reply arrives, the card's suggestions still belong to the
+    // question it answered, so the composer stays hidden too.
+    test("shows neither the card nor the composer while the assistant replies to the card", async ({
+      page,
+    }) => {
+      await ask(page, QUESTION_REPLY);
+      let release = (): void => undefined;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/api/v1/assistant/chat", async (route) => {
+        await released;
+        await route.fulfill({ json: QUESTION_REPLY });
+      });
+      await page.getByRole("button", { name: SUGGESTION_LABEL }).click();
+      await expect(
+        page.getByRole("heading", { name: SUGGESTIONS_HEADING })
+      ).toBeHidden();
+      await expect(getComposer(page)).toBeHidden();
+      release();
     });
   });
 });

@@ -1,9 +1,11 @@
 import { RoundedPaper } from "@databiosphere/findable-ui/lib/components/common/Paper/components/RoundedPaper/roundedPaper";
 import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
-import { bpDownMd } from "@databiosphere/findable-ui/lib/styles/common/mixins/breakpoints";
 import styled from "@emotion/styled";
-import { Stack } from "@mui/material";
-import type { StyledStackProps } from "./types";
+import { Button, Stack } from "@mui/material";
+
+export const StyledButton = styled(Button)`
+  align-self: flex-start;
+`;
 
 export const StyledRoundedPaper = styled(RoundedPaper)`
   .MuiListItem-root + .MuiListItem-root {
@@ -23,14 +25,6 @@ export const StyledRoundedPaper = styled(RoundedPaper)`
   }
 `;
 
-// On narrow screens, once the setup is complete, the chat offers the handoff
-// instead, so the suggestions step aside.
-export const StyledStack = styled(Stack, {
-  shouldForwardProp: (prop) => prop !== "isSetupComplete",
-})<StyledStackProps>`
+export const StyledStack = styled(Stack)`
   gap: 8px;
-
-  ${bpDownMd} {
-    display: ${({ isSetupComplete }) => (isSetupComplete ? "none" : "flex")};
-  }
 `;

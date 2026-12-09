@@ -5,6 +5,8 @@ import type { RefObject } from "react";
 export interface ComposerProps {
   disabled: boolean;
   hasMessages: boolean;
+  hidden: boolean;
   inputRef: RefObject<InputElement | null>;
+  onFocusComposer: () => void;
   onSend: UseAssistantChatActions["onSendMessage"];
 }

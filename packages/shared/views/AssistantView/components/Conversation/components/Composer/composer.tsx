@@ -17,27 +17,33 @@ import { getMaxRows, getPlaceholder } from "./utils";
  * user writes more, with its send button inside on the right. Enter sends;
  * Shift+Enter starts a new line. The field stays enabled while the assistant
  * is busy, so it keeps focus between turns; only sending is blocked.
+ * Hidden while the suggestions card is open, but kept mounted, so a draft
+ * stays for when it shows again.
  * @param props - Component props.
  * @param props.disabled - Whether the assistant is busy, so nothing can be sent.
  * @param props.hasMessages - Whether the conversation has any messages.
+ * @param props.hidden - Whether the suggestions card is the input instead.
  * @param props.inputRef - Ref to the field, so controls outside the composer
  * can focus it.
+ * @param props.onFocusComposer - Moves focus to the field.
  * @param props.onSend - Sends a message to the assistant.
  * @returns The composer element.
  */
 export const Composer = ({
   disabled,
   hasMessages,
+  hidden,
   inputRef,
+  onFocusComposer,
   onSend,
 }: ComposerProps): JSX.Element => {
   const { canSend, onChange, onKeyDown, onSubmit, value } = useComposer(
     onSend,
     disabled,
-    inputRef
+    onFocusComposer
   );
   return (
-    <form onSubmit={onSubmit}>
+    <form hidden={hidden} onSubmit={onSubmit}>
       <StyledRoundedPaper elevation={0}>
         <StyledInputBase
           {...INPUT_BASE_PROPS}

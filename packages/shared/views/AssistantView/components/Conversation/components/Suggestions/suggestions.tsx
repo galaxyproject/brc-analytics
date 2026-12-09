@@ -1,47 +1,41 @@
+import { BUTTON_PRESETS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/presets";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { List, ListItem, ListItemButton, Typography } from "@mui/material";
 import { type JSX, useId } from "react";
-import { HEADING, TYPE_SOMETHING_ELSE } from "./constants";
-import { StyledRoundedPaper, StyledStack } from "./suggestions.styles";
+import { SuggestionInput } from "./components/SuggestionInput/suggestionInput";
+import { HEADING, SKIP_LABEL } from "./constants";
+import {
+  StyledButton,
+  StyledRoundedPaper,
+  StyledStack,
+} from "./suggestions.styles";
 import type { SuggestionsProps } from "./types";
 import { buildSuggestionItems } from "./utils";
 
 /**
- * Renders the suggested next steps as a list of rows, each with a title and,
+ * Renders the suggested next steps as a card of rows, each with a title and,
  * when the assistant gives one, a description. Selecting a row sends it as the
- * user's message. A last row, "Type something else...", moves focus to the
- * composer. Renders nothing when there are no suggestions, or while the
- * assistant is busy, since until its reply arrives they belong to the one
- * before. Hidden on narrow screens once the setup is complete, where the chat
- * offers the handoff instead.
+ * user's message. A last row, "Type something else...", is a field for
+ * answering in the user's own words. Skip, beneath the card, closes it.
  * @param props - Component props.
- * @param props.isBusy - Whether the assistant is busy replying or opening a conversation.
- * @param props.isSetupComplete - Whether the setup is complete and ready to hand off.
- * @param props.onFocusComposer - Moves focus to the composer.
+ * @param props.composerInputRef - Ref to the composer's field.
  * @param props.onFocusLog - Moves focus to the messages' log.
  * @param props.onSend - Sends a message to the assistant.
+ * @param props.onSkip - Closes the card.
  * @param props.suggestions - Suggested next steps.
- * @returns The suggestions element, or null when there are none.
+ * @returns The suggestions element.
  */
 export const Suggestions = ({
-  isBusy,
-  isSetupComplete,
-  onFocusComposer,
+  composerInputRef,
   onFocusLog,
   onSend,
+  onSkip,
   suggestions,
-}: SuggestionsProps): JSX.Element | null => {
+}: SuggestionsProps): JSX.Element => {
   const headingId = useId();
-  if (isBusy) return null;
-  const items = buildSuggestionItems(
-    suggestions,
-    onSend,
-    onFocusComposer,
-    onFocusLog
-  );
-  if (items.length === 0) return null;
+  const items = buildSuggestionItems(suggestions, onSend, onFocusLog);
   return (
-    <StyledStack isSetupComplete={isSetupComplete}>
+    <StyledStack>
       <Typography
         color={TYPOGRAPHY_PROPS.COLOR.INK_MAIN}
         component="h2"
@@ -73,17 +67,17 @@ export const Suggestions = ({
             </ListItem>
           ))}
           <ListItem disablePadding>
-            <ListItemButton onClick={onFocusComposer}>
-              <Typography
-                color={TYPOGRAPHY_PROPS.COLOR.INK_LIGHT}
-                variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}
-              >
-                {TYPE_SOMETHING_ELSE}
-              </Typography>
-            </ListItemButton>
+            <SuggestionInput
+              composerInputRef={composerInputRef}
+              onFocusLog={onFocusLog}
+              onSend={onSend}
+            />
           </ListItem>
         </List>
       </StyledRoundedPaper>
+      <StyledButton {...BUTTON_PRESETS.SECONDARY_OUTLINED} onClick={onSkip}>
+        {SKIP_LABEL}
+      </StyledButton>
     </StyledStack>
   );
 };

@@ -16,6 +16,7 @@ import { useComposerFocus } from "./hooks/UseComposerFocus/hook";
 import { useFooterClearance } from "./hooks/UseFooterClearance/hook";
 import { useLogFocus } from "./hooks/UseLogFocus/hook";
 import { useRevealLatest } from "./hooks/UseRevealLatest/hook";
+import { useSuggestionsCard } from "./hooks/UseSuggestionsCard/hook";
 import type { ConversationProps } from "./types";
 
 /**
@@ -24,7 +25,9 @@ import type { ConversationProps } from "./types";
  * error from the last request and the composer. The suggestions and the error
  * sit outside the messages' log, so neither is read out as part of a reply.
  * Signing in to keep the conversation is offered by the sidebar, so it isn't
- * repeated here. The conversation keeps its newest message in view. On wider
+ * repeated here. While the suggestions card is open, it is the only input:
+ * the composer is hidden until the user skips the card or a reply brings
+ * none, and the card itself is hidden while the assistant replies. The conversation keeps its newest message in view. On wider
  * screens the chat column scrolls it, with the suggestions following the
  * messages, and the error and composer stay pinned to the column's foot,
  * with what the column brings into view kept clear of them; on narrow
@@ -53,6 +56,11 @@ export const Conversation = ({
   const disabled = loading || isRestoring;
   const { inputRef, onFocusComposer } = useComposerFocus();
   const { logRef, onFocusLog } = useLogFocus();
+  const { isOpen: isSuggestionsOpen, onSkip } = useSuggestionsCard(
+    suggestions,
+    Boolean(handoffUrl),
+    onFocusComposer
+  );
   const ref = useRevealLatest([error, isRestoring, loading, messages]);
   const { ref: footerRef } = useFooterClearance();
   return (
@@ -66,14 +74,17 @@ export const Conversation = ({
       />
       <Completion disabled={disabled} handoffUrl={handoffUrl} schema={schema} />
       <StyledEnd>
-        <Suggestions
-          isBusy={disabled}
-          isSetupComplete={Boolean(handoffUrl)}
-          onFocusComposer={onFocusComposer}
-          onFocusLog={onFocusLog}
-          onSend={onSend}
-          suggestions={suggestions}
-        />
+        {/* Until the assistant's reply arrives, the suggestions belong to the
+        one before it. */}
+        {isSuggestionsOpen && !disabled && (
+          <Suggestions
+            composerInputRef={inputRef}
+            onFocusLog={onFocusLog}
+            onSend={onSend}
+            onSkip={onSkip}
+            suggestions={suggestions}
+          />
+        )}
         <StyledFooter ref={footerRef}>
           {error && (
             <StyledAlert
@@ -92,7 +103,9 @@ export const Conversation = ({
           <Composer
             disabled={disabled}
             hasMessages={messages.length > 0}
+            hidden={isSuggestionsOpen}
             inputRef={inputRef}
+            onFocusComposer={onFocusComposer}
             onSend={onSend}
           />
         </StyledFooter>

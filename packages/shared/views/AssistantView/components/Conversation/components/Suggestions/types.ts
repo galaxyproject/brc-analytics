@@ -1,12 +1,6 @@
-import type {
-  UseAssistantChatActions,
-  UseAssistantChatState,
-} from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/types";
+import type { UseAssistantChatState } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/types";
 import type { MouseEvent } from "react";
-
-export interface StyledStackProps {
-  isSetupComplete: boolean;
-}
+import type { SuggestionInputProps } from "./components/SuggestionInput/types";
 
 /**
  * A suggested next step as the suggestions list renders it.
@@ -18,13 +12,7 @@ export interface SuggestionItem {
   onSelect: (event: MouseEvent<HTMLElement>) => void;
 }
 
-export interface SuggestionsProps extends Pick<
-  UseAssistantChatState,
-  "suggestions"
-> {
-  isBusy: boolean;
-  isSetupComplete: boolean;
-  onFocusComposer: () => void;
-  onFocusLog: () => void;
-  onSend: UseAssistantChatActions["onSendMessage"];
+export interface SuggestionsProps
+  extends Pick<UseAssistantChatState, "suggestions">, SuggestionInputProps {
+  onSkip: () => void;
 }
