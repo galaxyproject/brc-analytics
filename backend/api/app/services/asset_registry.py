@@ -62,7 +62,7 @@ class UnknownProducer(LookupError):
     """No producer is registered under that id and version."""
 
 
-def _read_yaml(path: Path) -> Any:
+def read_yaml(path: Path) -> Any:
     # UnicodeError too: it isn't a YAMLError, and the catalog only falls back
     # to empty on a RegistryError.
     try:
@@ -71,6 +71,14 @@ def _read_yaml(path: Path) -> Any:
         raise RegistryError(f"{path}: not UTF-8: {exc}") from exc
     except yaml.YAMLError as exc:
         raise RegistryError(f"{path}: not valid YAML: {exc}") from exc
+
+
+def format_validation_error(exc: ValidationError) -> str:
+    """Format a Pydantic ValidationError without rejected input values."""
+    return "; ".join(
+        f"{'.'.join(map(str, error['loc'])) or '<root>'}: {error['msg']}"
+        for error in exc.errors(include_input=False, include_url=False)
+    )
 
 
 def _labels(section: Any, path: Path, name: str) -> Set[str]:
@@ -149,7 +157,7 @@ def workflow_labels(path: Path) -> Tuple[Set[str], Set[str]]:
     Galaxy for exact tool versions, which Galaxy checks through
     subworkflows, and the publisher waits on their jobs too.
     """
-    document = _read_yaml(path)
+    document = read_yaml(path)
     if not isinstance(document, dict) or document.get("class") != "GalaxyWorkflow":
         raise RegistryError(f"{path}: not a gxformat2 workflow")
     _check_steps(document, path)
@@ -167,9 +175,9 @@ def load_producer(path: Path, assets_dir: Path = ASSETS_DIR) -> Producer:
     be declared.
     """
     try:
-        producer = Producer.model_validate(_read_yaml(path))
+        producer = Producer.model_validate(read_yaml(path))
     except ValidationError as exc:
-        raise RegistryError(f"{path}: {exc}") from exc
+        raise RegistryError(f"{path}: {format_validation_error(exc)}") from exc
     expected_name = f"{producer.id}-v{producer.version}"
     if path.stem != expected_name:
         raise RegistryError(f"{path}: a producer file must be named {expected_name}")

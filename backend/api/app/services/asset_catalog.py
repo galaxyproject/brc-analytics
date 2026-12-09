@@ -303,7 +303,6 @@ class AssetCatalog:
         registry that fails to load leaves the catalog empty; strict, either
         raises, naming every manifest that failed.
         """
-        assets_root = ASSETS_DIR if bundles_dir == BUNDLES_DIR else bundles_dir.parent
         if registry is None:
             try:
                 registry = ProducerRegistry.load()
@@ -316,14 +315,14 @@ class AssetCatalog:
                 return cls([])
         if panels is None:
             try:
-                panels = PanelRegistry.load(assets_root)
+                panels = PanelRegistry.load(ASSETS_DIR, strict=strict)
             except (RegistryError, OSError) as exc:
                 if strict:
                     raise
                 logger.error(
-                    "Asset catalog is empty: the panel registry failed: %s", exc
+                    "Panel registry failed; panel bundles will be skipped: %s", exc
                 )
-                return cls([])
+                panels = PanelRegistry([])
 
         manifests = []
         failures = []

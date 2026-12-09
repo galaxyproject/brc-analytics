@@ -1,6 +1,7 @@
 """Tests for PanelRegistry, schema_version 2 panel manifests, typed recipes,
 and panel catalog/API routes."""
 
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -36,6 +37,7 @@ from app.models.assets import (
     recipe_hash,
     run_hash,
 )
+from app.services import asset_catalog
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_panels import PanelRegistry, UnknownPanel, load_panel
 from app.services.asset_registry import (
@@ -437,6 +439,70 @@ def test_panel_registry_loads_and_validates(tmp_path: Path):
     # Duplicate panel id rejected.
     with pytest.raises(RegistryError, match="registered twice"):
         PanelRegistry([panel, panel])
+
+
+def test_load_panel_rejects_credentials_without_leaking_them(
+    tmp_path: Path, caplog, monkeypatch
+):
+    panels_dir = tmp_path / "panels"
+    panels_dir.mkdir()
+    bad_yaml = panels_dir / "p-vivax.yml"
+    bad_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "id": "p-vivax",
+                "title": "Test panel",
+                "members": [
+                    {"accession": PVP01, "label": "PvP01"},
+                    {"accession": SALI, "label": "Sal-I"},
+                ],
+                "ucsc_hub_url": "https://user:FAKEKEY@example.com/hub.txt",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(RegistryError) as exc_info:
+        load_panel(bad_yaml)
+    assert "FAKEKEY" not in str(exc_info.value)
+
+    monkeypatch.setattr(asset_catalog, "ASSETS_DIR", tmp_path)
+    with caplog.at_level(logging.ERROR, logger="app.services"):
+        AssetCatalog.load(tmp_path / "bundles", registry=ProducerRegistry([]))
+    assert "FAKEKEY" not in caplog.text
+
+
+def test_catalog_load_uses_shipped_assets_and_preserves_assemblies_on_bad_panel(
+    tmp_path: Path, monkeypatch
+):
+    from tests.test_asset_catalog import make_manifest, make_registry, write_all
+
+    # A custom bundles_dir must NOT read panels/ from bundles_dir.parent.
+    bundles_dir = tmp_path / "custom" / "bundles"
+    asm_manifest = make_manifest()
+    write_all(bundles_dir, asm_manifest)
+    bad_parent_panels = tmp_path / "custom" / "panels"
+    bad_parent_panels.mkdir()
+    (bad_parent_panels / "untrusted.yml").write_text(":::bad yaml", encoding="utf-8")
+    catalog = AssetCatalog.load(bundles_dir, registry=make_registry(), strict=True)
+    assert len(catalog) == 1
+    assert catalog.bundle(asm_manifest.bundle_id) == asm_manifest
+
+    # Invalid panel YAML under ASSETS_DIR preserves assemblies and valid panels.
+    assets_dir = tmp_path / "assets"
+    good_panel = _panel_def()
+    _write_panel_yaml(assets_dir, good_panel)
+    (assets_dir / "panels" / "broken.yml").write_text(":::bad yaml", encoding="utf-8")
+    good_panel_bundle = _qc_bundle(good_panel)
+    write_all(bundles_dir, good_panel_bundle)
+
+    reg = ProducerRegistry([*make_registry().producers(), _qc_producer()])
+    monkeypatch.setattr(asset_catalog, "ASSETS_DIR", assets_dir)
+    with pytest.raises(RegistryError):
+        AssetCatalog.load(bundles_dir, registry=reg, strict=True)
+    non_strict = AssetCatalog.load(bundles_dir, registry=reg, strict=False)
+    assert non_strict.bundle(asm_manifest.bundle_id) == asm_manifest
+    assert non_strict.bundle(good_panel_bundle.bundle_id) == good_panel_bundle
+    assert non_strict.panel_definition("p-vivax") == good_panel
 
 
 def test_panel_and_subject_invariants():

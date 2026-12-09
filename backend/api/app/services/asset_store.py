@@ -21,7 +21,11 @@ from app.models.assets import (
     assembly_id_prefix,
     recipe_id_prefix,
 )
-from app.services.asset_registry import ASSETS_DIR, RegistryError
+from app.services.asset_registry import (
+    ASSETS_DIR,
+    RegistryError,
+    format_validation_error,
+)
 
 BUNDLES_DIR = ASSETS_DIR / "bundles"
 PANELS_SUBDIR = "panels"
@@ -82,11 +86,7 @@ def load_manifest(path: Path) -> BundleManifest:
     except ValidationError as exc:
         # Without the rejected values: a source refused for carrying a
         # credential mustn't come back in the error.
-        problems = "; ".join(
-            f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
-            for error in exc.errors(include_input=False, include_url=False)
-        )
-        raise RegistryError(f"{path}: {problems}") from exc
+        raise RegistryError(f"{path}: {format_validation_error(exc)}") from exc
     if path.name != f"{manifest.bundle_id}.json":
         raise RegistryError(f"{path}: should be named {manifest.bundle_id}.json")
     return manifest
