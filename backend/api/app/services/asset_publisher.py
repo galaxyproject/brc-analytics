@@ -96,7 +96,13 @@ T = TypeVar("T")
 
 # Dataset states that will never become ok.
 FAILED_DATASET_STATES = {"error", "failed_metadata", "discarded", "deleted", "paused"}
+# Job states that fail fast rather than waiting for sibling jobs to finish.
+FAILED_JOB_STATES = {"error", "failed", "deleted", "deleted_new", "deleting", "paused"}
+# Job and output states treated as non-failing in wait(); conditional workflow
+# steps can legitimately skip unused branches.
+OK_JOB_STATES = {"ok", "skipped"}
 JOBS_PAGE = 500
+COLLECTION_PAGE = 500
 # What every BAI index starts with, and what every BGZF-compressed tabix
 # index starts with once decompressed.
 BAI_MAGIC = b"BAI\x01"
@@ -828,25 +834,121 @@ class AssetPublisher:
             jobs.extend(child_jobs)
         return jobs
 
+    def _collection_contents(
+        self, hdca_id: str, parent_id: str
+    ) -> List[Dict[str, Any]]:
+        """Paginated elements of a Galaxy dataset collection."""
+        elements: List[Dict[str, Any]] = []
+        while True:
+            page = self.client.get(
+                f"/api/dataset_collections/{hdca_id}/contents/{parent_id}",
+                params={"limit": COLLECTION_PAGE, "offset": len(elements)},
+            )
+            page_items = page or []
+            elements.extend(page_items)
+            if len(page_items) < COLLECTION_PAGE:
+                return elements
+
+    def _collection_leaf_states(
+        self, hdca_id: str, collection: Mapping[str, Any]
+    ) -> Optional[List[Tuple[str, str]]]:
+        """Leaf (dataset_id, state) pairs for an output collection, or None if
+        the collection is still being populated. Raises InvocationFailed if
+        population failed."""
+        populated = collection.get("populated_state")
+        if populated == "failed":
+            msg = collection.get("populated_state_message") or ""
+            raise InvocationFailed(
+                f"output collection {hdca_id} failed to populate"
+                + (f": {msg}" if msg else "")
+            )
+        if populated != "ok":
+            return None
+
+        # Prefer paginated /contents/{parent_id} so large collections aren't
+        # truncated, falling back to inline elements when collection_id is absent.
+        parent_id = collection.get("collection_id")
+        if parent_id:
+            elements = self._collection_contents(hdca_id, str(parent_id))
+        else:
+            elements = list(collection.get("elements") or [])
+
+        leaves: List[Tuple[str, str]] = []
+        for elem in elements:
+            obj = elem.get("object") or {}
+            elem_type = elem.get("element_type") or (
+                "dataset_collection"
+                if obj.get("collection_type") is not None
+                else "hda"
+            )
+            if elem_type == "dataset_collection":
+                nested = self._collection_leaf_states(hdca_id, obj)
+                if nested is None:
+                    return None
+                leaves.extend(nested)
+            else:
+                ds_id = obj.get("id") or elem.get("id") or ""
+                state = obj.get("state") or ""
+                if not state and ds_id:
+                    state = self._dataset(str(ds_id)).get("state") or ""
+                leaves.append((str(ds_id), str(state)))
+        return leaves
+
+    def _check_output_collections(
+        self, invocation_id: str, invocation: Mapping[str, Any]
+    ) -> bool:
+        """Return True once every output collection is populated and every leaf
+        dataset has finished cleanly; False while still populating/running;
+        raise InvocationFailed immediately on any failed collection or leaf."""
+        for label, ref in sorted((invocation.get("output_collections") or {}).items()):
+            hdca_id = ref["id"]
+            collection = self.client.get(f"/api/dataset_collections/{hdca_id}")
+            leaves = self._collection_leaf_states(hdca_id, collection)
+            if leaves is None:
+                return False
+            for ds_id, state in leaves:
+                if state in FAILED_DATASET_STATES:
+                    raise InvocationFailed(
+                        f"invocation {invocation_id}: output collection {label} "
+                        f"({hdca_id}) element {ds_id} is {state}"
+                    )
+                if state not in OK_JOB_STATES:
+                    return False
+        return True
+
     def wait(self, invocation_id: str) -> Dict[str, Any]:
         """Wait for every job of an invocation, its subworkflows' included,
-        to finish; the invocation.
+        and every output dataset/collection to finish.
 
-        Raises InvocationFailed, naming the jobs, unless every job and every
-        output dataset is ok.
+        Fails fast if any job or collection element errors or pauses, allows
+        skipped conditional jobs, and raises InvocationFailed unless every
+        non-skipped job and output succeeds.
         """
 
         def check() -> Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
             invocation = self.client.get(f"/api/invocations/{invocation_id}")
             jobs = self._scheduled_jobs(invocation, f"invocation {invocation_id}")
+            if jobs is None:
+                return None
+            failed_now = [j for j in jobs if j.get("state") in FAILED_JOB_STATES]
+            if failed_now:
+                raise InvocationFailed(
+                    f"invocation {invocation_id} is {invocation.get('state')}, but "
+                    + ", ".join(
+                        f"job {j['id']} is {j.get('state')}" for j in failed_now
+                    ),
+                    job_ids=[j["id"] for j in failed_now],
+                )
             if not jobs or any(j.get("state") not in TERMINAL_JOB_STATES for j in jobs):
+                return None
+            if not self._check_output_collections(invocation_id, invocation):
                 return None
             return invocation, jobs
 
         invocation, jobs = self._poll(
             check, self.invocation_timeout, f"invocation {invocation_id}"
         )
-        failed = [j for j in jobs if j.get("state") != "ok"]
+        failed = [j for j in jobs if j.get("state") not in OK_JOB_STATES]
         if failed:
             raise InvocationFailed(
                 f"invocation {invocation_id} is {invocation.get('state')}, but "
@@ -855,7 +957,7 @@ class AssetPublisher:
             )
         for label, ref in sorted((invocation.get("outputs") or {}).items()):
             dataset = self._dataset(ref["id"])
-            if dataset.get("state") != "ok":
+            if dataset.get("state") not in OK_JOB_STATES:
                 raise InvocationFailed(
                     f"invocation {invocation_id}: output {label} ({ref['id']}) "
                     f"is {dataset.get('state')}"

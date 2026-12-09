@@ -16,6 +16,7 @@ import time
 import zipfile
 from email.parser import BytesParser
 from email.policy import HTTP
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -2730,3 +2731,176 @@ def test_cli_compare_to_must_be_an_accession(capsys):
             + ["--compare-to", "not-an-accession"]
         )
     assert "not an assembly accession" in capsys.readouterr().err
+
+
+# Galaxy 26.x AssetPublisher.wait() completion & output collection checks
+
+
+def _mock_wait_publisher(routes):
+    client = MagicMock()
+    client.base_url = GALAXY
+
+    def fake_get(path, params=None):
+        if params and "offset" in params:
+            key = f"{path}?offset={params['offset']}"
+            if key in routes:
+                val = routes[key]
+                return val.pop(0) if isinstance(val, list) else val
+        val = routes[path]
+        return val.pop(0) if isinstance(val, list) else val
+
+    client.get.side_effect = fake_get
+    return AssetPublisher(
+        client,
+        assemblies={ACCESSION},
+        gene_models={},
+        poll_interval=0.0,
+        invocation_timeout=5.0,
+    )
+
+
+def test_wait_fails_fast_on_paused_job_while_sibling_still_running():
+    pub = _mock_wait_publisher(
+        {
+            "/api/invocations/inv1": [
+                {"id": "inv1", "state": "scheduled", "steps": [], "outputs": {}}
+            ],
+            "/api/jobs": [
+                [
+                    {"id": "j1", "state": "running"},
+                    {"id": "j2", "state": "paused"},
+                ]
+            ],
+        }
+    )
+    with pytest.raises(InvocationFailed, match="job j2 is paused") as exc_info:
+        pub.wait("inv1")
+    assert exc_info.value.job_ids == ["j2"]
+
+
+def test_wait_accepts_completed_state_and_skipped_conditional_job():
+    pub = _mock_wait_publisher(
+        {
+            "/api/invocations/inv1": [
+                {
+                    "id": "inv1",
+                    "state": "completed",
+                    "steps": [],
+                    "outputs": {"out": {"id": "ds1", "src": "hda"}},
+                }
+            ],
+            "/api/jobs": [
+                [
+                    {"id": "j1", "state": "ok"},
+                    {"id": "j2", "state": "skipped"},
+                ]
+            ],
+            "/api/datasets/ds1": {"id": "ds1", "state": "ok"},
+        }
+    )
+    inv = pub.wait("inv1")
+    assert inv["state"] == "completed"
+
+
+def test_wait_checks_output_collections_and_leaf_datasets():
+    # First poll: collection still populating ("new"); second poll: ok with ok leaf.
+    pub = _mock_wait_publisher(
+        {
+            "/api/invocations/inv1": [
+                {
+                    "id": "inv1",
+                    "state": "scheduled",
+                    "steps": [],
+                    "outputs": {},
+                    "output_collections": {
+                        "per_og": {"id": "hdca1", "src": "hdca"},
+                    },
+                },
+                {
+                    "id": "inv1",
+                    "state": "completed",
+                    "steps": [],
+                    "outputs": {},
+                    "output_collections": {
+                        "per_og": {"id": "hdca1", "src": "hdca"},
+                    },
+                },
+            ],
+            "/api/jobs": [
+                [{"id": "j1", "state": "ok"}],
+                [{"id": "j1", "state": "ok"}],
+            ],
+            "/api/dataset_collections/hdca1": [
+                {"id": "hdca1", "populated_state": "new", "collection_id": "col1"},
+                {"id": "hdca1", "populated_state": "ok", "collection_id": "col1"},
+            ],
+            "/api/dataset_collections/hdca1/contents/col1?offset=0": [
+                [
+                    {
+                        "element_type": "hda",
+                        "object": {"id": "leaf1", "state": "ok"},
+                    }
+                ]
+            ],
+        }
+    )
+    inv = pub.wait("inv1")
+    assert inv["id"] == "inv1"
+
+    # Failed leaf inside populated output collection raises InvocationFailed.
+    pub_err = _mock_wait_publisher(
+        {
+            "/api/invocations/inv2": [
+                {
+                    "id": "inv2",
+                    "state": "completed",
+                    "steps": [],
+                    "outputs": {},
+                    "output_collections": {
+                        "per_og": {"id": "hdca2", "src": "hdca"},
+                    },
+                }
+            ],
+            "/api/jobs": [[{"id": "j1", "state": "ok"}]],
+            "/api/dataset_collections/hdca2": [
+                {"id": "hdca2", "populated_state": "ok", "collection_id": "col2"}
+            ],
+            "/api/dataset_collections/hdca2/contents/col2?offset=0": [
+                [
+                    {
+                        "element_type": "hda",
+                        "object": {"id": "leaf_bad", "state": "error"},
+                    }
+                ]
+            ],
+        }
+    )
+    with pytest.raises(InvocationFailed, match="leaf_bad is error"):
+        pub_err.wait("inv2")
+
+    # Failed collection population raises InvocationFailed.
+    pub_pop = _mock_wait_publisher(
+        {
+            "/api/invocations/inv3": [
+                {
+                    "id": "inv3",
+                    "state": "completed",
+                    "steps": [],
+                    "outputs": {},
+                    "output_collections": {
+                        "per_og": {"id": "hdca3", "src": "hdca"},
+                    },
+                }
+            ],
+            "/api/jobs": [[{"id": "j1", "state": "ok"}]],
+            "/api/dataset_collections/hdca3": [
+                {
+                    "id": "hdca3",
+                    "populated_state": "failed",
+                    "populated_state_message": "boom",
+                }
+            ],
+        }
+    )
+    with pytest.raises(InvocationFailed, match="failed to populate: boom"):
+        pub_pop.wait("inv3")
