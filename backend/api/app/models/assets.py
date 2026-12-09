@@ -32,7 +32,9 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
+    StrictStr,
     model_serializer,
     model_validator,
 )
@@ -161,7 +163,7 @@ ProducerInputSource = Literal[
 ]
 MatchPanelMembers = Literal["none", "exact", "subset"]
 # Strict workflow parameter scalar: bool, int (not bool), or str.
-RecipeParameterValue = Union[bool, StrictInt, str]
+RecipeParameterValue = Union[StrictBool, StrictInt, StrictStr]
 
 
 @dataclass(frozen=True)
@@ -408,6 +410,10 @@ class ProducerInput(_Record):
                     raise ValueError(
                         f"{where}: a {self.source} input cannot be optional"
                     )
+                if self.match_panel_members != "none":
+                    raise ValueError(
+                        f"{where}: a {self.source} input cannot set match_panel_members"
+                    )
             elif self.source != OPERATOR_SOURCE:
                 raise ValueError(
                     f"{where}: source {self.source!r} is invalid for a collection input"
@@ -419,11 +425,7 @@ class ProducerInput(_Record):
             raise ValueError(
                 f"{where}: collection fields are only valid on collection inputs"
             )
-        if self.source in {
-            PANEL_ASSEMBLY_FASTAS_SOURCE,
-            PANEL_ID_SOURCE,
-            PANEL_REFERENCE_LABEL_SOURCE,
-        }:
+        if self.source in PANEL_ONLY_SOURCES:
             raise ValueError(
                 f"{where}: source {self.source!r} is invalid for a dataset input"
             )

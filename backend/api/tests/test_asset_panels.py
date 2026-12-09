@@ -530,6 +530,41 @@ def test_producer_input_validation_guards():
     # Bool-as-int parameter rejected.
     with pytest.raises(ValidationError, match="integer, not boolean"):
         ProducerInput(label="n", kind="parameter", param_type="integer", value=True)
+    # Float-as-bool parameter rejected in both ProducerInput and Recipe.
+    for bad_float in (1.0, 0.0, 1.5):
+        with pytest.raises(ValidationError):
+            ProducerInput(
+                label="b", kind="parameter", param_type="boolean", value=bad_float
+            )
+        with pytest.raises(ValidationError):
+            Recipe.model_validate(
+                {
+                    "inputs": {
+                        "a": {
+                            "sha256": "a" * 64,
+                            "size": 10,
+                            "source": "a.fa",
+                        }
+                    },
+                    "parameters": {"b": bad_float},
+                    "recipe_hash": "a" * 64,
+                }
+            )
+        with pytest.raises(ValidationError):
+            Recipe.model_validate_json(
+                f'{{"inputs": {{"a": {{"sha256": "{"a" * 64}", "size": 10, '
+                f'"source": "a.fa"}}}}, "parameters": {{"b": {bad_float}}}, '
+                f'"recipe_hash": "{"a" * 64}"}}'
+            )
+    # panel_assembly_fastas cannot also set match_panel_members.
+    with pytest.raises(ValidationError, match="match_panel_members"):
+        ProducerInput(
+            label="g",
+            kind="collection",
+            datatype="fasta",
+            source="panel_assembly_fastas",
+            match_panel_members="subset",
+        )
     # Parameter with datatype rejected.
     with pytest.raises(ValidationError, match="has no datatype"):
         ProducerInput(
