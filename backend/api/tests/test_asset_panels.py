@@ -1142,9 +1142,7 @@ def test_model_and_panel_registry_edge_cases(tmp_path: Path):
             title="Param only",
             scope="panel",
             workflow=ProducerWorkflow(file="workflows/x.gxwf.yml"),
-            inputs=[
-                ParameterProducerInput(label="p", param_type="string", value="x")
-            ],
+            inputs=[ParameterProducerInput(label="p", param_type="string", value="x")],
             outputs=[
                 ProducerOutput(
                     label="o", role="o", filename="o.tsv", datatype="tabular"

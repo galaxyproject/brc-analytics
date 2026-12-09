@@ -29,23 +29,20 @@ from fastapi.responses import RedirectResponse
 from pydantic import TypeAdapter, ValidationError
 
 from app.core.dependencies import get_asset_catalog
-from app.models.assets import (
-    Accession,
+from app.models.asset_manifests import BundleManifest
+from app.models.asset_panels import PanelMember
+from app.models.asset_primitives import Accession, Filename, PanelRank, Slug
+from app.models.asset_responses import (
     AssemblyAssetsResponse,
-    BundleManifest,
     BundleResponse,
-    Filename,
     PanelAssetsResponse,
     PanelBundleResponse,
-    PanelMember,
     PanelProducerBundles,
-    PanelRank,
     PanelsListResponse,
     PanelSummary,
     ProducerBundles,
     ResolvedFile,
     ResolvedIndexFile,
-    Slug,
 )
 from app.services.asset_catalog import AssetCatalog, PanelBundleGroup
 

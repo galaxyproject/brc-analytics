@@ -14,7 +14,7 @@ from typing import Dict, Iterable, List
 
 from pydantic import ValidationError
 
-from app.models.assets import PanelDefinition
+from app.models.asset_panels import PanelDefinition
 from app.services.asset_registry import (
     ASSETS_DIR,
     RegistryError,
