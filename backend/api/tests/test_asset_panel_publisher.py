@@ -1,0 +1,752 @@
+"""End-to-end tests for panel publishing, HDCA list collections, fixed and
+panel-bound workflow parameters, optional inputs, bundle_output chains, the
+vendored comparative-panel-qc v1 producer, and panel CLI flags."""
+
+import json
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import httpx
+import pytest
+import yaml
+
+from app.models.assets import (
+    CollectionProducerInput,
+    DatasetProducerInput,
+    PanelDefinition,
+    PanelMember,
+    ParameterProducerInput,
+    Producer,
+    ProducerOutput,
+    ProducerWorkflow,
+)
+from app.services.asset_catalog import AssetCatalog
+from app.services.asset_check import check_bundles
+from app.services.asset_galaxy import AnonymousClient, GalaxyClient
+from app.services.asset_panels import PanelRegistry
+from app.services.asset_publisher import (
+    AssetPublisher,
+    InputError,
+    OutputMismatch,
+    UnknownAssembly,
+    UnknownPanelError,
+)
+from app.services.asset_registry import ProducerRegistry, check_bundle
+from app.services.asset_store import load_manifest
+from app.services.catalog_data import assembly_fasta_url
+from scripts import publish_assets
+from tests.test_asset_publisher import (
+    GALAXY,
+    KEY,
+    FakeGalaxy,
+    runs_like,
+)
+
+PVP01 = "GCA_900093555.2"
+SALI = "GCA_000002415.2"
+PVW1 = "GCA_914969965.1"
+PANEL_CATALOG = frozenset({PVP01, SALI, PVW1})
+
+
+def _panel(
+    panel_id: str = "p-vivax",
+    members: Optional[List[PanelMember]] = None,
+    reference_assembly: Optional[str] = PVP01,
+) -> PanelDefinition:
+    return PanelDefinition(
+        id=panel_id,
+        title="Plasmodium vivax comparative panel",
+        description="Curated P. vivax test panel.",
+        rank="species",
+        taxon_id="5855",
+        reference_assembly=reference_assembly,
+        members=members
+        or [
+            PanelMember(accession=PVP01, label="PvP01"),
+            PanelMember(accession=SALI, label="Sal-I"),
+        ],
+    )
+
+
+def _panel_publisher(
+    galaxy: FakeGalaxy,
+    bundles_dir: Path,
+    panels: PanelRegistry,
+    *,
+    assets_dir: Optional[Path] = None,
+    assemblies: frozenset[str] = PANEL_CATALOG,
+) -> AssetPublisher:
+    transport = httpx.MockTransport(galaxy.handler)
+    client = GalaxyClient(GALAXY, KEY, transport=transport)
+    kwargs = {}
+    if assets_dir is not None:
+        kwargs["assets_dir"] = assets_dir
+    return AssetPublisher(
+        client,
+        assemblies,
+        bundles_dir=bundles_dir,
+        poll_interval=0.0,
+        gene_models={},
+        panels=panels,
+        **kwargs,
+    )
+
+
+def _write_workflow(assets_dir: Path, filename: str, inputs: Dict[str, dict]) -> str:
+    wf_dir = assets_dir / "workflows"
+    wf_dir.mkdir(parents=True, exist_ok=True)
+    rel = f"workflows/{filename}"
+    (assets_dir / rel).write_text(
+        yaml.safe_dump(
+            {
+                "class": "GalaxyWorkflow",
+                "label": filename,
+                "inputs": inputs,
+                "outputs": {"result": {"outputSource": "step1/out"}},
+                "steps": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return rel
+
+
+def _write_panel_yaml(assets_dir: Path, panel: PanelDefinition) -> Path:
+    panels_dir = assets_dir / "panels"
+    panels_dir.mkdir(parents=True, exist_ok=True)
+    path = panels_dir / f"{panel.id}.yml"
+    path.write_text(
+        yaml.safe_dump(panel.model_dump(mode="json", exclude_none=True)),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _make_proteome(tmp_path: Path, name: str = "pvp01.faa") -> Path:
+    path = tmp_path / name
+    path.write_bytes(b">prot1\nMKTLLLTLVVVTIVCLDLGYT\n")
+    return path
+
+
+# ---------- Shipped comparative-panel-qc v1 producer end-to-end ----------
+
+
+def test_shipped_comparative_panel_qc_end_to_end(tmp_path: Path):
+    registry = ProducerRegistry.load()
+    producer = registry.get("comparative-panel-qc", 1)
+    assert producer.for_panel is True
+    assert producer.scope == "panel"
+
+    galaxy = FakeGalaxy()
+    runs_like(galaxy, producer)
+    panel = _panel()
+    panels = PanelRegistry([panel])
+    bundles_dir = tmp_path / "bundles"
+    pub = _panel_publisher(galaxy, bundles_dir, panels)
+    proteome = _make_proteome(tmp_path)
+
+    started = pub.run(
+        producer,
+        panel="p-vivax",
+        collections={"Annotated proteomes": [("PvP01", str(proteome))]},
+    )
+    # Parameters must be sent as bare scalars and collections as hdca refs.
+    sent_inputs = galaxy.invoke_payloads[0]["inputs"]
+    assert sent_inputs["Genome assemblies"]["src"] == "hdca"
+    assert sent_inputs["Annotated proteomes"]["src"] == "hdca"
+    assert sent_inputs["BUSCO database"] == "v5"
+    assert sent_inputs["BUSCO lineage"] == "eukaryota_odb10"
+    assert started.parameters == {
+        "BUSCO database": "v5",
+        "BUSCO lineage": "eukaryota_odb10",
+    }
+
+    result = pub.publish(producer, panel="p-vivax", invocation_id=started.invocation_id)
+    manifest = result.manifest
+    assert manifest.schema_version == 2
+    assert manifest.bundle_id == started.bundle_id
+    assert (
+        result.path == bundles_dir / "panels" / "p-vivax" / f"{manifest.bundle_id}.json"
+    )
+    assert manifest.subject.panel is not None
+    assert manifest.subject.panel.panel_id == "p-vivax"
+    assert manifest.subject.panel.membership_sha256 == panel.membership_sha256
+    assert [
+        el.identifier
+        for el in manifest.recipe.collections["Genome assemblies"].elements
+    ] == [
+        "PvP01",
+        "Sal-I",
+    ]
+    assert [
+        el.source for el in manifest.recipe.collections["Genome assemblies"].elements
+    ] == [assembly_fasta_url(PVP01), assembly_fasta_url(SALI)]
+    assert [
+        el.identifier
+        for el in manifest.recipe.collections["Annotated proteomes"].elements
+    ] == ["PvP01"]
+    assert manifest.recipe.parameters == {
+        "BUSCO database": "v5",
+        "BUSCO lineage": "eukaryota_odb10",
+    }
+    check_bundle(load_manifest(result.path), producer)
+
+    # Catalog strict load and check_bundles both accept the published panel bundle.
+    catalog = AssetCatalog.load(
+        bundles_dir, registry=registry, panels=panels, strict=True
+    )
+    assert catalog.bundle(manifest.bundle_id) == manifest
+    assert catalog.is_current_composition(manifest) is True
+    with AnonymousClient(transport=httpx.MockTransport(galaxy.handler)) as anon:
+        report = check_bundles(anon, bundles_dir, registry=registry, panels=panels)
+    assert report.ok, report.problems
+
+
+# ---------- Workflow input pre-validation ----------
+
+
+def test_run_prevalidates_workflow_input_labels_and_kinds(tmp_path: Path):
+    assets_dir = tmp_path / "assets"
+    rel_missing = _write_workflow(
+        assets_dir, "missing.gxwf.yml", {"Genome assemblies": {"type": "collection"}}
+    )
+    rel_wrong_kind = _write_workflow(
+        assets_dir,
+        "wrong_kind.gxwf.yml",
+        {
+            "Genome assemblies": {"type": "data"},  # should be collection!
+            "BUSCO lineage": {"type": "string"},
+        },
+    )
+    panel = _panel()
+    panels = PanelRegistry([panel])
+
+    def _prod(wf_file: str) -> Producer:
+        return Producer(
+            id="panel-qc",
+            version=1,
+            title="QC",
+            scope="panel",
+            workflow=ProducerWorkflow(file=wf_file),
+            inputs=[
+                CollectionProducerInput(
+                    label="Genome assemblies",
+                    datatype="fasta",
+                    source="panel_assembly_fastas",
+                ),
+                ParameterProducerInput(
+                    label="BUSCO lineage",
+                    param_type="string",
+                    value="eukaryota_odb10",
+                ),
+            ],
+            outputs=[
+                ProducerOutput(
+                    label="result",
+                    role="result",
+                    filename="result.tsv",
+                    datatype="tabular",
+                )
+            ],
+        )
+
+    galaxy = FakeGalaxy()
+    pub = _panel_publisher(galaxy, tmp_path / "bundles", panels, assets_dir=assets_dir)
+    with pytest.raises(OutputMismatch, match="no input step labelled 'BUSCO lineage'"):
+        pub.run(_prod(rel_missing), panel="p-vivax")
+    assert galaxy.invoke_payloads == []
+
+    galaxy2 = FakeGalaxy()
+    pub2 = _panel_publisher(
+        galaxy2, tmp_path / "bundles", panels, assets_dir=assets_dir
+    )
+    with pytest.raises(
+        OutputMismatch, match="is data_input, expected data_collection_input"
+    ):
+        pub2.run(_prod(rel_wrong_kind), panel="p-vivax")
+    assert galaxy2.invoke_payloads == []
+
+
+# ---------- Optional inputs & panel-bound parameters ----------
+
+
+def test_optional_inputs_omitted_without_null_and_panel_bound_params(tmp_path: Path):
+    assets_dir = tmp_path / "assets"
+    wf_file = _write_workflow(
+        assets_dir,
+        "opt.gxwf.yml",
+        {
+            "Genome assemblies": {"type": "collection"},
+            "Optional proteomes": {"type": "collection"},
+            "Optional map": {"type": "data"},
+            "panel_slug": {"type": "string"},
+            "ref_label": {"type": "string"},
+            "strict_mode": {"type": "boolean"},
+        },
+    )
+    producer = Producer(
+        id="panel-opt",
+        version=1,
+        title="Optional test",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_file),
+        inputs=[
+            CollectionProducerInput(
+                label="Genome assemblies",
+                datatype="fasta",
+                source="panel_assembly_fastas",
+            ),
+            CollectionProducerInput(
+                label="Optional proteomes",
+                datatype="fasta",
+                source="operator",
+                optional=True,
+                match_panel_members="subset",
+            ),
+            DatasetProducerInput(
+                label="Optional map",
+                datatype="tabular",
+                source="operator",
+                optional=True,
+            ),
+            ParameterProducerInput(
+                label="panel_slug", source="panel_id", param_type="string"
+            ),
+            ParameterProducerInput(
+                label="ref_label", source="panel_reference_label", param_type="string"
+            ),
+            ParameterProducerInput(
+                label="strict_mode", param_type="boolean", value=True
+            ),
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result", role="result", filename="result.tsv", datatype="tabular"
+            )
+        ],
+    )
+
+    galaxy = FakeGalaxy()
+    galaxy.outputs = {"result": (b"ok\n", "tabular")}
+    panel = _panel()
+    panels = PanelRegistry([panel])
+    bundles_dir = tmp_path / "bundles"
+    pub = _panel_publisher(galaxy, bundles_dir, panels, assets_dir=assets_dir)
+
+    # Omit both optional inputs: neither may appear as null in workflow inputs.
+    started = pub.run(producer, panel="p-vivax")
+    sent = galaxy.invoke_payloads[0]["inputs"]
+    assert "Optional proteomes" not in sent
+    assert "Optional map" not in sent
+    assert sent["panel_slug"] == "p-vivax"
+    assert sent["ref_label"] == "PvP01"
+    assert sent["strict_mode"] is True
+    assert started.omitted_inputs == ["Optional map", "Optional proteomes"]
+
+    published = pub.publish(
+        producer, panel="p-vivax", invocation_id=started.invocation_id
+    )
+    assert published.manifest.recipe.omitted_inputs == [
+        "Optional map",
+        "Optional proteomes",
+    ]
+    assert published.manifest.recipe.parameters == {
+        "panel_slug": "p-vivax",
+        "ref_label": "PvP01",
+        "strict_mode": True,
+    }
+    check_bundle(load_manifest(published.path), producer)
+
+    # Strict bool vs int parameter mismatch (1 instead of True) rejected on publish.
+    inv = galaxy.invocations[started.invocation_id]
+    for entry in inv["input_step_parameters"].values():
+        if entry["label"] == "strict_mode":
+            entry["parameter_value"] = 1
+    with pytest.raises(InputError, match="parameter strict_mode is 1"):
+        pub.publish(
+            producer, panel="p-vivax", invocation_id=started.invocation_id, force=True
+        )
+
+    # Panel without reference_assembly fails before touching Galaxy.
+    no_ref = _panel(panel_id="no-ref", reference_assembly=None)
+    galaxy_ref = FakeGalaxy()
+    pub_ref = _panel_publisher(
+        galaxy_ref, bundles_dir, PanelRegistry([no_ref]), assets_dir=assets_dir
+    )
+    with pytest.raises(InputError, match="to define reference_assembly"):
+        pub_ref.run(producer, panel="no-ref")
+    assert galaxy_ref.requests == []
+
+
+# ---------- bundle_output chaining & composition-drift refusal ----------
+
+
+def test_bundle_output_chain_auto_override_and_mixed_composition_refusal(
+    tmp_path: Path,
+):
+    assets_dir = tmp_path / "assets"
+    wf_up = _write_workflow(
+        assets_dir, "up.gxwf.yml", {"Genome assemblies": {"type": "collection"}}
+    )
+    wf_down = _write_workflow(
+        assets_dir,
+        "down.gxwf.yml",
+        {
+            "QC matrix": {"type": "data"},
+            "panel_slug": {"type": "string"},
+        },
+    )
+    up_prod = Producer(
+        id="panel-qc",
+        version=1,
+        title="Upstream QC",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_up),
+        inputs=[
+            CollectionProducerInput(
+                label="Genome assemblies",
+                datatype="fasta",
+                source="panel_assembly_fastas",
+            )
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result", role="qc-matrix", filename="qc.csv", datatype="csv"
+            )
+        ],
+    )
+    down_prod = Producer(
+        id="panel-selection",
+        version=1,
+        title="Downstream selection",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_down),
+        inputs=[
+            DatasetProducerInput(
+                label="QC matrix",
+                datatype="csv",
+                source="bundle_output",
+                upstream_producer="panel-qc",
+                upstream_role="qc-matrix",
+            ),
+            ParameterProducerInput(
+                label="panel_slug", source="panel_id", param_type="string"
+            ),
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result",
+                role="selection-table",
+                filename="selection.tsv",
+                datatype="tabular",
+            )
+        ],
+    )
+
+    panel_v1 = _panel()
+    panels_v1 = PanelRegistry([panel_v1])
+    bundles_dir = tmp_path / "bundles"
+    galaxy = FakeGalaxy()
+    galaxy.outputs = {"result": (b"a,b\n1,0.5\n", "csv")}
+    pub = _panel_publisher(galaxy, bundles_dir, panels_v1, assets_dir=assets_dir)
+
+    # Downstream run before upstream exists fails without touching Galaxy.
+    with pytest.raises(InputError, match="no matching-composition published panel-qc"):
+        pub.run(down_prod, panel="p-vivax")
+    assert galaxy.requests == []
+
+    # Publish upstream bundle v1 (and a forced second run so override can pick first).
+    up1 = pub.run_and_publish(up_prod, panel="p-vivax")
+    up2 = pub.run_and_publish(up_prod, panel="p-vivax", force=True)
+
+    # Downstream upload fetches upstream display URL; override selects up1 explicitly.
+    up1_file = up1.manifest.files[0]
+    up1_url = f"{GALAXY}/api/datasets/{up1_file.dataset_id}/display"
+    orig_handler = galaxy.handler
+
+    def serving_upstream_handler(request: httpx.Request) -> httpx.Response:
+        # When POST /api/tools/fetch fetches the upstream display URL, return
+        # the exact upstream dataset bytes rather than the URL string bytes.
+        if (request.method, request.url.path) == ("POST", "/api/tools/fetch") and (
+            not request.headers["content-type"].startswith("multipart/form-data")
+        ):
+            body = json.loads(request.content)
+            elem = body["targets"][0]["elements"][0]
+            if elem.get("url") == up1_url:
+                ds_id = galaxy.add_dataset(
+                    galaxy.datasets[up1_file.dataset_id]["content"],
+                    elem["ext"],
+                    body["history_id"],
+                    name=elem["name"],
+                    sources=[up1_url],
+                )
+                galaxy.datasets[ds_id]["auto_decompress"] = elem["auto_decompress"]
+                return httpx.Response(200, json={"outputs": [{"id": ds_id}]})
+            if elem.get("url") == (
+                f"{GALAXY}/api/datasets/{up2.manifest.files[0].dataset_id}/display"
+            ):
+                ds_id = galaxy.add_dataset(
+                    galaxy.datasets[up2.manifest.files[0].dataset_id]["content"],
+                    elem["ext"],
+                    body["history_id"],
+                    name=elem["name"],
+                    sources=[elem["url"]],
+                )
+                galaxy.datasets[ds_id]["auto_decompress"] = elem["auto_decompress"]
+                return httpx.Response(200, json={"outputs": [{"id": ds_id}]})
+        return orig_handler(request)
+
+    transport = httpx.MockTransport(serving_upstream_handler)
+    pub_chain = AssetPublisher(
+        GalaxyClient(GALAXY, KEY, transport=transport),
+        PANEL_CATALOG,
+        bundles_dir=bundles_dir,
+        assets_dir=assets_dir,
+        poll_interval=0.0,
+        gene_models={},
+        panels=panels_v1,
+    )
+    galaxy.outputs = {"result": (b"og\tsites\nOG1\t3\n", "tabular")}
+    down_res = pub_chain.run_and_publish(
+        down_prod,
+        panel="p-vivax",
+        upstream_bundles={"QC matrix": up1.manifest.bundle_id},
+    )
+    assert down_res.manifest.recipe.inputs["QC matrix"].upstream_bundle_id == (
+        up1.manifest.bundle_id
+    )
+    # Full catalog strict load verifies the 2-step chain!
+    reg = ProducerRegistry([up_prod, down_prod])
+    catalog = AssetCatalog.load(
+        bundles_dir, registry=reg, panels=panels_v1, strict=True
+    )
+    assert catalog.bundle(down_res.manifest.bundle_id) == down_res.manifest
+
+    # Evolving the panel to 3 members must block chaining against the 2-member upstream!
+    panel_v2 = _panel(
+        members=[
+            PanelMember(accession=PVP01, label="PvP01"),
+            PanelMember(accession=SALI, label="Sal-I"),
+            PanelMember(accession=PVW1, label="PvW1"),
+        ]
+    )
+    pub_v2 = AssetPublisher(
+        GalaxyClient(GALAXY, KEY, transport=transport),
+        PANEL_CATALOG,
+        bundles_dir=bundles_dir,
+        assets_dir=assets_dir,
+        poll_interval=0.0,
+        gene_models={},
+        panels=PanelRegistry([panel_v2]),
+    )
+    with pytest.raises(InputError, match="no matching-composition published panel-qc"):
+        pub_v2.run(down_prod, panel="p-vivax")
+    with pytest.raises(InputError, match="isn't a matching-composition published"):
+        pub_v2.run(
+            down_prod,
+            panel="p-vivax",
+            upstream_bundles={"QC matrix": up1.manifest.bundle_id},
+        )
+
+
+# ---------- Collection & subject guards ----------
+
+
+def test_panel_subject_and_collection_guards(tmp_path: Path):
+    registry = ProducerRegistry.load()
+    qc_prod = registry.get("comparative-panel-qc", 1)
+    asm_prod = registry.get("read-coverage", 1)
+    panel = _panel()
+    panels = PanelRegistry([panel])
+    galaxy = FakeGalaxy()
+    pub = _panel_publisher(galaxy, tmp_path / "bundles", panels)
+    prot = _make_proteome(tmp_path)
+
+    # Wrong subject kind or unknown panel / unknown member accession.
+    with pytest.raises(InputError, match="targets a comparative panel"):
+        pub.run(qc_prod, accession=PVP01)
+    with pytest.raises(InputError, match="works on an assembly, not a panel"):
+        pub.run(asm_prod, panel="p-vivax")
+    with pytest.raises(UnknownPanelError, match="isn't registered"):
+        pub.run(qc_prod, panel="no-such-panel")
+    pub_missing_asm = _panel_publisher(
+        galaxy, tmp_path / "bundles", panels, assemblies=frozenset({PVP01})
+    )
+    with pytest.raises(UnknownAssembly, match=SALI):
+        pub_missing_asm.run(
+            qc_prod,
+            panel="p-vivax",
+            collections={"Annotated proteomes": [("PvP01", str(prot))]},
+        )
+
+    # Passing bound panel_assembly_fastas or unknown member label in subset fails.
+    with pytest.raises(InputError, match="fetched from panel member assemblies"):
+        pub.run(
+            qc_prod,
+            panel="p-vivax",
+            collections={
+                "Genome assemblies": [("PvP01", str(prot))],
+                "Annotated proteomes": [("PvP01", str(prot))],
+            },
+        )
+    with pytest.raises(InputError, match="not in panel p-vivax: UnknownStrain"):
+        pub.run(
+            qc_prod,
+            panel="p-vivax",
+            collections={"Annotated proteomes": [("UnknownStrain", str(prot))]},
+        )
+    assert galaxy.requests == []
+
+    # Publish rejects nested collection or tampered element source URL in HDCA.
+    runs_like(galaxy, qc_prod)
+    started = pub.run(
+        qc_prod,
+        panel="p-vivax",
+        collections={"Annotated proteomes": [("PvP01", str(prot))]},
+    )
+    inv = galaxy.invocations[started.invocation_id]
+    [ga_hdca] = [
+        r["id"] for r in inv["inputs"].values() if r["label"] == "Genome assemblies"
+    ]
+    col_id = galaxy.collections[ga_hdca]["collection_id"]
+    first_el = galaxy.collection_contents[(ga_hdca, col_id)][0]
+    galaxy.datasets[first_el["object"]["id"]]["sources"] = [
+        {
+            "extra_files_path": None,
+            "source_uri": "https://example.org/wrong.fa",
+            "transform": [],
+        }
+    ]
+    with pytest.raises(InputError, match="should be 'PvP01' fetched from"):
+        pub.publish(qc_prod, panel="p-vivax", invocation_id=started.invocation_id)
+
+    galaxy.collection_contents[(ga_hdca, col_id)] = [
+        {
+            "element_identifier": "nested",
+            "element_type": "dataset_collection",
+            "object": {},
+        }
+    ]
+    with pytest.raises(InputError, match="contains a nested collection"):
+        pub.publish(qc_prod, panel="p-vivax", invocation_id=started.invocation_id)
+
+
+# ---------- CLI tests (--panel, --collection, --upstream-bundle) ----------
+
+
+def test_cli_panel_run_and_publish(monkeypatch, tmp_path: Path, capsys):
+    registry = ProducerRegistry.load()
+    qc_prod = registry.get("comparative-panel-qc", 1)
+    panel = _panel()
+    assets_dir = tmp_path / "assets"
+    _write_panel_yaml(assets_dir, panel)
+    bundles_dir = tmp_path / "bundles"
+    prot = _make_proteome(tmp_path)
+    col_yaml = tmp_path / "proteomes.yml"
+    col_yaml.write_text(yaml.safe_dump({"PvP01": str(prot)}), encoding="utf-8")
+
+    galaxy = FakeGalaxy()
+    runs_like(galaxy, qc_prod)
+    transport = httpx.MockTransport(galaxy.handler)
+
+    monkeypatch.setenv("GALAXY_URL", GALAXY)
+    monkeypatch.setenv("GALAXY_API_KEY", KEY)
+    monkeypatch.setattr(publish_assets, "catalog_index", lambda: (PANEL_CATALOG, {}))
+    monkeypatch.setattr(
+        publish_assets,
+        "GalaxyClient",
+        lambda url, key: GalaxyClient(url, key, transport=transport),
+    )
+    orig_publisher = publish_assets._publisher
+    monkeypatch.setattr(
+        publish_assets,
+        "_publisher",
+        lambda client, args, assemblies, gene_models: AssetPublisher(
+            client,
+            assemblies,
+            bundles_dir=args.bundles_dir,
+            poll_interval=0.0,
+            gene_models=gene_models,
+            panels=PanelRegistry.load(assets_dir),
+        ),
+    )
+    assert orig_publisher is not None
+
+    rc = publish_assets.main(
+        [
+            "run",
+            "--producer",
+            "comparative-panel-qc",
+            "--version",
+            "1",
+            "--panel",
+            "p-vivax",
+            "--collection",
+            f"Annotated proteomes={col_yaml}",
+            "--bundles-dir",
+            str(bundles_dir),
+            "--poll-interval",
+            "0",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "panel:      p-vivax (2 members)" in out
+
+    # Also test --collection-item syntax with --force.
+    rc2 = publish_assets.main(
+        [
+            "run",
+            "--producer",
+            "comparative-panel-qc",
+            "--version",
+            "1",
+            "--panel",
+            "p-vivax",
+            "--collection-item",
+            f"Annotated proteomes:PvP01={prot}",
+            "--bundles-dir",
+            str(bundles_dir),
+            "--poll-interval",
+            "0",
+            "--force",
+        ]
+    )
+    assert rc2 == 0
+
+    # Mixing --collection and --collection-item for the same label fails cleanly.
+    rc_bad = publish_assets.main(
+        [
+            "run",
+            "--producer",
+            "comparative-panel-qc",
+            "--version",
+            "1",
+            "--panel",
+            "p-vivax",
+            "--collection",
+            f"Annotated proteomes={col_yaml}",
+            "--collection-item",
+            f"Annotated proteomes:PvP01={prot}",
+            "--bundles-dir",
+            str(bundles_dir),
+        ]
+    )
+    assert rc_bad == publish_assets.EXIT_FAILED
+    assert "both --collection and --collection-item" in capsys.readouterr().err
+
+    # Passing both --assembly and --panel is rejected by argparse.
+    with pytest.raises(SystemExit):
+        publish_assets.build_parser().parse_args(
+            [
+                "run",
+                "--producer",
+                "comparative-panel-qc",
+                "--version",
+                "1",
+                "--assembly",
+                PVP01,
+                "--panel",
+                "p-vivax",
+            ]
+        )
