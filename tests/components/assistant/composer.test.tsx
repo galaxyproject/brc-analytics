@@ -18,7 +18,7 @@ const INPUT_REF = createRef<InputElement>();
 /**
  * Moves focus to the composer's field, as the conversation does.
  */
-function focusField(): void {
+function focusComposer(): void {
   INPUT_REF.current?.focus();
 }
 
@@ -44,9 +44,9 @@ function renderComposer(
     <Composer
       disabled={disabled}
       hasMessages
-      hidden={false}
       inputRef={INPUT_REF}
-      onFocusComposer={focusField}
+      isSuggestionsOpen={false}
+      onFocusComposer={focusComposer}
       onSend={onSend}
     />
   );
@@ -82,9 +82,9 @@ describe("Composer", () => {
       <Composer
         disabled={false}
         hasMessages
-        hidden={false}
         inputRef={INPUT_REF}
-        onFocusComposer={focusField}
+        isSuggestionsOpen={false}
+        onFocusComposer={focusComposer}
         onSend={onSend}
       />
     );

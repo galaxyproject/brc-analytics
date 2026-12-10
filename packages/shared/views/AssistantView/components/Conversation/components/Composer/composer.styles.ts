@@ -5,6 +5,13 @@ import { IconButton, InputBase } from "@mui/material";
 
 export const StyledIconButton = styled(IconButton)`
   margin: 8px;
+
+  // The plain send button, shown while the suggestions card is open, dims
+  // while there is nothing to send.
+  &.MuiIconButton-colorInkLight.Mui-disabled {
+    color: ${PALETTE.INK_LIGHT};
+    opacity: 0.4;
+  }
 `;
 
 export const StyledInputBase = styled(InputBase)`

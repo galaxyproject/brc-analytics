@@ -25,13 +25,13 @@ import type { ConversationProps } from "./types";
  * error from the last request and the composer. The suggestions and the error
  * sit outside the messages' log, so neither is read out as part of a reply.
  * Signing in to keep the conversation is offered by the sidebar, so it isn't
- * repeated here. While the suggestions card is open, it is the only input:
- * the composer is hidden until the user skips the card or a reply brings
- * none, and the card itself is hidden while the assistant replies. The conversation keeps its newest message in view. On wider
- * screens the chat column scrolls it, with the suggestions following the
- * messages, and the error and composer stay pinned to the column's foot,
- * with what the column brings into view kept clear of them; on narrow
- * screens the whole chat tab scrolls, composer included.
+ * repeated here. The suggestions card shows until the user skips it, and is
+ * hidden while the assistant replies; the composer stays alongside it, as
+ * the other way to answer. The conversation keeps its newest message in
+ * view. On wider screens the chat column scrolls it, with the suggestions
+ * following the messages, and the error and composer stay pinned to the
+ * column's foot, with what the column brings into view kept clear of them;
+ * on narrow screens the whole chat tab scrolls, composer included.
  * @param props - Component props.
  * @param props.actions - Chat actions: sending a message and retrying a failed request.
  * @param props.introText - Welcome text shown before any messages.
@@ -78,7 +78,7 @@ export const Conversation = ({
         one before it. */}
         {isSuggestionsOpen && !disabled && (
           <Suggestions
-            composerInputRef={inputRef}
+            onFocusComposer={onFocusComposer}
             onFocusLog={onFocusLog}
             onSend={onSend}
             onSkip={onSkip}
@@ -103,8 +103,8 @@ export const Conversation = ({
           <Composer
             disabled={disabled}
             hasMessages={messages.length > 0}
-            hidden={isSuggestionsOpen}
             inputRef={inputRef}
+            isSuggestionsOpen={isSuggestionsOpen && !disabled}
             onFocusComposer={onFocusComposer}
             onSend={onSend}
           />

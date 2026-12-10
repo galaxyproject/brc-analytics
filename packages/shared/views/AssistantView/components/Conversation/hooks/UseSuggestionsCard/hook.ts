@@ -4,16 +4,14 @@ import {
 } from "@databiosphere/findable-ui/lib/hooks/useBreakpointHelper";
 import type { SuggestionChip } from "@repo/shared/services/api-client/types";
 import { useCallback, useState } from "react";
-import { flushSync } from "react-dom";
 import type { UseSuggestionsCard } from "./types";
 import { isSuggestionsCardOpen } from "./utils";
 
 /**
- * Tracks whether the suggestions card is open. While it is, the card is the
- * only input; skipping it closes it for the current reply and moves focus to
- * the composer, which shows again in its place. On narrow screens, once the
- * setup is complete, the chat offers the handoff instead, so the card stays
- * closed.
+ * Tracks whether the suggestions card is open. Skipping it closes it for the
+ * current reply and moves focus to the composer, since Skip goes with the
+ * card. On narrow screens, once the setup is complete, the chat offers the
+ * handoff instead, so the card stays closed.
  * @param suggestions - Suggested next steps.
  * @param isSetupComplete - Whether the setup is complete and ready to hand off.
  * @param onFocusComposer - Moves focus to the composer.
@@ -28,9 +26,7 @@ export const useSuggestionsCard = (
   const [skipped, setSkipped] = useState<SuggestionChip[] | null>(null);
 
   const onSkip = useCallback((): void => {
-    // The composer is hidden until this render commits, and a hidden field
-    // can't take focus.
-    flushSync(() => setSkipped(suggestions));
+    setSkipped(suggestions);
     onFocusComposer();
   }, [onFocusComposer, suggestions]);
 

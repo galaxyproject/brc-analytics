@@ -1,11 +1,12 @@
 import { createAppTheme } from "@databiosphere/findable-ui/lib/theme/theme";
-import type { InputElement } from "@databiosphere/findable-ui/lib/views/ResearchView/assistant/components/Input/hooks/UseControlledInput/types";
 import { ThemeProvider } from "@mui/material";
 import type { SuggestionChip } from "@repo/shared/services/api-client/types";
-import { ARIA_LABEL } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/components/SuggestionInput/constants";
+import {
+  ARIA_LABEL,
+  SKIP_LABEL,
+} from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/components/SuggestionInput/constants";
 import {
   HEADING,
-  SKIP_LABEL,
   TYPE_SOMETHING_ELSE,
 } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/constants";
 import { Suggestions } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/suggestions";
@@ -13,7 +14,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 // jest-dom matchers aren't registered globally in this repo's jest config; opt
 // in locally as the sibling suites do.
 import "@testing-library/jest-dom";
-import { createRef, type RefObject } from "react";
 
 const DESCRIPTION = "Find a reference genome for your organism.";
 
@@ -27,7 +27,7 @@ const SUGGESTIONS: SuggestionChip[] = [
 ];
 
 interface RenderOptions {
-  composerInputRef?: RefObject<InputElement | null>;
+  onFocusComposer?: jest.Mock;
   onFocusLog?: jest.Mock;
   onSend?: jest.Mock;
   onSkip?: jest.Mock;
@@ -35,17 +35,17 @@ interface RenderOptions {
 }
 
 /**
- * Renders the suggested next steps, under the app theme its narrow-screen
- * styles read breakpoints from.
+ * Renders the suggested next steps, under the app theme its buttons are
+ * styled by.
  * @param options - Props to override.
- * @param options.composerInputRef - Ref to the composer's field.
+ * @param options.onFocusComposer - Moves focus to the composer.
  * @param options.onFocusLog - Moves focus to the messages' log.
  * @param options.onSend - Sends a message to the assistant.
  * @param options.onSkip - Closes the card.
  * @param options.suggestions - Suggested next steps.
  */
 function renderSuggestions({
-  composerInputRef = createRef<InputElement>(),
+  onFocusComposer = jest.fn(),
   onFocusLog = jest.fn(),
   onSend = jest.fn(),
   onSkip = jest.fn(),
@@ -53,7 +53,7 @@ function renderSuggestions({
 }: RenderOptions = {}): void {
   render(
     <Suggestions
-      composerInputRef={composerInputRef}
+      onFocusComposer={onFocusComposer}
       onFocusLog={onFocusLog}
       onSend={onSend}
       onSkip={onSkip}
@@ -85,7 +85,7 @@ function getRow(text: string): HTMLElement {
 }
 
 describe("Suggestions", () => {
-  test("lists the suggestions under the heading, then 'Type something else...', then Skip", () => {
+  test("lists the suggestions under the heading, then 'Type something else...' with Skip beside it", () => {
     renderSuggestions();
 
     const list = screen.getByRole("list", { name: HEADING });
@@ -98,6 +98,9 @@ describe("Suggestions", () => {
       SKIP_LABEL,
     ]);
     expect(list).toContainElement(getField());
+    expect(list).toContainElement(
+      screen.getByRole("button", { name: SKIP_LABEL })
+    );
     expect(getField()).toHaveAttribute("placeholder", TYPE_SOMETHING_ELSE);
   });
 
@@ -111,10 +114,11 @@ describe("Suggestions", () => {
     expect(onSend).toHaveBeenCalledWith("Which workflows can I run?");
   });
 
-  test("sends what's typed in 'Type something else...', trimmed, on Enter, then focuses the log", () => {
-    const onFocusLog = jest.fn();
+  // The card is hidden while the assistant replies, and the composer stays.
+  test("sends what's typed in 'Type something else...', trimmed, on Enter, then focuses the composer", () => {
+    const onFocusComposer = jest.fn();
     const onSend = jest.fn();
-    renderSuggestions({ onFocusLog, onSend });
+    renderSuggestions({ onFocusComposer, onSend });
     const field = getField();
 
     fireEvent.change(field, { target: { value: "  Use my own reads  " } });
@@ -122,8 +126,40 @@ describe("Suggestions", () => {
 
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(onSend).toHaveBeenCalledWith("Use my own reads");
-    expect(onFocusLog).toHaveBeenCalledTimes(1);
+    expect(onFocusComposer).toHaveBeenCalledTimes(1);
     expect(field).toHaveValue("");
+  });
+
+  test("swaps Skip for a send button, and dims the suggestions, while 'Type something else...' holds text", () => {
+    renderSuggestions();
+    const row = getRow("Browse workflows");
+    expect(getComputedStyle(row.firstElementChild as Element).opacity).toBe(
+      "1"
+    );
+
+    fireEvent.change(getField(), { target: { value: "Use my own reads" } });
+
+    expect(
+      screen.queryByRole("button", { name: SKIP_LABEL })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: ARIA_LABEL.SUBMIT })
+    ).toBeInTheDocument();
+    expect(getComputedStyle(row.firstElementChild as Element).opacity).toBe(
+      "0.4"
+    );
+  });
+
+  test("sends what's typed in 'Type something else...' from its send button", () => {
+    const onSend = jest.fn();
+    renderSuggestions({ onSend });
+
+    fireEvent.change(getField(), { target: { value: "Use my own reads" } });
+    fireEvent.click(screen.getByRole("button", { name: ARIA_LABEL.SUBMIT }));
+
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith("Use my own reads");
+    expect(screen.getByRole("button", { name: SKIP_LABEL })).toBeVisible();
   });
 
   test("doesn't send from 'Type something else...' on Shift+Enter", () => {
@@ -137,17 +173,18 @@ describe("Suggestions", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  test("doesn't send only whitespace from 'Type something else...'", () => {
-    const onFocusLog = jest.fn();
+  test("doesn't send only whitespace from 'Type something else...', and keeps Skip", () => {
+    const onFocusComposer = jest.fn();
     const onSend = jest.fn();
-    renderSuggestions({ onFocusLog, onSend });
+    renderSuggestions({ onFocusComposer, onSend });
     const field = getField();
 
     fireEvent.change(field, { target: { value: "   " } });
     fireEvent.keyDown(field, { key: "Enter" });
 
     expect(onSend).not.toHaveBeenCalled();
-    expect(onFocusLog).not.toHaveBeenCalled();
+    expect(onFocusComposer).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: SKIP_LABEL })).toBeVisible();
   });
 
   test("closes the card from Skip", () => {
@@ -159,30 +196,5 @@ describe("Suggestions", () => {
 
     expect(onSkip).toHaveBeenCalledTimes(1);
     expect(onSend).not.toHaveBeenCalled();
-  });
-
-  // The card opens in place of the composer, which it hides.
-  test("takes focus from the composer when it opens", () => {
-    const composer = document.createElement("textarea");
-    document.body.append(composer);
-    composer.focus();
-
-    renderSuggestions({ composerInputRef: { current: composer } });
-
-    expect(getField()).toHaveFocus();
-    composer.remove();
-  });
-
-  test("leaves focus alone when it opens with focus elsewhere", () => {
-    const composer = document.createElement("textarea");
-    const other = document.createElement("button");
-    document.body.append(composer, other);
-    other.focus();
-
-    renderSuggestions({ composerInputRef: { current: composer } });
-
-    expect(other).toHaveFocus();
-    composer.remove();
-    other.remove();
   });
 });

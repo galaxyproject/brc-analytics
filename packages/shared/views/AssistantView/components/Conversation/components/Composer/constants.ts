@@ -25,3 +25,8 @@ export const MAX_ROWS = {
  * Placeholder once the conversation has started.
  */
 export const REPLY_PLACEHOLDER = "Reply...";
+
+/**
+ * Placeholder while the suggestions card is open.
+ */
+export const SUGGESTIONS_OPEN_PLACEHOLDER = "Or reply directly...";

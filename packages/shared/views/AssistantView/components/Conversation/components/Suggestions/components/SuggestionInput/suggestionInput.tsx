@@ -1,41 +1,65 @@
-import { StyledInputBase } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/composer.styles";
+import { UpArrowIcon } from "@databiosphere/findable-ui/lib/components/common/CustomIcon/components/UpArrowIcon/upArrowIcon";
+import { BUTTON_PRESETS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/presets";
+import { ICON_BUTTON_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/iconButton";
+import { SVG_ICON_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/svgIcon";
+import { IconButton } from "@mui/material";
+import { getMaxRows } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/utils";
 import { TYPE_SOMETHING_ELSE } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/constants";
 import { type JSX } from "react";
-import { INPUT_BASE_PROPS } from "./constants";
-import { useSuggestionInput } from "./hooks/UseSuggestionInput/hook";
-import { StyledForm } from "./suggestionInput.styles";
+import { ARIA_LABEL, INPUT_BASE_PROPS, SKIP_LABEL } from "./constants";
+import {
+  StyledButton,
+  StyledForm,
+  StyledInputBase,
+} from "./suggestionInput.styles";
 import type { SuggestionInputProps } from "./types";
 
 /**
  * Renders the field for answering in the user's own words, as the last row of
- * the suggestions card. Enter sends; Shift+Enter starts a new line.
+ * the suggestions card. Enter sends; Shift+Enter starts a new line. Skip, on
+ * the right, closes the card; while the field holds text, a send button takes
+ * its place.
  * @param props - Component props.
- * @param props.composerInputRef - Ref to the composer's field, so the card
- * can take focus from it when it opens in its place.
- * @param props.onFocusLog - Moves focus to the messages' log.
- * @param props.onSend - Sends a message to the assistant.
+ * @param props.canSend - Whether the field holds text to send.
+ * @param props.onChange - Updates the field's text.
+ * @param props.onKeyDown - Sends on Enter.
+ * @param props.onSkip - Closes the card.
+ * @param props.onSubmit - Sends the field's text.
+ * @param props.value - The field's text.
  * @returns The suggestion input element.
  */
 export const SuggestionInput = ({
-  composerInputRef,
-  onFocusLog,
-  onSend,
+  canSend,
+  onChange,
+  onKeyDown,
+  onSkip,
+  onSubmit,
+  value,
 }: SuggestionInputProps): JSX.Element => {
-  const { inputRef, onChange, onKeyDown, onSubmit, value } = useSuggestionInput(
-    onSend,
-    onFocusLog,
-    composerInputRef
-  );
   return (
     <StyledForm onSubmit={onSubmit}>
       <StyledInputBase
         {...INPUT_BASE_PROPS}
-        inputRef={inputRef}
+        maxRows={getMaxRows(value)}
         onChange={onChange}
         onKeyDown={onKeyDown}
         placeholder={TYPE_SOMETHING_ELSE}
         value={value}
       />
+      {canSend ? (
+        <IconButton
+          aria-label={ARIA_LABEL.SUBMIT}
+          color={ICON_BUTTON_PROPS.COLOR.PRIMARY}
+          size={ICON_BUTTON_PROPS.SIZE.XSMALL}
+          type="submit"
+        >
+          <UpArrowIcon fontSize={SVG_ICON_PROPS.FONT_SIZE.SMALL} />
+        </IconButton>
+      ) : (
+        <StyledButton {...BUTTON_PRESETS.SECONDARY_OUTLINED} onClick={onSkip}>
+          {SKIP_LABEL}
+        </StyledButton>
+      )}
     </StyledForm>
   );
 };

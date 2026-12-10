@@ -1,9 +1,5 @@
-import type { InputElement } from "@databiosphere/findable-ui/lib/views/ResearchView/assistant/components/Input/hooks/UseControlledInput/types";
-import type { UseAssistantChatActions } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/types";
-import type { RefObject } from "react";
+import type { UseComposer } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/hooks/UseComposer/types";
 
-export interface SuggestionInputProps {
-  composerInputRef: RefObject<InputElement | null>;
-  onFocusLog: () => void;
-  onSend: UseAssistantChatActions["onSendMessage"];
+export interface SuggestionInputProps extends UseComposer {
+  onSkip: () => void;
 }

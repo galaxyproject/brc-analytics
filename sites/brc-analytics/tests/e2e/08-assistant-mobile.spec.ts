@@ -11,12 +11,14 @@ import {
 import {
   ARIA_LABEL,
   MAX_ROWS,
+  REPLY_PLACEHOLDER,
+  SUGGESTIONS_OPEN_PLACEHOLDER,
 } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/constants";
-import { ARIA_LABEL as SUGGESTION_INPUT_ARIA_LABEL } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/components/SuggestionInput/constants";
 import {
   SKIP_LABEL,
-  HEADING as SUGGESTIONS_HEADING,
-} from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/constants";
+  ARIA_LABEL as SUGGESTION_INPUT_ARIA_LABEL,
+} from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/components/SuggestionInput/constants";
+import { HEADING as SUGGESTIONS_HEADING } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/constants";
 import { TABS_LABEL } from "@repo/shared/views/AssistantView/components/Layout/constants";
 import { expect, test } from "./utils/fixtures";
 
@@ -311,40 +313,87 @@ test.describe("BRC Analytics - Assistant, suggestions card", () => {
   test.describe("on a phone", () => {
     test.use({ viewport: { height: 852, width: 393 } });
 
-    test("is the only input while a question is open", async ({ page }) => {
+    test("shows the composer under the card, as the other way to answer", async ({
+      page,
+    }) => {
       await ask(page, QUESTION_REPLY);
       await expect(
         page.getByRole("heading", { name: SUGGESTIONS_HEADING })
       ).toBeVisible();
-      await expect(getComposer(page)).toBeHidden();
+      await expect(getComposer(page)).toBeVisible();
+      await expect(getComposer(page)).toHaveAttribute(
+        "placeholder",
+        SUGGESTIONS_OPEN_PLACEHOLDER
+      );
     });
   });
 
   test.describe("on a desktop", () => {
     test.use({ viewport: { height: 900, width: 1440 } });
 
-    test("is the only input while a question is open, and takes focus from the composer", async ({
+    test("leaves a draft in the composer, and focus on it, when the card opens", async ({
       page,
     }) => {
-      await ask(page, QUESTION_REPLY);
-      await expect(getComposer(page)).toBeHidden();
+      const draft = "Show RNA-Seq workflows";
+      await mockBackend(page, QUESTION_REPLY);
+      await page.goto(ASSISTANT_URL);
+      const composer = getComposer(page);
+      await composer.fill(QUESTION);
       await expect(
-        page.getByRole("textbox", { name: SUGGESTION_INPUT_ARIA_LABEL.INPUT })
-      ).toBeFocused();
+        page.getByRole("button", { name: ARIA_LABEL.SUBMIT })
+      ).toBeEnabled();
+      let release = (): void => undefined;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/api/v1/assistant/chat", async (route) => {
+        await released;
+        await route.fulfill({ json: QUESTION_REPLY });
+      });
+      await composer.press("Enter");
+      await composer.fill(draft);
+      release();
+      await expect(
+        page.getByRole("heading", { name: SUGGESTIONS_HEADING })
+      ).toBeVisible();
+      await expect(composer).toHaveValue(draft);
+      await expect(composer).toBeFocused();
     });
 
-    test("brings the composer back, focused, from Skip", async ({ page }) => {
+    test("closes the card from Skip, and focuses the composer", async ({
+      page,
+    }) => {
       await ask(page, QUESTION_REPLY);
       await page.getByRole("button", { name: SKIP_LABEL }).click();
       await expect(
         page.getByRole("heading", { name: SUGGESTIONS_HEADING })
       ).toBeHidden();
       await expect(getComposer(page)).toBeFocused();
+      await expect(getComposer(page)).toHaveAttribute(
+        "placeholder",
+        REPLY_PLACEHOLDER
+      );
     });
 
-    // Until the reply arrives, the card's suggestions still belong to the
-    // question it answered, so the composer stays hidden too.
-    test("shows neither the card nor the composer while the assistant replies to the card", async ({
+    test("swaps Skip for a send button while 'Type something else...' holds text, and sends from it", async ({
+      page,
+    }) => {
+      const answer = "My own reads";
+      await ask(page, QUESTION_REPLY);
+      const field = page.getByRole("textbox", {
+        name: SUGGESTION_INPUT_ARIA_LABEL.INPUT,
+      });
+      await field.fill(answer);
+      await expect(page.getByRole("button", { name: SKIP_LABEL })).toBeHidden();
+      await expect(
+        page.getByRole("button", { name: SUGGESTION_INPUT_ARIA_LABEL.SUBMIT })
+      ).toBeVisible();
+      await field.press("Enter");
+      await expect(page.getByText(answer)).toBeVisible();
+      await expect(getComposer(page)).toBeFocused();
+    });
+
+    // Until the reply arrives, the card's suggestions belong to the question
+    // it answered.
+    test("hides the card, but not the composer, while the assistant replies to it", async ({
       page,
     }) => {
       await ask(page, QUESTION_REPLY);
@@ -358,7 +407,11 @@ test.describe("BRC Analytics - Assistant, suggestions card", () => {
       await expect(
         page.getByRole("heading", { name: SUGGESTIONS_HEADING })
       ).toBeHidden();
-      await expect(getComposer(page)).toBeHidden();
+      await expect(getComposer(page)).toBeVisible();
+      await expect(getComposer(page)).toHaveAttribute(
+        "placeholder",
+        REPLY_PLACEHOLDER
+      );
       release();
     });
   });
