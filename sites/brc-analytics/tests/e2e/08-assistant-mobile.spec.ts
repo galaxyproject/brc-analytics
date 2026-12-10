@@ -8,7 +8,10 @@ import {
   HEADING as COMPLETION_HEADING,
   VIEW_SETUP_LABEL,
 } from "@repo/shared/views/AssistantView/components/Conversation/components/Completion/constants";
-import { ARIA_LABEL } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/constants";
+import {
+  ARIA_LABEL,
+  MAX_ROWS,
+} from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/constants";
 import { HEADING as SUGGESTIONS_HEADING } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/constants";
 import { TABS_LABEL } from "@repo/shared/views/AssistantView/components/Layout/constants";
 import { expect, test } from "./utils/fixtures";
@@ -18,6 +21,9 @@ const ASSISTANT_URL = "/assistant";
 const QUESTION = "Haploid variant calling on Plasmodium vivax";
 
 const REPLY = "Your analysis is set up.";
+
+// Short enough to fit on one line of the composer at a phone's width.
+const SHORT_LINE = "Plasmodium";
 
 const FILLED: SchemaFieldState = {
   detail: null,
@@ -61,6 +67,23 @@ const COMPLETE_REPLY_WITH_SUGGESTION: AssistantChatResponse = {
  */
 async function getHeight(locator: Locator): Promise<number> {
   return locator.evaluate((element) => element.getBoundingClientRect().height);
+}
+
+/**
+ * Counts the lines of text a field shows.
+ * @param field - The field's textarea.
+ * @returns Its content height divided by its line height, rounded to a whole
+ * line.
+ */
+async function getLineCount(field: Locator): Promise<number> {
+  return field.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const contentHeight =
+      element.clientHeight -
+      parseFloat(style.paddingTop) -
+      parseFloat(style.paddingBottom);
+    return Math.round(contentHeight / parseFloat(style.lineHeight));
+  });
 }
 
 /**
@@ -205,6 +228,54 @@ test.describe("BRC Analytics - Assistant, completed setup", () => {
       await expect(
         page.getByRole("heading", { name: COMPLETION_HEADING })
       ).toBeHidden();
+    });
+  });
+});
+
+test.describe("BRC Analytics - Assistant, composer", () => {
+  test.describe("on a phone", () => {
+    test.use({ viewport: { height: 844, width: 390 } });
+
+    test("is one line high when empty and grows to four lines", async ({
+      page,
+    }) => {
+      await mockBackend(page, COMPLETE_REPLY);
+      await page.goto(ASSISTANT_URL);
+      const field = page.getByRole("textbox", { name: ARIA_LABEL.INPUT });
+      const sendButton = page.getByRole("button", { name: ARIA_LABEL.SUBMIT });
+      // Waited for before measuring: the send button enables only once React
+      // has read the typed value, so it reports that the page has hydrated
+      // and MUI has sized the field.
+      await field.fill(QUESTION);
+      await expect(sendButton).toBeEnabled();
+
+      // The opening placeholder is too long for one line at this width.
+      await field.fill("");
+      await expect.poll(() => getLineCount(field)).toBe(1);
+      // The send button sits beside the field, not on a row below it.
+      const fieldBox = await field.boundingBox();
+      const sendButtonBox = await sendButton.boundingBox();
+      expect(sendButtonBox?.y).toBeLessThan(
+        (fieldBox?.y ?? 0) + (fieldBox?.height ?? 0)
+      );
+
+      await field.fill(SHORT_LINE);
+      await expect.poll(() => getLineCount(field)).toBe(1);
+      await field.press("Shift+Enter");
+      await field.pressSequentially(SHORT_LINE);
+      await expect.poll(() => getLineCount(field)).toBe(2);
+
+      // Writes past four lines, so the field has to scroll.
+      for (let line = 0; line < MAX_ROWS.WRITING; line++) {
+        await field.press("Shift+Enter");
+        await field.pressSequentially(SHORT_LINE);
+      }
+      await expect.poll(() => getLineCount(field)).toBe(MAX_ROWS.WRITING);
+      expect(
+        await field.evaluate(
+          (element) => element.scrollHeight > element.clientHeight
+        )
+      ).toBe(true);
     });
   });
 });

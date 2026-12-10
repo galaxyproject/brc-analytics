@@ -8,9 +8,18 @@ export const ARIA_LABEL = {
 export const INPUT_BASE_PROPS: InputBaseProps = {
   fullWidth: true,
   inputProps: { "aria-label": ARIA_LABEL.INPUT, autoComplete: "off" },
-  maxRows: 4,
   multiline: true,
 };
+
+/**
+ * Lines the field shows before it scrolls: one while it is empty, so a
+ * placeholder too long for one line doesn't make it taller, and up to four
+ * once the user writes.
+ */
+export const MAX_ROWS = {
+  EMPTY: 1,
+  WRITING: 4,
+} as const;
 
 /**
  * Placeholder once the conversation has started.

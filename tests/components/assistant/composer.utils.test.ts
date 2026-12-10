@@ -1,10 +1,16 @@
-import { REPLY_PLACEHOLDER } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/constants";
+import {
+  MAX_ROWS,
+  REPLY_PLACEHOLDER,
+} from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/constants";
 import { IME_PROCESSING_KEY_CODE } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/hooks/UseComposer/constants";
 import {
   canSendMessage,
   onComposerKeyDown,
 } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/hooks/UseComposer/utils";
-import { getPlaceholder } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/utils";
+import {
+  getMaxRows,
+  getPlaceholder,
+} from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/utils";
 import { ASSISTANT_INPUT_PLACEHOLDER } from "@repo/shared/views/AssistantView/constants";
 import type { KeyboardEvent } from "react";
 
@@ -111,6 +117,20 @@ describe("onComposerKeyDown", () => {
     onComposerKeyDown(event);
     expect(preventDefault).not.toHaveBeenCalled();
     expect(requestSubmit).not.toHaveBeenCalled();
+  });
+});
+
+describe("getMaxRows", () => {
+  test("keeps an empty field to one line", () => {
+    expect(getMaxRows("")).toBe(MAX_ROWS.EMPTY);
+  });
+
+  test("lets the field grow once it holds text", () => {
+    expect(getMaxRows("Which assemblies exist?")).toBe(MAX_ROWS.WRITING);
+  });
+
+  test("lets the field grow from a new line alone", () => {
+    expect(getMaxRows("\n")).toBe(MAX_ROWS.WRITING);
   });
 });
 
