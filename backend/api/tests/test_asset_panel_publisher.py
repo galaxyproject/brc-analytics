@@ -1006,3 +1006,16 @@ def test_collection_yaml_path_resolution_empty_source_and_colon_label(
         [], ["Step 1: proteomes:PvP01=pvp01.faa"]
     )
     assert colon_parsed == {"Step 1: proteomes": [("PvP01", "pvp01.faa")]}
+
+
+def test_publish_requires_invocation_id_without_calling_galaxy(tmp_path: Path):
+    registry = ProducerRegistry.load()
+    qc_prod = registry.get("comparative-panel-qc", 1)
+    galaxy = FakeGalaxy()
+    pub = _panel_publisher(galaxy, tmp_path / "bundles", PanelRegistry([_panel()]))
+
+    with pytest.raises(InputError, match="invocation_id is required"):
+        pub.publish(qc_prod, panel="p-vivax")
+    with pytest.raises(InputError, match="invocation_id is required"):
+        pub.publish(qc_prod, panel="p-vivax", invocation_id="")
+    assert galaxy.requests == []

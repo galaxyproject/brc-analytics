@@ -36,6 +36,7 @@ from typing import (
     Dict,
     Iterator,
     List,
+    Literal,
     Mapping,
     Optional,
     Sequence,
@@ -612,7 +613,7 @@ def check_run_request(
     producer: Producer,
     assemblies: Collection[str],
     accession: Optional[str] = None,
-    inputs: Mapping[str, str] = {},
+    inputs: Optional[Mapping[str, str]] = None,
     compared_to: Optional[str] = None,
     *,
     gene_models: Mapping[str, str],
@@ -635,6 +636,7 @@ def check_run_request(
         panel=panel,
         panels=panels,
     )
+    given_inputs = inputs or {}
     given_collections = collections or {}
     try:
         bound = bound_inputs(producer, subject, gene_models=gene_models)
@@ -656,7 +658,7 @@ def check_run_request(
         _expected_parameter_value(param_spec, subject)
 
     # Check operator dataset inputs against bound, bundle_output, and optional specs.
-    given_bound = [label for label in sorted(bound) if label in inputs]
+    given_bound = [label for label in sorted(bound) if label in given_inputs]
     if given_bound:
         label = given_bound[0]
         bound_spec = dataset_specs[label]
@@ -670,7 +672,7 @@ def check_run_request(
         for label, spec in dataset_specs.items()
         if spec.source == BUNDLE_OUTPUT_SOURCE
     }
-    given_chained = sorted(bundle_output_labels & set(inputs))
+    given_chained = sorted(bundle_output_labels & set(given_inputs))
     if given_chained:
         raise InputError(
             f"input {given_chained[0]} of {producer.id} v{producer.version} is a "
@@ -685,8 +687,8 @@ def check_run_request(
     required_datasets = {
         label for label, spec in operator_datasets.items() if not spec.optional
     }
-    missing_datasets = sorted(required_datasets - set(inputs))
-    extra_datasets = sorted(set(inputs) - set(operator_datasets))
+    missing_datasets = sorted(required_datasets - set(given_inputs))
+    extra_datasets = sorted(set(given_inputs) - set(operator_datasets))
     if missing_datasets or extra_datasets:
         raise InputError(
             f"{producer.id} v{producer.version} takes inputs "
@@ -694,7 +696,7 @@ def check_run_request(
             + (f"; missing {', '.join(missing_datasets)}" if missing_datasets else "")
             + (f"; unknown {', '.join(extra_datasets)}" if extra_datasets else "")
         )
-    for label, source in inputs.items():
+    for label, source in given_inputs.items():
         _check_source_path_or_url(f"input {label}", source)
 
     # Check collection inputs (panel_assembly_fastas auto-bound; operator collections).
@@ -1177,7 +1179,7 @@ class AssetPublisher:
         self,
         producer: Producer,
         accession: Optional[str] = None,
-        inputs: Mapping[str, str] = {},
+        inputs: Optional[Mapping[str, str]] = None,
         force: bool = False,
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
@@ -1196,12 +1198,13 @@ class AssetPublisher:
         force. The bundle id also names the invocation, so it's only known
         once the workflow is invoked.
         """
+        given_inputs = inputs or {}
         panels = self._panel_registry() if producer.for_panel else None
         subject = check_run_request(
             producer,
             self.assemblies,
             accession,
-            inputs,
+            given_inputs,
             compared_to,
             gene_models=self.gene_models,
             panel=panel,
@@ -1261,9 +1264,9 @@ class AssetPublisher:
                     digests[spec.label] = recorded.model_copy(
                         update={"upstream_bundle_id": upstream_bundle.bundle_id}
                     )
-                elif spec.label in inputs:
+                elif spec.label in given_inputs:
                     dataset = self._upload(
-                        history_id, inputs[spec.label], spec.datatype
+                        history_id, given_inputs[spec.label], spec.datatype
                     )
                     digests[spec.label] = self._recipe_input(spec.label, dataset)
                 else:
@@ -2140,7 +2143,7 @@ class AssetPublisher:
         self,
         producer: Producer,
         accession: Optional[str] = None,
-        invocation_id: str = "",
+        invocation_id: Optional[str] = None,
         force: bool = False,
         compared_to: Optional[str] = None,
         *,
@@ -2164,6 +2167,8 @@ class AssetPublisher:
         is held from the recipe check to the manifest, and a second publish
         is refused with PublishInProgress while it's held.
         """
+        if not invocation_id:
+            raise InputError("invocation_id is required to publish")
         panels = self._panel_registry() if producer.for_panel else None
         subject = check_subject(
             producer,
@@ -2204,7 +2209,7 @@ class AssetPublisher:
         self,
         producer: Producer,
         accession: Optional[str] = None,
-        inputs: Mapping[str, str] = {},
+        inputs: Optional[Mapping[str, str]] = None,
         force: bool = False,
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
@@ -2314,11 +2319,11 @@ class AssetPublisher:
             producer.properties,
             recipe_inputs=recipe_obj.inputs,
         )
-        schema_version: int = (
+        schema_version: Literal[1, 2] = (
             2 if (subject.is_panel or recipe_obj.uses_v2_features) else 1
         )
         manifest = BundleManifest(
-            schema_version=schema_version,  # type: ignore[arg-type]
+            schema_version=schema_version,
             bundle_id=bundle,
             published_at=datetime.now(timezone.utc),
             producer=ManifestProducer(id=producer.id, version=producer.version),
