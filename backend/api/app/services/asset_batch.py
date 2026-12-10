@@ -31,12 +31,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.models.assets import Accession, Label, Producer, Slug, Subject, Version
 from app.services.asset_galaxy import PublishError
-from app.services.asset_publisher import (
+from app.services.asset_publish_requests import (
     AlreadyPublished,
-    AssetPublisher,
     check_run_request,
     resolve_source,
 )
+from app.services.asset_publisher import AssetPublisher
 from app.services.asset_registry import (
     ProducerRegistry,
     RegistryError,
