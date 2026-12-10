@@ -4,25 +4,23 @@ import { BackPageHero } from "@databiosphere/findable-ui/lib/components/Layout/c
 import { replaceParameters } from "@databiosphere/findable-ui/lib/utils/replaceParameters";
 import { sanitizeEntityId } from "@repo/shared/apis/utils";
 import { ROUTES } from "@repo/shared/routes/constants";
-import { EMPTY_VALUE } from "@repo/shared/services/genes/constants";
-import {
-  geneLabel,
-  geneSymbol,
-  geneTitle,
-} from "@repo/shared/services/genes/label";
+import { geneLabel, geneTitle } from "@repo/shared/services/genes/label";
 import { GENOME_BROWSER_IMAGE_PROPS } from "@repo/shared/viewModelBuilders/constants";
 import Link from "next/link";
 import { type JSX } from "react";
+import { AnalyzeGene } from "./components/AnalyzeGene/analyzeGene";
 import { BionymSection } from "./components/BionymSection/bionymSection";
 import { BionymSummary } from "./components/BionymSummary/bionymSummary";
 import { OffSiteLink } from "./components/OffSiteLink/offSiteLink";
 import { ProteinsAndTranscripts } from "./components/ProteinsAndTranscripts/proteinsAndTranscripts";
 import { GENE_BREADCRUMBS } from "./constants";
 import {
+  Field,
   FieldLabel,
   FieldList,
   FieldValue,
   GeneBackPageView,
+  WideField,
 } from "./geneDetailView.styles";
 import { type GeneDetailViewProps, type GeneStatusViewProps } from "./types";
 import {
@@ -32,6 +30,7 @@ import {
   getNcbiGeneId,
   getNcbiGeneUrl,
   getPreviousIds,
+  getProteinName,
   getUcscPositionUrl,
 } from "./utils";
 
@@ -45,65 +44,85 @@ export const GeneDetailView = ({
   const organismHref = replaceParameters(ROUTES.ORGANISM, {
     entityId: sanitizeEntityId(gene.organism.speciesTaxonomyId),
   });
-  const label = geneLabel(gene);
+  const geneType = getGeneTypeName(gene.biotype);
   const ncbiGeneId = getNcbiGeneId(gene.aliases);
-  const ncbiGeneUrl = getNcbiGeneUrl(ncbiGeneId);
   const previousIds = getPreviousIds(gene.aliases);
 
   return (
     <GeneBackPageView>
       <BackPageHeroLayout>
         <BackPageHero
-          breadcrumbs={[...GENE_BREADCRUMBS, { path: "", text: label }]}
+          breadcrumbs={[
+            ...GENE_BREADCRUMBS,
+            { path: "", text: geneLabel(gene) },
+          ]}
+          subTitle={getProteinName(gene)}
           title={geneTitle(gene)}
         />
       </BackPageHeroLayout>
       <GenesPanel>
         <FieldList>
-          <FieldLabel>Gene ID</FieldLabel>
-          <FieldValue>
-            <OffSiteLink text={label} url={ncbiGeneUrl} />
-          </FieldValue>
-          <FieldLabel>Symbol</FieldLabel>
-          <FieldValue>{geneSymbol(gene) ?? EMPTY_VALUE}</FieldValue>
-          <FieldLabel>Gene type</FieldLabel>
-          <FieldValue>
-            {getGeneTypeName(gene.biotype) ?? EMPTY_VALUE}
-          </FieldValue>
-          <FieldLabel>NCBI GeneID</FieldLabel>
-          <FieldValue>
-            <OffSiteLink text={ncbiGeneId || EMPTY_VALUE} url={ncbiGeneUrl} />
-          </FieldValue>
+          <Field>
+            <FieldLabel>Organism</FieldLabel>
+            <FieldValue>
+              <Link href={organismHref}>{gene.organism.name}</Link>
+            </FieldValue>
+          </Field>
+          {geneType && (
+            <Field>
+              <FieldLabel>Gene type</FieldLabel>
+              <FieldValue>{geneType}</FieldValue>
+            </Field>
+          )}
+          <Field>
+            <FieldLabel>Assembly</FieldLabel>
+            <FieldValue>
+              <Link href={assemblyHref}>{gene.assemblyAccession}</Link>
+            </FieldValue>
+          </Field>
+          {ncbiGeneId && (
+            <Field>
+              <FieldLabel>NCBI GeneID</FieldLabel>
+              <FieldValue>
+                <OffSiteLink
+                  text={ncbiGeneId}
+                  url={getNcbiGeneUrl(ncbiGeneId)}
+                />
+              </FieldValue>
+            </Field>
+          )}
+          <WideField>
+            <FieldLabel>Location</FieldLabel>
+            <FieldValue>
+              <OffSiteLink
+                imageProps={GENOME_BROWSER_IMAGE_PROPS}
+                text={formatLocation(gene.location)}
+                url={getUcscPositionUrl(gene.ucscBrowserUrl, gene.location)}
+              />
+            </FieldValue>
+          </WideField>
           {previousIds.length > 0 && (
-            <>
+            <WideField>
               <FieldLabel>Previous IDs</FieldLabel>
               <FieldValue>
                 {previousIds.map((previousId) => (
                   <div key={previousId}>{previousId}</div>
                 ))}
               </FieldValue>
-            </>
+            </WideField>
           )}
-          <FieldLabel>Organism</FieldLabel>
-          <FieldValue>
-            <Link href={organismHref}>{gene.organism.name}</Link>
-          </FieldValue>
-          <FieldLabel>Assembly</FieldLabel>
-          <FieldValue>
-            <Link href={assemblyHref}>{gene.assemblyAccession}</Link>
-          </FieldValue>
-          <FieldLabel>Location</FieldLabel>
-          <FieldValue>
-            <OffSiteLink
-              imageProps={GENOME_BROWSER_IMAGE_PROPS}
-              text={formatLocation(gene.location)}
-              url={getUcscPositionUrl(gene.ucscBrowserUrl, gene.location)}
-            />
-          </FieldValue>
-          <FieldLabel>Annotation</FieldLabel>
-          <FieldValue>{formatAnnotation(gene.provenance)}</FieldValue>
+          <WideField>
+            <FieldLabel>Annotation</FieldLabel>
+            <FieldValue>{formatAnnotation(gene.provenance)}</FieldValue>
+          </WideField>
         </FieldList>
       </GenesPanel>
+      {gene.codingDnaBases !== null && (
+        <AnalyzeGene
+          codingDnaBases={gene.codingDnaBases}
+          geneUid={gene.geneUid}
+        />
+      )}
       <ProteinsAndTranscripts gene={gene} />
       {bionym && bionym.summary.length > 0 && <BionymSummary bionym={bionym} />}
       {bionym && <BionymSection bionym={bionym} />}

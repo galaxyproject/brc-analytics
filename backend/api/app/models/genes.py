@@ -96,6 +96,8 @@ class Gene(_CamelModel):
     # A gene has transcripts, coding sequences or neither, never both.
     transcripts: List[GeneTranscript]
     coding_sequences: List[GeneCodingSequence]
+    # Null when the gene has no coding DNA.
+    coding_dna_bases: Optional[int]
     aliases: List[GeneAlias]
     status: Literal["current", "not_in_latest"]
     provenance: GeneProvenance

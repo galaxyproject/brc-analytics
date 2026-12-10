@@ -27,7 +27,7 @@ from app.core.config import get_settings
 from app.core.dependencies import check_partner_submit_rate_limit
 from app.core.errors import GalaxyDownHTTPException
 from app.core.partner_keys import Partner
-from app.models.galaxy import KmindexQuerySubmission
+from app.models.galaxy import KmindexQuerySubmission, KmindexSearch
 from app.services.galaxy_service import (
     GalaxyService,
     GalaxySubmitNotStarted,
@@ -115,7 +115,7 @@ def _log_not_started(down: Optional[HTTPException], what: str, e: Exception) -> 
         logger.error(f"{what} submit failed: {e}")
 
 
-def submission_fingerprint(submission: KmindexQuerySubmission) -> str:
+def submission_fingerprint(submission: KmindexSearch) -> str:
     body = json.dumps(submission.model_dump(), sort_keys=True)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 

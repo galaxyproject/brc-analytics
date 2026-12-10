@@ -20,7 +20,7 @@ from app.db.crud import (
     get_user_id_by_keycloak_sub,
 )
 from app.db.session import db_session
-from app.models.galaxy import KmindexQuerySubmission, query_bases
+from app.models.galaxy import KmindexSearch, query_bases
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ READ_TIMEOUT_SECONDS = 5.0
 async def record_submission(
     *,
     galaxy_job_id: str,
-    submission: KmindexQuerySubmission,
+    submission: KmindexSearch,
     source: SubmissionSource,
     credential: Optional[GalaxyCredential],
     partner_id: Optional[str] = None,
@@ -76,7 +76,7 @@ async def record_submission(
 
 async def _write(
     galaxy_job_id: str,
-    submission: KmindexQuerySubmission,
+    submission: KmindexSearch,
     source: SubmissionSource,
     credential: Optional[GalaxyCredential],
     partner_id: Optional[str],

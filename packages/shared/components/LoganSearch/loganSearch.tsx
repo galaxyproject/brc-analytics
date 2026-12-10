@@ -4,7 +4,7 @@ import { LoganSearchHistory } from "./LoganSearchHistory/loganSearchHistory";
 import { type RecentSearch } from "./LoganSearchHistory/recentSearches";
 import { useRecentSearches } from "./LoganSearchHistory/useRecentSearches";
 import { LoganSearchJob } from "./LoganSearchJob/loganSearchJob";
-import { type LoganSearchRoutes } from "./types";
+import { type LoganSearchGene, type LoganSearchRoutes } from "./types";
 import { useLoganSearch } from "./useLoganSearch";
 
 /**
@@ -22,6 +22,8 @@ function revealElement(element: HTMLElement | null): void {
 }
 
 interface LoganSearchProps {
+  // The gene to search for, instead of a pasted sequence.
+  gene?: LoganSearchGene;
   routes: LoganSearchRoutes;
 }
 
@@ -30,10 +32,14 @@ interface LoganSearchProps {
  * results, cohort and recent searches. The Logan site splits the form and the
  * results across two pages instead and builds them from the same parts.
  * @param props - Component props.
+ * @param props.gene - The gene to search for, if not a pasted sequence.
  * @param props.routes - Where the search links to on the mounting site.
  * @returns The search.
  */
-export const LoganSearch = ({ routes }: LoganSearchProps): JSX.Element => {
+export const LoganSearch = ({
+  gene,
+  routes,
+}: LoganSearchProps): JSX.Element => {
   const { filtering, filtersEnabled, search } = useLoganSearch();
   const history = useRecentSearches();
 
@@ -95,7 +101,7 @@ export const LoganSearch = ({ routes }: LoganSearchProps): JSX.Element => {
 
   return (
     <div>
-      <LoganSearchForm onSubmitted={onSubmitted} search={search} />
+      <LoganSearchForm gene={gene} onSubmitted={onSubmitted} search={search} />
       <LoganSearchJob
         assistantHref={routes.assistantHref}
         filtering={filtering}

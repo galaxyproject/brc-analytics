@@ -1,3 +1,4 @@
+import { SENT_SEARCH_PARAMS } from "@repo/shared/components/LoganSearch/constants";
 import { API_BASE_URL } from "@repo/shared/config/api";
 import ky, { HTTPError, TimeoutError } from "ky";
 import {
@@ -225,14 +226,19 @@ export interface KmindexJobStatus {
   stderr?: string;
 }
 
-export interface KmindexSubmission {
+interface KmindexSettings {
   indexes: string[];
   // Email this address once the search finishes. Anonymous searches only.
   notify_email?: string;
-  sequence: string;
   threshold: number;
   zvalue: number;
 }
+
+// What to search for: a FASTA sequence, or a gene whose DNA the backend looks
+// up.
+type KmindexQuery = { gene_uid: string } | { sequence: string };
+
+export type KmindexSubmission = KmindexQuery & KmindexSettings;
 
 interface KmindexSearchState {
   error: string | null;
@@ -581,7 +587,7 @@ function syncParam(name: string, value: string | null): void {
  * @param jobId - Galaxy job id to record, or null to drop the parameter.
  */
 function syncJobParam(jobId: string | null): void {
-  syncParam("job", jobId);
+  syncParam(SENT_SEARCH_PARAMS.JOB, jobId);
 }
 
 /**
@@ -590,7 +596,7 @@ function syncJobParam(jobId: string | null): void {
  * @param requestId - Galaxy tool request id, or null to drop the parameter.
  */
 function syncRequestParam(requestId: string | null): void {
-  syncParam("request", requestId);
+  syncParam(SENT_SEARCH_PARAMS.REQUEST, requestId);
 }
 
 /**
@@ -599,13 +605,13 @@ function syncRequestParam(requestId: string | null): void {
  * @param holdId - The backend's hold id, or null to drop the parameter.
  */
 function syncHoldParam(holdId: string | null): void {
-  syncParam("hold", holdId);
+  syncParam(SENT_SEARCH_PARAMS.HOLD, holdId);
 }
 
 /**
  * Drives a Logan/kmindex sequence search: lists the available indexes, submits
- * a FASTA query, polls the resulting Galaxy job, and pages through the merged
- * hits once it completes.
+ * a FASTA query or a gene, polls the resulting Galaxy job, and pages through
+ * the merged hits once it completes.
  * @param filterQuery - f.* filter parameters as a query string, sent with
  * every results request; "" (the default) sends exactly what it always has.
  * @returns Search state and actions.
@@ -1211,7 +1217,7 @@ export const useKmindexSearch = (
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    const jobId = params.get("job");
+    const jobId = params.get(SENT_SEARCH_PARAMS.JOB);
     if (jobId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- react-hooks v7 anti-pattern (setState in effect)
       setState((prev) => ({ ...prev, jobId }));
@@ -1219,14 +1225,14 @@ export const useKmindexSearch = (
       return;
     }
     // Or go on waiting for a search Galaxy was still holding (?request=).
-    const requestId = params.get("request");
+    const requestId = params.get(SENT_SEARCH_PARAMS.REQUEST);
     if (requestId) {
       setState((prev) => ({ ...prev, pendingRequestId: requestId }));
       void waitForJob(requestId, 0);
       return;
     }
     // Or for one the backend kept through a Galaxy outage (?hold=).
-    const holdId = params.get("hold");
+    const holdId = params.get(SENT_SEARCH_PARAMS.HOLD);
     if (!holdId) return;
     setState((prev) => ({ ...prev, pendingHoldId: holdId }));
     void waitForHold(holdId, 0);
@@ -1270,8 +1276,9 @@ export const useKmindexSearch = (
       const generation = pollGenerationRef.current;
 
       try {
+        const route = "gene_uid" in submission ? "submit-gene" : "submit";
         const answer = await ky
-          .post(`${API_BASE_URL}/galaxy/kmindex/submit`, {
+          .post(`${API_BASE_URL}/galaxy/kmindex/${route}`, {
             credentials: "include",
             json: submission,
             timeout: 120000,

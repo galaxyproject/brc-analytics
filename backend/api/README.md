@@ -104,6 +104,13 @@ The three file routes answer HEAD too.
 - `GET /api/docs` - Interactive Swagger UI
 - `GET /api/redoc` - ReDoc API documentation
 
+### Logan search submission
+
+- `POST /api/v1/galaxy/kmindex/submit` - search for a sequence, up to 5,000 bases
+- `POST /api/v1/galaxy/kmindex/submit-gene` - search for a gene, by its
+  `gene_uid`. Its longest coding sequence is read from the gene snapshot and
+  sent whole, whatever its length; 404 when the gene has none.
+
 ### Logan search downloads
 
 - `GET /api/v1/galaxy/kmindex/jobs/{job_id}/export?format=tsv|parquet` - every

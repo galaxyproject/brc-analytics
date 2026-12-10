@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.core.galaxy_credential import GalaxyCredential
 from app.db.crud import create_galaxy_job, get_user_by_keycloak_sub
 from app.db.session import db_session
-from app.models.galaxy import KmindexQuerySubmission
+from app.models.galaxy import KmindexSearch
 from app.services import kmindex_pending
 from app.services.galaxy_service import (
     GalaxyService,
@@ -58,7 +58,7 @@ async def record_ownership(
 async def book_kmindex_job(
     galaxy_service: GalaxyService,
     job_id: str,
-    submission: KmindexQuerySubmission,
+    submission: KmindexSearch,
     credential: Optional[GalaxyCredential],
 ) -> None:
     """Everything a web search's job needs once Galaxy has made it."""
@@ -124,7 +124,7 @@ async def resolve_queued_request(
     # Read before claiming: a claim taken for a record that won't read would
     # block the booking for good and fail this poll for nothing.
     try:
-        submission = KmindexQuerySubmission(**record.get("submission", {}))
+        submission = KmindexSearch(**record.get("submission", {}))
     except (TypeError, ValidationError):
         logger.warning(f"Kept search for {tool_request_id} no longer reads")
         return job_id

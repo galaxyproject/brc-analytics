@@ -333,7 +333,7 @@ class GeneSource(ConfiguredBaseModel):
     linkml_meta: ClassVar[LinkMLMeta] = LinkMLMeta({'from_schema': 'https://github.com/galaxyproject/brc-analytics/blob/main/catalog/py_package/catalog_build/schema/gene-sources.yaml#'})
 
     accession: str = Field(default=..., description="""The accession of the assembly, with its version (e.g., GCF_000002765.6); the assembly must be in the catalog.""", json_schema_extra = { "linkml_meta": {'alias': 'accession', 'domain_of': ['Assembly', 'GeneSource']} })
-    gff3: str = Field(default=..., description="""The URL of NCBI's GFF3 for the assembly; NCBI's GTF must be beside it.""", json_schema_extra = { "linkml_meta": {'alias': 'gff3', 'domain_of': ['GeneSource']} })
+    gff3: str = Field(default=..., description="""The URL of NCBI's GFF3 for the assembly; NCBI's GTF and coding DNA (_cds_from_genomic.fna.gz) must be beside it.""", json_schema_extra = { "linkml_meta": {'alias': 'gff3', 'domain_of': ['GeneSource']} })
 
 
 class Organisms(ConfiguredBaseModel):

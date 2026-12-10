@@ -84,6 +84,7 @@ def test_gene(gene_client, gene_uid):
             }
         ],
         "codingSequences": [],
+        "codingDnaBases": 1869,
         "aliases": [
             {
                 "value": value,
@@ -240,6 +241,37 @@ def test_a_gene_with_no_transcripts_or_coding_sequences(
     assert (gene["transcripts"], gene["codingSequences"]) == ([], [])
 
 
+def test_coding_dna(gene_client, gene_service, gene_uid):
+    uid = gene_uid("PF3D7_1133400")
+    header, dna = gene_service.get_coding_dna(uid).splitlines()
+    assert header == ">PF3D7_1133400 longest coding sequence, 1869 bases"
+    gene = gene_client.get(f"/api/v1/genes/{uid}").json()["gene"]
+    assert len(dna) == gene["codingDnaBases"] == 1869
+    assert dna.startswith("ATGAGAAAATTATACTGCGTATTA")
+    assert dna.endswith("TAA")
+
+
+def test_coding_dna_of_a_gene_with_no_locus_tag(tmp_path, gene_snapshot_path, gene_uid):
+    uid = gene_uid("PF3D7_1133400")
+    service = altered_snapshot(
+        tmp_path,
+        gene_snapshot_path,
+        f"UPDATE gene SET locus_tag = NULL WHERE gene_uid = '{uid}'",
+    )
+    assert service.get_coding_dna(uid).startswith(">AMA1 longest")
+
+
+def test_a_gene_without_coding_dna(gene_client, gene_service, gene_uid):
+    uid = gene_uid("PF3D7_0203500")
+    gene = gene_client.get(f"/api/v1/genes/{uid}").json()["gene"]
+    assert gene["codingDnaBases"] is None
+    assert gene_service.get_coding_dna(uid) is None
+
+
+def test_coding_dna_of_an_unknown_gene(gene_service):
+    assert gene_service.get_coding_dna(uuid.uuid4()) is None
+
+
 def test_concurrent_requests(gene_service, gene_uid):
     # Each request makes its own cursor from the shared connection.
     uids = [gene_uid(lt) for lt in ["PF3D7_1133400", "PF3D7_0105400"]] * 50
@@ -257,6 +289,7 @@ def test_concurrent_requests(gene_service, gene_uid):
         "DROP TABLE alt_id",
         "ALTER TABLE transcript DROP COLUMN protein_product",
         "DROP TABLE coding_sequence",
+        "ALTER TABLE coding_dna DROP COLUMN dna",
     ],
 )
 def test_snapshot_of_another_shape_is_unavailable(tmp_path, gene_snapshot_path, change):

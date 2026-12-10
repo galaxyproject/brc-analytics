@@ -20,6 +20,7 @@ from app.core.dependencies import (
     check_submit_rate_limit,
     get_cache_service,
     get_galaxy_credential,
+    get_gene_catalog_service,
     get_sra_mirror_service,
 )
 from app.core.errors import GalaxyDownHTTPException
@@ -31,12 +32,14 @@ from app.models.galaxy import (
     GalaxyJobResult,
     GalaxyJobStatus,
     GalaxyJobSubmission,
+    KmindexGeneSubmission,
     KmindexHoldStatus,
     KmindexOrder,
     KmindexQuerySubmission,
     KmindexQueueHistory,
     KmindexQueueStatus,
     KmindexResults,
+    KmindexSearch,
     KmindexSort,
     KmindexSubmitHeld,
     KmindexSubmitQueued,
@@ -71,6 +74,7 @@ from app.services.galaxy_service import (
     outage_cause,
     usable_export_file,
 )
+from app.services.gene_catalog import GeneCatalogService
 from app.services.kmindex_booking import book_kmindex_job, resolve_queued_request
 from app.services.kmindex_filters import (
     KmindexFilters,
@@ -508,7 +512,7 @@ def _galaxy_down() -> HTTPException:
 
 async def _send_kmindex_search(
     request: Request,
-    submission: KmindexQuerySubmission,
+    submission: KmindexSearch,
     galaxy_service: GalaxyService,
 ) -> _SentSearch:
     """
@@ -608,37 +612,18 @@ async def _send_kmindex_search(
     return _SentSearch(response, job_id=response.job_id)
 
 
-@router.post(
-    "/kmindex/submit",
-    response_model=GalaxyJobResponse,
-    responses={
-        202: {"model": KmindexSubmitQueued | KmindexSubmitHeld},
-        503: {"description": "Galaxy isn't answering; see Retry-After"},
-    },
-)
-async def submit_kmindex_query(
+async def _submit_search(
     request: Request,
-    body: KmindexWebSubmission,
-    galaxy_service: GalaxyService = Depends(get_galaxy_service),
-    _rate_limit=Depends(check_rate_limit),
-    _submit_limit=Depends(check_submit_rate_limit),
-):
+    submission: KmindexSearch,
+    address: Optional[str],
+    galaxy_service: GalaxyService,
+) -> Any:
     """
-    Submit a Logan/kmindex sequence search. Poll the returned job_id for status.
+    Send a web search and answer for it.
 
-    A 202 means Galaxy accepted the search but hasn't made its job yet: poll
-    the returned tool_request_id instead. A 202 with status "held" means
-    Galaxy wasn't answering and the search was kept to send later: poll the
-    hold_id. Sending the same search again while
-    it waits attaches to it rather than queueing it twice.
-
-    notify_email asks for one email when the search finishes. Only for
-    searches made without signing in, for now.
+    The address goes no further than this: everything below, including the
+    pending records and the fingerprint, sees a plain search.
     """
-    # The address goes no further than this: everything below, including the
-    # pending records and the fingerprint, sees a plain search.
-    address = body.notify_email
-    submission = KmindexQuerySubmission(**body.model_dump(exclude={"notify_email"}))
     try:
         if not galaxy_service.is_available():
             raise HTTPException(
@@ -683,6 +668,77 @@ async def submit_kmindex_query(
         raise HTTPException(
             status_code=500, detail="Failed to submit kmindex query"
         ) from e
+
+
+_SUBMIT_RESPONSES: Dict[int | str, Dict[str, Any]] = {
+    202: {"model": KmindexSubmitQueued | KmindexSubmitHeld},
+    503: {"description": "Galaxy isn't answering; see Retry-After"},
+}
+
+
+@router.post(
+    "/kmindex/submit", response_model=GalaxyJobResponse, responses=_SUBMIT_RESPONSES
+)
+async def submit_kmindex_query(
+    request: Request,
+    body: KmindexWebSubmission,
+    galaxy_service: GalaxyService = Depends(get_galaxy_service),
+    _rate_limit=Depends(check_rate_limit),
+    _submit_limit=Depends(check_submit_rate_limit),
+):
+    """
+    Submit a Logan/kmindex sequence search. Poll the returned job_id for status.
+
+    A 202 means Galaxy accepted the search but hasn't made its job yet: poll
+    the returned tool_request_id instead. A 202 with status "held" means
+    Galaxy wasn't answering and the search was kept to send later: poll the
+    hold_id. Sending the same search again while
+    it waits attaches to it rather than queueing it twice.
+
+    notify_email asks for one email when the search finishes. Only for
+    searches made without signing in, for now.
+    """
+    submission = KmindexQuerySubmission(**body.model_dump(exclude={"notify_email"}))
+    return await _submit_search(request, submission, body.notify_email, galaxy_service)
+
+
+@router.post(
+    "/kmindex/submit-gene",
+    response_model=GalaxyJobResponse,
+    responses={
+        **_SUBMIT_RESPONSES,
+        404: {"description": "No such gene, or it has no coding DNA"},
+        503: {
+            "description": "Gene data is unavailable, or Galaxy isn't answering; "
+            "see Retry-After, sent only for Galaxy"
+        },
+    },
+)
+async def submit_kmindex_gene(
+    request: Request,
+    body: KmindexGeneSubmission,
+    galaxy_service: GalaxyService = Depends(get_galaxy_service),
+    genes: GeneCatalogService = Depends(get_gene_catalog_service),
+    _rate_limit=Depends(check_rate_limit),
+    _submit_limit=Depends(check_submit_rate_limit),
+):
+    """
+    Submit a Logan/kmindex search for a gene's longest coding sequence.
+
+    The sequence is read from the gene snapshot and sent whole, so the limit on
+    a sequence sent to /kmindex/submit doesn't apply. The answers are the same.
+    """
+    if not genes.is_available():
+        raise HTTPException(status_code=503, detail="Gene data is unavailable")
+    sequence = await asyncio.to_thread(genes.get_coding_dna, body.gene_uid)
+    if sequence is None:
+        raise HTTPException(
+            status_code=404, detail=f"Gene {body.gene_uid} has no coding DNA"
+        )
+    submission = KmindexSearch(
+        sequence=sequence, **body.model_dump(exclude={"gene_uid", "notify_email"})
+    )
+    return await _submit_search(request, submission, body.notify_email, galaxy_service)
 
 
 @router.get("/kmindex/holds/{hold_id}", response_model=KmindexHoldStatus)

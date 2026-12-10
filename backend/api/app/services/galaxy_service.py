@@ -41,11 +41,11 @@ from app.models.galaxy import (
     GalaxyJobSubmission,
     KmindexHit,
     KmindexOrder,
-    KmindexQuerySubmission,
     KmindexQueueHistory,
     KmindexQueueHistoryRow,
     KmindexQueueStatus,
     KmindexResults,
+    KmindexSearch,
     KmindexSort,
     KmindexSummary,
     SraRunMetadata,
@@ -648,9 +648,10 @@ KMINDEX_QUERY_INPUT = "fastx"
 # job, and a job's inputs and parameters never change once it exists -- a
 # month is only there so Redis eventually lets go.
 KMINDEX_QUERY_PREFIX = "galaxy:kmindex_query:v1"
-# The most of a query dataset we read back. Our form caps a query at 5,000
-# bases, but any kmindex job the caller's credential can read is served, and
-# the record is cached for a month and written into the export's footer.
+# The most of a query dataset we read back. Our form caps a pasted query at
+# 5,000 bases, and the longest gene so far is 34,386, but any kmindex job the
+# caller's credential can read is served, and the record is cached for a month
+# and written into the export's footer.
 KMINDEX_QUERY_MAX_BYTES = 64 * 1024
 
 # The footer keys a search's provenance is written under in its export parquet.
@@ -1445,7 +1446,7 @@ class GalaxyService:
 
     async def submit_kmindex_query(
         self,
-        submission: KmindexQuerySubmission,
+        submission: KmindexSearch,
         wait: Optional[float] = None,
     ) -> GalaxyJobResponse:
         """
@@ -1547,7 +1548,7 @@ class GalaxyService:
             raise Exception(f"kmindex query submission failed: {str(e)}") from e
 
     async def _request_kmindex_job(
-        self, submission: KmindexQuerySubmission, history_id: str
+        self, submission: KmindexSearch, history_id: str
     ) -> str:
         """
         Ask Galaxy to run kmindex_query, returning the tool request's id.
@@ -2190,7 +2191,8 @@ class GalaxyService:
         A job-cache copy answers with its original's, the job its results and
         export are built from; the query is the same either way, since that is
         what made it a copy. Never aggregates, so the most this costs is a
-        status read, a show_job and a download of at most a few kilobytes.
+        status read, a show_job and a download of the query, a few kilobytes
+        or, for a long gene, tens of them.
 
         @param job_id: the kmindex job.
         @returns: query_fasta, indexes, threshold, zvalue, kmer_size, tool_id,

@@ -74,6 +74,8 @@ export interface Gene {
   aliases: GeneAlias[];
   assemblyAccession: string;
   biotype: string | null;
+  // The length of the gene's longest coding sequence; null when it has none.
+  codingDnaBases: number | null;
   // A gene has transcripts, coding sequences or neither, never both.
   codingSequences: GeneCodingSequence[];
   geneUid: string;

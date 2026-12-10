@@ -456,7 +456,7 @@ class KmindexHeldSearch(Base):
     # sent again while held is the same hold. Cleared with the search, since
     # it carries a hash of the sender's address.
     search_key: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
-    # The KmindexQuerySubmission as JSON, until it is sent.
+    # The KmindexSearch as JSON, until it is sent.
     submission: Mapped[str | None] = mapped_column(Text, nullable=True)
     # waiting, then sent, failed (Galaxy refused it) or expired.
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="waiting")
