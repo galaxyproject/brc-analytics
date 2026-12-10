@@ -42,6 +42,7 @@ from typing import (
     Sequence,
     Tuple,
     TypeVar,
+    Union,
 )
 from urllib.parse import urlparse
 
@@ -592,6 +593,34 @@ def check_subject(
     return subject
 
 
+def _check_operator_keys(
+    producer: Producer,
+    noun: str,
+    operator_specs: Mapping[str, Union[DatasetProducerInput, CollectionProducerInput]],
+    given: Mapping[str, Any],
+) -> None:
+    required = {label for label, spec in operator_specs.items() if not spec.optional}
+    missing = sorted(required - set(given))
+    extra = sorted(set(given) - set(operator_specs))
+    if missing or extra:
+        raise InputError(
+            f"{producer.id} v{producer.version} takes {noun} "
+            f"{', '.join(sorted(operator_specs))}"
+            + (f"; missing {', '.join(missing)}" if missing else "")
+            + (f"; unknown {', '.join(extra)}" if extra else "")
+        )
+
+
+def _element_kind_and_object(
+    elem: Mapping[str, Any],
+) -> Tuple[str, Mapping[str, Any]]:
+    obj = elem.get("object") or {}
+    elem_type = elem.get("element_type") or (
+        "dataset_collection" if obj.get("collection_type") is not None else "hda"
+    )
+    return str(elem_type), obj
+
+
 @dataclass(frozen=True)
 class _PreparedRunRequest:
     subject: Subject
@@ -659,18 +688,7 @@ def _prepare_run_request(
         for label, spec in dataset_specs.items()
         if label not in bound and spec.source == OPERATOR_SOURCE
     }
-    required_datasets = {
-        label for label, spec in operator_datasets.items() if not spec.optional
-    }
-    missing_datasets = sorted(required_datasets - set(given_inputs))
-    extra_datasets = sorted(set(given_inputs) - set(operator_datasets))
-    if missing_datasets or extra_datasets:
-        raise InputError(
-            f"{producer.id} v{producer.version} takes inputs "
-            f"{', '.join(sorted(operator_datasets))}"
-            + (f"; missing {', '.join(missing_datasets)}" if missing_datasets else "")
-            + (f"; unknown {', '.join(extra_datasets)}" if extra_datasets else "")
-        )
+    _check_operator_keys(producer, "inputs", operator_datasets, given_inputs)
     for label, source in given_inputs.items():
         _check_source_path_or_url(f"input {label}", source)
 
@@ -691,18 +709,9 @@ def _prepare_run_request(
         for label, spec in collection_specs.items()
         if spec.source == OPERATOR_SOURCE
     }
-    required_collections = {
-        label for label, spec in operator_collections.items() if not spec.optional
-    }
-    missing_cols = sorted(required_collections - set(given_collections))
-    extra_cols = sorted(set(given_collections) - set(operator_collections))
-    if missing_cols or extra_cols:
-        raise InputError(
-            f"{producer.id} v{producer.version} takes collections "
-            f"{', '.join(sorted(operator_collections))}"
-            + (f"; missing {', '.join(missing_cols)}" if missing_cols else "")
-            + (f"; unknown {', '.join(extra_cols)}" if extra_cols else "")
-        )
+    _check_operator_keys(
+        producer, "collections", operator_collections, given_collections
+    )
     for label, elements in given_collections.items():
         col_spec = operator_collections[label]
         _check_collection_identifiers(
@@ -1184,6 +1193,86 @@ class AssetPublisher:
 
     # run
 
+    def _upload_dataset_input(
+        self,
+        history_id: str,
+        spec: DatasetProducerInput,
+        bound: Mapping[str, Tuple[str, str]],
+        upstream_resolved: Mapping[str, Tuple[BundleManifest, BundleFile]],
+        given_inputs: Mapping[str, str],
+    ) -> Optional[Tuple[str, RecipeInput]]:
+        if spec.label in bound:
+            dataset = self._upload(
+                history_id, bound[spec.label][1], spec.datatype, decompress=True
+            )
+            recorded = self._recipe_input(spec.label, dataset)
+        elif spec.source == BUNDLE_OUTPUT_SOURCE:
+            if spec.label not in upstream_resolved:
+                return None
+            upstream_bundle, upstream_file = upstream_resolved[spec.label]
+            url = _upstream_dataset_url(upstream_bundle, upstream_file)
+            dataset = self._upload(history_id, url, spec.datatype)
+            recorded = self._recipe_input(spec.label, dataset)
+            if not matches_upstream_digest(upstream_file, recorded):
+                raise InputError(
+                    f"input {spec.label}: fetched upstream file from "
+                    f"{upstream_bundle.bundle_id} has digest "
+                    f"{recorded.sha256} ({recorded.size} bytes), expected "
+                    f"{upstream_file.sha256} ({upstream_file.size} bytes)"
+                )
+            recorded = recorded.model_copy(
+                update={"upstream_bundle_id": upstream_bundle.bundle_id}
+            )
+        elif spec.label in given_inputs:
+            dataset = self._upload(history_id, given_inputs[spec.label], spec.datatype)
+            recorded = self._recipe_input(spec.label, dataset)
+        else:
+            return None
+        logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
+        return dataset["id"], recorded
+
+    def _upload_collection_input(
+        self,
+        history_id: str,
+        spec: CollectionProducerInput,
+        subject: Subject,
+        given_collections: Mapping[str, Sequence[Tuple[str, str]]],
+    ) -> Optional[Tuple[str, RecipeCollectionInput]]:
+        if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
+            assert subject.panel is not None
+            raw_elements = expected_panel_fasta_sources(subject.panel)
+            decompress = True
+        elif spec.label in given_collections:
+            raw_elements = list(given_collections[spec.label])
+            decompress = False
+        else:
+            return None
+
+        uploaded_elements: List[Tuple[str, str]] = []
+        element_digests: List[CollectionElementDigest] = []
+        for ident, elem_source in raw_elements:
+            dataset = self._upload(
+                history_id, elem_source, spec.datatype, decompress=decompress
+            )
+            rec = self._recipe_input(f"{spec.label}[{ident}]", dataset)
+            uploaded_elements.append((ident, dataset["id"]))
+            element_digests.append(
+                CollectionElementDigest(
+                    identifier=ident,
+                    sha256=rec.sha256,
+                    size=rec.size,
+                    source=rec.source,
+                )
+            )
+        hdca = self._create_list_collection(history_id, spec.label, uploaded_elements)
+        logger.info(
+            "Created collection %s (%d elements) as %s",
+            spec.label,
+            len(element_digests),
+            hdca["id"],
+        )
+        return hdca["id"], RecipeCollectionInput(elements=element_digests)
+
     def run(
         self,
         producer: Producer,
@@ -1246,83 +1335,23 @@ class AssetPublisher:
 
         for spec in producer.inputs:
             if isinstance(spec, DatasetProducerInput):
-                if spec.label in bound:
-                    dataset = self._upload(
-                        history_id, bound[spec.label][1], spec.datatype, decompress=True
-                    )
-                    digests[spec.label] = self._recipe_input(spec.label, dataset)
-                elif spec.source == BUNDLE_OUTPUT_SOURCE:
-                    if spec.label not in upstream_resolved:
-                        omitted_inputs.append(spec.label)
-                        continue
-                    upstream_bundle, upstream_file = upstream_resolved[spec.label]
-                    url = _upstream_dataset_url(upstream_bundle, upstream_file)
-                    dataset = self._upload(history_id, url, spec.datatype)
-                    recorded = self._recipe_input(spec.label, dataset)
-                    if (recorded.sha256, recorded.size) != (
-                        upstream_file.sha256,
-                        upstream_file.size,
-                    ):
-                        raise InputError(
-                            f"input {spec.label}: fetched upstream file from "
-                            f"{upstream_bundle.bundle_id} has digest "
-                            f"{recorded.sha256} ({recorded.size} bytes), expected "
-                            f"{upstream_file.sha256} ({upstream_file.size} bytes)"
-                        )
-                    digests[spec.label] = recorded.model_copy(
-                        update={"upstream_bundle_id": upstream_bundle.bundle_id}
-                    )
-                elif spec.label in given_inputs:
-                    dataset = self._upload(
-                        history_id, given_inputs[spec.label], spec.datatype
-                    )
-                    digests[spec.label] = self._recipe_input(spec.label, dataset)
-                else:
+                uploaded = self._upload_dataset_input(
+                    history_id, spec, bound, upstream_resolved, given_inputs
+                )
+                if uploaded is None:
                     omitted_inputs.append(spec.label)
                     continue
-                workflow_inputs[spec.label] = {"id": dataset["id"], "src": "hda"}
-                logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
+                dataset_id, digests[spec.label] = uploaded
+                workflow_inputs[spec.label] = {"id": dataset_id, "src": "hda"}
             elif isinstance(spec, CollectionProducerInput):
-                if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
-                    assert subject.panel is not None
-                    raw_elements = expected_panel_fasta_sources(subject.panel)
-                    decompress = True
-                elif spec.label in given_collections:
-                    raw_elements = list(given_collections[spec.label])
-                    decompress = False
-                else:
+                uploaded_col = self._upload_collection_input(
+                    history_id, spec, subject, given_collections
+                )
+                if uploaded_col is None:
                     omitted_inputs.append(spec.label)
                     continue
-
-                uploaded_elements: List[Tuple[str, str]] = []
-                element_digests: List[CollectionElementDigest] = []
-                for ident, elem_source in raw_elements:
-                    dataset = self._upload(
-                        history_id, elem_source, spec.datatype, decompress=decompress
-                    )
-                    rec = self._recipe_input(f"{spec.label}[{ident}]", dataset)
-                    uploaded_elements.append((ident, dataset["id"]))
-                    element_digests.append(
-                        CollectionElementDigest(
-                            identifier=ident,
-                            sha256=rec.sha256,
-                            size=rec.size,
-                            source=rec.source,
-                        )
-                    )
-                hdca = self._create_list_collection(
-                    history_id, spec.label, uploaded_elements
-                )
-                collection_digests[spec.label] = RecipeCollectionInput(
-                    elements=element_digests
-                )
-                workflow_inputs[spec.label] = {"id": hdca["id"], "src": "hdca"}
-                logger.info(
-                    "Created collection %s (%d elements) as %s",
-                    spec.label,
-                    len(element_digests),
-                    hdca["id"],
-                )
+                hdca_id, collection_digests[spec.label] = uploaded_col
+                workflow_inputs[spec.label] = {"id": hdca_id, "src": "hdca"}
             elif isinstance(spec, ParameterProducerInput):
                 param_val = _expected_parameter_value(spec, subject)
                 parameters[spec.label] = param_val
@@ -1452,6 +1481,20 @@ class AssetPublisher:
             COLLECTION_PAGE,
         )
 
+    def _collection_elements(
+        self, hdca_id: str, collection: Mapping[str, Any], *, is_root: bool = True
+    ) -> List[Dict[str, Any]]:
+        """Prefer paginated /contents/{parent_id} so large collections aren't
+        truncated, falling back to inline elements when collection id is absent."""
+        parent_id = (
+            collection.get("collection_id")
+            if is_root
+            else (collection.get("collection_id") or collection.get("id"))
+        )
+        if parent_id:
+            return self._collection_contents(hdca_id, str(parent_id))
+        return list(collection.get("elements") or [])
+
     def _collection_leaf_states(
         self, hdca_id: str, collection: Mapping[str, Any], *, is_root: bool = True
     ) -> Optional[List[Tuple[str, str]]]:
@@ -1471,28 +1514,10 @@ class AssetPublisher:
         elif is_root or collection.get("populated") is not True:
             return None
 
-        # Prefer paginated /contents/{parent_id} so large collections aren't
-        # truncated, falling back to inline elements when collection id is absent.
-        # On nested DCObject items returned by /contents/{parent_id}, the
-        # collection id is in "id" rather than "collection_id".
-        parent_id = (
-            collection.get("collection_id")
-            if is_root
-            else (collection.get("collection_id") or collection.get("id"))
-        )
-        if parent_id:
-            elements = self._collection_contents(hdca_id, str(parent_id))
-        else:
-            elements = list(collection.get("elements") or [])
-
+        elements = self._collection_elements(hdca_id, collection, is_root=is_root)
         leaves: List[Tuple[str, str]] = []
         for elem in elements:
-            obj = elem.get("object") or {}
-            elem_type = elem.get("element_type") or (
-                "dataset_collection"
-                if obj.get("collection_type") is not None
-                else "hda"
-            )
+            elem_type, obj = _element_kind_and_object(elem)
             if elem_type == "dataset_collection":
                 if not obj:
                     raise InvocationFailed(
@@ -1608,11 +1633,7 @@ class AssetPublisher:
                 f"has collection_type {collection.get('collection_type')!r}, "
                 f"expected {spec.collection_type!r}"
             )
-        parent_id = collection.get("collection_id")
-        if parent_id:
-            elements = self._collection_contents(hdca_id, str(parent_id))
-        else:
-            elements = list(collection.get("elements") or [])
+        elements = self._collection_elements(hdca_id, collection)
         if not elements:
             raise InputError(
                 f"input {spec.label} ({hdca_id}) of invocation {invocation_id} is empty"
@@ -1620,12 +1641,7 @@ class AssetPublisher:
 
         parsed: List[Tuple[str, Mapping[str, Any], CollectionElementDigest]] = []
         for elem in elements:
-            obj = elem.get("object") or {}
-            elem_type = elem.get("element_type") or (
-                "dataset_collection"
-                if obj.get("collection_type") is not None
-                else "hda"
-            )
+            elem_type, obj = _element_kind_and_object(elem)
             if elem_type == "dataset_collection":
                 raise InputError(
                     f"input {spec.label} ({hdca_id}) contains a nested collection; "
@@ -1732,6 +1748,56 @@ class AssetPublisher:
             f"{spec.upstream_producer} bundle for {subject.root_key}"
         )
 
+    def _verify_invocation_parameters(
+        self,
+        producer: Producer,
+        subject: Subject,
+        invocation: Mapping[str, Any],
+        param_specs: Mapping[str, ParameterProducerInput],
+    ) -> Dict[str, RecipeParameterValue]:
+        raw_parameters = invocation.get("input_step_parameters") or {}
+        actual_params: Dict[str, Any] = {}
+        for key, entry in raw_parameters.items():
+            if not isinstance(entry, Mapping) or "label" not in entry:
+                raise InputError(
+                    f"invocation {invocation['id']} has malformed input parameter "
+                    f"{key!r}"
+                )
+            label = str(entry["label"])
+            if label in actual_params:
+                raise InputError(
+                    f"invocation {invocation['id']} has duplicate input parameter "
+                    f"label {label!r}"
+                )
+            actual_params[label] = entry.get("parameter_value")
+
+        if set(actual_params) != set(param_specs):
+            if not param_specs:
+                raise InputError(
+                    f"invocation {invocation['id']} was given input parameters "
+                    f"{', '.join(sorted(actual_params))}; "
+                    f"{producer.id} v{producer.version} takes none"
+                )
+            raise InputError(
+                f"invocation {invocation['id']} has input parameters "
+                f"{', '.join(sorted(actual_params))}, but "
+                f"{producer.id} v{producer.version} declares "
+                f"{', '.join(sorted(param_specs))}"
+            )
+
+        recorded_params: Dict[str, RecipeParameterValue] = {}
+        for label, param_spec in param_specs.items():
+            try:
+                recorded_params[label] = check_parameter_value(
+                    f"invocation {invocation['id']}",
+                    param_spec,
+                    subject,
+                    actual_params[label],
+                )
+            except RegistryError as exc:
+                raise InputError(str(exc)) from None
+        return recorded_params
+
     def _invocation_recipe(
         self,
         producer: Producer,
@@ -1771,51 +1837,9 @@ class AssetPublisher:
             )
         omitted_inputs = sorted(all_data_labels - actual_labels)
 
-        raw_parameters = invocation.get("input_step_parameters") or {}
-        if not param_specs:
-            if raw_parameters:
-                labels = sorted(
-                    str(p.get("label") if isinstance(p, dict) else key)
-                    for key, p in raw_parameters.items()
-                )
-                raise InputError(
-                    f"invocation {invocation['id']} was given input parameters "
-                    f"{', '.join(labels)}; {producer.id} v{producer.version} takes none"
-                )
-            recorded_params: Dict[str, RecipeParameterValue] = {}
-        else:
-            actual_params: Dict[str, Any] = {}
-            for key, entry in raw_parameters.items():
-                if not isinstance(entry, Mapping) or "label" not in entry:
-                    raise InputError(
-                        f"invocation {invocation['id']} has malformed input parameter "
-                        f"{key!r}"
-                    )
-                label = str(entry["label"])
-                if label in actual_params:
-                    raise InputError(
-                        f"invocation {invocation['id']} has duplicate input parameter "
-                        f"label {label!r}"
-                    )
-                actual_params[label] = entry.get("parameter_value")
-            if set(actual_params) != set(param_specs):
-                raise InputError(
-                    f"invocation {invocation['id']} has input parameters "
-                    f"{', '.join(sorted(actual_params))}, but "
-                    f"{producer.id} v{producer.version} declares "
-                    f"{', '.join(sorted(param_specs))}"
-                )
-            recorded_params = {}
-            for label, param_spec in param_specs.items():
-                try:
-                    recorded_params[label] = check_parameter_value(
-                        f"invocation {invocation['id']}",
-                        param_spec,
-                        subject,
-                        actual_params[label],
-                    )
-                except RegistryError as exc:
-                    raise InputError(str(exc)) from None
+        recorded_params = self._verify_invocation_parameters(
+            producer, subject, invocation, param_specs
+        )
 
         # Tool parameters set at invocation time (Galaxy's step
         # `parameters`) aren't on the invocation, only on its saved request.
