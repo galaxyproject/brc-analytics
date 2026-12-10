@@ -141,7 +141,7 @@ NCBI publishes each annotation as GFF3 and GTF, converting with its own code, so
 
 - **Not compared, because the GTF makes them up or changes them:** its `gene_id` (it adds `_1`, `_2` to repeated names), the numbers in `unassigned_transcript_N`, and CDS coordinates (its CDS rows leave out the stop codon). A transcript ID it renames (`_1`) is different: it shows as a difference (section 4).
 
-The check also runs by hand: `python -m catalog_build.genes.check_against_ncbi_gtf <GFF3 URL or path>`.
+The check also runs by hand: `uv run python -m catalog_build.genes.check_against_ncbi_gtf <GFF3 URL or path>`.
 
 ## 6. Open
 

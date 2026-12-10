@@ -103,7 +103,7 @@ Example:
 ```bash
 # Update the workflows source file at ./catalog/source/workflows.yaml, excluding
 # workflows with an unclear category.
-python -m catalog_build.iwc_manifest_to_workflows_yaml ./catalog/source/workflows.yml --exclude-other
+uv run python -m catalog_build.iwc_manifest_to_workflows_yaml ./catalog/source/workflows.yml --exclude-other
 ```
 
 #### `generated_schema.schema`
@@ -121,7 +121,7 @@ Example:
 # JSON Schemas under ./catalog/schema/generated; override schema list for
 # the TypeScript generator, using the combined schema `schema` instead, and
 # exporting its type definitions under ./catalog/schema/generated.
-python -m catalog_build.schema_utils.gen_schema assemblies organisms --json-path ./catalog/schema/generated --ts-name schema --ts-path ./catalog/schema/generated
+uv run python -m catalog_build.schema_utils.gen_schema assemblies organisms --json-path ./catalog/schema/generated --ts-name schema --ts-path ./catalog/schema/generated
 ```
 
 #### `schema_utils.gen_typescript`
@@ -138,5 +138,5 @@ Example:
 # Validate source files under ./catalog/source using schemas for assemblies,
 # organisms, workflow categories, and workflows. For example, the `assemblies`
 # schema will be used to validate ./catalog/source/assemblies.yml.
-python -m catalog_build.schema_utils.validate_catalog ./catalog/source assemblies organisms workflow_categories workflows
+uv run python -m catalog_build.schema_utils.validate_catalog ./catalog/source assemblies organisms workflow_categories workflows
 ```

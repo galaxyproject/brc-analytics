@@ -1,8 +1,8 @@
 """Write a gene snapshot: one DuckDB file holding the tables the gene API reads.
 
-    python -m catalog_build.genes.build_gene_snapshot --out genes.duckdb
+    uv run python -m catalog_build.genes.build_gene_snapshot --out genes.duckdb
 
-(run from catalog/py_package). The assemblies are those listed in
+(run from the repository root). The assemblies are those listed in
 catalog/source/gene-sources.yml, or in the file --sources names.
 
 Each GFF3 is checked against NCBI's GTF of the same annotation, beside it,

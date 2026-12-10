@@ -28,6 +28,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
+          version: "0.13.13"
           enable-cache: true
       - name: Install python dependencies
         run: uv sync

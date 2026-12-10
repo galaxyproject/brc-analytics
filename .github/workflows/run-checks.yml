@@ -82,6 +82,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
+          version: "0.13.13"
           enable-cache: true
       - name: Install Python dependencies
         # Installs the locked catalog environment, including the dev and ga2 groups, into .venv; the npm scripts below run in it via `uv run`.
@@ -122,6 +123,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.13"
 
       - uses: actions/setup-node@v4
         with:
