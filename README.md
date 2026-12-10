@@ -4,6 +4,8 @@
 
 Using the Node.js version pinned in [`.nvmrc`](.nvmrc), run `npm install` in the root directory of the repository to install dependencies.
 
+Python dependencies, for the catalog build and for the Python checks that the pre-commit hook runs, are managed with [uv](https://docs.astral.sh/uv/). [Install uv](https://docs.astral.sh/uv/getting-started/installation/), then run `uv sync` in the root directory to install them, along with Python 3.12 if it isn't already available. Do this before your first commit: the hook fails if uv is missing, and without a prior `uv sync` the first commit has to install the whole environment.
+
 ### Sites
 
 The repository is an npm-workspaces monorepo hosting two standalone Next.js sites — **BRC Analytics** ([`sites/brc-analytics/`](sites/brc-analytics/README.md)) and **Genome Ark 2 (GA2)** ([`sites/ga2/`](sites/ga2/README.md)). Both build from their own `pages/` and import shared, site-agnostic code from the `@repo/shared` workspace package ([`packages/shared`](packages/shared)). Each site has its own `:brc` / `:ga2` scripts; the two commands in each pair are counterparts.
@@ -46,13 +48,13 @@ Note: The backend uses `backend/api/.env.example` for default configuration. To 
 
 ## Building the data source files
 
-The catalog build's Python dependencies are managed with [uv](https://docs.astral.sh/uv/) and locked in `uv.lock`. [Install uv](https://docs.astral.sh/uv/getting-started/installation/), then run the script:
+With the Python dependencies installed (see [Setup](#setup)), run the script:
 
 ```shell
 npm run build-brc-from-ncbi
 ```
 
-The npm scripts run Python through `uv run`, which creates `.venv` with the locked dependencies on first use, keeps it in sync after that, and installs Python 3.12 if needed. To install the environment without running anything, run `uv sync`.
+The npm scripts run Python through `uv run`, which keeps `.venv` in sync with `uv.lock` before each run.
 
 ## Building the catalog data
 
@@ -96,10 +98,7 @@ These values will be substituted with assembly-specific values at runtime.
 
 If the LinkML schemas in `catalog/py_package/catalog_build/schema` are edited, the derived JSON schemas and TypeScript definitions should be
 updated
-as follows:
-
-1. Ensure that the Python virtual environment is activated, as described above.
-1. Run `npm run gen-schema`.
+by running `npm run gen-schema`.
 
 ## Overview of automated checks on catalog content
 

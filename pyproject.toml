@@ -3,7 +3,7 @@
 [project]
 name = "brc-analytics-catalog"
 version = "0.0.0"
-requires-python = ">=3.12,<3.15"
+requires-python = ">=3.12,<3.13"
 dependencies = ["catalog_build"]
 
 [dependency-groups]

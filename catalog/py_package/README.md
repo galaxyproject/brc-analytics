@@ -26,10 +26,10 @@ For example, if using NPM, and given a Python file located at `catalog/build/py/
 
 ```json
 {
-  "build-files-from-ncbi": "python3 -m catalog.build.py.build_files_from_ncbi",
-  "iwc-manifest-to-workflows-yaml": "python3 -m catalog_build.iwc_manifest_to_workflows_yaml ./catalog/source/workflows.yml --exclude-other",
-  "gen-schema": "python3 -m catalog_build.schema_utils.gen_schema schema --ts-path ./catalog/schema/generated",
-  "validate-catalog": "python3 -m catalog_build.schema_utils.validate_catalog ./catalog/source assemblies organisms workflow_categories workflows"
+  "build-files-from-ncbi": "uv run python -m catalog.build.py.build_files_from_ncbi",
+  "iwc-manifest-to-workflows-yaml": "uv run python -m catalog_build.iwc_manifest_to_workflows_yaml ./catalog/source/workflows.yml --exclude-other",
+  "gen-schema": "uv run python -m catalog_build.schema_utils.gen_schema schema --ts-path ./catalog/schema/generated",
+  "validate-catalog": "uv run python -m catalog_build.schema_utils.validate_catalog ./catalog/source assemblies organisms workflow_categories workflows"
 }
 ```
 
