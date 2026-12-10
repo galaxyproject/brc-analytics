@@ -965,3 +965,44 @@ def test_collection_yaml_redacts_parse_errors_and_rejects_duplicate_keys(
     )
     with pytest.raises(ValueError, match="duplicate"):
         publish_assets.parse_collections([f"Annotated proteomes={dup_list_yaml}"], [])
+
+
+def test_collection_yaml_path_resolution_empty_source_and_colon_label(
+    tmp_path: Path, monkeypatch
+):
+    other_cwd = tmp_path / "elsewhere"
+    other_cwd.mkdir()
+    monkeypatch.chdir(other_cwd)
+
+    col_dir = tmp_path / "inputs"
+    col_dir.mkdir()
+    prot = col_dir / "rel.faa"
+    prot.write_bytes(b">p\nMK\n")
+    rel_yaml = col_dir / "col.yml"
+    rel_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "PvP01": "rel.faa",
+                "Sal-I": "https://example.org/sali.faa",
+            }
+        ),
+        encoding="utf-8",
+    )
+    parsed = publish_assets.parse_collections([f"Proteomes={rel_yaml}"], [])
+    assert parsed["Proteomes"] == [
+        ("PvP01", str(prot.resolve())),
+        ("Sal-I", "https://example.org/sali.faa"),
+    ]
+
+    empty_source_yaml = col_dir / "empty-src.yml"
+    empty_source_yaml.write_text(
+        yaml.safe_dump([{"identifier": "PvP01", "source": "", "path": "rel.faa"}]),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError):
+        publish_assets.parse_collections([f"Proteomes={empty_source_yaml}"], [])
+
+    colon_parsed = publish_assets.parse_collections(
+        [], ["Step 1: proteomes:PvP01=pvp01.faa"]
+    )
+    assert colon_parsed == {"Step 1: proteomes": [("PvP01", "pvp01.faa")]}

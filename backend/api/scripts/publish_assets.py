@@ -40,7 +40,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 import yaml
 from pydantic import TypeAdapter, ValidationError
@@ -68,6 +68,7 @@ from app.services.asset_publisher import (
     AlreadyPublished,
     AssetPublisher,
     PublishResult,
+    resolve_source,
 )
 from app.services.asset_registry import (
     ProducerRegistry,
@@ -172,6 +173,7 @@ def parse_upstream_bundles(values: List[str]) -> Dict[str, str]:
 def _load_collection_file(label: str, path: Path) -> List[Tuple[str, str]]:
     """Load an ordered `[(identifier, source)]` list from a YAML mapping or
     list of `{identifier, source|path}` records."""
+    where = f"--collection {label} ({path})"
     try:
         raw = safe_load_unique(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError) as exc:
@@ -180,35 +182,35 @@ def _load_collection_file(label: str, path: Path) -> List[Tuple[str, str]]:
         raise ValueError(
             f"--collection {label}: {path} isn't YAML: {yaml_problem(exc)}"
         ) from None
+
     if isinstance(raw, dict):
-        elements: List[Tuple[str, str]] = []
-        for ident, source in raw.items():
-            if not isinstance(ident, str) or not isinstance(source, str) or not source:
-                raise ValueError(
-                    f"--collection {label} ({path}): entries must map "
-                    "identifier strings to path/URL strings"
-                )
-            elements.append((ident, source))
-        return elements
-    if isinstance(raw, list):
-        elements = []
+        pairs: List[Tuple[Any, Any]] = list(raw.items())
+        bad_entry = "entries must map identifier strings to path/URL strings"
+    elif isinstance(raw, list):
+        pairs = []
         for entry in raw:
             if not isinstance(entry, dict):
-                raise ValueError(
-                    f"--collection {label} ({path}): list entries must be mappings"
-                )
-            ident = entry.get("identifier")
-            source = entry.get("source") or entry.get("path")
-            if not isinstance(ident, str) or not isinstance(source, str) or not source:
-                raise ValueError(
-                    f"--collection {label} ({path}): each entry needs "
-                    "'identifier' and 'source' (or 'path')"
-                )
-            elements.append((ident, source))
-        return elements
-    raise ValueError(
-        f"--collection {label} ({path}): expected a YAML mapping or list of elements"
-    )
+                raise ValueError(f"{where}: list entries must be mappings")
+            if "source" in entry and "path" in entry:
+                raise ValueError(f"{where}: entry cannot set both 'source' and 'path'")
+            src = entry["source"] if "source" in entry else entry.get("path")
+            pairs.append((entry.get("identifier"), src))
+        bad_entry = "each entry needs 'identifier' and 'source' (or 'path')"
+    else:
+        raise ValueError(f"{where}: expected a YAML mapping or list of elements")
+
+    base = path.parent
+    elements: List[Tuple[str, str]] = []
+    for ident, source in pairs:
+        if (
+            not isinstance(ident, str)
+            or not ident
+            or not isinstance(source, str)
+            or not source
+        ):
+            raise ValueError(f"{where}: {bad_entry}")
+        elements.append((ident, resolve_source(where, source, base)))
+    return elements
 
 
 def parse_collections(
@@ -227,7 +229,7 @@ def parse_collections(
         from_file.add(label)
     for value in collection_items:
         head, sep, source = value.partition("=")
-        label, colon, ident = head.partition(":")
+        label, colon, ident = head.rpartition(":")
         if not sep or not colon or not label or not ident or not source:
             raise ValueError(
                 f"--collection-item {value}: expected LABEL:IDENTIFIER=PATH_OR_URL"

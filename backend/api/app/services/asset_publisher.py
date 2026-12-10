@@ -263,6 +263,17 @@ def is_url(source: str) -> bool:
     return urlparse(source).scheme in {"http", "https", "ftp"}
 
 
+def resolve_source(where: str, source: str, base: Path) -> str:
+    """Resolve a local source path relative to base, leaving URLs untouched."""
+    if is_url(source):
+        return source
+    try:
+        return str((base / Path(source).expanduser()).resolve())
+    except RuntimeError as exc:
+        # expanduser, for a ~user with no home directory.
+        raise ValueError(f"{where}: {exc}") from exc
+
+
 def _source_name(source: str) -> str:
     if is_url(source):
         return PurePosixPath(urlparse(source).path).name or "input"

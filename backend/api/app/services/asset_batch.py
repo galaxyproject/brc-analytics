@@ -35,7 +35,7 @@ from app.services.asset_publisher import (
     AlreadyPublished,
     AssetPublisher,
     check_run_request,
-    is_url,
+    resolve_source,
 )
 from app.services.asset_registry import (
     ProducerRegistry,
@@ -108,16 +108,6 @@ def _schema_problem(loc: Tuple[Any, ...], message: str) -> str:
     return f"{where}: {message}"
 
 
-def _resolve(label: str, source: str, base: Path) -> str:
-    if is_url(source):
-        return source
-    try:
-        return str((base / Path(source).expanduser()).resolve())
-    except RuntimeError as exc:
-        # expanduser, for a ~user with no home directory.
-        raise ValueError(f"input {label}: {exc}") from exc
-
-
 def load_batch(
     path: Path,
     registry: ProducerRegistry,
@@ -160,7 +150,7 @@ def load_batch(
             item = item.model_copy(
                 update={
                     "inputs": {
-                        label: _resolve(label, source, base)
+                        label: resolve_source(f"input {label}", source, base)
                         for label, source in item.inputs.items()
                     }
                 }
