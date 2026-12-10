@@ -28,7 +28,8 @@ const QUESTION = "Haploid variant calling on Plasmodium vivax";
 
 const REPLY = "Your analysis is set up.";
 
-// Short enough to fit on one line of the composer at a phone's width.
+// Short enough to fit on one line of the composer, and of the narrower
+// "Type something else..." field, at a phone's width.
 const SHORT_LINE = "Plasmodium";
 
 const FILLED: SchemaFieldState = {
@@ -37,7 +38,7 @@ const FILLED: SchemaFieldState = {
   value: "Set",
 };
 
-// A reply that completes the analysis setup. The assistant offers no
+// A reply that completes the analysis setup. The assistant usually offers no
 // suggestions once the setup is complete: the Continue button handles the
 // handoff.
 const COMPLETE_REPLY: AssistantChatResponse = {
@@ -258,6 +259,19 @@ test.describe("BRC Analytics - Assistant, completed setup", () => {
         page.getByRole("heading", { name: COMPLETION_HEADING })
       ).toBeHidden();
     });
+
+    // Only narrow screens offer the handoff in the chat in place of the card.
+    test("keeps the suggestions card when the reply brings suggestions", async ({
+      page,
+    }) => {
+      await ask(page, COMPLETE_REPLY_WITH_SUGGESTION);
+      await expect(
+        page.getByRole("heading", { name: SUGGESTIONS_HEADING })
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: COMPLETION_HEADING })
+      ).toBeHidden();
+    });
   });
 });
 
@@ -324,6 +338,45 @@ test.describe("BRC Analytics - Assistant, suggestions card", () => {
       await expect(getComposer(page)).toHaveAttribute(
         "placeholder",
         SUGGESTIONS_OPEN_PLACEHOLDER
+      );
+    });
+
+    test("has a 'Type something else...' field that starts one line high and grows to four lines", async ({
+      page,
+    }) => {
+      await ask(page, QUESTION_REPLY);
+      const field = page.getByRole("textbox", {
+        name: SUGGESTION_INPUT_ARIA_LABEL.INPUT,
+      });
+      await expect.poll(() => getLineCount(field)).toBe(1);
+
+      await field.fill(SHORT_LINE);
+      await expect.poll(() => getLineCount(field)).toBe(1);
+      await field.press("Shift+Enter");
+      await field.pressSequentially(SHORT_LINE);
+      await expect.poll(() => getLineCount(field)).toBe(2);
+
+      // Writes past four lines, so the field has to scroll.
+      for (let line = 0; line < MAX_ROWS.WRITING; line++) {
+        await field.press("Shift+Enter");
+        await field.pressSequentially(SHORT_LINE);
+      }
+      await expect.poll(() => getLineCount(field)).toBe(MAX_ROWS.WRITING);
+      expect(
+        await field.evaluate(
+          (element) => element.scrollHeight > element.clientHeight
+        )
+      ).toBe(true);
+      // The send button stays beside the field, not on a row below it.
+      const fieldBox = await field.boundingBox();
+      const sendButtonBox = await page
+        .getByRole("button", { name: SUGGESTION_INPUT_ARIA_LABEL.SUBMIT })
+        .boundingBox();
+      expect(sendButtonBox?.x).toBeGreaterThanOrEqual(
+        (fieldBox?.x ?? 0) + (fieldBox?.width ?? 0)
+      );
+      expect(sendButtonBox?.y).toBeLessThan(
+        (fieldBox?.y ?? 0) + (fieldBox?.height ?? 0)
       );
     });
   });
