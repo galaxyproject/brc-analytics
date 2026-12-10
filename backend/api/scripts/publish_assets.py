@@ -40,7 +40,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 import yaml
 from pydantic import TypeAdapter, ValidationError
@@ -121,53 +121,41 @@ def catalog_assemblies() -> FrozenSet[str]:
     return accessions
 
 
-def _accession(value: str) -> str:
-    try:
-        return TypeAdapter(Accession).validate_python(value)
-    except ValidationError:
-        raise argparse.ArgumentTypeError(
-            f"not an assembly accession: {value}"
-        ) from None
+def _typed_arg(adapter: TypeAdapter[str], description: str) -> Callable[[str], str]:
+    def parse(value: str) -> str:
+        try:
+            return adapter.validate_python(value)
+        except ValidationError:
+            raise argparse.ArgumentTypeError(f"not {description}: {value}") from None
+
+    return parse
 
 
-def _slug(value: str) -> str:
-    try:
-        return TypeAdapter(Slug).validate_python(value)
-    except ValidationError:
-        raise argparse.ArgumentTypeError(f"not a panel id: {value}") from None
+_accession = _typed_arg(TypeAdapter(Accession), "an assembly accession")
+_slug = _typed_arg(TypeAdapter(Slug), "a panel id")
+_galaxy_id = _typed_arg(TypeAdapter(GalaxyId), "a Galaxy id")
 
 
-def _galaxy_id(value: str) -> str:
-    try:
-        return TypeAdapter(GalaxyId).validate_python(value)
-    except ValidationError:
-        raise argparse.ArgumentTypeError(f"not a Galaxy id: {value}") from None
+def _parse_kv_flags(values: List[str], flag: str, placeholder: str) -> Dict[str, str]:
+    parsed: Dict[str, str] = {}
+    for value in values:
+        label, sep, rhs = value.partition("=")
+        if not sep or not label or not rhs:
+            raise ValueError(f"{flag} {value}: expected {placeholder}")
+        if label in parsed:
+            raise ValueError(f"{flag} {label} is given twice")
+        parsed[label] = rhs
+    return parsed
 
 
 def parse_inputs(values: List[str]) -> Dict[str, str]:
     """LABEL=PATH_OR_URL arguments, by label."""
-    inputs: Dict[str, str] = {}
-    for value in values:
-        label, sep, source = value.partition("=")
-        if not sep or not label or not source:
-            raise ValueError(f"--input {value}: expected LABEL=PATH_OR_URL")
-        if label in inputs:
-            raise ValueError(f"--input {label} is given twice")
-        inputs[label] = source
-    return inputs
+    return _parse_kv_flags(values, "--input", "LABEL=PATH_OR_URL")
 
 
 def parse_upstream_bundles(values: List[str]) -> Dict[str, str]:
     """LABEL=BUNDLE_ID overrides for bundle_output inputs."""
-    bundles: Dict[str, str] = {}
-    for value in values:
-        label, sep, bundle_id = value.partition("=")
-        if not sep or not label or not bundle_id:
-            raise ValueError(f"--upstream-bundle {value}: expected LABEL=BUNDLE_ID")
-        if label in bundles:
-            raise ValueError(f"--upstream-bundle {label} is given twice")
-        bundles[label] = bundle_id
-    return bundles
+    return _parse_kv_flags(values, "--upstream-bundle", "LABEL=BUNDLE_ID")
 
 
 def _load_collection_file(label: str, path: Path) -> List[Tuple[str, str]]:
@@ -217,16 +205,12 @@ def parse_collections(
     collection_files: List[str], collection_items: List[str]
 ) -> Dict[str, List[Tuple[str, str]]]:
     """Parse --collection LABEL=YAML_PATH and --collection-item LABEL:IDENT=SRC."""
-    collections: Dict[str, List[Tuple[str, str]]] = {}
-    from_file = set()
-    for value in collection_files:
-        label, sep, file_str = value.partition("=")
-        if not sep or not label or not file_str:
-            raise ValueError(f"--collection {value}: expected LABEL=YAML_PATH")
-        if label in collections:
-            raise ValueError(f"--collection {label} is given twice")
-        collections[label] = _load_collection_file(label, Path(file_str))
-        from_file.add(label)
+    file_args = _parse_kv_flags(collection_files, "--collection", "LABEL=YAML_PATH")
+    collections: Dict[str, List[Tuple[str, str]]] = {
+        label: _load_collection_file(label, Path(file_str))
+        for label, file_str in file_args.items()
+    }
+    from_file = set(file_args)
     for value in collection_items:
         head, sep, source = value.partition("=")
         label, colon, ident = head.rpartition(":")
