@@ -42,9 +42,10 @@ import sys
 from pathlib import Path
 from typing import Dict, FrozenSet, List, Mapping, Optional, Tuple
 
+import yaml
 from pydantic import TypeAdapter, ValidationError
 
-from app.models.assets import Accession, GalaxyId
+from app.models.assets import Accession, GalaxyId, Slug
 from app.services.asset_batch import (
     FAILED,
     INTERRUPTED,
@@ -122,6 +123,13 @@ def _accession(value: str) -> str:
         ) from None
 
 
+def _slug(value: str) -> str:
+    try:
+        return TypeAdapter(Slug).validate_python(value)
+    except ValidationError:
+        raise argparse.ArgumentTypeError(f"not a panel id: {value}") from None
+
+
 def _galaxy_id(value: str) -> str:
     try:
         return TypeAdapter(GalaxyId).validate_python(value)
@@ -142,6 +150,87 @@ def parse_inputs(values: List[str]) -> Dict[str, str]:
     return inputs
 
 
+def parse_upstream_bundles(values: List[str]) -> Dict[str, str]:
+    """LABEL=BUNDLE_ID overrides for bundle_output inputs."""
+    bundles: Dict[str, str] = {}
+    for value in values:
+        label, sep, bundle_id = value.partition("=")
+        if not sep or not label or not bundle_id:
+            raise ValueError(f"--upstream-bundle {value}: expected LABEL=BUNDLE_ID")
+        if label in bundles:
+            raise ValueError(f"--upstream-bundle {label} is given twice")
+        bundles[label] = bundle_id
+    return bundles
+
+
+def _load_collection_file(label: str, path: Path) -> List[Tuple[str, str]]:
+    """Load an ordered `[(identifier, source)]` list from a YAML mapping or
+    list of `{identifier, source|path}` records."""
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ValueError(f"--collection {label}: can't read {path}: {exc}") from exc
+    if isinstance(raw, dict):
+        elements: List[Tuple[str, str]] = []
+        for ident, source in raw.items():
+            if not isinstance(ident, str) or not isinstance(source, str) or not source:
+                raise ValueError(
+                    f"--collection {label} ({path}): entries must map "
+                    "identifier strings to path/URL strings"
+                )
+            elements.append((ident, source))
+        return elements
+    if isinstance(raw, list):
+        elements = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                raise ValueError(
+                    f"--collection {label} ({path}): list entries must be mappings"
+                )
+            ident = entry.get("identifier")
+            source = entry.get("source") or entry.get("path")
+            if not isinstance(ident, str) or not isinstance(source, str) or not source:
+                raise ValueError(
+                    f"--collection {label} ({path}): each entry needs "
+                    "'identifier' and 'source' (or 'path')"
+                )
+            elements.append((ident, source))
+        return elements
+    raise ValueError(
+        f"--collection {label} ({path}): expected a YAML mapping or list of elements"
+    )
+
+
+def parse_collections(
+    collection_files: List[str], collection_items: List[str]
+) -> Dict[str, List[Tuple[str, str]]]:
+    """Parse --collection LABEL=YAML_PATH and --collection-item LABEL:IDENT=SRC."""
+    collections: Dict[str, List[Tuple[str, str]]] = {}
+    from_file = set()
+    for value in collection_files:
+        label, sep, file_str = value.partition("=")
+        if not sep or not label or not file_str:
+            raise ValueError(f"--collection {value}: expected LABEL=YAML_PATH")
+        if label in collections:
+            raise ValueError(f"--collection {label} is given twice")
+        collections[label] = _load_collection_file(label, Path(file_str))
+        from_file.add(label)
+    for value in collection_items:
+        head, sep, source = value.partition("=")
+        label, colon, ident = head.partition(":")
+        if not sep or not colon or not label or not ident or not source:
+            raise ValueError(
+                f"--collection-item {value}: expected LABEL:IDENTIFIER=PATH_OR_URL"
+            )
+        if label in from_file:
+            raise ValueError(
+                f"collection {label} cannot be passed with both --collection "
+                "and --collection-item"
+            )
+        collections.setdefault(label, []).append((ident, source))
+    return collections
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -151,8 +240,12 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--version", required=True, type=int, help="producer version"
         )
-        command.add_argument(
-            "--assembly", required=True, type=_accession, help="assembly accession"
+        subject_group = command.add_mutually_exclusive_group(required=True)
+        subject_group.add_argument(
+            "--assembly", type=_accession, help="assembly accession"
+        )
+        subject_group.add_argument(
+            "--panel", type=_slug, help="curated comparative panel id"
         )
         command.add_argument(
             "--compare-to",
@@ -160,6 +253,14 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="ACCESSION",
             help="the assembly to compare with, for a producer that compares "
             "two (required for one, refused otherwise)",
+        )
+        command.add_argument(
+            "--upstream-bundle",
+            action="append",
+            default=[],
+            metavar="LABEL=BUNDLE_ID",
+            help="explicit upstream bundle id for a bundle_output input; repeat "
+            "for each",
         )
         command.add_argument(
             "--bundles-dir",
@@ -205,7 +306,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="LABEL=PATH_OR_URL",
-        help="a workflow input, by label; repeat for each",
+        help="a workflow dataset input, by label; repeat for each",
+    )
+    run.add_argument(
+        "--collection",
+        action="append",
+        default=[],
+        metavar="LABEL=YAML_PATH",
+        help="a list collection input from a YAML mapping or list; repeat for each",
+    )
+    run.add_argument(
+        "--collection-item",
+        action="append",
+        default=[],
+        metavar="LABEL:IDENTIFIER=PATH_OR_URL",
+        help="one element of a list collection input, in order; repeat for each",
     )
     object_store_args(run)
 
@@ -273,7 +388,12 @@ def _summary(result: PublishResult) -> str:
         path = result.path
     subject = manifest.subject
     lines = [f"bundle:     {manifest.bundle_id}"]
-    if subject.compared_to is not None:
+    if subject.panel is not None:
+        lines.append(
+            f"panel:      {subject.panel.panel_id} "
+            f"({len(subject.panel.members)} members)"
+        )
+    elif subject.compared_to is not None:
         lines.append(f"compared:   {subject.assembly} vs {subject.compared_to}")
     lines += [
         f"manifest:   {path}",
@@ -394,6 +514,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         settings = _galaxy_settings()
         inputs = parse_inputs(args.input) if args.command == "run" else {}
+        collections = (
+            parse_collections(args.collection, args.collection_item)
+            if args.command == "run"
+            else {}
+        )
+        upstream_bundles = parse_upstream_bundles(args.upstream_bundle)
         producer = ProducerRegistry.load().get(args.producer, args.version)
         assemblies, gene_models = catalog_index()
     except (ValueError, RegistryError, UnknownProducer) as exc:
@@ -412,6 +538,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     intermediate_object_store_id=args.intermediate_object_store,
                     outputs_object_store_id=args.outputs_object_store,
                     compared_to=args.compare_to,
+                    panel=args.panel,
+                    collections=collections,
+                    upstream_bundles=upstream_bundles,
                 )
             else:
                 result = publisher.publish(
@@ -420,6 +549,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     args.invocation,
                     force=args.force,
                     compared_to=args.compare_to,
+                    panel=args.panel,
+                    upstream_bundles=upstream_bundles,
                 )
         except AlreadyPublished as exc:
             print(f"error: {exc}", file=sys.stderr)
