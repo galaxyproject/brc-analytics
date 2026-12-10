@@ -1112,6 +1112,16 @@ def test_run_and_publish_annotation_liftover_end_to_end(tmp_path):
                     "id": wf_id,
                     "owner": "brc-bot",
                     "tags": [workflow_tag(producer)],
+                    "inputs": {
+                        "0": {"label": "target_genome", "value": "", "uuid": None},
+                        "1": {"label": "donor_genome", "value": "", "uuid": None},
+                        "2": {"label": "donor_annotation", "value": "", "uuid": None},
+                    },
+                    "steps": {
+                        "0": {"id": 0, "type": "data_input"},
+                        "1": {"id": 1, "type": "data_input"},
+                        "2": {"id": 2, "type": "data_input"},
+                    },
                 },
             )
         if path == f"/api/workflows/{wf_id}/versions":

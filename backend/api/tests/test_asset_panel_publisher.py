@@ -277,6 +277,84 @@ def test_run_prevalidates_workflow_input_labels_and_kinds(tmp_path: Path):
     assert not any(url.endswith("/api/tools/fetch") for url in galaxy2.requests)
     assert galaxy2.invoke_payloads == []
 
+    # Parameter type mismatch (e.g. workflow declares boolean vs producer string).
+    rel_wrong_param = _write_workflow(
+        assets_dir,
+        "wrong_param.gxwf.yml",
+        {
+            "Genome assemblies": {"type": "collection"},
+            "BUSCO lineage": {"type": "boolean"},
+        },
+    )
+    galaxy3 = FakeGalaxy()
+    pub3 = _panel_publisher(
+        galaxy3, tmp_path / "bundles", panels, assets_dir=assets_dir
+    )
+    with pytest.raises(
+        OutputMismatch, match="parameter_type 'boolean', expected 'text'"
+    ):
+        pub3.run(_prod(rel_wrong_param), panel="p-vivax")
+    assert galaxy3.history_names == []
+
+    # Undeclared parameter step with a default value: Galaxy would auto-populate
+    # it at invoke time and publish() would reject the unexpected parameter.
+    rel_extra_default_param = _write_workflow(
+        assets_dir,
+        "extra_default_param.gxwf.yml",
+        {
+            "Genome assemblies": {"type": "collection"},
+            "BUSCO lineage": {"type": "string"},
+            "surprise_flag": {"type": "boolean", "default": False},
+        },
+    )
+    galaxy4 = FakeGalaxy()
+    pub4 = _panel_publisher(
+        galaxy4, tmp_path / "bundles", panels, assets_dir=assets_dir
+    )
+    with pytest.raises(
+        OutputMismatch,
+        match="undeclared parameter input 'surprise_flag' with a default",
+    ):
+        pub4.run(_prod(rel_extra_default_param), panel="p-vivax")
+    assert galaxy4.history_names == []
+
+    # Duplicate input labels or malformed inputs/steps schemas from Galaxy fail loudly.
+    rel_ok = _write_workflow(
+        assets_dir,
+        "ok.gxwf.yml",
+        {
+            "Genome assemblies": {"type": "collection"},
+            "BUSCO lineage": {"type": "string"},
+        },
+    )
+    galaxy5 = FakeGalaxy()
+    pub5 = _panel_publisher(
+        galaxy5, tmp_path / "bundles", panels, assets_dir=assets_dir
+    )
+    wf_id = pub5.workflow(_prod(rel_ok))
+    galaxy5.workflows[0]["inputs"]["99"] = {
+        "label": "BUSCO lineage",
+        "value": "",
+        "uuid": None,
+    }
+    galaxy5.workflows[0]["steps"]["99"] = {"id": 99, "type": "data_input"}
+    with pytest.raises(
+        OutputMismatch,
+        match=f"workflow {wf_id} has duplicate input label 'BUSCO lineage'",
+    ):
+        pub5.run(_prod(rel_ok), panel="p-vivax")
+    assert galaxy5.history_names == []
+
+    galaxy6 = FakeGalaxy()
+    pub6 = _panel_publisher(
+        galaxy6, tmp_path / "bundles", panels, assets_dir=assets_dir
+    )
+    wf_id6 = pub6.workflow(_prod(rel_ok))
+    galaxy6.workflows[0]["inputs"] = None
+    with pytest.raises(OutputMismatch, match=f"workflow {wf_id6} has unexpected"):
+        pub6.run(_prod(rel_ok), panel="p-vivax")
+    assert galaxy6.history_names == []
+
 
 # ---------- Optional inputs & panel-bound parameters ----------
 

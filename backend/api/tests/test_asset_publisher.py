@@ -621,14 +621,35 @@ class FakeGalaxy:
                     raw_type = spec.get("type", "data")
                 else:
                     raw_type = "data"
+                step_info: dict = {"id": idx}
                 if raw_type == "collection":
-                    step_type = "data_collection_input"
-                elif raw_type in {"string", "int", "integer", "boolean", "float"}:
-                    step_type = "parameter_input"
+                    step_info["type"] = "data_collection_input"
+                elif raw_type in {
+                    "string",
+                    "text",
+                    "int",
+                    "integer",
+                    "boolean",
+                    "float",
+                }:
+                    step_info["type"] = "parameter_input"
+                    tool_inputs: dict = {
+                        "parameter_type": {"string": "text", "int": "integer"}.get(
+                            raw_type, raw_type
+                        ),
+                        "optional": (
+                            bool(spec.get("optional", False))
+                            if isinstance(spec, dict)
+                            else False
+                        ),
+                    }
+                    if isinstance(spec, dict) and "default" in spec:
+                        tool_inputs["default"] = spec["default"]
+                    step_info["tool_inputs"] = tool_inputs
                 else:
-                    step_type = "data_input"
+                    step_info["type"] = "data_input"
                 wf_inputs[str(idx)] = {"label": label, "value": "", "uuid": None}
-                wf_steps[str(idx)] = {"id": idx, "type": step_type}
+                wf_steps[str(idx)] = step_info
             stored["inputs"] = wf_inputs
             stored["steps"] = wf_steps
             self.imported.append(document)

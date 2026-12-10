@@ -298,6 +298,11 @@ _STEP_TYPE_FOR_KIND = {
     "collection": "data_collection_input",
     "parameter": "parameter_input",
 }
+_GALAXY_PARAMETER_TYPE: Dict[str, str] = {
+    "string": "text",
+    "integer": "integer",
+    "boolean": "boolean",
+}
 # Galaxy's Data.is_archive_download wraps `?to_ext=` downloads of these datatypes
 # in a streaming ZipstreamWrapper (no Content-Length or byte ranges), whereas
 # queryless `/display` serves the raw primary file via GalaxyFileResponse.
@@ -895,33 +900,85 @@ class AssetPublisher:
         return self._poll(check, self.upload_timeout, f"collection {name} ({hdca_id})")
 
     def _check_workflow_inputs(self, producer: Producer, workflow_id: str) -> None:
-        """Verify every declared producer input label exists in the imported
-        workflow with the expected step type so Galaxy's `inputs_by: "name"`
-        cannot silently drop a mistyped key."""
+        """Verify declared producer input labels, step types, and parameter
+        types match the imported workflow, and reject undeclared defaulted
+        parameters that Galaxy would auto-populate on invoke."""
         workflow = self.client.get(f"/api/workflows/{workflow_id}")
         wf_inputs = (workflow or {}).get("inputs")
         wf_steps = (workflow or {}).get("steps")
         if not isinstance(wf_inputs, Mapping) or not isinstance(wf_steps, Mapping):
-            return
-        step_types: Dict[str, str] = {}
+            raise OutputMismatch(
+                f"workflow {workflow_id} has unexpected inputs or steps structure"
+            )
+        steps_by_label: Dict[str, Tuple[str, Mapping[str, Any]]] = {}
         for step_key, info in wf_inputs.items():
             if not isinstance(info, Mapping):
-                continue
+                raise OutputMismatch(
+                    f"workflow {workflow_id} has invalid input entry {step_key!r}"
+                )
             label = info.get("label")
-            step = wf_steps.get(str(step_key)) or wf_steps.get(step_key)
-            if label and isinstance(step, Mapping) and step.get("type"):
-                step_types[str(label)] = str(step["type"])
+            if not isinstance(label, str) or not label:
+                raise OutputMismatch(
+                    f"workflow {workflow_id} input step {step_key!r} has no label"
+                )
+            step = (
+                wf_steps[str(step_key)]
+                if str(step_key) in wf_steps
+                else wf_steps.get(step_key)
+            )
+            if not isinstance(step, Mapping):
+                raise OutputMismatch(
+                    f"workflow {workflow_id} step {step_key!r} ({label!r}) is missing"
+                )
+            step_type = step.get("type")
+            if not isinstance(step_type, str) or not step_type:
+                raise OutputMismatch(
+                    f"workflow {workflow_id} step {step_key!r} ({label!r}) "
+                    "has no step type"
+                )
+            if label in steps_by_label:
+                raise OutputMismatch(
+                    f"workflow {workflow_id} has duplicate input label {label!r}"
+                )
+            raw_tool_inputs = step.get("tool_inputs")
+            tool_inputs: Mapping[str, Any] = (
+                raw_tool_inputs if isinstance(raw_tool_inputs, Mapping) else {}
+            )
+            steps_by_label[label] = (step_type, tool_inputs)
+
+        declared_labels = {spec.label for spec in producer.inputs}
         for spec in producer.inputs:
-            expected_type = _STEP_TYPE_FOR_KIND[spec.kind]
-            actual_type = step_types.get(spec.label)
-            if actual_type is None:
+            if spec.label not in steps_by_label:
                 raise OutputMismatch(
                     f"workflow {workflow_id} has no input step labelled {spec.label!r}"
                 )
+            actual_type, tool_inputs = steps_by_label[spec.label]
+            expected_type = _STEP_TYPE_FOR_KIND[spec.kind]
             if actual_type != expected_type:
                 raise OutputMismatch(
                     f"workflow {workflow_id} input {spec.label!r} is "
                     f"{actual_type}, expected {expected_type}"
+                )
+            if isinstance(spec, ParameterProducerInput):
+                expected_param_type = _GALAXY_PARAMETER_TYPE[spec.param_type]
+                actual_param_type = tool_inputs.get("parameter_type")
+                if actual_param_type != expected_param_type:
+                    raise OutputMismatch(
+                        f"workflow {workflow_id} input {spec.label!r} has "
+                        f"parameter_type {actual_param_type!r}, expected "
+                        f"{expected_param_type!r}"
+                    )
+
+        for label, (step_type, tool_inputs) in steps_by_label.items():
+            if (
+                label not in declared_labels
+                and step_type == "parameter_input"
+                and "default" in tool_inputs
+            ):
+                raise OutputMismatch(
+                    f"workflow {workflow_id} has undeclared parameter input "
+                    f"{label!r} with a default value; Galaxy would supply it "
+                    "on invoke"
                 )
 
     def _published_for_recipe(
