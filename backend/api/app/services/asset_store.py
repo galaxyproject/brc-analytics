@@ -11,7 +11,7 @@ this module and nothing that reads or publishes them.
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from pydantic import ValidationError
 
@@ -150,6 +150,31 @@ def manifests_for_recipe(
     return found
 
 
+def _subject_manifests(
+    bundles_dir: Path,
+    subject: Subject,
+    prefix: str,
+    keep: Callable[[BundleManifest], bool],
+) -> List[BundleManifest]:
+    found: List[BundleManifest] = []
+    for path in _named(subject_dir(bundles_dir, subject), prefix):
+        manifest = load_manifest(path)
+        if keep(manifest):
+            found.append(manifest)
+    return found
+
+
+def _matches_upstream_subject(manifest_subject: Subject, target: Subject) -> bool:
+    if target.panel is not None:
+        return (
+            manifest_subject.panel is not None
+            and manifest_subject.panel.panel_id == target.panel.panel_id
+            and manifest_subject.panel.membership_sha256
+            == target.panel.membership_sha256
+        )
+    return manifest_subject == target
+
+
 def manifests_for_subject(
     bundles_dir: Path, producer_id: str, version: int, subject: Subject
 ) -> List[BundleManifest]:
@@ -163,17 +188,14 @@ def manifests_for_subject(
     directory that can't be read raises OSError.
     """
     prefix = assembly_id_prefix(producer_id, version, subject.root_key)
-    found = []
-    for path in _named(subject_dir(bundles_dir, subject), prefix):
-        manifest = load_manifest(path)
-        same = (
-            manifest.producer.id,
-            manifest.producer.version,
-            manifest.subject,
-        ) == (producer_id, version, subject)
-        if same:
-            found.append(manifest)
-    return sorted(found, key=lambda m: m.published_at)
+    found = _subject_manifests(
+        bundles_dir,
+        subject,
+        prefix,
+        lambda m: (m.producer.id, m.producer.version, m.subject)
+        == (producer_id, version, subject),
+    )
+    return sorted(found, key=lambda m: (m.published_at, m.bundle_id))
 
 
 def manifests_for_producer(
@@ -184,23 +206,16 @@ def manifests_for_producer(
     `(panel_id, membership_sha256)` so upstream resolution rejects
     mixed-composition chains while tolerating cosmetic metadata edits."""
     prefix = f"{producer_id}-v"
-    found: List[BundleManifest] = []
-    for path in _named(subject_dir(bundles_dir, subject), prefix):
-        manifest = load_manifest(path)
-        if manifest.producer.id != producer_id:
-            continue
-        if subject.panel is not None:
-            if (
-                manifest.subject.panel is None
-                or manifest.subject.panel.panel_id != subject.panel.panel_id
-                or manifest.subject.panel.membership_sha256
-                != subject.panel.membership_sha256
-            ):
-                continue
-        elif manifest.subject != subject:
-            continue
-        found.append(manifest)
-    return sorted(found, key=lambda m: (m.producer.version, m.published_at))
+    found = _subject_manifests(
+        bundles_dir,
+        subject,
+        prefix,
+        lambda m: m.producer.id == producer_id
+        and _matches_upstream_subject(m.subject, subject),
+    )
+    return sorted(
+        found, key=lambda m: (m.producer.version, m.published_at, m.bundle_id)
+    )
 
 
 def _dump_manifest(manifest: BundleManifest) -> str:

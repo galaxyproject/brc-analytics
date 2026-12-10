@@ -39,7 +39,7 @@ from app.models.assets import (
     recipe_hash,
     run_hash,
 )
-from app.services import asset_catalog
+from app.services import asset_catalog, asset_store
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_panels import PanelRegistry, UnknownPanel, load_panel
 from app.services.asset_registry import (
@@ -50,6 +50,7 @@ from app.services.asset_registry import (
 from app.services.asset_store import (
     load_manifest,
     manifest_path,
+    manifests_for_producer,
     manifests_for_recipe,
     manifests_for_subject,
     recipe_lock_path,
@@ -859,6 +860,71 @@ def test_panel_store_and_check_bundle(tmp_path: Path):
         )
         with pytest.raises(RegistryError, match="omitted_inputs"):
             check_bundle(bad_manifest, producer)
+
+
+def test_manifests_for_producer_filters_and_tie_breaks(tmp_path: Path, monkeypatch):
+    panel_v1 = _panel_def()
+    panel_v2 = _panel_def(
+        members=[
+            PanelMember(accession=PVP01, label="PvP01"),
+            PanelMember(accession=SALI, label="Sal-I"),
+            PanelMember(accession=PVW1, label="PvW1"),
+        ]
+    )
+    same_ts = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+    m_inv1 = _qc_bundle(panel_v1, invocation_id="1" * 16).model_copy(
+        update={"published_at": same_ts}
+    )
+    m_inv2 = _qc_bundle(panel_v1, invocation_id="2" * 16).model_copy(
+        update={"published_at": same_ts}
+    )
+    first, second = sorted([m_inv1, m_inv2], key=lambda m: m.bundle_id)
+    v2_manifest = _qc_bundle(panel_v1, version=2).model_copy(
+        update={"published_at": datetime(2026, 12, 9, 0, tzinfo=timezone.utc)}
+    )
+    other_comp = _qc_bundle(panel_v2)
+    other_prod_panel = first.model_copy(
+        update={
+            "bundle_id": bundle_id(
+                "comparative-panel-qc-extra",
+                1,
+                panel_v1.id,
+                first.recipe.recipe_hash,
+                run_hash(BASE_URL, "3" * 16),
+            ),
+            "producer": ManifestProducer(id="comparative-panel-qc-extra", version=1),
+        }
+    )
+
+    for m in (first, second, v2_manifest, other_comp, other_prod_panel):
+        write_manifest(m, manifest_path(tmp_path, m))
+
+    # Equal timestamps must tie-break by bundle_id even if scandir order flips.
+    orig_named = asset_store._named
+    monkeypatch.setattr(
+        asset_store,
+        "_named",
+        lambda directory, prefix: list(reversed(orig_named(directory, prefix))),
+    )
+    found = manifests_for_producer(tmp_path, "comparative-panel-qc", first.subject)
+    assert [m.bundle_id for m in found] == [
+        first.bundle_id,
+        second.bundle_id,
+        v2_manifest.bundle_id,
+    ]
+    # Assembly subject only matches exact same assembly vs comparison subject.
+    asm_v1 = make_manifest(PVP01, 1, same_ts.isoformat(), producer_id="read-coverage")
+    cmp_v1 = make_manifest(
+        PVP01, 1, same_ts.isoformat(), producer_id="read-coverage", compared_to=SALI
+    )
+    write_manifest(asm_v1, manifest_path(tmp_path, asm_v1))
+    write_manifest(cmp_v1, manifest_path(tmp_path, cmp_v1))
+    assert manifests_for_producer(
+        tmp_path, "read-coverage", Subject(assembly=PVP01)
+    ) == [asm_v1]
+    assert manifests_for_producer(
+        tmp_path, "read-coverage", Subject(assembly=PVP01, compared_to=SALI)
+    ) == [cmp_v1]
 
 
 def test_catalog_panel_drift_and_upstream_chain_validation(tmp_path: Path):
