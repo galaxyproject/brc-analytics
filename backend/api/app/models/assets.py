@@ -32,6 +32,7 @@ from app.models.asset_panels import (
 )
 from app.models.asset_primitives import (
     ACCESSION_PATTERN,
+    GENE_UID_NAMESPACE,
     MAX_BUNDLE_PROPERTIES,
     MAX_BUNDLE_PROPERTIES_BYTES,
     MAX_PROPERTY_LIST_ITEMS,
@@ -57,6 +58,7 @@ from app.models.asset_primitives import (
     TaxonId,
     Url,
     Version,
+    gene_uid,
     validate_property_value,
 )
 from app.models.asset_producers import (
@@ -128,6 +130,7 @@ __all__ = [
     "Datatype",
     "Filename",
     "GENE_MODEL_GTF_DATATYPE",
+    "GENE_UID_NAMESPACE",
     "GalaxyId",
     "GalaxyRun",
     "InputDigest",
@@ -189,6 +192,7 @@ __all__ = [
     "assembly_id_prefix",
     "bundle_id",
     "check_properties",
+    "gene_uid",
     "membership_sha256",
     "recipe_hash",
     "recipe_id_prefix",

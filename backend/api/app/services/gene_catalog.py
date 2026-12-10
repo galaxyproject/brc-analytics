@@ -18,7 +18,18 @@ from contextlib import contextmanager
 from datetime import timezone
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Literal,
+    Optional,
+    Set,
+    Tuple,
+)
 from uuid import UUID
 
 import duckdb
@@ -345,6 +356,25 @@ class GeneCatalogService:
 
     def is_available(self) -> bool:
         return self.snapshot is not None
+
+    def existing_gene_uids(self, gene_uids: Iterable[UUID]) -> Set[UUID]:
+        """Return the subset of `gene_uids` currently present in the gene
+        snapshot, or an empty set if the snapshot is unavailable."""
+        unique = list(dict.fromkeys(gene_uids))
+        if not unique or self._con is None:
+            return set()
+        placeholders = ", ".join("?" for _ in unique)
+        sql = (
+            f"SELECT DISTINCT gene_uid FROM gene "
+            f"WHERE gene_uid IN ({placeholders}) AND present"
+        )
+        try:
+            with self._cursor() as cur:
+                rows = cur.execute(sql, unique).fetchall()
+        except Exception as exc:
+            logger.warning("Gene existence lookup failed: %s", exc)
+            return set()
+        return {row[0] for row in rows if isinstance(row[0], UUID)}
 
     def page_url(self, gene_uid: UUID) -> str:
         # The site serves gene pages at /data/genes/detail?uid= until

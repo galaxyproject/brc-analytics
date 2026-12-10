@@ -3,6 +3,7 @@ primitives for the Galaxy asset catalog models."""
 
 import math
 import re
+import uuid
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Iterable, List, Literal, Optional, Union
 
@@ -16,6 +17,17 @@ from pydantic import (
     StrictStr,
     model_validator,
 )
+
+# The gene snapshot's namespace for deterministic gene UIDs.
+GENE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://brc-analytics.org/genes")
+
+
+def gene_uid(accession: str, locus_tag: str) -> uuid.UUID:
+    """The gene snapshot's UID for the gene with this locus tag: what
+    catalog_build.genes.build_gene_snapshot.gene_uid gives for its GFF3 row
+    id, `gene-<locus tag>` in NCBI's annotation."""
+    return uuid.uuid5(GENE_UID_NAMESPACE, f"{accession}:gene-{locus_tag}")
+
 
 # [0-9], not \d, which also matches non-ASCII digits.
 ACCESSION_PATTERN = r"^GC[AF]_[0-9]{9}\.[0-9]+$"
