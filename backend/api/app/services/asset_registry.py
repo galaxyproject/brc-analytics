@@ -8,10 +8,20 @@ and writing them, is asset_store's.
 """
 
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 import yaml
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import (
     ASSEMBLY_FASTA_DATATYPE,
@@ -28,6 +38,7 @@ from app.models.assets import (
     BundleManifest,
     CollectionProducerInput,
     DatasetProducerInput,
+    PanelMemberLabel,
     PanelSubject,
     ParameterProducerInput,
     Producer,
@@ -442,6 +453,93 @@ def _require_panel(where: str, subject: Subject) -> PanelSubject:
     return subject.panel
 
 
+_PANEL_MEMBER_LABEL = TypeAdapter(PanelMemberLabel)
+
+
+def expected_parameter_value(
+    spec: ParameterProducerInput, subject: Subject
+) -> RecipeParameterValue:
+    """Resolve the scalar parameter value pinned or bound by spec for subject."""
+    if spec.source == OPERATOR_SOURCE:
+        assert spec.value is not None
+        return spec.value
+    panel = _require_panel(f"parameter {spec.label}", subject)
+    if spec.source == PANEL_ID_SOURCE:
+        return panel.panel_id
+    if spec.source == PANEL_REFERENCE_LABEL_SOURCE:
+        ref_label = panel.reference_label
+        if ref_label is None:
+            raise RegistryError(
+                f"parameter {spec.label} requires panel reference_assembly on "
+                f"{panel.panel_id}; edit the panel to define reference_assembly"
+            )
+        return ref_label
+    raise RegistryError(f"unsupported parameter source {spec.source!r}")
+
+
+def check_parameter_value(
+    where: str,
+    spec: ParameterProducerInput,
+    subject: Subject,
+    actual: Any,
+) -> RecipeParameterValue:
+    """Verify actual matches spec's expected value with strict type equality."""
+    expected = expected_parameter_value(spec, subject)
+    if type(actual) is not type(expected) or actual != expected:
+        reason = "the producer pins" if spec.source == OPERATOR_SOURCE else "expected"
+        raise RegistryError(
+            f"{where}: parameter {spec.label} is {actual!r}, {reason} {expected!r}"
+        )
+    return expected
+
+
+def expected_panel_fasta_sources(panel: PanelSubject) -> List[Tuple[str, str]]:
+    """Ordered (member label, genome FASTA URL) pairs for a panel subject."""
+    return [
+        (member.label, assembly_fasta_url(member.accession)) for member in panel.members
+    ]
+
+
+def check_collection_identifiers(
+    where: str,
+    spec: CollectionProducerInput,
+    identifiers: Sequence[str],
+    subject: Subject,
+) -> None:
+    """Validate collection element labels against PanelMemberLabel, uniqueness,
+    and spec.match_panel_members."""
+    if not identifiers:
+        raise RegistryError(f"{where}: a collection must contain at least one element")
+    seen = set()
+    for ident in identifiers:
+        try:
+            _PANEL_MEMBER_LABEL.validate_python(ident)
+        except ValidationError:
+            raise RegistryError(
+                f"{where}: invalid collection element identifier {ident!r}"
+            ) from None
+        if ident in seen:
+            raise RegistryError(
+                f"{where}: duplicate collection element identifier {ident!r}"
+            )
+        seen.add(ident)
+    if spec.match_panel_members != "none":
+        panel = _require_panel(where, subject)
+        member_labels = [m.label for m in panel.members]
+        if spec.match_panel_members == "exact" and list(identifiers) != member_labels:
+            raise RegistryError(
+                f"{where}: element identifiers {list(identifiers)} must match "
+                f"panel members {member_labels} in order"
+            )
+        if spec.match_panel_members == "subset":
+            unknown = sorted(set(identifiers) - set(member_labels))
+            if unknown:
+                raise RegistryError(
+                    f"{where}: element identifier(s) not in panel "
+                    f"{panel.panel_id}: {', '.join(unknown)}"
+                )
+
+
 def _check_recipe_datasets(
     where: str,
     subject: Subject,
@@ -502,36 +600,31 @@ def _check_recipe_collections(
                 f"{where}: collection {label} has type {col.collection_type!r}, "
                 f"expected {spec.collection_type!r}"
             )
+        check_collection_identifiers(
+            f"{where}: collection {label}",
+            spec,
+            [el.identifier for el in col.elements],
+            subject,
+        )
         if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
             panel = _require_panel(where, subject)
-            if len(col.elements) != len(panel.members):
+            expected = expected_panel_fasta_sources(panel)
+            if len(col.elements) != len(expected):
                 raise RegistryError(
                     f"{where}: collection {label} has {len(col.elements)} "
-                    f"element(s), but panel {panel.panel_id} has {len(panel.members)}"
+                    f"element(s), but panel {panel.panel_id} has {len(expected)}"
                 )
-            for element, member in zip(col.elements, panel.members, strict=True):
-                expected_url = assembly_fasta_url(member.accession)
-                if element.identifier != member.label or element.source != expected_url:
+            for element, (expected_label, expected_url) in zip(
+                col.elements, expected, strict=True
+            ):
+                if (
+                    element.identifier != expected_label
+                    or element.source != expected_url
+                ):
                     raise RegistryError(
                         f"{where}: collection {label} element {element.identifier!r} "
                         f"({element.source}) doesn't match panel member "
-                        f"{member.label!r} ({expected_url})"
-                    )
-        elif spec.match_panel_members != "none":
-            panel = _require_panel(where, subject)
-            member_labels = [m.label for m in panel.members]
-            element_labels = [el.identifier for el in col.elements]
-            if spec.match_panel_members == "exact" and element_labels != member_labels:
-                raise RegistryError(
-                    f"{where}: collection {label} identifiers {element_labels} "
-                    f"must match panel members {member_labels} in order"
-                )
-            if spec.match_panel_members == "subset":
-                unknown = sorted(set(element_labels) - set(member_labels))
-                if unknown:
-                    raise RegistryError(
-                        f"{where}: collection {label} has identifier(s) not in panel "
-                        f"{panel.panel_id}: {', '.join(unknown)}"
+                        f"{expected_label!r} ({expected_url})"
                     )
 
 
@@ -542,32 +635,7 @@ def _check_recipe_parameters(
     recorded_params: Mapping[str, RecipeParameterValue],
 ) -> None:
     for label, spec in specs.items():
-        actual = recorded_params[label]
-        if spec.source == OPERATOR_SOURCE:
-            if type(actual) is not type(spec.value) or actual != spec.value:
-                raise RegistryError(
-                    f"{where}: parameter {label} is {actual!r}, "
-                    f"but the producer pins {spec.value!r}"
-                )
-        elif spec.source == PANEL_ID_SOURCE:
-            panel = _require_panel(where, subject)
-            if actual != panel.panel_id:
-                raise RegistryError(
-                    f"{where}: parameter {label} is {actual!r}, "
-                    f"but panel_id is {panel.panel_id!r}"
-                )
-        elif spec.source == PANEL_REFERENCE_LABEL_SOURCE:
-            panel = _require_panel(where, subject)
-            ref_label = panel.reference_label
-            if ref_label is None:
-                raise RegistryError(
-                    f"{where}: parameter {label} requires panel reference_assembly"
-                )
-            if actual != ref_label:
-                raise RegistryError(
-                    f"{where}: parameter {label} is {actual!r}, "
-                    f"but panel reference label is {ref_label!r}"
-                )
+        check_parameter_value(where, spec, subject, recorded_params[label])
 
 
 def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
@@ -594,19 +662,10 @@ def check_bundle(manifest: BundleManifest, producer: Producer) -> None:
     except RegistryError as exc:
         raise RegistryError(f"{where}: {exc}") from None
 
-    dataset_specs = {
-        i.label: i for i in producer.inputs if isinstance(i, DatasetProducerInput)
-    }
-    collection_specs = {
-        i.label: i for i in producer.inputs if isinstance(i, CollectionProducerInput)
-    }
-    param_specs = {
-        i.label: i for i in producer.inputs if isinstance(i, ParameterProducerInput)
-    }
-    optional_labels = {
-        *(label for label, spec in dataset_specs.items() if spec.optional),
-        *(label for label, spec in collection_specs.items() if spec.optional),
-    }
+    dataset_specs = producer.dataset_inputs
+    collection_specs = producer.collection_inputs
+    param_specs = producer.parameter_inputs
+    optional_labels = producer.optional_input_labels
 
     omitted = set(manifest.recipe.omitted_inputs)
     bad_omitted = sorted(omitted - optional_labels)

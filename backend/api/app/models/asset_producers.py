@@ -11,6 +11,7 @@ from typing import (
     Literal,
     Mapping,
     Optional,
+    Set,
     Union,
 )
 
@@ -336,6 +337,39 @@ class Producer(_Record):
             for i in self.inputs
             if (spec := BOUND_SOURCES.get(i.source)) is not None
         )
+
+    @property
+    def dataset_inputs(self) -> Dict[str, DatasetProducerInput]:
+        return {i.label: i for i in self.inputs if isinstance(i, DatasetProducerInput)}
+
+    @property
+    def collection_inputs(self) -> Dict[str, CollectionProducerInput]:
+        return {
+            i.label: i for i in self.inputs if isinstance(i, CollectionProducerInput)
+        }
+
+    @property
+    def parameter_inputs(self) -> Dict[str, ParameterProducerInput]:
+        return {
+            i.label: i for i in self.inputs if isinstance(i, ParameterProducerInput)
+        }
+
+    @property
+    def optional_input_labels(self) -> Set[str]:
+        return {
+            i.label
+            for i in self.inputs
+            if isinstance(i, (DatasetProducerInput, CollectionProducerInput))
+            and i.optional
+        }
+
+    @property
+    def bundle_output_inputs(self) -> Dict[str, DatasetProducerInput]:
+        return {
+            label: spec
+            for label, spec in self.dataset_inputs.items()
+            if spec.source == BUNDLE_OUTPUT_SOURCE
+        }
 
 
 def check_properties(

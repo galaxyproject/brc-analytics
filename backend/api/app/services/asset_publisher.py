@@ -53,8 +53,6 @@ from app.models.assets import (
     BUNDLE_OUTPUT_SOURCE,
     OPERATOR_SOURCE,
     PANEL_ASSEMBLY_FASTAS_SOURCE,
-    PANEL_ID_SOURCE,
-    PANEL_REFERENCE_LABEL_SOURCE,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
@@ -68,7 +66,6 @@ from app.models.assets import (
     InputDigest,
     InputSource,
     ManifestProducer,
-    PanelMemberLabel,
     ParameterProducerInput,
     Producer,
     ProducerProperty,
@@ -98,6 +95,10 @@ from app.services.asset_registry import (
     RegistryError,
     bound_inputs,
     check_bundle,
+    check_collection_identifiers,
+    check_parameter_value,
+    expected_panel_fasta_sources,
+    expected_parameter_value,
     genome_inputs,
 )
 from app.services.asset_store import (
@@ -109,7 +110,6 @@ from app.services.asset_store import (
     recipe_lock_path,
     write_manifest,
 )
-from app.services.catalog_data import assembly_fasta_url
 
 logger = logging.getLogger(__name__)
 
@@ -309,7 +309,6 @@ def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
 
 
 _SOURCE = TypeAdapter(InputSource)
-_PANEL_MEMBER_LABEL = TypeAdapter(PanelMemberLabel)
 _STEP_TYPE_FOR_KIND = {
     "dataset": "data_input",
     "collection": "data_collection_input",
@@ -404,22 +403,10 @@ def _check_source_path_or_url(where: str, source: str) -> None:
 def _expected_parameter_value(
     spec: ParameterProducerInput, subject: Subject
 ) -> RecipeParameterValue:
-    if spec.source == OPERATOR_SOURCE:
-        assert spec.value is not None
-        return spec.value
-    if subject.panel is None:
-        raise InputError(f"parameter {spec.label} requires a panel subject")
-    if spec.source == PANEL_ID_SOURCE:
-        return subject.panel.panel_id
-    if spec.source == PANEL_REFERENCE_LABEL_SOURCE:
-        ref_label = subject.panel.reference_label
-        if ref_label is None:
-            raise InputError(
-                f"parameter {spec.label} requires panel {subject.panel.panel_id} "
-                "to define reference_assembly"
-            )
-        return ref_label
-    raise InputError(f"unsupported parameter source {spec.source!r}")
+    try:
+        return expected_parameter_value(spec, subject)
+    except RegistryError as exc:
+        raise InputError(str(exc)) from None
 
 
 def _check_collection_identifiers(
@@ -428,37 +415,10 @@ def _check_collection_identifiers(
     identifiers: Sequence[str],
     subject: Subject,
 ) -> None:
-    if not identifiers:
-        raise InputError(f"{where}: a collection must contain at least one element")
-    seen = set()
-    for ident in identifiers:
-        try:
-            _PANEL_MEMBER_LABEL.validate_python(ident)
-        except ValidationError:
-            raise InputError(
-                f"{where}: invalid collection element identifier {ident!r}"
-            ) from None
-        if ident in seen:
-            raise InputError(
-                f"{where}: duplicate collection element identifier {ident!r}"
-            )
-        seen.add(ident)
-    if spec.match_panel_members != "none":
-        if subject.panel is None:
-            raise InputError(f"{where}: match_panel_members requires a panel subject")
-        member_labels = [m.label for m in subject.panel.members]
-        if spec.match_panel_members == "exact" and list(identifiers) != member_labels:
-            raise InputError(
-                f"{where}: element identifiers {list(identifiers)} must match "
-                f"panel members {member_labels} in order"
-            )
-        if spec.match_panel_members == "subset":
-            unknown = sorted(set(identifiers) - set(member_labels))
-            if unknown:
-                raise InputError(
-                    f"{where}: element identifier(s) not in panel "
-                    f"{subject.panel.panel_id}: {', '.join(unknown)}"
-                )
+    try:
+        check_collection_identifiers(where, spec, identifiers, subject)
+    except RegistryError as exc:
+        raise InputError(str(exc)) from None
 
 
 def _upstream_dataset_url(upstream: BundleManifest, file: BundleFile) -> str:
@@ -495,11 +455,7 @@ def _resolve_upstream_bundle_outputs(
     """Resolve `source: bundle_output` inputs against published manifests in
     `bundles_dir` matching the same subject (and panel `membership_sha256`)."""
     overrides = dict(upstream_bundles or {})
-    bundle_specs = {
-        i.label: i
-        for i in producer.inputs
-        if isinstance(i, DatasetProducerInput) and i.source == BUNDLE_OUTPUT_SOURCE
-    }
+    bundle_specs = producer.bundle_output_inputs
     _check_upstream_bundle_overrides(producer, bundle_specs, overrides)
 
     resolved: Dict[str, Tuple[BundleManifest, BundleFile]] = {}
@@ -656,15 +612,9 @@ def check_run_request(
     except RegistryError as exc:
         raise InputError(str(exc)) from None
 
-    dataset_specs = {
-        i.label: i for i in producer.inputs if isinstance(i, DatasetProducerInput)
-    }
-    collection_specs = {
-        i.label: i for i in producer.inputs if isinstance(i, CollectionProducerInput)
-    }
-    param_specs = {
-        i.label: i for i in producer.inputs if isinstance(i, ParameterProducerInput)
-    }
+    dataset_specs = producer.dataset_inputs
+    collection_specs = producer.collection_inputs
+    param_specs = producer.parameter_inputs
 
     # Check parameter bindings up front (e.g. panel_reference_label needs a reference).
     for param_spec in param_specs.values():
@@ -1287,10 +1237,7 @@ class AssetPublisher:
             elif isinstance(spec, CollectionProducerInput):
                 if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
                     assert subject.panel is not None
-                    raw_elements = [
-                        (m.label, assembly_fasta_url(m.accession))
-                        for m in subject.panel.members
-                    ]
+                    raw_elements = expected_panel_fasta_sources(subject.panel)
                     decompress = True
                 elif spec.label in given_collections:
                     raw_elements = list(given_collections[spec.label])
@@ -1670,19 +1617,20 @@ class AssetPublisher:
 
         if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
             assert subject.panel is not None
-            members = subject.panel.members
-            if len(parsed) != len(members):
+            expected = expected_panel_fasta_sources(subject.panel)
+            if len(parsed) != len(expected):
                 raise InputError(
                     f"input {spec.label} ({hdca_id}) has {len(parsed)} element(s), "
-                    f"but panel {subject.panel.panel_id} has {len(members)}"
+                    f"but panel {subject.panel.panel_id} has {len(expected)}"
                 )
-            for (ident, elem_dataset, _), member in zip(parsed, members, strict=True):
-                expected_url = assembly_fasta_url(member.accession)
+            for (ident, elem_dataset, _), (expected_label, expected_url) in zip(
+                parsed, expected, strict=True
+            ):
                 sources = _primary_sources(elem_dataset)
-                if ident != member.label or sources != [expected_url]:
+                if ident != expected_label or sources != [expected_url]:
                     raise InputError(
                         f"input {spec.label} ({hdca_id}) element {ident!r} "
-                        f"should be {member.label!r} fetched from {expected_url}, "
+                        f"should be {expected_label!r} fetched from {expected_url}, "
                         "but Galaxy has it from "
                         f"{', '.join(map(_shown, sources)) or 'an uploaded file'}"
                     )
@@ -1765,32 +1713,17 @@ class AssetPublisher:
         inputs and parameters (allowing optional data/collection inputs to be
         omitted) and no invocation-time tool-step parameter overrides.
         """
-        dataset_specs = {
-            i.label: i for i in producer.inputs if isinstance(i, DatasetProducerInput)
-        }
-        collection_specs = {
-            i.label: i
-            for i in producer.inputs
-            if isinstance(i, CollectionProducerInput)
-        }
-        param_specs = {
-            i.label: i for i in producer.inputs if isinstance(i, ParameterProducerInput)
-        }
+        dataset_specs = producer.dataset_inputs
+        collection_specs = producer.collection_inputs
+        param_specs = producer.parameter_inputs
         overrides = dict(upstream_bundles or {})
-        bundle_output_labels = {
-            label
-            for label, spec in dataset_specs.items()
-            if spec.source == BUNDLE_OUTPUT_SOURCE
-        }
+        bundle_output_labels = producer.bundle_output_inputs
         _check_upstream_bundle_overrides(producer, bundle_output_labels, overrides)
 
         entries = list((invocation.get("inputs") or {}).values())
         refs = {entry.get("label"): entry for entry in entries}
         all_data_labels = set(dataset_specs) | set(collection_specs)
-        optional_labels = {
-            *(label for label, s in dataset_specs.items() if s.optional),
-            *(label for label, s in collection_specs.items() if s.optional),
-        }
+        optional_labels = producer.optional_input_labels
         required_labels = all_data_labels - optional_labels
         actual_labels = set(refs)
         if (
@@ -1842,17 +1775,15 @@ class AssetPublisher:
                 )
             recorded_params = {}
             for label, param_spec in param_specs.items():
-                expected_val = _expected_parameter_value(param_spec, subject)
-                actual_val = actual_params[label]
-                if type(actual_val) is not type(expected_val) or (
-                    actual_val != expected_val
-                ):
-                    raise InputError(
-                        f"invocation {invocation['id']}: parameter {label} is "
-                        f"{actual_val!r}, but {producer.id} v{producer.version} "
-                        f"expects {expected_val!r}"
+                try:
+                    recorded_params[label] = check_parameter_value(
+                        f"invocation {invocation['id']}",
+                        param_spec,
+                        subject,
+                        actual_params[label],
                     )
-                recorded_params[label] = expected_val
+                except RegistryError as exc:
+                    raise InputError(str(exc)) from None
 
         # Tool parameters set at invocation time (Galaxy's step
         # `parameters`) aren't on the invocation, only on its saved request.
