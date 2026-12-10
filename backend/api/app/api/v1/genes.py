@@ -1,16 +1,28 @@
 """Gene API: genes read from the gene snapshot, and BioNym's claims about them."""
 
+import re
 from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import TypeAdapter, ValidationError
 
-from app.core.dependencies import get_bionym_graphs, get_gene_catalog_service
+from app.core.dependencies import (
+    get_bionym_graphs,
+    get_comparative_bundles,
+    get_gene_catalog_service,
+)
+from app.models.asset_primitives import Slug
 from app.models.genes import BionymClaims, BionymGraph, GeneResponse, GeneSearchResponse
+from app.models.selection import HyphaeonSelectionReport
 from app.services.bionym_graphs import BionymGraphStore
+from app.services.comparative_bundles import ComparativeBundleStore
+from app.services.comparative_tables import ComparativeBundleUnavailable
 from app.services.gene_catalog import GeneCatalogService
 
 router = APIRouter()
+_slug = TypeAdapter(Slug)
+_OG_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 DEFAULT_SEARCH_LIMIT = 10
 MAX_SEARCH_LIMIT = 50
@@ -106,3 +118,62 @@ def get_gene_bionym_graph(
             status_code=404, detail=f"Gene {gene_uid} has no BioNym graph"
         )
     return graph
+
+
+@router.get("/{gene_uid}/selection", response_model=HyphaeonSelectionReport)
+def get_gene_selection(
+    gene_uid: UUID,
+    panel: Optional[str] = Query(
+        default=None,
+        description=(
+            "Optional comparative panel id to select when a gene belongs to "
+            "multiple panels"
+        ),
+    ),
+    bundle_id: Optional[str] = Query(
+        default=None,
+        max_length=256,
+        description="Optional comparative selection bundle id to pin",
+    ),
+    orthogroup: Optional[str] = Query(
+        default=None,
+        description=(
+            "Optional orthogroup id when a gene belongs to multiple "
+            "orthogroups in one panel"
+        ),
+    ),
+    bundles: ComparativeBundleStore = Depends(get_comparative_bundles),
+    gene_catalog: GeneCatalogService = Depends(get_gene_catalog_service),
+) -> HyphaeonSelectionReport:
+    """Site-level HyphAeon selection report for one gene across published
+    comparative panels.
+
+    Read from the asset catalog alone, not the gene snapshot, so it answers
+    even while the snapshot is loading or when a member strain isn't in the
+    gene snapshot yet.
+    """
+    if panel is not None:
+        try:
+            _slug.validate_python(panel)
+        except ValidationError:
+            raise HTTPException(status_code=404, detail="Not a panel id") from None
+    if orthogroup is not None and not _OG_ID.fullmatch(orthogroup):
+        raise HTTPException(status_code=404, detail="Not an orthogroup id")
+    try:
+        report = bundles.get_gene_selection(
+            gene_uid,
+            panel_id=panel,
+            bundle_id=bundle_id,
+            orthogroup_id=orthogroup,
+            gene_catalog=gene_catalog,
+        )
+    except ComparativeBundleUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail="Selection report is unavailable right now",
+        ) from None
+    if report is None:
+        raise HTTPException(
+            status_code=404, detail=f"Gene {gene_uid} has no selection report"
+        )
+    return report

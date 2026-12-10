@@ -25,10 +25,14 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from pydantic import TypeAdapter, ValidationError
 
-from app.core.dependencies import get_asset_catalog
+from app.core.dependencies import (
+    get_asset_catalog,
+    get_comparative_bundles,
+    get_gene_catalog_service,
+)
 from app.models.asset_manifests import BundleManifest
 from app.models.asset_panels import PanelMember
 from app.models.asset_primitives import Accession, Filename, PanelRank, Slug
@@ -44,7 +48,14 @@ from app.models.asset_responses import (
     ResolvedFile,
     ResolvedIndexFile,
 )
+from app.models.selection import HyphaeonSelectionReport, PanelOrthogroupsResponse
 from app.services.asset_catalog import AssetCatalog, PanelBundleGroup
+from app.services.comparative_bundles import ComparativeBundleStore
+from app.services.comparative_tables import (
+    ComparativeBundleUnavailable,
+    ComparativeMemberNotFound,
+)
+from app.services.gene_catalog import GeneCatalogService
 
 ASSETS_PREFIX = "/api/v1/assets"
 
@@ -57,6 +68,10 @@ LATEST_CACHE = "public, max-age=300"
 
 # Bounded so a version can't be an arbitrarily long number.
 _VERSION = re.compile(r"[1-9][0-9]{0,8}")
+_OG_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+DEFAULT_ORTHOGROUP_LIMIT = 50
+MAX_ORTHOGROUP_LIMIT = 200
+MAX_ORTHOGROUP_QUERY_LENGTH = 128
 
 _accession = TypeAdapter(Accession)
 _slug = TypeAdapter(Slug)
@@ -272,6 +287,91 @@ def get_panel_assets(
     )
 
 
+@router.get("/panels/{panel_id}/orthogroups", response_model=PanelOrthogroupsResponse)
+def list_panel_orthogroups(
+    panel_id: str,
+    og_class: Optional[str] = Query(
+        default=None,
+        max_length=64,
+        description="Filter orthogroups by class label (e.g. CORE-1:1, FAMILY)",
+    ),
+    q: Optional[str] = Query(
+        default=None,
+        max_length=MAX_ORTHOGROUP_QUERY_LENGTH,
+        description=(
+            "Substring match against orthogroup id, ref gene id, or member locus tags"
+        ),
+    ),
+    bundle_id: Optional[str] = Query(
+        default=None,
+        max_length=256,
+        description="Optional comparative selection bundle id to pin",
+    ),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=DEFAULT_ORTHOGROUP_LIMIT, ge=1, le=MAX_ORTHOGROUP_LIMIT),
+    bundles: ComparativeBundleStore = Depends(get_comparative_bundles),
+    gene_catalog: GeneCatalogService = Depends(get_gene_catalog_service),
+) -> PanelOrthogroupsResponse:
+    """Paginated, filterable orthogroup table for a comparative panel."""
+    if not _valid(_slug, panel_id):
+        raise _not_found("Not a panel id")
+    try:
+        response = bundles.list_orthogroups(
+            panel_id,
+            og_class=og_class,
+            q=q,
+            bundle_id=bundle_id,
+            offset=offset,
+            limit=limit,
+            gene_catalog=gene_catalog,
+        )
+    except ComparativeBundleUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail="Comparative panel orthogroup data is unavailable right now",
+        ) from None
+    if response is None:
+        raise _not_found("No comparative selection bundle for this panel")
+    return response
+
+
+@router.get(
+    "/panels/{panel_id}/orthogroups/{og_id}/selection",
+    response_model=HyphaeonSelectionReport,
+)
+def get_panel_orthogroup_selection(
+    panel_id: str,
+    og_id: str,
+    bundle_id: Optional[str] = Query(
+        default=None,
+        max_length=256,
+        description="Optional comparative selection bundle id to pin",
+    ),
+    bundles: ComparativeBundleStore = Depends(get_comparative_bundles),
+    gene_catalog: GeneCatalogService = Depends(get_gene_catalog_service),
+) -> HyphaeonSelectionReport:
+    """Site-level HyphAeon selection report for one orthogroup of a panel."""
+    if not _valid(_slug, panel_id):
+        raise _not_found("Not a panel id")
+    if not _OG_ID.fullmatch(og_id):
+        raise _not_found("Not an orthogroup id")
+    try:
+        report = bundles.get_orthogroup_selection(
+            panel_id,
+            og_id,
+            bundle_id=bundle_id,
+            gene_catalog=gene_catalog,
+        )
+    except ComparativeBundleUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail="Selection report is unavailable right now",
+        ) from None
+    if report is None:
+        raise _not_found("No selection report for this orthogroup")
+    return report
+
+
 @router.get("/bundles/{bundle_id}", response_model=BundleResponse)
 def get_bundle(
     bundle_id: str,
@@ -297,6 +397,37 @@ def _redirect(
         raise _not_found("No such file")
     return RedirectResponse(
         url, status_code=302, headers={"Cache-Control": cache_control}
+    )
+
+
+# Proxied bounded member downloads from comparative ZIP bundles (registered
+# before the flat /files/bundles/{bundle_id}/{filename} redirect route).
+@router.get("/files/bundles/{bundle_id}/members/{member_path:path}")
+def download_bundle_member(
+    bundle_id: str,
+    member_path: str,
+    bundles: ComparativeBundleStore = Depends(get_comparative_bundles),
+) -> Response:
+    """Stream one bounded, CRC32-verified entry from a comparative ZIP bundle."""
+    try:
+        download = bundles.get_bundle_member(bundle_id, member_path)
+    except ComparativeMemberNotFound:
+        raise _not_found("No such archive member") from None
+    except ComparativeBundleUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail="Comparative archive member is unavailable right now",
+        ) from None
+    if download is None:
+        raise _not_found("No such bundle")
+    return Response(
+        content=download.content,
+        media_type=download.media_type,
+        headers={
+            "Cache-Control": BUNDLE_CACHE,
+            "Content-Disposition": f'attachment; filename="{download.filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

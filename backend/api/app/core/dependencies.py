@@ -21,6 +21,7 @@ from app.services.assistant_agent import AssistantAgent
 from app.services.auth_service import COOKIE_NAME, AuthService
 from app.services.bionym_graphs import BIONYM_GRAPHS_DIR, BionymGraphStore
 from app.services.catalog_data import CatalogData
+from app.services.comparative_bundles import ComparativeBundleStore
 from app.services.ena_service import ENAService
 from app.services.galaxy_service import GalaxyService
 from app.services.gene_catalog import GeneCatalogService
@@ -100,6 +101,11 @@ def get_bionym_graphs() -> BionymGraphStore:
 @lru_cache(maxsize=1)
 def get_asset_catalog() -> AssetCatalog:
     return AssetCatalog.load()
+
+
+@lru_cache(maxsize=1)
+def get_comparative_bundles() -> ComparativeBundleStore:
+    return ComparativeBundleStore(get_asset_catalog())
 
 
 @lru_cache(maxsize=1)
@@ -355,6 +361,7 @@ def reset_all_services() -> None:
     get_gene_catalog_service.cache_clear()
     get_bionym_graphs.cache_clear()
     get_asset_catalog.cache_clear()
+    get_comparative_bundles.cache_clear()
     get_service_galaxy.cache_clear()
     get_assistant_agent.cache_clear()
     get_rate_limiter.cache_clear()
