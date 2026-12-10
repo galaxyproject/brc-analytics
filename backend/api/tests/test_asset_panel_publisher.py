@@ -30,9 +30,12 @@ from app.services.asset_check import check_bundles
 from app.services.asset_galaxy import AnonymousClient, GalaxyClient
 from app.services.asset_panels import PanelRegistry
 from app.services.asset_publisher import (
+    AlreadyPublished,
     AssetPublisher,
+    DatasetError,
     InputError,
     OutputMismatch,
+    PublishInProgress,
     UnknownAssembly,
     UnknownPanelError,
     check_run_request,
@@ -46,6 +49,7 @@ from tests.test_asset_publisher import (
     KEY,
     FakeGalaxy,
     runs_like,
+    written,
 )
 
 PVP01 = "GCA_900093555.2"
@@ -1283,6 +1287,318 @@ def test_collection_element_url_credentials_and_redaction(
     ]
     with pytest.raises(InputError, match="fetched from 2 places"):
         pub.publish(qc_prod, panel="p-vivax", invocation_id=started.invocation_id)
+
+
+def test_collection_match_modes_optional_and_guard_edges(tmp_path: Path):
+    assets_dir = tmp_path / "assets"
+    wf_file = _write_workflow(
+        assets_dir,
+        "modes.gxwf.yml",
+        {
+            "Exact proteomes": {"type": "collection"},
+            "Custom tracks": {"type": "collection"},
+            "Opt proteomes": {"type": "collection"},
+            "Opt notes": {"type": "data"},
+        },
+    )
+
+    def _prod(match_mode: str = "exact", with_optionals: bool = False) -> Producer:
+        inputs: list = [
+            CollectionProducerInput(
+                label="Exact proteomes",
+                datatype="fasta",
+                source="operator",
+                match_panel_members=match_mode,  # type: ignore[arg-type]
+            ),
+            CollectionProducerInput(
+                label="Custom tracks",
+                datatype="fasta",
+                source="operator",
+                match_panel_members="none",
+            ),
+        ]
+        if with_optionals:
+            inputs += [
+                CollectionProducerInput(
+                    label="Opt proteomes",
+                    datatype="fasta",
+                    source="operator",
+                    optional=True,
+                ),
+                DatasetProducerInput(
+                    label="Opt notes", datatype="txt", source="operator", optional=True
+                ),
+            ]
+        return Producer(
+            id="panel-modes",
+            version=1,
+            title="Modes",
+            scope="panel",
+            workflow=ProducerWorkflow(file=wf_file),
+            inputs=inputs,
+            outputs=[
+                ProducerOutput(
+                    label="result", role="out", filename="out.tsv", datatype="tabular"
+                )
+            ],
+        )
+
+    panel = _panel()
+    panels = PanelRegistry([panel])
+    galaxy = FakeGalaxy()
+    pub = _panel_publisher(galaxy, tmp_path / "bundles", panels, assets_dir=assets_dir)
+    p1 = _make_proteome(tmp_path, "p1.faa")
+    notes = tmp_path / "notes.txt"
+    notes.write_bytes(b"ok\n")
+    exact_prod = _prod("exact")
+
+    with pytest.raises(InputError, match="pass --panel"):
+        pub.run(exact_prod)
+    with pytest.raises(InputError, match="declares no bundle_output inputs"):
+        pub.run(
+            exact_prod,
+            panel="p-vivax",
+            collections={
+                "Exact proteomes": [("PvP01", str(p1)), ("Sal-I", str(p1))],
+                "Custom tracks": [("Custom_1", str(p1))],
+            },
+            upstream_bundles={"Exact proteomes": "panel-qc-v1-p-vivax-0-0"},
+        )
+    for bad_cols, msg in [
+        (
+            {"Exact proteomes": [], "Custom tracks": [("Custom_1", str(p1))]},
+            "at least one element",
+        ),
+        (
+            {
+                "Exact proteomes": [("PvP01", str(p1)), ("PvP01", str(p1))],
+                "Custom tracks": [("Custom_1", str(p1))],
+            },
+            "duplicate collection element identifier",
+        ),
+        (
+            {
+                "Exact proteomes": [("Sal-I", str(p1)), ("PvP01", str(p1))],
+                "Custom tracks": [("Custom_1", str(p1))],
+            },
+            "must match panel members",
+        ),
+        ({"Exact proteomes": [("PvP01", str(p1))]}, "missing Custom tracks"),
+        (
+            {
+                "Exact proteomes": [("PvP01", str(p1)), ("Sal-I", str(p1))],
+                "Custom tracks": [("Custom_1", str(p1))],
+                "Extra col": [("Custom_1", str(p1))],
+            },
+            "unknown Extra col",
+        ),
+    ]:
+        with pytest.raises(InputError, match=msg):
+            pub.run(exact_prod, panel="p-vivax", collections=bad_cols)
+    assert galaxy.requests == []
+
+    # match_panel_members='exact' + 'none' + supplied optional dataset/collection.
+    galaxy.outputs = {"result": (b"out\n", "tabular")}
+    opt_prod = _prod("exact", with_optionals=True)
+    res = pub.run_and_publish(
+        opt_prod,
+        panel="p-vivax",
+        inputs={"Opt notes": str(notes)},
+        collections={
+            "Exact proteomes": [("PvP01", str(p1)), ("Sal-I", str(p1))],
+            "Custom tracks": [("Custom_1", str(p1))],
+            "Opt proteomes": [("Custom_2", str(p1))],
+        },
+    )
+    assert res.manifest.recipe.omitted_inputs == []
+    assert [
+        el.identifier
+        for el in res.manifest.recipe.collections["Custom tracks"].elements
+    ] == ["Custom_1"]
+
+
+def test_hdca_publish_error_edges_pagination_and_panel_locks(
+    tmp_path: Path, monkeypatch
+):
+    registry = ProducerRegistry.load()
+    qc_prod = registry.get("comparative-panel-qc", 1)
+    bundles_dir = tmp_path / "bundles"
+    panels = PanelRegistry([_panel()])
+    galaxy = FakeGalaxy()
+    runs_like(galaxy, qc_prod)
+    pub = _panel_publisher(galaxy, bundles_dir, panels)
+    prot = _make_proteome(tmp_path)
+
+    # _create_list_collection multi-poll ('new' -> 'ok') and failed population.
+    polls_created = 0
+    created_ok: Dict[str, dict] = {}
+
+    def col_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal polls_created
+        resp = galaxy.handler(request)
+        if (
+            request.method == "POST"
+            and request.url.path.endswith("/contents/dataset_collections")
+            and resp.is_success
+        ):
+            polls_created += 1
+            col_data = json.loads(resp.content)
+            cid = col_data["id"]
+            if polls_created == 1:
+                created_ok[cid] = col_data
+                galaxy.collections[cid] = [
+                    {**col_data, "populated_state": "new"},
+                    col_data,
+                ]
+            elif polls_created >= 3:
+                galaxy.collections[cid] = {
+                    **col_data,
+                    "populated_state": "failed",
+                    "populated_state_message": "broken",
+                }
+        return resp
+
+    poll_pub = AssetPublisher(
+        GalaxyClient(GALAXY, KEY, transport=httpx.MockTransport(col_handler)),
+        PANEL_CATALOG,
+        bundles_dir=bundles_dir,
+        poll_interval=0.0,
+        gene_models={},
+        panels=panels,
+    )
+    started = poll_pub.run(
+        qc_prod,
+        panel="p-vivax",
+        collections={
+            "Annotated proteomes": [("PvP01", str(prot)), ("Sal-I", str(prot))]
+        },
+    )
+    galaxy.collections.update(created_ok)
+    with pytest.raises(DatasetError, match="failed to populate: broken"):
+        poll_pub._create_list_collection(
+            started.history_id,
+            "bad-col",
+            [("PvP01", next(iter(galaxy.datasets)))],
+        )
+
+    # Paginated HDCA input collection read across multiple COLLECTION_PAGE pages.
+    monkeypatch.setattr(asset_publisher, "COLLECTION_PAGE", 1)
+    first_pub = pub.publish(
+        qc_prod, panel="p-vivax", invocation_id=started.invocation_id
+    )
+    assert (
+        len(first_pub.manifest.recipe.collections["Annotated proteomes"].elements) == 2
+    )
+
+    # Panel AlreadyPublished (same recipe, same run with force=True, and locks).
+    with pytest.raises(AlreadyPublished, match="--force"):
+        pub.run(
+            qc_prod,
+            panel="p-vivax",
+            collections={
+                "Annotated proteomes": [("PvP01", str(prot)), ("Sal-I", str(prot))]
+            },
+        )
+    with pytest.raises(AlreadyPublished, match="never published twice") as dup_run:
+        pub.publish(
+            qc_prod, panel="p-vivax", invocation_id=started.invocation_id, force=True
+        )
+    assert dup_run.value.same_run
+    with pub._recipe_lock(
+        qc_prod, "p-vivax", first_pub.manifest.recipe.recipe_hash, is_panel=True
+    ):
+        with pytest.raises(PublishInProgress):
+            with pub._recipe_lock(
+                qc_prod,
+                "p-vivax",
+                first_pub.manifest.recipe.recipe_hash,
+                is_panel=True,
+            ):
+                pass
+
+    # Forced second run: verify HDCA / invocation input error paths without publishing.
+    started2 = pub.run(
+        qc_prod,
+        panel="p-vivax",
+        collections={
+            "Annotated proteomes": [("PvP01", str(prot)), ("Sal-I", str(prot))]
+        },
+        force=True,
+    )
+    inv = galaxy.invocations[started2.invocation_id]
+    [ga_hdca] = [
+        r["id"] for r in inv["inputs"].values() if r["label"] == "Genome assemblies"
+    ]
+    col_id = galaxy.collections[ga_hdca]["collection_id"]
+    orig_col = dict(galaxy.collections[ga_hdca])
+    orig_contents = list(galaxy.collection_contents[(ga_hdca, col_id)])
+    published_before = list(galaxy.made_public)
+    written_before = written(bundles_dir)
+
+    # Non-ok populated_state, wrong collection_type, empty, missing ident/id, inline.
+    galaxy.collections[ga_hdca] = {**orig_col, "populated_state": "new"}
+    with pytest.raises(InputError, match="is not populated"):
+        pub.publish(
+            qc_prod, panel="p-vivax", invocation_id=started2.invocation_id, force=True
+        )
+
+    galaxy.collections[ga_hdca] = {**orig_col, "collection_type": "list:paired"}
+    with pytest.raises(InputError, match="has collection_type 'list:paired'"):
+        pub.publish(
+            qc_prod, panel="p-vivax", invocation_id=started2.invocation_id, force=True
+        )
+
+    galaxy.collections[ga_hdca] = {
+        "id": ga_hdca,
+        "collection_type": "list",
+        "populated_state": "ok",
+        "elements": orig_contents,
+    }
+    # Inline elements work when collection_id is absent, rejecting swapped member order!
+    galaxy.collections[ga_hdca]["elements"] = list(reversed(orig_contents))
+    with pytest.raises(InputError, match="should be 'PvP01' fetched from"):
+        pub.publish(
+            qc_prod, panel="p-vivax", invocation_id=started2.invocation_id, force=True
+        )
+
+    galaxy.collections[ga_hdca]["elements"] = orig_contents[:1]
+    with pytest.raises(InputError, match="has 1 element\\(s\\), but panel"):
+        pub.publish(
+            qc_prod, panel="p-vivax", invocation_id=started2.invocation_id, force=True
+        )
+
+    galaxy.collections[ga_hdca] = orig_col
+    for bad_elements, msg in [
+        ([], "is empty"),
+        ([{"element_identifier": "", "object": {"id": "1"}}], "without an identifier"),
+        ([{"element_identifier": "PvP01", "object": {}}], "has no HDA id"),
+    ]:
+        galaxy.collection_contents[(ga_hdca, col_id)] = bad_elements
+        with pytest.raises(InputError, match=msg):
+            pub.publish(
+                qc_prod,
+                panel="p-vivax",
+                invocation_id=started2.invocation_id,
+                force=True,
+            )
+
+    galaxy.collection_contents[(ga_hdca, col_id)] = orig_contents
+    orig_inputs = dict(inv["inputs"])
+    inv["inputs"]["0"]["src"] = "hda"
+    with pytest.raises(InputError, match="not a collection"):
+        pub.publish(
+            qc_prod, panel="p-vivax", invocation_id=started2.invocation_id, force=True
+        )
+    inv["inputs"]["0"]["src"] = "hdca"
+    inv["inputs"]["99"] = {"label": "Genome assemblies", "src": "hdca", "id": ga_hdca}
+    with pytest.raises(InputError, match="takes exactly"):
+        pub.publish(
+            qc_prod, panel="p-vivax", invocation_id=started2.invocation_id, force=True
+        )
+    inv["inputs"] = orig_inputs
+
+    assert galaxy.made_public == published_before
+    assert written(bundles_dir) == written_before
 
 
 def test_collection_yaml_redacts_parse_errors_and_rejects_duplicate_keys(
