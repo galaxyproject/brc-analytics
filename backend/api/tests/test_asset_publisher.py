@@ -258,6 +258,7 @@ class FakeGalaxy:
         self.subworkflow_state = "scheduled"
         self.subinvocations = set()
         self.output_extensions = {}
+        self.output_collections = {}
         self.missing_outputs = set()
         self.with_index = True
         self.index_content = INDEX
@@ -395,6 +396,28 @@ class FakeGalaxy:
             for label in self.outputs
             if label not in self.missing_outputs
         }
+        output_collections = {}
+        for label, ext in self.output_collections.items():
+            hdca_id = self.new_id()
+            col_id = self.new_id()
+            ds_id = self.add_dataset(b"element", ext, history_id, name=label)
+            self.datasets[ds_id]["state"] = "ok"
+            self.collections[hdca_id] = {
+                "id": hdca_id,
+                "collection_id": col_id,
+                "collection_type": "list",
+                "name": label,
+                "populated_state": "ok",
+            }
+            self.collection_contents[(hdca_id, col_id)] = [
+                {
+                    "id": self.new_id(),
+                    "element_identifier": "elem1",
+                    "element_type": "hda",
+                    "object": {"id": ds_id, "state": "ok"},
+                }
+            ]
+            output_collections[label] = {"id": hdca_id, "src": "hdca"}
         data_inputs = {}
         param_inputs = dict(self.input_step_parameters)
         combined = {**payload["inputs"], **self.extra_invocation_inputs}
@@ -424,6 +447,7 @@ class FakeGalaxy:
                 ),
             },
             "outputs": outputs,
+            "output_collections": output_collections,
             "workflow_id": workflow_instance,
         }
         self.jobs[invocation_id] = [
@@ -775,8 +799,15 @@ def runs_like(galaxy: FakeGalaxy, producer: Producer) -> FakeGalaxy:
         for o in producer.outputs
     }
     path = asset_publisher.ASSETS_DIR / producer.workflow.file
-    steps = yaml.safe_load(path.read_text())["steps"]
-    galaxy.job_states = ["ok"] * len(steps)
+    workflow_doc = yaml.safe_load(path.read_text())
+    galaxy.job_states = ["ok"] * len(workflow_doc["steps"])
+    declared_outputs = {o.label for o in producer.outputs}
+    if producer.collection_inputs and isinstance(workflow_doc.get("outputs"), dict):
+        galaxy.output_collections = {
+            label: "data"
+            for label in workflow_doc["outputs"]
+            if label not in declared_outputs
+        }
     return galaxy
 
 

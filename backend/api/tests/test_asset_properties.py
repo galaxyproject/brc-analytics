@@ -1315,7 +1315,7 @@ def test_tbi_magic_accepts_valid_tabix_index():
     assert idx.size == len(payload)
 
 
-def test_invocation_digests_turns_a_missing_donor_gtf_into_an_input_error():
+def test_invocation_recipe_turns_a_missing_donor_gtf_into_an_input_error():
     producer = ProducerRegistry.load().get("annotation-liftover", 1)
     inv_id = "0123456789abcdef"
 

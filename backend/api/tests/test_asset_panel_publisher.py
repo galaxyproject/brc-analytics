@@ -44,6 +44,12 @@ from app.services.asset_registry import ASSETS_DIR, ProducerRegistry, check_bund
 from app.services.asset_store import load_manifest
 from app.services.catalog_data import assembly_fasta_url
 from scripts import publish_assets
+from tests.test_asset_panels import (
+    PVP01,
+    PVW1,
+    SALI,
+    _write_panel_yaml,
+)
 from tests.test_asset_publisher import (
     GALAXY,
     KEY,
@@ -52,9 +58,6 @@ from tests.test_asset_publisher import (
     written,
 )
 
-PVP01 = "GCA_900093555.2"
-SALI = "GCA_000002415.2"
-PVW1 = "GCA_914969965.1"
 PANEL_CATALOG = frozenset({PVP01, SALI, PVW1})
 
 
@@ -119,17 +122,6 @@ def _write_workflow(assets_dir: Path, filename: str, inputs: Dict[str, dict]) ->
         encoding="utf-8",
     )
     return rel
-
-
-def _write_panel_yaml(assets_dir: Path, panel: PanelDefinition) -> Path:
-    panels_dir = assets_dir / "panels"
-    panels_dir.mkdir(parents=True, exist_ok=True)
-    path = panels_dir / f"{panel.id}.yml"
-    path.write_text(
-        yaml.safe_dump(panel.model_dump(mode="json", exclude_none=True)),
-        encoding="utf-8",
-    )
-    return path
 
 
 def _make_proteome(tmp_path: Path, name: str = "pvp01.faa") -> Path:
@@ -239,6 +231,52 @@ def test_shipped_comparative_panel_qc_end_to_end(tmp_path: Path):
         "BUSCO database": "v5",
         "BUSCO lineage": "eukaryota_odb10",
     }
+    assert sorted(f.role for f in manifest.files) == [
+        "jaccard-labels",
+        "jaccard-matrix",
+        "max-containment-matrix",
+        "multiqc-report",
+        "panel-members",
+    ]
+    assert sorted(f.role for f in manifest.files) == sorted(
+        o.role for o in producer.outputs
+    )
+    assert manifest.ro_crate.filename == "ro-crate.zip"
+    assert manifest.ro_crate.role == "ro-crate"
+    assert manifest.ro_crate.datatype == "zip"
+
+    # Verify auto_decompress flags and collection creation ordering/type.
+    ga_uploads = [
+        d
+        for d in galaxy.datasets.values()
+        if d["sources"] and d["auto_decompress"] is not None
+    ]
+    assert [d["auto_decompress"] for d in ga_uploads] == [True, True]
+    ap_uploads = [
+        d
+        for d in galaxy.datasets.values()
+        if d["name"] == "pvp01.faa" and d["auto_decompress"] is not None
+    ]
+    assert [d["auto_decompress"] for d in ap_uploads] == [False]
+    ga_hdca = sent_inputs["Genome assemblies"]["id"]
+    ga_col = galaxy.collections[ga_hdca]
+    assert ga_col["collection_type"] == "list"
+    assert [
+        el["element_identifier"]
+        for el in galaxy.collection_contents[(ga_hdca, ga_col["collection_id"])]
+    ] == ["PvP01", "Sal-I"]
+    ap_hdca = sent_inputs["Annotated proteomes"]["id"]
+    ap_col = galaxy.collections[ap_hdca]
+    assert ap_col["collection_type"] == "list"
+    inv = galaxy.invocations[started.invocation_id]
+    assert sorted(inv["output_collections"]) == sorted(
+        [
+            "Sourmash signatures",
+            "BUSCO summaries",
+            "FASTA indexes",
+            "Chromosome sizes",
+        ]
+    )
     check_bundle(load_manifest(result.path), producer)
 
     # Catalog strict load and check_bundles both accept the published panel bundle.
@@ -904,6 +942,103 @@ def test_panel_subject_and_collection_guards(tmp_path: Path):
     ]
     with pytest.raises(InputError, match="contains a nested collection"):
         pub.publish(qc_prod, panel="p-vivax", invocation_id=started.invocation_id)
+    assert written(tmp_path / "bundles") == []
+    assert galaxy.made_public == []
+
+
+def test_scalar_int_and_false_bool_parameters_and_invocation_param_errors(
+    tmp_path: Path,
+):
+    assets_dir = tmp_path / "assets"
+    wf_file = _write_workflow(
+        assets_dir,
+        "params.gxwf.yml",
+        {
+            "Genome assemblies": {"type": "collection"},
+            "threads": {"type": "int"},
+            "dry_run": {"type": "boolean"},
+        },
+    )
+    producer = Producer(
+        id="panel-params",
+        version=1,
+        title="Scalar params",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_file),
+        inputs=[
+            CollectionProducerInput(
+                label="Genome assemblies",
+                datatype="fasta",
+                source="panel_assembly_fastas",
+            ),
+            ParameterProducerInput(label="threads", param_type="integer", value=4),
+            ParameterProducerInput(label="dry_run", param_type="boolean", value=False),
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result", role="out", filename="out.tsv", datatype="tabular"
+            )
+        ],
+    )
+    bundles_dir = tmp_path / "bundles"
+    galaxy = FakeGalaxy()
+    pub = _panel_publisher(
+        galaxy, bundles_dir, PanelRegistry([_panel()]), assets_dir=assets_dir
+    )
+    galaxy.outputs = {"result": (b"ok\n", "tabular")}
+    started = pub.run(producer, panel="p-vivax")
+    assert galaxy.invoke_payloads[0]["inputs"]["threads"] == 4
+    assert galaxy.invoke_payloads[0]["inputs"]["dry_run"] is False
+
+    inv = galaxy.invocations[started.invocation_id]
+    orig_params = dict(inv["input_step_parameters"])
+    for bad_params, msg in [
+        ({"0": "not-a-dict"}, "malformed input parameter"),
+        (
+            {
+                "0": {"label": "threads", "parameter_value": 4},
+                "1": {"label": "threads", "parameter_value": 4},
+            },
+            "duplicate input parameter label",
+        ),
+        (
+            {"0": {"label": "threads", "parameter_value": 4}},
+            "declares dry_run, threads",
+        ),
+        (
+            {
+                **orig_params,
+                "9": {"label": "extra", "parameter_value": "x"},
+            },
+            "has input parameters dry_run, extra, threads",
+        ),
+        (
+            {
+                "0": {"label": "threads", "parameter_value": "4"},
+                "1": {"label": "dry_run", "parameter_value": False},
+            },
+            "parameter threads is '4'",
+        ),
+        (
+            {
+                "0": {"label": "threads", "parameter_value": 4},
+                "1": {"label": "dry_run", "parameter_value": 0},
+            },
+            "parameter dry_run is 0",
+        ),
+    ]:
+        inv["input_step_parameters"] = bad_params
+        with pytest.raises(InputError, match=msg):
+            pub.publish(producer, panel="p-vivax", invocation_id=started.invocation_id)
+    assert written(bundles_dir) == []
+    assert galaxy.made_public == []
+
+    inv["input_step_parameters"] = orig_params
+    published = pub.publish(
+        producer, panel="p-vivax", invocation_id=started.invocation_id
+    )
+    assert published.manifest.recipe.parameters == {"threads": 4, "dry_run": False}
+    check_bundle(published.manifest, producer)
 
 
 def test_publish_rejects_non_ok_or_wrong_datatype_input_datasets(tmp_path: Path):
