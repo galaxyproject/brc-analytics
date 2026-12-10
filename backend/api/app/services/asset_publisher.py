@@ -26,7 +26,7 @@ import tempfile
 import time
 import zlib
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import (
@@ -49,22 +49,33 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import (
     BOUND_SOURCES,
+    BUNDLE_OUTPUT_SOURCE,
+    OPERATOR_SOURCE,
+    PANEL_ASSEMBLY_FASTAS_SOURCE,
+    PANEL_ID_SOURCE,
+    PANEL_REFERENCE_LABEL_SOURCE,
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
     BundleFile,
     BundleIndexFile,
     BundleManifest,
+    CollectionElementDigest,
+    CollectionProducerInput,
     DatasetProducerInput,
     GalaxyRun,
     InputDigest,
     InputSource,
     ManifestProducer,
+    PanelMemberLabel,
+    ParameterProducerInput,
     Producer,
     ProducerProperty,
     PropertyValue,
     Recipe,
+    RecipeCollectionInput,
     RecipeInput,
+    RecipeParameterValue,
     Subject,
     bundle_id,
     check_properties,
@@ -74,6 +85,7 @@ from app.models.assets import (
 from app.models.galaxy import TERMINAL_JOB_STATES, GalaxyJobState
 from app.services.asset_crate import CrateError, property_value_entities, strip_crate
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
+from app.services.asset_panels import PanelRegistry, UnknownPanel
 from app.services.asset_properties import EXTRACTORS, PropertyExtractionError
 from app.services.asset_registry import (
     ASSETS_DIR,
@@ -86,10 +98,12 @@ from app.services.asset_store import (
     BUNDLES_DIR,
     bundle_path,
     load_manifest,
+    manifests_for_producer,
     manifests_for_recipe,
     recipe_lock_path,
     write_manifest,
 )
+from app.services.catalog_data import assembly_fasta_url
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +139,10 @@ class InputError(PublishError):
 
 class UnknownAssembly(PublishError):
     """The accession isn't an assembly in the BRC catalog."""
+
+
+class UnknownPanelError(PublishError):
+    """The panel id isn't registered in the panel registry."""
 
 
 class DatasetError(PublishError):
@@ -206,6 +224,9 @@ class RunResult:
     history_id: str
     invocation_id: str
     inputs: Dict[str, RecipeInput]
+    collections: Dict[str, RecipeCollectionInput] = field(default_factory=dict)
+    parameters: Dict[str, RecipeParameterValue] = field(default_factory=dict)
+    omitted_inputs: List[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -271,6 +292,12 @@ def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
 
 
 _SOURCE = TypeAdapter(InputSource)
+_PANEL_MEMBER_LABEL = TypeAdapter(PanelMemberLabel)
+_STEP_TYPE_FOR_KIND = {
+    "dataset": "data_input",
+    "collection": "data_collection_input",
+    "parameter": "parameter_input",
+}
 
 
 def _recordable(source: str) -> bool:
@@ -319,15 +346,204 @@ def _bound_of(accession: str, source: str) -> str:
     return f"{accession}'s {BOUND_SOURCES[source].noun}"
 
 
+def _check_source_path_or_url(where: str, source: str) -> None:
+    if is_url(source):
+        # Caught here rather than once the run is done, when the
+        # manifest records it.
+        if not _recordable(source):
+            raise InputError(
+                f"{where}: a URL can't carry a user name or "
+                "password, a query or a fragment, since the run's "
+                "RO-Crate would publish it"
+            )
+    elif not Path(source).is_file():
+        raise InputError(f"{where}: {source} is neither a file nor a URL")
+
+
+def _expected_parameter_value(
+    spec: ParameterProducerInput, subject: Subject
+) -> RecipeParameterValue:
+    if spec.source == OPERATOR_SOURCE:
+        assert spec.value is not None
+        return spec.value
+    if subject.panel is None:
+        raise InputError(f"parameter {spec.label} requires a panel subject")
+    if spec.source == PANEL_ID_SOURCE:
+        return subject.panel.panel_id
+    if spec.source == PANEL_REFERENCE_LABEL_SOURCE:
+        ref_label = subject.panel.reference_label
+        if ref_label is None:
+            raise InputError(
+                f"parameter {spec.label} requires panel {subject.panel.panel_id} "
+                "to define reference_assembly"
+            )
+        return ref_label
+    raise InputError(f"unsupported parameter source {spec.source!r}")
+
+
+def _check_collection_identifiers(
+    where: str,
+    spec: CollectionProducerInput,
+    identifiers: Sequence[str],
+    subject: Subject,
+) -> None:
+    if not identifiers:
+        raise InputError(f"{where}: a collection must contain at least one element")
+    seen = set()
+    for ident in identifiers:
+        try:
+            _PANEL_MEMBER_LABEL.validate_python(ident)
+        except ValidationError:
+            raise InputError(
+                f"{where}: invalid collection element identifier {ident!r}"
+            ) from None
+        if ident in seen:
+            raise InputError(
+                f"{where}: duplicate collection element identifier {ident!r}"
+            )
+        seen.add(ident)
+    if spec.match_panel_members != "none":
+        if subject.panel is None:
+            raise InputError(f"{where}: match_panel_members requires a panel subject")
+        member_labels = [m.label for m in subject.panel.members]
+        if spec.match_panel_members == "exact" and list(identifiers) != member_labels:
+            raise InputError(
+                f"{where}: element identifiers {list(identifiers)} must match "
+                f"panel members {member_labels} in order"
+            )
+        if spec.match_panel_members == "subset":
+            unknown = sorted(set(identifiers) - set(member_labels))
+            if unknown:
+                raise InputError(
+                    f"{where}: element identifier(s) not in panel "
+                    f"{subject.panel.panel_id}: {', '.join(unknown)}"
+                )
+
+
+def _upstream_dataset_url(upstream: BundleManifest, file: BundleFile) -> str:
+    """Queryless Galaxy display URL for a published upstream bundle file."""
+    return (
+        f"{upstream.galaxy.base_url.rstrip('/')}/api/datasets/{file.dataset_id}/display"
+    )
+
+
+def _resolve_upstream_bundle_outputs(
+    producer: Producer,
+    subject: Subject,
+    bundles_dir: Path,
+    upstream_bundles: Optional[Mapping[str, str]] = None,
+) -> Dict[str, Tuple[BundleManifest, BundleFile]]:
+    """Resolve `source: bundle_output` inputs against published manifests in
+    `bundles_dir` matching the same subject (and panel `membership_sha256`)."""
+    overrides = dict(upstream_bundles or {})
+    bundle_specs = {
+        i.label: i
+        for i in producer.inputs
+        if isinstance(i, DatasetProducerInput) and i.source == BUNDLE_OUTPUT_SOURCE
+    }
+    extra_overrides = sorted(set(overrides) - set(bundle_specs))
+    if extra_overrides:
+        raise InputError(
+            f"--upstream-bundle names input(s) that are not bundle_output "
+            f"inputs of {producer.id} v{producer.version}: {', '.join(extra_overrides)}"
+        )
+
+    resolved: Dict[str, Tuple[BundleManifest, BundleFile]] = {}
+    for label, spec in bundle_specs.items():
+        assert spec.upstream_producer is not None and spec.upstream_role is not None
+        try:
+            candidates = manifests_for_producer(
+                bundles_dir, spec.upstream_producer, subject
+            )
+        except (RegistryError, OSError) as exc:
+            raise InputError(
+                f"input {label}: can't inspect upstream bundles for "
+                f"{spec.upstream_producer}: {exc}"
+            ) from exc
+
+        override_id = overrides.get(label)
+        if override_id is not None:
+            chosen = next((m for m in candidates if m.bundle_id == override_id), None)
+            if chosen is None:
+                raise InputError(
+                    f"input {label}: upstream bundle {override_id} isn't a "
+                    f"matching-composition published {spec.upstream_producer} bundle "
+                    f"for {subject.root_key}"
+                )
+        elif candidates:
+            chosen = candidates[-1]
+        elif spec.optional:
+            continue
+        else:
+            raise InputError(
+                f"input {label}: no matching-composition published "
+                f"{spec.upstream_producer} bundle found for {subject.root_key}"
+            )
+
+        matched_file = next(
+            (f for f in chosen.files if f.role == spec.upstream_role), None
+        )
+        if matched_file is None:
+            raise InputError(
+                f"input {label}: upstream bundle {chosen.bundle_id} has no "
+                f"{spec.upstream_role} output"
+            )
+        resolved[label] = (chosen, matched_file)
+    return resolved
+
+
 def check_subject(
     producer: Producer,
     assemblies: Collection[str],
-    accession: str,
-    compared_to: Optional[str],
+    accession: Optional[str] = None,
+    compared_to: Optional[str] = None,
+    *,
+    panel: Optional[str] = None,
+    panels: Optional[PanelRegistry] = None,
 ) -> Subject:
-    """The bundle's subject, refused unless the producer can have it: both
-    accessions in the BRC catalog, never the same one twice, and a compared
-    assembly exactly when the producer compares two."""
+    """The bundle's subject, refused unless the producer can have it:
+    assembly/compared accessions in the BRC catalog for assembly producers, or
+    a registered panel whose member accessions are all in the catalog for panel
+    producers."""
+    if producer.for_panel:
+        if accession is not None or compared_to is not None:
+            raise InputError(
+                f"{producer.id} v{producer.version} targets a comparative panel; "
+                "pass --panel instead of --assembly/--compare-to"
+            )
+        if panel is None:
+            raise InputError(
+                f"{producer.id} v{producer.version} targets a comparative panel; "
+                "pass --panel"
+            )
+        if panels is None:
+            raise UnknownPanelError(
+                f"panel {panel} can't be resolved without a panel registry"
+            )
+        try:
+            panel_def = panels.get(panel)
+        except UnknownPanel:
+            raise UnknownPanelError(
+                f"panel {panel} isn't registered in the panel registry"
+            ) from None
+        missing_members = [
+            m.accession for m in panel_def.members if m.accession not in assemblies
+        ]
+        if missing_members:
+            raise UnknownAssembly(
+                f"panel {panel} references assembly accession(s) not in the BRC "
+                f"catalog: {', '.join(missing_members)}"
+            )
+        return Subject(panel=panel_def.to_subject())
+
+    if panel is not None:
+        raise InputError(
+            f"{producer.id} v{producer.version} works on an assembly, not a panel"
+        )
+    if accession is None:
+        raise InputError(
+            f"{producer.id} v{producer.version} requires an assembly accession"
+        )
     if accession not in assemblies:
         raise UnknownAssembly(
             f"{accession} isn't an assembly in the BRC catalog; "
@@ -352,73 +568,140 @@ def check_subject(
     return subject
 
 
-def _dataset_inputs(producer: Producer) -> List[DatasetProducerInput]:
-    """Return all inputs when every input is a required single dataset, or
-    raise InputError until panel/collection/parameter publishing lands."""
-    unsupported = [
-        i.label
-        for i in producer.inputs
-        if not isinstance(i, DatasetProducerInput) or i.optional
-    ]
-    if unsupported:
-        raise InputError(
-            f"{producer.id} v{producer.version} has unsupported input(s) "
-            f"{', '.join(unsupported)}"
-        )
-    return [i for i in producer.inputs if isinstance(i, DatasetProducerInput)]
-
-
 def check_run_request(
     producer: Producer,
     assemblies: Collection[str],
-    accession: str,
-    inputs: Mapping[str, str],
+    accession: Optional[str] = None,
+    inputs: Mapping[str, str] = {},
     compared_to: Optional[str] = None,
     *,
     gene_models: Mapping[str, str],
+    panel: Optional[str] = None,
+    panels: Optional[PanelRegistry] = None,
+    collections: Optional[Mapping[str, Sequence[Tuple[str, str]]]] = None,
+    upstream_bundles: Optional[Mapping[str, str]] = None,
+    bundles_dir: Optional[Path] = None,
 ) -> Subject:
     """Everything run checks before asking anything of Galaxy: the subject,
-    that exactly the producer's unbound inputs are given, and that each is
-    a file or a URL a manifest can record. Needs no Galaxy, so a batch can
-    check all its items before running any."""
-    subject = check_subject(producer, assemblies, accession, compared_to)
-    _dataset_inputs(producer)
+    that operator dataset/collection inputs match the producer's unbound
+    inputs (accounting for optional inputs), that every file/URL is recordable,
+    that panel parameter bindings resolve, and that any bundle_output inputs
+    resolve against matching-composition published bundles."""
+    subject = check_subject(
+        producer,
+        assemblies,
+        accession,
+        compared_to,
+        panel=panel,
+        panels=panels,
+    )
+    given_collections = collections or {}
     try:
         bound = bound_inputs(producer, subject, gene_models=gene_models)
     except RegistryError as exc:
         raise InputError(str(exc)) from None
-    given_bound = [
-        spec for spec in producer.inputs if spec.label in bound and spec.label in inputs
-    ]
+
+    dataset_specs = {
+        i.label: i for i in producer.inputs if isinstance(i, DatasetProducerInput)
+    }
+    collection_specs = {
+        i.label: i for i in producer.inputs if isinstance(i, CollectionProducerInput)
+    }
+    param_specs = {
+        i.label: i for i in producer.inputs if isinstance(i, ParameterProducerInput)
+    }
+
+    # Check parameter bindings up front (e.g. panel_reference_label needs a reference).
+    for param_spec in param_specs.values():
+        _expected_parameter_value(param_spec, subject)
+
+    # Check operator dataset inputs against bound, bundle_output, and optional specs.
+    given_bound = [label for label in sorted(bound) if label in inputs]
     if given_bound:
-        spec = sorted(given_bound, key=lambda s: s.label)[0]
+        label = given_bound[0]
+        bound_spec = dataset_specs[label]
         raise InputError(
-            f"input {spec.label} of {producer.id} v{producer.version} is "
-            f"{_bound_of(bound[spec.label][0], spec.source)}, "
+            f"input {bound_spec.label} of {producer.id} v{producer.version} is "
+            f"{_bound_of(bound[bound_spec.label][0], bound_spec.source)}, "
             "fetched from the assembly; don't pass it"
         )
-    expected = {i.label for i in producer.inputs} - set(bound)
-    if set(inputs) != expected:
-        missing = sorted(expected - set(inputs))
-        extra = sorted(set(inputs) - expected)
+    bundle_output_labels = {
+        label
+        for label, spec in dataset_specs.items()
+        if spec.source == BUNDLE_OUTPUT_SOURCE
+    }
+    given_chained = sorted(bundle_output_labels & set(inputs))
+    if given_chained:
+        raise InputError(
+            f"input {given_chained[0]} of {producer.id} v{producer.version} is a "
+            "bundle_output resolved from an upstream bundle; don't pass --input"
+        )
+
+    operator_datasets = {
+        label: spec
+        for label, spec in dataset_specs.items()
+        if label not in bound and spec.source == OPERATOR_SOURCE
+    }
+    required_datasets = {
+        label for label, spec in operator_datasets.items() if not spec.optional
+    }
+    missing_datasets = sorted(required_datasets - set(inputs))
+    extra_datasets = sorted(set(inputs) - set(operator_datasets))
+    if missing_datasets or extra_datasets:
         raise InputError(
             f"{producer.id} v{producer.version} takes inputs "
-            f"{', '.join(sorted(expected))}"
-            + (f"; missing {', '.join(missing)}" if missing else "")
-            + (f"; unknown {', '.join(extra)}" if extra else "")
+            f"{', '.join(sorted(operator_datasets))}"
+            + (f"; missing {', '.join(missing_datasets)}" if missing_datasets else "")
+            + (f"; unknown {', '.join(extra_datasets)}" if extra_datasets else "")
         )
     for label, source in inputs.items():
-        if is_url(source):
-            # Caught here rather than once the run is done, when the
-            # manifest records it.
-            if not _recordable(source):
-                raise InputError(
-                    f"input {label}: a URL can't carry a user name or "
-                    "password, a query or a fragment, since the run's "
-                    "RO-Crate would publish it"
-                )
-        elif not Path(source).is_file():
-            raise InputError(f"input {label}: {source} is neither a file nor a URL")
+        _check_source_path_or_url(f"input {label}", source)
+
+    # Check collection inputs (panel_assembly_fastas auto-bound; operator collections).
+    bound_collections = {
+        label
+        for label, spec in collection_specs.items()
+        if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE
+    }
+    given_bound_cols = sorted(bound_collections & set(given_collections))
+    if given_bound_cols:
+        raise InputError(
+            f"collection {given_bound_cols[0]} of {producer.id} v{producer.version} "
+            "is fetched from panel member assemblies; don't pass it"
+        )
+    operator_collections = {
+        label: spec
+        for label, spec in collection_specs.items()
+        if spec.source == OPERATOR_SOURCE
+    }
+    required_collections = {
+        label for label, spec in operator_collections.items() if not spec.optional
+    }
+    missing_cols = sorted(required_collections - set(given_collections))
+    extra_cols = sorted(set(given_collections) - set(operator_collections))
+    if missing_cols or extra_cols:
+        raise InputError(
+            f"{producer.id} v{producer.version} takes collections "
+            f"{', '.join(sorted(operator_collections))}"
+            + (f"; missing {', '.join(missing_cols)}" if missing_cols else "")
+            + (f"; unknown {', '.join(extra_cols)}" if extra_cols else "")
+        )
+    for label, elements in given_collections.items():
+        col_spec = operator_collections[label]
+        _check_collection_identifiers(
+            f"collection {label}", col_spec, [ident for ident, _ in elements], subject
+        )
+        for ident, source in elements:
+            _check_source_path_or_url(f"collection {label}[{ident}]", source)
+
+    if bundles_dir is not None and (bundle_output_labels or upstream_bundles):
+        _resolve_upstream_bundle_outputs(
+            producer, subject, bundles_dir, upstream_bundles
+        )
+    elif upstream_bundles and not bundle_output_labels:
+        raise InputError(
+            f"{producer.id} v{producer.version} declares no bundle_output inputs"
+        )
     return subject
 
 
@@ -440,6 +723,7 @@ class AssetPublisher:
         clock: Callable[[], float] = time.monotonic,
         *,
         gene_models: Mapping[str, str],
+        panels: Optional[PanelRegistry] = None,
     ):
         self.client = client
         # The BRC catalog's accessions: a bundle is only ever published for
@@ -448,6 +732,7 @@ class AssetPublisher:
         self.gene_models = gene_models
         self.bundles_dir = bundles_dir
         self.assets_dir = assets_dir
+        self._panels = panels
         self.poll_interval = poll_interval
         self.upload_timeout = upload_timeout
         self.invocation_timeout = invocation_timeout
@@ -561,6 +846,79 @@ class AssetPublisher:
                 f"{name} uploaded as {dataset.get('extension')}, not {datatype}"
             )
         return dataset
+
+    def _panel_registry(self) -> PanelRegistry:
+        if self._panels is None:
+            try:
+                self._panels = PanelRegistry.load(self.assets_dir)
+            except (RegistryError, OSError) as exc:
+                raise InputError(f"can't load panel registry: {exc}") from exc
+        return self._panels
+
+    def _create_list_collection(
+        self,
+        history_id: str,
+        name: str,
+        elements: Sequence[Tuple[str, str]],
+    ) -> Dict[str, Any]:
+        """Create a flat `list` HDCA in `history_id` and wait until populated."""
+        created = self.client.post(
+            f"/api/histories/{history_id}/contents/dataset_collections",
+            json={
+                "collection_type": "list",
+                "name": name,
+                "element_identifiers": [
+                    {"name": ident, "src": "hda", "id": dataset_id}
+                    for ident, dataset_id in elements
+                ],
+            },
+        )
+        hdca_id = created["id"]
+
+        def check() -> Optional[Dict[str, Any]]:
+            col: Dict[str, Any] = self.client.get(f"/api/dataset_collections/{hdca_id}")
+            populated = col.get("populated_state")
+            if populated == "failed":
+                msg = col.get("populated_state_message") or ""
+                raise DatasetError(
+                    f"collection {name} ({hdca_id}) failed to populate"
+                    + (f": {msg}" if msg else "")
+                )
+            if populated == "ok":
+                return col
+            return None
+
+        return self._poll(check, self.upload_timeout, f"collection {name} ({hdca_id})")
+
+    def _check_workflow_inputs(self, producer: Producer, workflow_id: str) -> None:
+        """Verify every declared producer input label exists in the imported
+        workflow with the expected step type so Galaxy's `inputs_by: "name"`
+        cannot silently drop a mistyped key."""
+        workflow = self.client.get(f"/api/workflows/{workflow_id}")
+        wf_inputs = (workflow or {}).get("inputs")
+        wf_steps = (workflow or {}).get("steps")
+        if not isinstance(wf_inputs, Mapping) or not isinstance(wf_steps, Mapping):
+            return
+        step_types: Dict[str, str] = {}
+        for step_key, info in wf_inputs.items():
+            if not isinstance(info, Mapping):
+                continue
+            label = info.get("label")
+            step = wf_steps.get(str(step_key)) or wf_steps.get(step_key)
+            if label and isinstance(step, Mapping) and step.get("type"):
+                step_types[str(label)] = str(step["type"])
+        for spec in producer.inputs:
+            expected_type = _STEP_TYPE_FOR_KIND[spec.kind]
+            actual_type = step_types.get(spec.label)
+            if actual_type is None:
+                raise OutputMismatch(
+                    f"workflow {workflow_id} has no input step labelled {spec.label!r}"
+                )
+            if actual_type != expected_type:
+                raise OutputMismatch(
+                    f"workflow {workflow_id} input {spec.label!r} is "
+                    f"{actual_type}, expected {expected_type}"
+                )
 
     def _published_for_recipe(
         self, producer: Producer, accession: str, recipe: str, *, is_panel: bool = False
@@ -726,27 +1084,27 @@ class AssetPublisher:
     def run(
         self,
         producer: Producer,
-        accession: str,
-        inputs: Mapping[str, str],
+        accession: Optional[str] = None,
+        inputs: Mapping[str, str] = {},
         force: bool = False,
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
         compared_to: Optional[str] = None,
+        *,
+        panel: Optional[str] = None,
+        collections: Optional[Mapping[str, Sequence[Tuple[str, str]]]] = None,
+        upstream_bundles: Optional[Mapping[str, str]] = None,
     ) -> RunResult:
-        """Upload the inputs (by label, each a local path or URL) and invoke
-        the producer's workflow on them.
+        """Upload the inputs (datasets and/or list collections) and invoke the
+        producer's workflow on them.
 
         The recipe comes from Galaxy's hashes of the uploaded inputs, so
         nothing is decided until they're in Galaxy. If that recipe is
         already published this stops before invoking anything, unless
         force. The bundle id also names the invocation, so it's only known
         once the workflow is invoked.
-
-        Inputs bound to the assembly (source: assembly_fasta), or to the
-        compared assembly (compared_assembly_fasta, for a producer that
-        compares two), aren't given: Galaxy fetches each from the URL the
-        accession names.
         """
+        panels = self._panel_registry() if producer.for_panel else None
         subject = check_run_request(
             producer,
             self.assemblies,
@@ -754,41 +1112,138 @@ class AssetPublisher:
             inputs,
             compared_to,
             gene_models=self.gene_models,
+            panel=panel,
+            panels=panels,
+            collections=collections,
+            upstream_bundles=upstream_bundles,
+            bundles_dir=self.bundles_dir,
         )
         bound = bound_inputs(producer, subject, gene_models=self.gene_models)
+        upstream_resolved = _resolve_upstream_bundle_outputs(
+            producer, subject, self.bundles_dir, upstream_bundles
+        )
+        given_collections = collections or {}
 
-        name = f"BRC assets: {producer.id} v{producer.version} {accession}"
+        root = subject.root_key
+        name = f"BRC assets: {producer.id} v{producer.version} {root}"
         if subject.compared_to is not None:
             name += f" vs {subject.compared_to}"
         history = self.client.post("/api/histories", json={"name": name})
         history_id = history["id"]
         logger.info("Created history %s", history_id)
 
-        datasets: Dict[str, Dict[str, Any]] = {}
-        for spec in _dataset_inputs(producer):
-            if spec.label in bound:
-                dataset = self._upload(
-                    history_id, bound[spec.label][1], spec.datatype, decompress=True
+        workflow_inputs: Dict[str, Any] = {}
+        digests: Dict[str, RecipeInput] = {}
+        collection_digests: Dict[str, RecipeCollectionInput] = {}
+        parameters: Dict[str, RecipeParameterValue] = {}
+        omitted_inputs: List[str] = []
+
+        for spec in producer.inputs:
+            if isinstance(spec, DatasetProducerInput):
+                if spec.label in bound:
+                    dataset = self._upload(
+                        history_id, bound[spec.label][1], spec.datatype, decompress=True
+                    )
+                    digests[spec.label] = self._recipe_input(spec.label, dataset)
+                elif spec.source == BUNDLE_OUTPUT_SOURCE:
+                    if spec.label not in upstream_resolved:
+                        omitted_inputs.append(spec.label)
+                        continue
+                    upstream_bundle, upstream_file = upstream_resolved[spec.label]
+                    url = _upstream_dataset_url(upstream_bundle, upstream_file)
+                    dataset = self._upload(history_id, url, spec.datatype)
+                    recorded = self._recipe_input(spec.label, dataset)
+                    if (recorded.sha256, recorded.size) != (
+                        upstream_file.sha256,
+                        upstream_file.size,
+                    ):
+                        raise InputError(
+                            f"input {spec.label}: fetched upstream file from "
+                            f"{upstream_bundle.bundle_id} has digest "
+                            f"{recorded.sha256} ({recorded.size} bytes), expected "
+                            f"{upstream_file.sha256} ({upstream_file.size} bytes)"
+                        )
+                    digests[spec.label] = recorded.model_copy(
+                        update={"upstream_bundle_id": upstream_bundle.bundle_id}
+                    )
+                elif spec.label in inputs:
+                    dataset = self._upload(
+                        history_id, inputs[spec.label], spec.datatype
+                    )
+                    digests[spec.label] = self._recipe_input(spec.label, dataset)
+                else:
+                    omitted_inputs.append(spec.label)
+                    continue
+                workflow_inputs[spec.label] = {"id": dataset["id"], "src": "hda"}
+                logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
+            elif isinstance(spec, CollectionProducerInput):
+                if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
+                    assert subject.panel is not None
+                    raw_elements = [
+                        (m.label, assembly_fasta_url(m.accession))
+                        for m in subject.panel.members
+                    ]
+                    decompress = True
+                elif spec.label in given_collections:
+                    raw_elements = list(given_collections[spec.label])
+                    decompress = False
+                else:
+                    omitted_inputs.append(spec.label)
+                    continue
+
+                uploaded_elements: List[Tuple[str, str]] = []
+                element_digests: List[CollectionElementDigest] = []
+                for ident, elem_source in raw_elements:
+                    dataset = self._upload(
+                        history_id, elem_source, spec.datatype, decompress=decompress
+                    )
+                    rec = self._recipe_input(f"{spec.label}[{ident}]", dataset)
+                    uploaded_elements.append((ident, dataset["id"]))
+                    element_digests.append(
+                        CollectionElementDigest(
+                            identifier=ident,
+                            sha256=rec.sha256,
+                            size=rec.size,
+                            source=rec.source,
+                        )
+                    )
+                hdca = self._create_list_collection(
+                    history_id, spec.label, uploaded_elements
                 )
-            else:
-                dataset = self._upload(history_id, inputs[spec.label], spec.datatype)
-            datasets[spec.label] = dataset
-            logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
-        digests = {
-            label: self._recipe_input(label, dataset)
-            for label, dataset in datasets.items()
-        }
-        recipe = recipe_hash(producer.id, producer.version, digests)
+                collection_digests[spec.label] = RecipeCollectionInput(
+                    elements=element_digests
+                )
+                workflow_inputs[spec.label] = {"id": hdca["id"], "src": "hdca"}
+                logger.info(
+                    "Created collection %s (%d elements) as %s",
+                    spec.label,
+                    len(element_digests),
+                    hdca["id"],
+                )
+            elif isinstance(spec, ParameterProducerInput):
+                param_val = _expected_parameter_value(spec, subject)
+                parameters[spec.label] = param_val
+                workflow_inputs[spec.label] = param_val
+
+        omitted_inputs.sort()
+        recipe = recipe_hash(
+            producer.id,
+            producer.version,
+            digests,
+            collections=collection_digests,
+            parameters=parameters,
+            omitted_inputs=omitted_inputs,
+        )
         if not force:
-            self._refuse_published_recipe(producer, accession, recipe)
+            self._refuse_published_recipe(
+                producer, root, recipe, is_panel=subject.is_panel
+            )
 
         workflow_id = self.workflow(producer)
+        self._check_workflow_inputs(producer, workflow_id)
         payload: Dict[str, Any] = {
             "history_id": history_id,
-            "inputs": {
-                label: {"id": dataset["id"], "src": "hda"}
-                for label, dataset in datasets.items()
-            },
+            "inputs": workflow_inputs,
             "inputs_by": "name",
             # Galaxy's default for the API, stated so it can't change under
             # us: refuse to invoke unless every pinned tool version is there.
@@ -807,7 +1262,7 @@ class AssetPublisher:
         bundle = bundle_id(
             producer.id,
             producer.version,
-            accession,
+            root,
             recipe,
             run_hash(self.client.base_url, invocation["id"]),
         )
@@ -817,6 +1272,9 @@ class AssetPublisher:
             history_id=history_id,
             invocation_id=invocation["id"],
             inputs=digests,
+            collections=collection_digests,
+            parameters=parameters,
+            omitted_inputs=omitted_inputs,
         )
 
     # wait
@@ -1029,42 +1487,251 @@ class AssetPublisher:
 
     # publish
 
-    def _invocation_digests(
+    def _collection_input_elements(
+        self,
+        invocation_id: str,
+        spec: CollectionProducerInput,
+        subject: Subject,
+        hdca_id: str,
+    ) -> RecipeCollectionInput:
+        """Read, verify, and digest a flat `list` HDCA input on an invocation."""
+        collection = self.client.get(f"/api/dataset_collections/{hdca_id}")
+        if collection.get("populated_state") != "ok":
+            raise InputError(
+                f"input {spec.label} ({hdca_id}) of invocation {invocation_id} "
+                f"is not populated ({collection.get('populated_state')!r})"
+            )
+        if collection.get("collection_type") != spec.collection_type:
+            raise InputError(
+                f"input {spec.label} ({hdca_id}) of invocation {invocation_id} "
+                f"has collection_type {collection.get('collection_type')!r}, "
+                f"expected {spec.collection_type!r}"
+            )
+        parent_id = collection.get("collection_id")
+        if parent_id:
+            elements = self._collection_contents(hdca_id, str(parent_id))
+        else:
+            elements = list(collection.get("elements") or [])
+        if not elements:
+            raise InputError(
+                f"input {spec.label} ({hdca_id}) of invocation {invocation_id} is empty"
+            )
+
+        parsed: List[Tuple[str, Mapping[str, Any], CollectionElementDigest]] = []
+        for elem in elements:
+            obj = elem.get("object") or {}
+            elem_type = elem.get("element_type") or (
+                "dataset_collection"
+                if obj.get("collection_type") is not None
+                else "hda"
+            )
+            if elem_type == "dataset_collection":
+                raise InputError(
+                    f"input {spec.label} ({hdca_id}) contains a nested collection; "
+                    "only flat list collections are supported"
+                )
+            ident = elem.get("element_identifier")
+            if not isinstance(ident, str) or not ident:
+                raise InputError(
+                    f"input {spec.label} ({hdca_id}) has an element without an "
+                    "identifier"
+                )
+            hda_id = obj.get("id") or elem.get("hda_id")
+            if not hda_id:
+                raise InputError(
+                    f"input {spec.label} ({hdca_id}) element {ident!r} has no HDA id"
+                )
+            dataset = self._dataset(str(hda_id))
+            rec = self._recipe_input(f"{spec.label}[{ident}]", dataset)
+            parsed.append(
+                (
+                    ident,
+                    dataset,
+                    CollectionElementDigest(
+                        identifier=ident,
+                        sha256=rec.sha256,
+                        size=rec.size,
+                        source=rec.source,
+                    ),
+                )
+            )
+
+        identifiers = [ident for ident, _, _ in parsed]
+        _check_collection_identifiers(f"input {spec.label}", spec, identifiers, subject)
+
+        if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
+            assert subject.panel is not None
+            members = subject.panel.members
+            if len(parsed) != len(members):
+                raise InputError(
+                    f"input {spec.label} ({hdca_id}) has {len(parsed)} element(s), "
+                    f"but panel {subject.panel.panel_id} has {len(members)}"
+                )
+            for (ident, elem_dataset, _), member in zip(parsed, members, strict=True):
+                expected_url = assembly_fasta_url(member.accession)
+                sources = _primary_sources(elem_dataset)
+                if ident != member.label or sources != [expected_url]:
+                    raise InputError(
+                        f"input {spec.label} ({hdca_id}) element {ident!r} "
+                        f"should be {member.label!r} fetched from {expected_url}, "
+                        "but Galaxy has it from "
+                        f"{', '.join(map(_shown, sources)) or 'an uploaded file'}"
+                    )
+
+        return RecipeCollectionInput(elements=[digest for _, _, digest in parsed])
+
+    def _match_upstream_bundle(
+        self,
+        spec: DatasetProducerInput,
+        subject: Subject,
+        recorded: RecipeInput,
+        upstream_bundles: Optional[Mapping[str, str]],
+    ) -> str:
+        assert spec.upstream_producer is not None and spec.upstream_role is not None
+        try:
+            candidates = manifests_for_producer(
+                self.bundles_dir, spec.upstream_producer, subject
+            )
+        except (RegistryError, OSError) as exc:
+            raise InputError(
+                f"input {spec.label}: can't inspect upstream bundles for "
+                f"{spec.upstream_producer}: {exc}"
+            ) from exc
+
+        override_id = (upstream_bundles or {}).get(spec.label)
+        if override_id is not None:
+            candidates = [m for m in candidates if m.bundle_id == override_id]
+            if not candidates:
+                raise InputError(
+                    f"input {spec.label}: upstream bundle {override_id} isn't a "
+                    f"matching-composition published {spec.upstream_producer} bundle "
+                    f"for {subject.root_key}"
+                )
+
+        for candidate in reversed(candidates):
+            matched_file = next(
+                (f for f in candidate.files if f.role == spec.upstream_role), None
+            )
+            if matched_file is not None and (
+                matched_file.sha256,
+                matched_file.size,
+            ) == (recorded.sha256, recorded.size):
+                return candidate.bundle_id
+
+        raise InputError(
+            f"input {spec.label} ({recorded.sha256[:12]}): doesn't match the "
+            f"{spec.upstream_role} output of any matching-composition published "
+            f"{spec.upstream_producer} bundle for {subject.root_key}"
+        )
+
+    def _invocation_recipe(
         self,
         producer: Producer,
         subject: Subject,
         invocation: Mapping[str, Any],
-    ) -> Dict[str, RecipeInput]:
-        """The invocation's input digests, by the producer's input labels.
+        upstream_bundles: Optional[Mapping[str, str]] = None,
+    ) -> Recipe:
+        """Build and verify the invocation's full typed Recipe.
 
-        The invocation must have been given exactly the producer's inputs
-        and nothing else: an extra (optional) input, an input parameter or
-        a tool parameter set at invocation would change the outputs without
-        changing the recipe. An input bound to the assembly, or to the
-        compared assembly, must have been fetched from exactly the URL that
-        accession names.
+        The invocation must have been given exactly the producer's declared
+        inputs and parameters (allowing optional data/collection inputs to be
+        omitted) and no invocation-time tool-step parameter overrides.
         """
-        _dataset_inputs(producer)
+        dataset_specs = {
+            i.label: i for i in producer.inputs if isinstance(i, DatasetProducerInput)
+        }
+        collection_specs = {
+            i.label: i
+            for i in producer.inputs
+            if isinstance(i, CollectionProducerInput)
+        }
+        param_specs = {
+            i.label: i for i in producer.inputs if isinstance(i, ParameterProducerInput)
+        }
+        overrides = dict(upstream_bundles or {})
+        bundle_output_labels = {
+            label
+            for label, spec in dataset_specs.items()
+            if spec.source == BUNDLE_OUTPUT_SOURCE
+        }
+        extra_overrides = sorted(set(overrides) - bundle_output_labels)
+        if extra_overrides:
+            raise InputError(
+                f"--upstream-bundle names input(s) that are not bundle_output "
+                f"inputs of {producer.id} v{producer.version}: "
+                f"{', '.join(extra_overrides)}"
+            )
+
         entries = list((invocation.get("inputs") or {}).values())
         refs = {entry.get("label"): entry for entry in entries}
-        expected = {i.label for i in producer.inputs}
-        if len(entries) != len(refs) or set(refs) != expected:
+        all_data_labels = set(dataset_specs) | set(collection_specs)
+        optional_labels = {
+            *(label for label, s in dataset_specs.items() if s.optional),
+            *(label for label, s in collection_specs.items() if s.optional),
+        }
+        required_labels = all_data_labels - optional_labels
+        actual_labels = set(refs)
+        if (
+            len(entries) != len(refs)
+            or not required_labels.issubset(actual_labels)
+            or not actual_labels.issubset(all_data_labels)
+        ):
             raise InputError(
                 f"invocation {invocation['id']} has inputs "
                 f"{', '.join(sorted(str(k) for k in refs))}, but "
                 f"{producer.id} v{producer.version} takes exactly "
-                f"{', '.join(sorted(expected))}"
+                f"{', '.join(sorted(all_data_labels))}"
             )
-        parameters = invocation.get("input_step_parameters") or {}
-        if parameters:
-            labels = sorted(
-                str(p.get("label") if isinstance(p, dict) else key)
-                for key, p in parameters.items()
-            )
-            raise InputError(
-                f"invocation {invocation['id']} was given input parameters "
-                f"{', '.join(labels)}; {producer.id} v{producer.version} takes none"
-            )
+        omitted_inputs = sorted(all_data_labels - actual_labels)
+
+        raw_parameters = invocation.get("input_step_parameters") or {}
+        if not param_specs:
+            if raw_parameters:
+                labels = sorted(
+                    str(p.get("label") if isinstance(p, dict) else key)
+                    for key, p in raw_parameters.items()
+                )
+                raise InputError(
+                    f"invocation {invocation['id']} was given input parameters "
+                    f"{', '.join(labels)}; {producer.id} v{producer.version} takes none"
+                )
+            recorded_params: Dict[str, RecipeParameterValue] = {}
+        else:
+            actual_params: Dict[str, Any] = {}
+            for key, entry in raw_parameters.items():
+                if not isinstance(entry, Mapping) or "label" not in entry:
+                    raise InputError(
+                        f"invocation {invocation['id']} has malformed input parameter "
+                        f"{key!r}"
+                    )
+                label = str(entry["label"])
+                if label in actual_params:
+                    raise InputError(
+                        f"invocation {invocation['id']} has duplicate input parameter "
+                        f"label {label!r}"
+                    )
+                actual_params[label] = entry.get("parameter_value")
+            if set(actual_params) != set(param_specs):
+                raise InputError(
+                    f"invocation {invocation['id']} has input parameters "
+                    f"{', '.join(sorted(actual_params))}, but "
+                    f"{producer.id} v{producer.version} declares "
+                    f"{', '.join(sorted(param_specs))}"
+                )
+            recorded_params = {}
+            for label, param_spec in param_specs.items():
+                expected_val = _expected_parameter_value(param_spec, subject)
+                actual_val = actual_params[label]
+                if type(actual_val) is not type(expected_val) or (
+                    actual_val != expected_val
+                ):
+                    raise InputError(
+                        f"invocation {invocation['id']}: parameter {label} is "
+                        f"{actual_val!r}, but {producer.id} v{producer.version} "
+                        f"expects {expected_val!r}"
+                    )
+                recorded_params[label] = expected_val
+
         # Tool parameters set at invocation time (Galaxy's step
         # `parameters`) aren't on the invocation, only on its saved request.
         request = self.client.get(f"/api/invocations/{invocation['id']}/request")
@@ -1075,31 +1742,71 @@ class AssetPublisher:
                 f"steps {', '.join(sorted(map(str, overridden)))}; "
                 f"{producer.id} v{producer.version} runs its workflow as pinned"
             )
+
         try:
             bound = bound_inputs(producer, subject, gene_models=self.gene_models)
         except RegistryError as exc:
             raise InputError(str(exc)) from None
-        digests = {}
-        for spec in producer.inputs:
-            ref = refs[spec.label]
+
+        digests: Dict[str, RecipeInput] = {}
+        for label, ds_spec in dataset_specs.items():
+            if label not in refs:
+                continue
+            ref = refs[label]
             if ref.get("src") != "hda":
                 raise InputError(
-                    f"input {spec.label} is a {ref.get('src')}, not a dataset"
+                    f"input {ds_spec.label} is a {ref.get('src')}, not a dataset"
                 )
             dataset = self._dataset(ref["id"])
-            if spec.label in bound:
-                bound_acc, url = bound[spec.label]
+            if ds_spec.label in bound:
+                bound_acc, url = bound[ds_spec.label]
                 sources = _primary_sources(dataset)
                 if sources != [url]:
                     raise InputError(
-                        f"input {spec.label} ({ref['id']}) of invocation "
+                        f"input {ds_spec.label} ({ref['id']}) of invocation "
                         f"{invocation['id']} should have been fetched from "
-                        f"{url}, {_bound_of(bound_acc, spec.source)}, "
+                        f"{url}, {_bound_of(bound_acc, ds_spec.source)}, "
                         "but Galaxy has it from "
                         f"{', '.join(map(_shown, sources)) or 'an uploaded file'}"
                     )
-            digests[spec.label] = self._recipe_input(spec.label, dataset)
-        return digests
+            recorded = self._recipe_input(ds_spec.label, dataset)
+            if ds_spec.source == BUNDLE_OUTPUT_SOURCE:
+                upstream_id = self._match_upstream_bundle(
+                    ds_spec, subject, recorded, overrides
+                )
+                recorded = recorded.model_copy(
+                    update={"upstream_bundle_id": upstream_id}
+                )
+            digests[ds_spec.label] = recorded
+
+        collections: Dict[str, RecipeCollectionInput] = {}
+        for label, col_spec in collection_specs.items():
+            if label not in refs:
+                continue
+            ref = refs[label]
+            if ref.get("src") != "hdca":
+                raise InputError(
+                    f"input {col_spec.label} is a {ref.get('src')}, not a collection"
+                )
+            collections[col_spec.label] = self._collection_input_elements(
+                invocation["id"], col_spec, subject, ref["id"]
+            )
+
+        r_hash = recipe_hash(
+            producer.id,
+            producer.version,
+            digests,
+            collections=collections,
+            parameters=recorded_params,
+            omitted_inputs=omitted_inputs,
+        )
+        return Recipe(
+            inputs=digests,
+            collections=collections,
+            parameters=recorded_params,
+            omitted_inputs=omitted_inputs,
+            recipe_hash=r_hash,
+        )
 
     def _check_workflow(
         self, producer: Producer, invocation: Mapping[str, Any]
@@ -1327,10 +2034,13 @@ class AssetPublisher:
     def publish(
         self,
         producer: Producer,
-        accession: str,
-        invocation_id: str,
+        accession: Optional[str] = None,
+        invocation_id: str = "",
         force: bool = False,
         compared_to: Optional[str] = None,
+        *,
+        panel: Optional[str] = None,
+        upstream_bundles: Optional[Mapping[str, str]] = None,
     ) -> PublishResult:
         """Check, make public and record an invocation's outputs, and write
         the bundle's manifest.
@@ -1349,15 +2059,25 @@ class AssetPublisher:
         is held from the recipe check to the manifest, and a second publish
         is refused with PublishInProgress while it's held.
         """
-        subject = check_subject(producer, self.assemblies, accession, compared_to)
+        panels = self._panel_registry() if producer.for_panel else None
+        subject = check_subject(
+            producer,
+            self.assemblies,
+            accession,
+            compared_to,
+            panel=panel,
+            panels=panels,
+        )
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
-        digests = self._invocation_digests(producer, subject, invocation)
-        recipe = recipe_hash(producer.id, producer.version, digests)
+        recipe_obj = self._invocation_recipe(
+            producer, subject, invocation, upstream_bundles=upstream_bundles
+        )
+        recipe = recipe_obj.recipe_hash
         bundle = bundle_id(
             producer.id,
             producer.version,
-            accession,
+            subject.root_key,
             recipe,
             run_hash(self.client.base_url, invocation_id),
         )
@@ -1370,8 +2090,7 @@ class AssetPublisher:
                 producer,
                 subject,
                 invocation,
-                digests,
-                recipe,
+                recipe_obj,
                 bundle,
                 force,
             )
@@ -1379,12 +2098,16 @@ class AssetPublisher:
     def run_and_publish(
         self,
         producer: Producer,
-        accession: str,
-        inputs: Mapping[str, str],
+        accession: Optional[str] = None,
+        inputs: Mapping[str, str] = {},
         force: bool = False,
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
         compared_to: Optional[str] = None,
+        *,
+        panel: Optional[str] = None,
+        collections: Optional[Mapping[str, Sequence[Tuple[str, str]]]] = None,
+        upstream_bundles: Optional[Mapping[str, str]] = None,
     ) -> PublishResult:
         """run, then publish the invocation it started: what the CLI's run
         does."""
@@ -1396,6 +2119,9 @@ class AssetPublisher:
             intermediate_object_store_id=intermediate_object_store_id,
             outputs_object_store_id=outputs_object_store_id,
             compared_to=compared_to,
+            panel=panel,
+            collections=collections,
+            upstream_bundles=upstream_bundles,
         )
         return self.publish(
             producer,
@@ -1403,6 +2129,8 @@ class AssetPublisher:
             started.invocation_id,
             force=force,
             compared_to=compared_to,
+            panel=panel,
+            upstream_bundles=upstream_bundles,
         )
 
     def _publish(
@@ -1410,13 +2138,13 @@ class AssetPublisher:
         producer: Producer,
         subject: Subject,
         invocation: Mapping[str, Any],
-        digests: Dict[str, RecipeInput],
-        recipe: str,
+        recipe_obj: Recipe,
         bundle: str,
         force: bool,
     ) -> PublishResult:
         invocation_id = invocation["id"]
         accession = subject.root_key
+        recipe = recipe_obj.recipe_hash
         path = bundle_path(
             self.bundles_dir, accession, bundle, is_panel=subject.is_panel
         )
@@ -1476,13 +2204,16 @@ class AssetPublisher:
 
         properties = self._extract_properties(producer, files)
         ro_crate = self._ro_crate(invocation, properties, producer.properties)
+        schema_version: int = (
+            2 if (subject.is_panel or recipe_obj.uses_v2_features) else 1
+        )
         manifest = BundleManifest(
-            schema_version=1,
+            schema_version=schema_version,  # type: ignore[arg-type]
             bundle_id=bundle,
             published_at=datetime.now(timezone.utc),
             producer=ManifestProducer(id=producer.id, version=producer.version),
             subject=subject,
-            recipe=Recipe(inputs=digests, recipe_hash=recipe),
+            recipe=recipe_obj,
             galaxy=GalaxyRun(
                 base_url=self.client.base_url,
                 invocation_id=invocation_id,

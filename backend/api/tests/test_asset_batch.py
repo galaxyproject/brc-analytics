@@ -77,18 +77,17 @@ def producer():
 
 @pytest.fixture
 def comparison_producer(producer):
-    """The pilot producer with its reads swapped for the compared assembly's
-    genome, as in the publisher's tests."""
+    """A comparison producer backed by genome-alignment's two-input workflow,
+    as in the publisher's tests."""
     data = producer.model_dump()
+    data["workflow"] = {"file": "workflows/genome-alignment.gxwf.yml"}
     data["inputs"] = [
-        i
-        if i["label"] == "genome"
-        else {
+        {"label": "target", "datatype": "fasta", "source": "assembly_fasta"},
+        {
             "label": "query",
             "datatype": "fasta",
             "source": "compared_assembly_fasta",
-        }
-        for i in data["inputs"]
+        },
     ]
     return Producer.model_validate(data)
 

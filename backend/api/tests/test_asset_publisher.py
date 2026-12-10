@@ -377,18 +377,26 @@ class FakeGalaxy:
             for label in self.outputs
             if label not in self.missing_outputs
         }
+        data_inputs = {}
+        param_inputs = dict(self.input_step_parameters)
+        combined = {**payload["inputs"], **self.extra_invocation_inputs}
+        for n, (label, val) in enumerate(sorted(combined.items())):
+            if isinstance(val, dict) and "id" in val:
+                data_inputs[str(n)] = {
+                    "id": val["id"],
+                    "label": label,
+                    "src": val.get("src", "hda"),
+                }
+            else:
+                param_inputs[str(n)] = {
+                    "label": label,
+                    "parameter_value": val,
+                }
         self.invocations[invocation_id] = {
             "history_id": history_id,
             "id": invocation_id,
-            "inputs": {
-                str(n): {"id": ref["id"], "label": label, "src": "hda"}
-                for n, (label, ref) in enumerate(
-                    sorted(
-                        {**payload["inputs"], **self.extra_invocation_inputs}.items()
-                    )
-                )
-            },
-            "input_step_parameters": dict(self.input_step_parameters),
+            "inputs": data_inputs,
+            "input_step_parameters": param_inputs,
             "messages": [],
             # What /request answers: the run's saved invocation request.
             "request": {
@@ -520,6 +528,44 @@ class FakeGalaxy:
                 return httpx.Response(200, json={})
             return httpx.Response(200, json=self.show_dataset(dataset_id))
 
+        match = re.fullmatch(r"/api/histories/(\w+)/contents/dataset_collections", path)
+        if match and method == "POST":
+            history_id = match.group(1)
+            body = json.loads(request.content)
+            hdca_id = self.new_id()
+            col_id = self.new_id()
+            elements = []
+            for elem in body["element_identifiers"]:
+                src_ds = self.datasets[elem["id"]]
+                # Mirror Galaxy's default copy_elements=True: new HDA id
+                # sharing underlying dataset content and provenance sources.
+                copied_id = self.add_dataset(
+                    src_ds["content"],
+                    src_ds["extension"],
+                    history_id,
+                    index=src_ds["index"],
+                    name=src_ds["name"],
+                    sources=[s["source_uri"] for s in src_ds["sources"]],
+                )
+                self.datasets[copied_id]["state"] = "ok"
+                elements.append(
+                    {
+                        "id": self.new_id(),
+                        "element_identifier": elem["name"],
+                        "element_type": "hda",
+                        "object": {"id": copied_id, "state": "ok"},
+                    }
+                )
+            self.collections[hdca_id] = {
+                "id": hdca_id,
+                "collection_id": col_id,
+                "collection_type": body["collection_type"],
+                "name": body.get("name"),
+                "populated_state": "ok",
+            }
+            self.collection_contents[(hdca_id, col_id)] = elements
+            return httpx.Response(200, json=self.collections[hdca_id])
+
         if (method, path) == ("GET", "/api/workflows"):
             if self.on_workflow_lookup:
                 self.on_workflow_lookup()
@@ -530,6 +576,36 @@ class FakeGalaxy:
             stored["owner"] = self.username
             stored["instance"] = self.new_id()
             stored["versions"] = 1
+            wf_inputs: dict = {}
+            wf_steps: dict = {}
+            raw_inputs = document.get("inputs") or {}
+            items = (
+                list(raw_inputs.items())
+                if isinstance(raw_inputs, dict)
+                else [
+                    (
+                        (e.get("label") or e.get("id")) if isinstance(e, dict) else e,
+                        e if isinstance(e, dict) else {},
+                    )
+                    for e in raw_inputs
+                ]
+            )
+            for idx, (label, spec) in enumerate(items):
+                if isinstance(spec, dict):
+                    label = spec.get("label") or label
+                    raw_type = spec.get("type", "data")
+                else:
+                    raw_type = "data"
+                if raw_type == "collection":
+                    step_type = "data_collection_input"
+                elif raw_type in {"string", "int", "integer", "boolean", "float"}:
+                    step_type = "parameter_input"
+                else:
+                    step_type = "data_input"
+                wf_inputs[str(idx)] = {"label": label, "value": "", "uuid": None}
+                wf_steps[str(idx)] = {"id": idx, "type": step_type}
+            stored["inputs"] = wf_inputs
+            stored["steps"] = wf_steps
             self.imported.append(document)
             self.workflows.append(stored)
             return httpx.Response(200, json=stored)
@@ -544,9 +620,14 @@ class FakeGalaxy:
                 ],
             )
         match = re.fullmatch(r"/api/workflows/(\w+)", path)
-        if match and request.url.params.get("instance") == "true":
+        if match:
+            if request.url.params.get("instance") == "true":
+                for stored in self.workflows:
+                    if stored["instance"] == match.group(1):
+                        return httpx.Response(200, json=stored)
+                return httpx.Response(404, json={"err_msg": "no such workflow"})
             for stored in self.workflows:
-                if stored["instance"] == match.group(1):
+                if stored["id"] == match.group(1):
                     return httpx.Response(200, json=stored)
             return httpx.Response(404, json={"err_msg": "no such workflow"})
         match = re.fullmatch(r"/api/workflows/(\w+)/invocations", path)
@@ -2358,18 +2439,17 @@ COMPARISON_CATALOG = CATALOG | {THIRD_ACCESSION}
 
 @pytest.fixture
 def comparison_producer(producer):
-    """The pilot producer with its reads swapped for the compared assembly's
-    genome; the fake Galaxy runs it like the pilot."""
+    """A comparison producer backed by genome-alignment's two-input workflow,
+    producing the pilot outputs so the default fake Galaxy runs it."""
     data = producer.model_dump()
+    data["workflow"] = {"file": "workflows/genome-alignment.gxwf.yml"}
     data["inputs"] = [
-        i
-        if i["label"] == "genome"
-        else {
+        {"label": "target", "datatype": "fasta", "source": "assembly_fasta"},
+        {
             "label": "query",
             "datatype": "fasta",
             "source": "compared_assembly_fasta",
-        }
-        for i in data["inputs"]
+        },
     ]
     return Producer.model_validate(data)
 
@@ -2396,7 +2476,7 @@ def input_dataset(galaxy, invocation_id, label):
 def test_genome_inputs_include_the_compared_genome(comparison_producer):
     subject = Subject(assembly=ACCESSION, compared_to=OTHER_ACCESSION)
     assert genome_inputs(comparison_producer, subject) == {
-        "genome": (ACCESSION, assembly_fasta_url(ACCESSION)),
+        "target": (ACCESSION, assembly_fasta_url(ACCESSION)),
         "query": (OTHER_ACCESSION, assembly_fasta_url(OTHER_ACCESSION)),
     }
     with pytest.raises(RegistryError, match="name the other assembly"):
@@ -2418,7 +2498,7 @@ def test_run_and_publish_a_comparison(galaxy, comparison_producer, bundles_dir):
     assert galaxy.history_names == [
         f"BRC assets: read-coverage v1 {ACCESSION} vs {OTHER_ACCESSION}"
     ]
-    for label, accession in [("genome", ACCESSION), ("query", OTHER_ACCESSION)]:
+    for label, accession in [("target", ACCESSION), ("query", OTHER_ACCESSION)]:
         dataset = input_dataset(galaxy, started.invocation_id, label)
         url = assembly_fasta_url(accession)
         assert [s["source_uri"] for s in dataset["sources"]] == [url]
@@ -2624,7 +2704,7 @@ def test_publish_checks_the_compared_genomes_source(
     assert galaxy.made_public == []
 
 
-@pytest.mark.parametrize("label", ["genome", "query"])
+@pytest.mark.parametrize("label", ["target", "query"])
 @pytest.mark.parametrize(
     "uri",
     [
@@ -3086,7 +3166,7 @@ def test_wait_fails_fast_on_paused_subworkflow_job(galaxy, bundles_dir):
     assert galaxy.job_polls == 2
 
 
-def test_publisher_rejects_non_dataset_or_optional_inputs_before_pr1b(
+def test_publisher_rejects_operator_input_for_fixed_parameter(
     galaxy, producer, inputs, bundles_dir
 ):
     data = producer.model_dump()
@@ -3100,7 +3180,7 @@ def test_publisher_rejects_non_dataset_or_optional_inputs_before_pr1b(
     )
     param_producer = Producer.model_validate(data)
     pub = make_publisher(galaxy, bundles_dir)
-    with pytest.raises(InputError, match="unsupported input"):
+    with pytest.raises(InputError, match="unknown threads"):
         pub.run(
             param_producer, ACCESSION, {**inputs, "threads": "https://example.org/t"}
         )

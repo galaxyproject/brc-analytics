@@ -176,6 +176,33 @@ def manifests_for_subject(
     return sorted(found, key=lambda m: m.published_at)
 
 
+def manifests_for_producer(
+    bundles_dir: Path, producer_id: str, subject: Subject
+) -> List[BundleManifest]:
+    """Published manifests of any version of `producer_id` for `subject`,
+    ordered oldest/lowest-version first. For panel subjects, matches on
+    `(panel_id, membership_sha256)` so upstream resolution rejects
+    mixed-composition chains while tolerating cosmetic metadata edits."""
+    prefix = f"{producer_id}-v"
+    found: List[BundleManifest] = []
+    for path in _named(subject_dir(bundles_dir, subject), prefix):
+        manifest = load_manifest(path)
+        if manifest.producer.id != producer_id:
+            continue
+        if subject.panel is not None:
+            if (
+                manifest.subject.panel is None
+                or manifest.subject.panel.panel_id != subject.panel.panel_id
+                or manifest.subject.panel.membership_sha256
+                != subject.panel.membership_sha256
+            ):
+                continue
+        elif manifest.subject != subject:
+            continue
+        found.append(manifest)
+    return sorted(found, key=lambda m: (m.producer.version, m.published_at))
+
+
 def _dump_manifest(manifest: BundleManifest) -> str:
     """Serialize a manifest cleanly, keeping schema_version 1 byte-identical to
     earlier manifests by omitting empty/absent v2 and optional fields."""

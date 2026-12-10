@@ -1293,7 +1293,7 @@ def test_invocation_digests_turns_a_missing_donor_gtf_into_an_input_error():
     ) as client:
         publisher = AssetPublisher(client, assemblies={TARGET, DONOR}, gene_models={})
         with pytest.raises(InputError, match="no geneModelUrl"):
-            publisher._invocation_digests(
+            publisher._invocation_recipe(
                 producer, Subject(assembly=TARGET, compared_to=DONOR), invocation
             )
 
