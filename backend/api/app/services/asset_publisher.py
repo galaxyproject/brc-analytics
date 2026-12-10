@@ -83,7 +83,12 @@ from app.models.assets import (
     run_hash,
 )
 from app.models.galaxy import TERMINAL_JOB_STATES, GalaxyJobState
-from app.services.asset_crate import CrateError, property_value_entities, strip_crate
+from app.services.asset_crate import (
+    CrateError,
+    property_value_entities,
+    strip_crate,
+    upstream_bundle_entities,
+)
 from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
 from app.services.asset_panels import PanelRegistry, UnknownPanel
 from app.services.asset_properties import EXTRACTORS, PropertyExtractionError
@@ -2059,11 +2064,13 @@ class AssetPublisher:
         invocation: Mapping[str, Any],
         properties: Optional[Mapping[str, PropertyValue]] = None,
         property_specs: Sequence[ProducerProperty] = (),
+        recipe_inputs: Optional[Mapping[str, RecipeInput]] = None,
     ) -> BundleFile:
         """Export the invocation's Workflow Run RO-Crate, strip its jobs'
-        internals, attach any bundle properties as PropertyValue nodes,
-        upload it back into its history, and check Galaxy has the stripped
-        bytes. Making it public is left to the caller, with everything else."""
+        internals, attach any bundle properties and upstream bundle provenance
+        as PropertyValue nodes, upload it back into its history, and check
+        Galaxy has the stripped bytes. Making it public is left to the caller,
+        with everything else."""
         invocation_id = invocation["id"]
         request = self.client.post(
             f"/api/invocations/{invocation_id}/prepare_store_download",
@@ -2089,11 +2096,11 @@ class AssetPublisher:
             exported = Path(workdir) / "exported.zip"
             self.client.download(f"/api/short_term_storage/{storage_id}", exported)
             local = Path(workdir) / RO_CRATE_FILENAME
-            entities = (
-                property_value_entities(properties, property_specs)
-                if properties is not None
-                else ()
-            )
+            entities: List[Dict[str, Any]] = []
+            if properties is not None:
+                entities.extend(property_value_entities(properties, property_specs))
+            if recipe_inputs:
+                entities.extend(upstream_bundle_entities(recipe_inputs))
             try:
                 strip_crate(exported, local, extra_entities=entities)
             except CrateError as exc:
@@ -2290,7 +2297,12 @@ class AssetPublisher:
             logger.info("Hashed %s (%s)", output.filename, dataset_id)
 
         properties = self._extract_properties(producer, files)
-        ro_crate = self._ro_crate(invocation, properties, producer.properties)
+        ro_crate = self._ro_crate(
+            invocation,
+            properties,
+            producer.properties,
+            recipe_inputs=recipe_obj.inputs,
+        )
         schema_version: int = (
             2 if (subject.is_panel or recipe_obj.uses_v2_features) else 1
         )

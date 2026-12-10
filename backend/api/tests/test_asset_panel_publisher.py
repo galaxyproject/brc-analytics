@@ -2,7 +2,9 @@
 panel-bound workflow parameters, optional inputs, bundle_output chains, the
 vendored comparative-panel-qc v1 producer, and panel CLI flags."""
 
+import io
 import json
+import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -596,6 +598,36 @@ def test_bundle_output_chain_auto_override_and_mixed_composition_refusal(
         panels=panels_v1,
     )
     galaxy.outputs = {"result": (b"og\tsites\nOG1\t3\n", "tabular")}
+    crate_buf = io.BytesIO()
+    with zipfile.ZipFile(crate_buf, "w") as zf:
+        zf.writestr("jobs_attrs.txt", "[]")
+        zf.writestr("datasets_attrs.txt", "[]")
+        zf.writestr(
+            "ro-crate-metadata.json",
+            json.dumps(
+                {
+                    "@context": "https://w3id.org/ro/crate/1.1/context",
+                    "@graph": [
+                        {
+                            "@id": "ro-crate-metadata.json",
+                            "@type": "CreativeWork",
+                            "about": {"@id": "./"},
+                        },
+                        {
+                            "@id": "./",
+                            "@type": "Dataset",
+                            "mainEntity": {"@id": "workflows/down.gxwf.yml"},
+                        },
+                        {
+                            "@id": "#invocation-1",
+                            "@type": "CreateAction",
+                            "instrument": {"@id": "workflows/down.gxwf.yml"},
+                        },
+                    ],
+                }
+            ),
+        )
+    galaxy.crate = crate_buf.getvalue()
     down_res = pub_chain.run_and_publish(
         down_prod,
         panel="p-vivax",
@@ -604,6 +636,22 @@ def test_bundle_output_chain_auto_override_and_mixed_composition_refusal(
     assert down_res.manifest.recipe.inputs["QC matrix"].upstream_bundle_id == (
         up1.manifest.bundle_id
     )
+    crate_bytes = galaxy.datasets[down_res.manifest.ro_crate.dataset_id]["content"]
+    with zipfile.ZipFile(io.BytesIO(crate_bytes)) as zf:
+        crate_meta = json.loads(zf.read("ro-crate-metadata.json"))
+    by_id = {node["@id"]: node for node in crate_meta["@graph"]}
+    expected_ref_id = "#brc-upstream-bundle-QC%20matrix"
+    assert {"@id": expected_ref_id} in by_id["#invocation-1"].get(
+        "additionalProperty", []
+    )
+    assert by_id[expected_ref_id] == {
+        "@id": expected_ref_id,
+        "@type": "PropertyValue",
+        "name": "upstream_bundle_id",
+        "propertyID": "QC matrix",
+        "value": up1.manifest.bundle_id,
+        "description": "Upstream asset bundle ID for workflow input QC matrix.",
+    }
     # Full catalog strict load verifies the 2-step chain!
     reg = ProducerRegistry([up_prod, down_prod])
     catalog = AssetCatalog.load(

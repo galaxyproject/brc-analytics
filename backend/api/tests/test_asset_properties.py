@@ -44,6 +44,7 @@ from app.services.asset_crate import (
     inject_crate_properties,
     property_value_entities,
     strip_crate,
+    upstream_bundle_entities,
 )
 from app.services.asset_galaxy import GalaxyClient
 from app.services.asset_properties import (
@@ -970,6 +971,38 @@ def test_strip_crate_requires_root_metadata_for_properties(tmp_path):
         strip_crate(exported, tmp_path / "ro-crate.zip", _outcome_entities())
     # Without properties to record, a crate with no root metadata is fine.
     strip_crate(exported, tmp_path / "plain.zip")
+
+
+def test_strip_crate_injects_upstream_bundle_entities_with_properties(tmp_path):
+    exported = tmp_path / "exported.zip"
+    stripped = tmp_path / "ro-crate.zip"
+    _make_ro_crate_zip(exported)
+    spec = ProducerProperty(name="outcome", type="string", description="Outcome")
+    recipe_inputs = {
+        "plain": RecipeInput(sha256="1" * 64, size=10, source="plain.fa"),
+        "QC matrix": RecipeInput(
+            sha256="2" * 64,
+            size=20,
+            source="https://galaxy.test/api/datasets/d1/display",
+            upstream_bundle_id="panel-qc-v1-p-vivax-abcd-1234",
+        ),
+    }
+    entities = [
+        *property_value_entities({"outcome": "ok"}, [spec]),
+        *upstream_bundle_entities(recipe_inputs),
+    ]
+    strip_crate(exported, stripped, extra_entities=entities)
+    with zipfile.ZipFile(stripped) as zf:
+        crate = json.loads(zf.read("ro-crate-metadata.json"))
+    by_id = {node["@id"]: node for node in crate["@graph"]}
+    assert by_id["#invocation-1"]["additionalProperty"] == [
+        {"@id": "#brc-property-outcome"},
+        {"@id": "#brc-upstream-bundle-QC%20matrix"},
+    ]
+    assert by_id["#brc-upstream-bundle-QC%20matrix"]["value"] == (
+        "panel-qc-v1-p-vivax-abcd-1234"
+    )
+    assert by_id["#brc-upstream-bundle-QC%20matrix"]["propertyID"] == "QC matrix"
 
 
 # ---------------------------------------------------------------------------

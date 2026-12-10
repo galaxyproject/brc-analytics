@@ -11,8 +11,9 @@ import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+from urllib.parse import quote
 
-from app.models.assets import ProducerProperty, PropertyValue
+from app.models.assets import ProducerProperty, PropertyValue, RecipeInput
 
 # Where Galaxy's model-store export keeps its job, dataset and RO-Crate records.
 JOBS_ATTRS = "jobs_attrs.txt"
@@ -114,6 +115,27 @@ def property_value_entities(
         if spec.property_id is not None:
             entity["propertyID"] = spec.property_id
         entities.append(entity)
+    return entities
+
+
+def upstream_bundle_entities(
+    recipe_inputs: Mapping[str, RecipeInput],
+) -> List[Dict[str, Any]]:
+    """Build Schema.org PropertyValue JSON-LD nodes for upstream bundle inputs."""
+    entities: List[Dict[str, Any]] = []
+    for label, recorded in sorted(recipe_inputs.items()):
+        if recorded.upstream_bundle_id is None:
+            continue
+        entities.append(
+            {
+                "@id": f"#brc-upstream-bundle-{quote(label, safe='')}",
+                "@type": "PropertyValue",
+                "name": "upstream_bundle_id",
+                "propertyID": label,
+                "value": recorded.upstream_bundle_id,
+                "description": f"Upstream asset bundle ID for workflow input {label}.",
+            }
+        )
     return entities
 
 
