@@ -164,8 +164,8 @@ After the workflow completes, merge the auto-created PR to update `main` to the 
 
 ```bash
 # Check versions on deployed environments
-curl -s https://platform-staging.brc-analytics.org/api/v1/health | jq .version  # Next version (main)
-curl -s https://platform-beta.brc-analytics.org/api/v1/health | jq .version     # Released version (production)
+curl -s https://dev.brc-analytics.org/api/v1/version | jq -c '{version, environment}'  # Next version (main)
+curl -s https://brc-analytics.org/api/v1/version | jq -c '{version, environment}'      # Released version (production)
 ```
 
 ## E2E Testing
