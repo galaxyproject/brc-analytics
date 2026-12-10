@@ -32,6 +32,7 @@ from app.services.asset_publisher import (
     OutputMismatch,
     UnknownAssembly,
     UnknownPanelError,
+    check_run_request,
 )
 from app.services.asset_registry import ProducerRegistry, check_bundle
 from app.services.asset_store import load_manifest
@@ -1019,3 +1020,46 @@ def test_publish_requires_invocation_id_without_calling_galaxy(tmp_path: Path):
     with pytest.raises(InputError, match="invocation_id is required"):
         pub.publish(qc_prod, panel="p-vivax", invocation_id="")
     assert galaxy.requests == []
+
+
+def test_check_run_request_validates_upstream_override_labels_without_bundles_dir(
+    tmp_path: Path,
+):
+    assets_dir = tmp_path / "assets"
+    wf_file = _write_workflow(
+        assets_dir, "down.gxwf.yml", {"QC matrix": {"type": "data"}}
+    )
+    down_prod = Producer(
+        id="panel-downstream",
+        version=1,
+        title="Downstream",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_file),
+        inputs=[
+            DatasetProducerInput(
+                label="QC matrix",
+                datatype="csv",
+                source="bundle_output",
+                upstream_producer="panel-qc",
+                upstream_role="qc-matrix",
+            )
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result", role="out", filename="out.tsv", datatype="tabular"
+            )
+        ],
+    )
+    panels = PanelRegistry([_panel()])
+    with pytest.raises(
+        InputError, match="not bundle_output inputs of panel-downstream"
+    ):
+        check_run_request(
+            down_prod,
+            PANEL_CATALOG,
+            panel="p-vivax",
+            panels=panels,
+            gene_models={},
+            upstream_bundles={"nonexistent": "panel-qc-v1-p-vivax-0-0"},
+            bundles_dir=None,
+        )

@@ -468,6 +468,24 @@ def _upstream_dataset_url(upstream: BundleManifest, file: BundleFile) -> str:
     )
 
 
+def _check_upstream_bundle_overrides(
+    producer: Producer,
+    bundle_output_labels: Collection[str],
+    upstream_bundles: Optional[Mapping[str, str]],
+) -> None:
+    extra = sorted(set(upstream_bundles or {}) - set(bundle_output_labels))
+    if not extra:
+        return
+    if not bundle_output_labels:
+        raise InputError(
+            f"{producer.id} v{producer.version} declares no bundle_output inputs"
+        )
+    raise InputError(
+        f"--upstream-bundle names input(s) that are not bundle_output "
+        f"inputs of {producer.id} v{producer.version}: {', '.join(extra)}"
+    )
+
+
 def _resolve_upstream_bundle_outputs(
     producer: Producer,
     subject: Subject,
@@ -482,12 +500,7 @@ def _resolve_upstream_bundle_outputs(
         for i in producer.inputs
         if isinstance(i, DatasetProducerInput) and i.source == BUNDLE_OUTPUT_SOURCE
     }
-    extra_overrides = sorted(set(overrides) - set(bundle_specs))
-    if extra_overrides:
-        raise InputError(
-            f"--upstream-bundle names input(s) that are not bundle_output "
-            f"inputs of {producer.id} v{producer.version}: {', '.join(extra_overrides)}"
-        )
+    _check_upstream_bundle_overrides(producer, bundle_specs, overrides)
 
     resolved: Dict[str, Tuple[BundleManifest, BundleFile]] = {}
     for label, spec in bundle_specs.items():
@@ -736,13 +749,10 @@ def check_run_request(
         for ident, source in elements:
             _check_source_path_or_url(f"collection {label}[{ident}]", source)
 
+    _check_upstream_bundle_overrides(producer, bundle_output_labels, upstream_bundles)
     if bundles_dir is not None and (bundle_output_labels or upstream_bundles):
         _resolve_upstream_bundle_outputs(
             producer, subject, bundles_dir, upstream_bundles
-        )
-    elif upstream_bundles and not bundle_output_labels:
-        raise InputError(
-            f"{producer.id} v{producer.version} declares no bundle_output inputs"
         )
     return subject
 
@@ -1753,13 +1763,7 @@ class AssetPublisher:
             for label, spec in dataset_specs.items()
             if spec.source == BUNDLE_OUTPUT_SOURCE
         }
-        extra_overrides = sorted(set(overrides) - bundle_output_labels)
-        if extra_overrides:
-            raise InputError(
-                f"--upstream-bundle names input(s) that are not bundle_output "
-                f"inputs of {producer.id} v{producer.version}: "
-                f"{', '.join(extra_overrides)}"
-            )
+        _check_upstream_bundle_overrides(producer, bundle_output_labels, overrides)
 
         entries = list((invocation.get("inputs") or {}).values())
         refs = {entry.get("label"): entry for entry in entries}
