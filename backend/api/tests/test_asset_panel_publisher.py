@@ -720,6 +720,57 @@ def test_panel_subject_and_collection_guards(tmp_path: Path):
         pub.publish(qc_prod, panel="p-vivax", invocation_id=started.invocation_id)
 
 
+def test_publish_rejects_non_ok_or_wrong_datatype_input_datasets(tmp_path: Path):
+    registry = ProducerRegistry.load()
+    qc_prod = registry.get("comparative-panel-qc", 1)
+    rc_prod = registry.get("read-coverage", 1)
+    panel = _panel()
+    panels = PanelRegistry([panel])
+    galaxy = FakeGalaxy()
+    runs_like(galaxy, qc_prod)
+    pub = _panel_publisher(galaxy, tmp_path / "bundles", panels)
+    prot = _make_proteome(tmp_path)
+
+    started = pub.run(
+        qc_prod,
+        panel="p-vivax",
+        collections={"Annotated proteomes": [("PvP01", str(prot))]},
+    )
+    inv = galaxy.invocations[started.invocation_id]
+    [ap_hdca] = [
+        r["id"] for r in inv["inputs"].values() if r["label"] == "Annotated proteomes"
+    ]
+    col_id = galaxy.collections[ap_hdca]["collection_id"]
+    ap_ds_id = galaxy.collection_contents[(ap_hdca, col_id)][0]["object"]["id"]
+
+    galaxy.datasets[ap_ds_id]["extension"] = "txt"
+    with pytest.raises(InputError, match="has datatype 'txt', expected 'fasta'"):
+        pub.publish(qc_prod, panel="p-vivax", invocation_id=started.invocation_id)
+
+    galaxy.datasets[ap_ds_id]["extension"] = "fasta"
+    galaxy.datasets[ap_ds_id]["state"] = "error"
+    with pytest.raises(InputError, match="is in state 'error', not 'ok'"):
+        pub.publish(qc_prod, panel="p-vivax", invocation_id=started.invocation_id)
+
+    reads_path = tmp_path / "reads.fq"
+    reads_path.write_bytes(b"@r1\nACGT\n+\nIIII\n")
+    galaxy2 = FakeGalaxy()
+    pub2 = _panel_publisher(
+        galaxy2, tmp_path / "bundles2", panels, assemblies=frozenset({PVP01})
+    )
+    started_rc = pub2.run(rc_prod, PVP01, inputs={"reads": str(reads_path)})
+    reads_ds_id = galaxy2.invocations[started_rc.invocation_id]["inputs"]["1"]["id"]
+
+    galaxy2.datasets[reads_ds_id]["extension"] = "txt"
+    with pytest.raises(InputError, match="has datatype 'txt', expected 'fastqsanger'"):
+        pub2.publish(rc_prod, PVP01, started_rc.invocation_id)
+
+    galaxy2.datasets[reads_ds_id]["extension"] = "fastqsanger"
+    galaxy2.datasets[reads_ds_id]["state"] = "discarded"
+    with pytest.raises(InputError, match="is in state 'discarded', not 'ok'"):
+        pub2.publish(rc_prod, PVP01, started_rc.invocation_id)
+
+
 # ---------- CLI tests (--panel, --collection, --upstream-bundle) ----------
 
 

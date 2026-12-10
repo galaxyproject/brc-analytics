@@ -350,6 +350,21 @@ def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
     return source
 
 
+def _check_invocation_input_dataset(
+    label: str, dataset: Mapping[str, Any], datatype: str
+) -> None:
+    if dataset.get("state") != "ok":
+        raise InputError(
+            f"input {label} ({dataset.get('id')}) is in state "
+            f"{dataset.get('state')!r}, not 'ok'"
+        )
+    if dataset.get("extension") != datatype:
+        raise InputError(
+            f"input {label} ({dataset.get('id')}) has datatype "
+            f"{dataset.get('extension')!r}, expected {datatype!r}"
+        )
+
+
 def _bound_of(accession: str, source: str) -> str:
     """What a catalog-bound input is, for messages."""
     return f"{accession}'s {BOUND_SOURCES[source].noun}"
@@ -1604,6 +1619,9 @@ class AssetPublisher:
                     f"input {spec.label} ({hdca_id}) element {ident!r} has no HDA id"
                 )
             dataset = self._dataset(str(hda_id))
+            _check_invocation_input_dataset(
+                f"{spec.label}[{ident}]", dataset, spec.datatype
+            )
             rec = self._recipe_input(f"{spec.label}[{ident}]", dataset)
             parsed.append(
                 (
@@ -1820,6 +1838,7 @@ class AssetPublisher:
                     f"input {ds_spec.label} is a {ref.get('src')}, not a dataset"
                 )
             dataset = self._dataset(ref["id"])
+            _check_invocation_input_dataset(ds_spec.label, dataset, ds_spec.datatype)
             if ds_spec.label in bound:
                 bound_acc, url = bound[ds_spec.label]
                 sources = _primary_sources(dataset)
