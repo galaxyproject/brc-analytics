@@ -131,6 +131,39 @@ def _make_proteome(tmp_path: Path, name: str = "pvp01.faa") -> Path:
     return path
 
 
+def _workflow_ro_crate_zip(workflow_path: str = "workflows/down.gxwf.yml") -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("jobs_attrs.txt", "[]")
+        zf.writestr("datasets_attrs.txt", "[]")
+        zf.writestr(
+            "ro-crate-metadata.json",
+            json.dumps(
+                {
+                    "@context": "https://w3id.org/ro/crate/1.1/context",
+                    "@graph": [
+                        {
+                            "@id": "ro-crate-metadata.json",
+                            "@type": "CreativeWork",
+                            "about": {"@id": "./"},
+                        },
+                        {
+                            "@id": "./",
+                            "@type": "Dataset",
+                            "mainEntity": {"@id": workflow_path},
+                        },
+                        {
+                            "@id": "#invocation-1",
+                            "@type": "CreateAction",
+                            "instrument": {"@id": workflow_path},
+                        },
+                    ],
+                }
+            ),
+        )
+    return buf.getvalue()
+
+
 # ---------- Shipped comparative-panel-qc v1 producer end-to-end ----------
 
 
@@ -599,36 +632,7 @@ def test_bundle_output_chain_auto_override_and_mixed_composition_refusal(
         panels=panels_v1,
     )
     galaxy.outputs = {"result": (b"og\tsites\nOG1\t3\n", "tabular")}
-    crate_buf = io.BytesIO()
-    with zipfile.ZipFile(crate_buf, "w") as zf:
-        zf.writestr("jobs_attrs.txt", "[]")
-        zf.writestr("datasets_attrs.txt", "[]")
-        zf.writestr(
-            "ro-crate-metadata.json",
-            json.dumps(
-                {
-                    "@context": "https://w3id.org/ro/crate/1.1/context",
-                    "@graph": [
-                        {
-                            "@id": "ro-crate-metadata.json",
-                            "@type": "CreativeWork",
-                            "about": {"@id": "./"},
-                        },
-                        {
-                            "@id": "./",
-                            "@type": "Dataset",
-                            "mainEntity": {"@id": "workflows/down.gxwf.yml"},
-                        },
-                        {
-                            "@id": "#invocation-1",
-                            "@type": "CreateAction",
-                            "instrument": {"@id": "workflows/down.gxwf.yml"},
-                        },
-                    ],
-                }
-            ),
-        )
-    galaxy.crate = crate_buf.getvalue()
+    galaxy.crate = _workflow_ro_crate_zip()
     down_res = pub_chain.run_and_publish(
         down_prod,
         panel="p-vivax",
@@ -1063,3 +1067,116 @@ def test_check_run_request_validates_upstream_override_labels_without_bundles_di
             upstream_bundles={"nonexistent": "panel-qc-v1-p-vivax-0-0"},
             bundles_dir=None,
         )
+
+
+def test_match_upstream_bundle_uses_recorded_dataset_url_on_identical_outputs(
+    tmp_path: Path,
+):
+    assets_dir = tmp_path / "assets"
+    wf_up = _write_workflow(
+        assets_dir, "up.gxwf.yml", {"Genome assemblies": {"type": "collection"}}
+    )
+    wf_down = _write_workflow(
+        assets_dir, "down.gxwf.yml", {"QC matrix": {"type": "data"}}
+    )
+    up_prod = Producer(
+        id="panel-qc",
+        version=1,
+        title="Upstream QC",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_up),
+        inputs=[
+            CollectionProducerInput(
+                label="Genome assemblies",
+                datatype="fasta",
+                source="panel_assembly_fastas",
+            )
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result", role="qc-matrix", filename="qc.csv", datatype="csv"
+            )
+        ],
+    )
+    down_prod = Producer(
+        id="panel-down",
+        version=1,
+        title="Downstream",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_down),
+        inputs=[
+            DatasetProducerInput(
+                label="QC matrix",
+                datatype="csv",
+                source="bundle_output",
+                upstream_producer="panel-qc",
+                upstream_role="qc-matrix",
+            )
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result", role="out", filename="out.tsv", datatype="tabular"
+            )
+        ],
+    )
+    panels = PanelRegistry([_panel()])
+    bundles_dir = tmp_path / "bundles"
+    galaxy = FakeGalaxy()
+    galaxy.outputs = {"result": (b"a,b\n1,2\n", "csv")}
+    pub = _panel_publisher(galaxy, bundles_dir, panels, assets_dir=assets_dir)
+    up1 = pub.run_and_publish(up_prod, panel="p-vivax")
+    up2 = pub.run_and_publish(up_prod, panel="p-vivax", force=True)
+
+    up1_file = up1.manifest.files[0]
+    up1_url = f"{GALAXY}/api/datasets/{up1_file.dataset_id}/display"
+    orig_handler = galaxy.handler
+
+    def serving(request: httpx.Request) -> httpx.Response:
+        if (request.method, request.url.path) == ("POST", "/api/tools/fetch") and (
+            not request.headers["content-type"].startswith("multipart/form-data")
+        ):
+            body = json.loads(request.content)
+            elem = body["targets"][0]["elements"][0]
+            if elem.get("url") == up1_url:
+                ds_id = galaxy.add_dataset(
+                    galaxy.datasets[up1_file.dataset_id]["content"],
+                    elem["ext"],
+                    body["history_id"],
+                    name=elem["name"],
+                    sources=[up1_url],
+                )
+                galaxy.datasets[ds_id]["auto_decompress"] = elem["auto_decompress"]
+                return httpx.Response(200, json={"outputs": [{"id": ds_id}]})
+        return orig_handler(request)
+
+    pub_down = AssetPublisher(
+        GalaxyClient(GALAXY, KEY, transport=httpx.MockTransport(serving)),
+        PANEL_CATALOG,
+        bundles_dir=bundles_dir,
+        assets_dir=assets_dir,
+        poll_interval=0.0,
+        gene_models={},
+        panels=panels,
+    )
+    galaxy.outputs = {"result": (b"ok\n", "tabular")}
+    galaxy.crate = _workflow_ro_crate_zip()
+    started = pub_down.run(
+        down_prod,
+        panel="p-vivax",
+        upstream_bundles={"QC matrix": up1.manifest.bundle_id},
+    )
+    with pytest.raises(InputError, match="conflicts with --upstream-bundle"):
+        pub_down.publish(
+            down_prod,
+            panel="p-vivax",
+            invocation_id=started.invocation_id,
+            upstream_bundles={"QC matrix": up2.manifest.bundle_id},
+        )
+    published = pub_down.publish(
+        down_prod,
+        panel="p-vivax",
+        invocation_id=started.invocation_id,
+    )
+    assert published.manifest.recipe.inputs["QC matrix"].upstream_bundle_id == (
+        up1.manifest.bundle_id
+    )

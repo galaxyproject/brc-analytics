@@ -1707,16 +1707,7 @@ class AssetPublisher:
                 f"{spec.upstream_producer}: {exc}"
             ) from exc
 
-        override_id = (upstream_bundles or {}).get(spec.label)
-        if override_id is not None:
-            candidates = [m for m in candidates if m.bundle_id == override_id]
-            if not candidates:
-                raise InputError(
-                    f"input {spec.label}: upstream bundle {override_id} isn't a "
-                    f"matching-composition published {spec.upstream_producer} bundle "
-                    f"for {subject.root_key}"
-                )
-
+        digest_matches: List[Tuple[BundleManifest, BundleFile]] = []
         for candidate in reversed(candidates):
             matched_file = next(
                 (f for f in candidate.files if f.role == spec.upstream_role), None
@@ -1725,7 +1716,35 @@ class AssetPublisher:
                 matched_file.sha256,
                 matched_file.size,
             ) == (recorded.sha256, recorded.size):
-                return candidate.bundle_id
+                digest_matches.append((candidate, matched_file))
+
+        url_matched = [
+            candidate
+            for candidate, matched_file in digest_matches
+            if _upstream_dataset_url(candidate, matched_file) == recorded.source
+        ]
+
+        override_id = (upstream_bundles or {}).get(spec.label)
+        if override_id is not None:
+            if not any(m.bundle_id == override_id for m in candidates):
+                raise InputError(
+                    f"input {spec.label}: upstream bundle {override_id} isn't a "
+                    f"matching-composition published {spec.upstream_producer} bundle "
+                    f"for {subject.root_key}"
+                )
+            if url_matched and not any(m.bundle_id == override_id for m in url_matched):
+                raise InputError(
+                    f"input {spec.label}: fetched from {recorded.source} "
+                    f"(upstream bundle {url_matched[0].bundle_id}), which "
+                    f"conflicts with --upstream-bundle {spec.label}={override_id}"
+                )
+            for candidate, _ in digest_matches:
+                if candidate.bundle_id == override_id:
+                    return candidate.bundle_id
+        elif url_matched:
+            return url_matched[0].bundle_id
+        elif digest_matches:
+            return digest_matches[0][0].bundle_id
 
         raise InputError(
             f"input {spec.label} ({recorded.sha256[:12]}): doesn't match the "
