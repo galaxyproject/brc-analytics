@@ -261,6 +261,8 @@ def test_run_prevalidates_workflow_input_labels_and_kinds(tmp_path: Path):
     pub = _panel_publisher(galaxy, tmp_path / "bundles", panels, assets_dir=assets_dir)
     with pytest.raises(OutputMismatch, match="no input step labelled 'BUSCO lineage'"):
         pub.run(_prod(rel_missing), panel="p-vivax")
+    assert galaxy.history_names == []
+    assert not any(url.endswith("/api/tools/fetch") for url in galaxy.requests)
     assert galaxy.invoke_payloads == []
 
     galaxy2 = FakeGalaxy()
@@ -271,6 +273,8 @@ def test_run_prevalidates_workflow_input_labels_and_kinds(tmp_path: Path):
         OutputMismatch, match="is data_input, expected data_collection_input"
     ):
         pub2.run(_prod(rel_wrong_kind), panel="p-vivax")
+    assert galaxy2.history_names == []
+    assert not any(url.endswith("/api/tools/fetch") for url in galaxy2.requests)
     assert galaxy2.invoke_payloads == []
 
 

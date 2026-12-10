@@ -1128,6 +1128,9 @@ class AssetPublisher:
         )
         given_collections = collections or {}
 
+        workflow_id = self.workflow(producer)
+        self._check_workflow_inputs(producer, workflow_id)
+
         root = subject.root_key
         name = f"BRC assets: {producer.id} v{producer.version} {root}"
         if subject.compared_to is not None:
@@ -1243,8 +1246,6 @@ class AssetPublisher:
                 producer, root, recipe, is_panel=subject.is_panel
             )
 
-        workflow_id = self.workflow(producer)
-        self._check_workflow_inputs(producer, workflow_id)
         payload: Dict[str, Any] = {
             "history_id": history_id,
             "inputs": workflow_inputs,
