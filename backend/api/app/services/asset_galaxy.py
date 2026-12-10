@@ -8,6 +8,7 @@ manifests.
 
 import hashlib
 import json
+import re
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -69,6 +70,19 @@ class RangeProbe:
     status_code: int
     content_range: Optional[str]
     content: bytes
+
+
+@dataclass(frozen=True)
+class RangeSlice:
+    """One verified HTTP 206 byte range read from an immutable remote object."""
+
+    content: bytes
+    total_size: int
+    etag: Optional[str]
+    last_modified: Optional[str]
+
+
+_CONTENT_RANGE_RE = re.compile(r"^bytes ([0-9]+)-([0-9]+)/([0-9]+)$")
 
 
 def content_length(response: httpx.Response) -> Optional[int]:
@@ -227,6 +241,115 @@ class AnonymousClient:
             ) from exc
         except httpx.RequestError as exc:
             raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
+
+    def read(self, url: str, max_bytes: int) -> bytes:
+        """Download a file anonymously into memory, refusing as soon as it
+        exceeds max_bytes or runs past the overall timeout."""
+        deadline = self._clock() + self._timeout
+        content = bytearray()
+        try:
+            with self._client.stream("GET", url) as response:
+                if response.status_code != 200:
+                    raise AnonymousAccessError(
+                        f"anonymous GET {url} -> {response.status_code}"
+                    )
+                whole = content_length(response)
+                if whole is not None and whole > max_bytes:
+                    raise AnonymousAccessError(
+                        f"anonymous GET {url} is longer than {max_bytes} bytes"
+                    )
+                with _reads_until(response, deadline, self._clock):
+                    for chunk in response.iter_raw():
+                        if len(content) + len(chunk) > max_bytes:
+                            raise AnonymousAccessError(
+                                f"anonymous GET {url} is longer than {max_bytes} bytes"
+                            )
+                        content += chunk
+                        if self._clock() > deadline:
+                            raise httpx.ReadTimeout("past the deadline")
+        except httpx.TimeoutException as exc:
+            raise AnonymousAccessError(
+                f"anonymous GET {url} took longer than {self._timeout:.0f}s"
+            ) from exc
+        except httpx.RequestError as exc:
+            raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
+        return bytes(content)
+
+    def read_range(
+        self,
+        url: str,
+        start: int,
+        end: int,
+        expected_total: Optional[int] = None,
+    ) -> RangeSlice:
+        """Read an inclusive byte range [start, end] anonymously.
+
+        Refuses anything other than HTTP 206 with a valid matching Content-Range
+        so a server that ignores Range headers (returning 200) can never force
+        an unbounded download.
+        """
+        if start < 0 or end < start:
+            raise ValueError(f"invalid byte range {start}-{end}")
+        deadline = self._clock() + self._timeout
+        try:
+            with self._client.stream(
+                "GET", url, headers={"Range": f"bytes={start}-{end}"}
+            ) as response:
+                if response.status_code != 206:
+                    raise AnonymousAccessError(
+                        f"anonymous ranged GET {url} -> {response.status_code} "
+                        "(expected 206 Partial Content)"
+                    )
+                header = response.headers.get("content-range") or ""
+                match = _CONTENT_RANGE_RE.fullmatch(header.strip())
+                if match is None:
+                    raise AnonymousAccessError(
+                        f"anonymous ranged GET {url} returned invalid "
+                        f"Content-Range: {header!r}"
+                    )
+                cr_start, cr_end, cr_total = (int(g) for g in match.groups())
+                if expected_total is not None and cr_total != expected_total:
+                    raise AnonymousAccessError(
+                        f"anonymous ranged GET {url} reported total size "
+                        f"{cr_total}, expected {expected_total}"
+                    )
+                expected_end = min(end, cr_total - 1)
+                if cr_total <= 0 or cr_start != start or cr_end != expected_end:
+                    raise AnonymousAccessError(
+                        f"anonymous ranged GET {url} returned unexpected range "
+                        f"{cr_start}-{cr_end}/{cr_total} for {start}-{end}"
+                    )
+                slice_len = cr_end - cr_start + 1
+                content = bytearray()
+                with _reads_until(response, deadline, self._clock):
+                    for chunk in response.iter_raw():
+                        if len(content) + len(chunk) > slice_len:
+                            raise AnonymousAccessError(
+                                f"anonymous ranged GET {url} exceeded "
+                                f"Content-Range length {slice_len}"
+                            )
+                        content += chunk
+                        if len(content) < slice_len and self._clock() > deadline:
+                            raise httpx.ReadTimeout("past the deadline")
+                if len(content) != slice_len:
+                    raise AnonymousAccessError(
+                        f"anonymous ranged GET {url} returned {len(content)} "
+                        f"bytes, expected {slice_len}"
+                    )
+                return RangeSlice(
+                    content=bytes(content),
+                    total_size=cr_total,
+                    etag=response.headers.get("etag"),
+                    last_modified=response.headers.get("last-modified"),
+                )
+        except httpx.TimeoutException as exc:
+            raise AnonymousAccessError(
+                f"anonymous ranged GET {url} took longer than {self._timeout:.0f}s"
+            ) from exc
+        except httpx.RequestError as exc:
+            raise AnonymousAccessError(
+                f"anonymous ranged GET {url} failed: {exc}"
+            ) from exc
 
     def digest(self, url: str) -> Tuple[str, int]:
         """The sha256 and size of a file, downloaded with no key."""
