@@ -69,7 +69,13 @@ from app.services.asset_publisher import (
     AssetPublisher,
     PublishResult,
 )
-from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
+from app.services.asset_registry import (
+    ProducerRegistry,
+    RegistryError,
+    UnknownProducer,
+    safe_load_unique,
+    yaml_problem,
+)
 from app.services.asset_store import BUNDLES_DIR
 from app.services.catalog_data import CatalogData, gene_model_url
 
@@ -167,9 +173,13 @@ def _load_collection_file(label: str, path: Path) -> List[Tuple[str, str]]:
     """Load an ordered `[(identifier, source)]` list from a YAML mapping or
     list of `{identifier, source|path}` records."""
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raw = safe_load_unique(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError) as exc:
         raise ValueError(f"--collection {label}: can't read {path}: {exc}") from exc
+    except yaml.YAMLError as exc:
+        raise ValueError(
+            f"--collection {label}: {path} isn't YAML: {yaml_problem(exc)}"
+        ) from None
     if isinstance(raw, dict):
         elements: List[Tuple[str, str]] = []
         for ident, source in raw.items():

@@ -69,6 +69,64 @@ class UnknownProducer(LookupError):
     """No producer is registered under that id and version."""
 
 
+def yaml_problem(exc: yaml.YAMLError) -> str:
+    """Summarize a PyYAML error with location only, never quoting raw input lines."""
+
+    def at(text: Optional[str], mark: Optional[yaml.Mark]) -> Optional[str]:
+        if not text or mark is None:
+            return None
+        return f"{text} at line {mark.line + 1}, column {mark.column + 1}"
+
+    problem = at(getattr(exc, "problem", None), getattr(exc, "problem_mark", None))
+    if problem is None:
+        return "can't be parsed"
+    # The context says where it started, e.g. an unclosed quote.
+    context = at(getattr(exc, "context", None), getattr(exc, "context_mark", None))
+    return f"{problem} ({context})" if context else problem
+
+
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    """SafeLoader that refuses duplicate keys in any mapping."""
+
+
+def _construct_unique_mapping(
+    loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False
+) -> Dict[Any, Any]:
+    loader.flatten_mapping(node)
+    mapping: Dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            duplicate = key in mapping
+        except TypeError as exc:
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                "found unhashable key",
+                key_node.start_mark,
+            ) from exc
+        if duplicate:
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                "found duplicate key",
+                key_node.start_mark,
+            )
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueKeySafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_unique_mapping,
+)
+
+
+def safe_load_unique(text: str) -> Any:
+    """Parse YAML safely while rejecting duplicate mapping keys."""
+    return yaml.load(text, Loader=_UniqueKeySafeLoader)
+
+
 def read_yaml(path: Path) -> Any:
     # UnicodeError too: it isn't a YAMLError, and the catalog only falls back
     # to empty on a RegistryError.

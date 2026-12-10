@@ -938,3 +938,30 @@ def test_cli_panel_run_and_publish(monkeypatch, tmp_path: Path, capsys):
                 "p-vivax",
             ]
         )
+
+
+def test_collection_yaml_redacts_parse_errors_and_rejects_duplicate_keys(
+    tmp_path: Path,
+):
+    secret_yaml = tmp_path / "secret.yml"
+    secret_yaml.write_text(
+        'PvP01: "https://user:SECRET@example.org/p.faa?token=TOPSECRET\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="line 1") as raised:
+        publish_assets.parse_collections([f"Annotated proteomes={secret_yaml}"], [])
+    assert "SECRET" not in str(raised.value)
+    assert "TOPSECRET" not in str(raised.value)
+
+    dup_map_yaml = tmp_path / "dup-map.yml"
+    dup_map_yaml.write_text("PvP01: a.faa\nPvP01: b.faa\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate"):
+        publish_assets.parse_collections([f"Annotated proteomes={dup_map_yaml}"], [])
+
+    dup_list_yaml = tmp_path / "dup-list.yml"
+    dup_list_yaml.write_text(
+        "- identifier: PvP01\n  identifier: Sal-I\n  source: a.faa\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="duplicate"):
+        publish_assets.parse_collections([f"Annotated proteomes={dup_list_yaml}"], [])

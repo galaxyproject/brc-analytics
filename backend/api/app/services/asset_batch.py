@@ -41,6 +41,7 @@ from app.services.asset_registry import (
     ProducerRegistry,
     RegistryError,
     UnknownProducer,
+    yaml_problem,
 )
 from app.services.asset_store import manifests_for_subject
 
@@ -97,22 +98,6 @@ class Batch:
     items: List[BatchItem]
 
 
-def _yaml_problem(exc: yaml.YAMLError) -> str:
-    # PyYAML's own message quotes the line it stopped on, and a credential
-    # in a URL there would go straight to the terminal.
-    def at(text: Optional[str], mark: Optional[yaml.Mark]) -> Optional[str]:
-        if not text or mark is None:
-            return None
-        return f"{text} at line {mark.line + 1}, column {mark.column + 1}"
-
-    problem = at(getattr(exc, "problem", None), getattr(exc, "problem_mark", None))
-    if problem is None:
-        return "can't be parsed"
-    # The context says where it started, e.g. the unclosed quote.
-    context = at(getattr(exc, "context", None), getattr(exc, "context_mark", None))
-    return f"{problem} ({context})" if context else problem
-
-
 def _schema_problem(loc: Tuple[Any, ...], message: str) -> str:
     # Items are numbered from 1 here, as in every other problem and in the
     # report; pydantic counts them from 0.
@@ -151,7 +136,7 @@ def load_batch(
     except (OSError, UnicodeDecodeError) as exc:
         raise BatchError(path, [f"can't read it: {exc}"]) from exc
     except yaml.YAMLError as exc:
-        raise BatchError(path, [f"isn't YAML: {_yaml_problem(exc)}"]) from exc
+        raise BatchError(path, [f"isn't YAML: {yaml_problem(exc)}"]) from exc
     if not isinstance(document, dict):
         raise BatchError(path, ["isn't a batch: expected producer, version, items"])
     try:
