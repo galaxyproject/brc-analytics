@@ -347,11 +347,29 @@ class FakeGalaxy:
             "state": dataset["state"],
         }
 
+    def _archive_response(
+        self, request: httpx.Request, dataset: dict, content: bytes
+    ) -> httpx.Response:
+        # Mirror Galaxy's Data.is_archive_download -> ZipstreamWrapper:
+        # streaming zip archive with no Content-Length or 206 byte ranges.
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(f"{dataset['name']}.{dataset['extension']}", content)
+        headers = {"content-type": "application/x-zip-compressed"}
+        if request.method == "HEAD":
+            return httpx.Response(200, headers=headers)
+        return httpx.Response(200, content=buf.getvalue(), headers=headers)
+
     def anonymous_file(self, request, dataset_id, content_of) -> httpx.Response:
         dataset = self.datasets.get(dataset_id)
         if dataset is None or not dataset["public"] or dataset_id in self.forbidden:
             return httpx.Response(403, json={"err_msg": "not accessible"})
         content = content_of(dataset)
+        if (
+            dataset["extension"] in {"html", "tool_markdown", "data_manager_json"}
+            and request.url.params.get("to_ext") is not None
+        ):
+            return self._archive_response(request, dataset, content)
         if request.method == "HEAD":
             length = self.head_length or str(len(content))
             return httpx.Response(200, headers={"content-length": length})
@@ -473,9 +491,16 @@ class FakeGalaxy:
             if request.headers.get("x-api-key") == KEY:
                 # The owner can read a dataset whether it's public or not.
                 self.events.append(("keyed", request.method, dataset_id))
-                return httpx.Response(
-                    200, content=content_of(self.datasets[dataset_id])
-                )
+                dataset = self.datasets[dataset_id]
+                content = content_of(dataset)
+                if (
+                    kind == "display"
+                    and dataset["extension"]
+                    in {"html", "tool_markdown", "data_manager_json"}
+                    and request.url.params.get("to_ext") is not None
+                ):
+                    return self._archive_response(request, dataset, content)
+                return httpx.Response(200, content=content)
             self.events.append(("anonymous", request.method, dataset_id))
             return self.anonymous_file(request, dataset_id, content_of)
 

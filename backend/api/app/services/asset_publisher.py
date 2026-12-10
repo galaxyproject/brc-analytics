@@ -298,6 +298,10 @@ _STEP_TYPE_FOR_KIND = {
     "collection": "data_collection_input",
     "parameter": "parameter_input",
 }
+# Galaxy's Data.is_archive_download wraps `?to_ext=` downloads of these datatypes
+# in a streaming ZipstreamWrapper (no Content-Length or byte ranges), whereas
+# queryless `/display` serves the raw primary file via GalaxyFileResponse.
+_ARCHIVE_DOWNLOAD_DATATYPES = frozenset({"html", "tool_markdown", "data_manager_json"})
 
 
 def _recordable(source: str) -> bool:
@@ -1863,6 +1867,8 @@ class AssetPublisher:
 
     def _display_url(self, dataset_id: str, datatype: str) -> str:
         base = self.client.base_url
+        if datatype in _ARCHIVE_DOWNLOAD_DATATYPES:
+            return f"{base}/api/datasets/{dataset_id}/display"
         return f"{base}/api/datasets/{dataset_id}/display?to_ext={datatype}"
 
     def _bundle_file(
@@ -1949,7 +1955,11 @@ class AssetPublisher:
                 self.client.download(
                     f"/api/datasets/{file.dataset_id}/display",
                     local,
-                    params={"to_ext": file.datatype},
+                    params=(
+                        None
+                        if file.datatype in _ARCHIVE_DOWNLOAD_DATATYPES
+                        else {"to_ext": file.datatype}
+                    ),
                 )
                 downloaded[role] = local
             try:

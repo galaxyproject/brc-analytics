@@ -164,6 +164,13 @@ def test_shipped_comparative_panel_qc_end_to_end(tmp_path: Path):
     result = pub.publish(producer, panel="p-vivax", invocation_id=started.invocation_id)
     manifest = result.manifest
     assert manifest.schema_version == 2
+    multiqc = next(f for f in manifest.files if f.role == "multiqc-report")
+    assert multiqc.url == f"{GALAXY}/api/datasets/{multiqc.dataset_id}/display"
+    assert all(
+        f.url == f"{GALAXY}/api/datasets/{f.dataset_id}/display?to_ext={f.datatype}"
+        for f in manifest.files
+        if f.role != "multiqc-report"
+    )
     assert manifest.bundle_id == started.bundle_id
     assert (
         result.path == bundles_dir / "panels" / "p-vivax" / f"{manifest.bundle_id}.json"
