@@ -59,6 +59,9 @@ jobs:
   run-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Fail any uv command that would change uv.lock, instead of updating it.
+      UV_LOCKED: 1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -76,14 +79,14 @@ jobs:
       - name: Unit tests (Jest)
         run: npm test
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
-          cache: "pip"
-          cache-dependency-path: "./catalog/build/py/requirements.txt"
+          version: "0.13.13"
+          enable-cache: true
       - name: Install Python dependencies
-        run: pip install -r ./catalog/build/py/requirements.txt
+        # Installs the locked catalog environment, including the dev and ga2 groups, into .venv; the npm scripts below run in it via `uv run`.
+        run: uv sync --all-groups
       - name: Check Python formatting
         run: npm run format:python -- --check
       - name: Lint Python
@@ -102,10 +105,10 @@ jobs:
         run: npm run validate-ga2-catalog
       - name: Test catalog build package
         # Run the catalog_build package's unit tests, such as the duplicate-accession check in the catalog validator.
-        run: python -m pytest catalog/py_package/tests
-      - name: poetry lint
-        # Validate the catalog_build package's Poetry configuration (pyproject.toml).
-        run: poetry check -P catalog/py_package/
+        run: uv run python -m pytest catalog/py_package/tests
+      - name: Build catalog build package
+        # Build the catalog_build package's sdist and wheel, to catch errors in its pyproject.toml.
+        run: uv build --package catalog_build --out-dir "$RUNNER_TEMP/catalog_build-dist"
 
   api-tests:
     runs-on: ubuntu-latest
@@ -120,6 +123,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.13"
 
       - uses: actions/setup-node@v4
         with:

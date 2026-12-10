@@ -2,7 +2,7 @@
 
 ## Development
 
-To prepare an updated version of the package for installation in another project, the version number specified in `setup.py` should be updated in accordance with Semantic Versioning conventions.
+To prepare an updated version of the package for installation in another project, the version number specified in `pyproject.toml` should be updated in accordance with Semantic Versioning conventions.
 
 ## Usage
 
@@ -10,13 +10,13 @@ To prepare an updated version of the package for installation in another project
 
 #### Installation
 
-The package can be installed using Pip with a command of the form:
+The package can be added to a uv project with a command of the form:
 
 ```bash
-pip install -e "git+https://github.com/galaxyproject/brc-analytics.git@<COMMIT>#egg=catalog_build&subdirectory=catalog/py_package"
+uv add "catalog_build @ git+https://github.com/galaxyproject/brc-analytics.git@<COMMIT>#subdirectory=catalog/py_package"
 ```
 
-This installs the package from the BRC Analytics GitHub repository, referencing a particular Git commit; `<COMMIT>` should be replaced with the commit hash for the desired package version.
+This installs the package from the BRC Analytics GitHub repository, referencing a particular Git commit; `<COMMIT>` should be replaced with the commit hash for the desired package version. Other installers, such as pip, accept the same requirement string.
 
 #### Scripts
 
@@ -26,10 +26,10 @@ For example, if using NPM, and given a Python file located at `catalog/build/py/
 
 ```json
 {
-  "build-files-from-ncbi": "python3 -m catalog.build.py.build_files_from_ncbi",
-  "iwc-manifest-to-workflows-yaml": "python3 -m catalog_build.iwc_manifest_to_workflows_yaml ./catalog/source/workflows.yml --exclude-other",
-  "gen-schema": "python3 -m catalog_build.schema_utils.gen_schema schema --ts-path ./catalog/schema/generated",
-  "validate-catalog": "python3 -m catalog_build.schema_utils.validate_catalog ./catalog/source assemblies organisms workflow_categories workflows"
+  "build-files-from-ncbi": "uv run python -m catalog.build.py.build_files_from_ncbi",
+  "iwc-manifest-to-workflows-yaml": "uv run python -m catalog_build.iwc_manifest_to_workflows_yaml ./catalog/source/workflows.yml --exclude-other",
+  "gen-schema": "uv run python -m catalog_build.schema_utils.gen_schema schema --ts-path ./catalog/schema/generated",
+  "validate-catalog": "uv run python -m catalog_build.schema_utils.validate_catalog ./catalog/source assemblies organisms workflow_categories workflows"
 }
 ```
 
@@ -37,14 +37,14 @@ For example, if using NPM, and given a Python file located at `catalog/build/py/
 
 ### Updating
 
-The package can be updated by using the same installation command as above, substituting in a new commit hash. If using a `requirements.txt`, it may be updated manually by updating the hash referenced in the line containing the `pip install` arguments for the package (i.e. the one starting with `-e "git+https://github.com/galaxyproject/...`).
+The package can be updated by using the same installation command as above, substituting in a new commit hash. If the requirement is listed in a dependency file, such as `pyproject.toml`, it may be updated manually by updating the commit hash in the requirement string.
 
 When the package is updated, derived schema files must be re-generated to guarantee that they're up-to-date. (See `schema_utils.gen_schema` below.)
 
 For example, given the example NPM scripts above and a new commit hash `b421c04d4d00d0f72eb286970c369bfd34a981d2`, the following commands could be used to update the package and generated files:
 
 ```bash
-pip install -e "git+https://github.com/galaxyproject/brc-analytics.git@b421c04d4d00d0f72eb286970c369bfd34a981d2#egg=catalog_build&subdirectory=catalog/py_package"
+uv add "catalog_build @ git+https://github.com/galaxyproject/brc-analytics.git@b421c04d4d00d0f72eb286970c369bfd34a981d2#subdirectory=catalog/py_package"
 npm run gen-schema
 ```
 
@@ -103,7 +103,7 @@ Example:
 ```bash
 # Update the workflows source file at ./catalog/source/workflows.yaml, excluding
 # workflows with an unclear category.
-python -m catalog_build.iwc_manifest_to_workflows_yaml ./catalog/source/workflows.yml --exclude-other
+uv run python -m catalog_build.iwc_manifest_to_workflows_yaml ./catalog/source/workflows.yml --exclude-other
 ```
 
 #### `generated_schema.schema`
@@ -121,7 +121,7 @@ Example:
 # JSON Schemas under ./catalog/schema/generated; override schema list for
 # the TypeScript generator, using the combined schema `schema` instead, and
 # exporting its type definitions under ./catalog/schema/generated.
-python -m catalog_build.schema_utils.gen_schema assemblies organisms --json-path ./catalog/schema/generated --ts-name schema --ts-path ./catalog/schema/generated
+uv run python -m catalog_build.schema_utils.gen_schema assemblies organisms --json-path ./catalog/schema/generated --ts-name schema --ts-path ./catalog/schema/generated
 ```
 
 #### `schema_utils.gen_typescript`
@@ -138,5 +138,5 @@ Example:
 # Validate source files under ./catalog/source using schemas for assemblies,
 # organisms, workflow categories, and workflows. For example, the `assemblies`
 # schema will be used to validate ./catalog/source/assemblies.yml.
-python -m catalog_build.schema_utils.validate_catalog ./catalog/source assemblies organisms workflow_categories workflows
+uv run python -m catalog_build.schema_utils.validate_catalog ./catalog/source assemblies organisms workflow_categories workflows
 ```

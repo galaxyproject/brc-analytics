@@ -1,6 +1,6 @@
 """Check the GFF3 reader against NCBI's GTF of the same annotation.
 
-    python -m catalog_build.genes.check_against_ncbi_gtf <GFF3 URL or path> \\
+    uv run python -m catalog_build.genes.check_against_ncbi_gtf <GFF3 URL or path> \\
         [--gtf <GTF URL or path>]
 
 NCBI publishes each annotation as a GFF3 and as a GTF, converting between them

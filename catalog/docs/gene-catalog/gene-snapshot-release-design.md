@@ -32,10 +32,10 @@ To add an assembly that is in the catalog, add it to the list and commit that. T
 
 ## Publishing a snapshot
 
-From `catalog/py_package`, with AWS credentials that can write to the bucket:
+From the repository root, with AWS credentials that can write to the bucket:
 
 ```bash
-python -m catalog_build.genes.publish_gene_snapshot \
+uv run python -m catalog_build.genes.publish_gene_snapshot \
   --snapshot genes.duckdb --bucket <bucket>
 ```
 
@@ -118,10 +118,10 @@ All four S3 public-access blocks are on: S3 doesn't count a policy limited to an
 
 ## Local development
 
-The gene data store serves only the servers, so a developer builds a snapshot from NCBI's public files instead. From `catalog/py_package`, with the catalog build's requirements installed:
+The gene data store serves only the servers, so a developer builds a snapshot from NCBI's public files instead. From the repository root, with the catalog build's Python dependencies installed (see the [README](../../../README.md#setup)):
 
 ```bash
-python -m catalog_build.genes.build_gene_snapshot --out ~/genes.duckdb
+uv run python -m catalog_build.genes.build_gene_snapshot --out ~/genes.duckdb
 ```
 
 Then set `GENE_SNAPSHOT_PATH` to the file's absolute path in `backend/api/.env`, and run the API outside Docker (`uv run uvicorn app.main:create_app --factory`): `docker-compose.yml` doesn't mount the file into the container. The health check shows `"source": "local"`.

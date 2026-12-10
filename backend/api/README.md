@@ -24,10 +24,10 @@ API documentation: http://localhost:8000/api/docs
 
 ### Gene data (local)
 
-The gene endpoints read a gene snapshot, a DuckDB file. The servers download the one pinned in `app/data/genes/snapshot-pin.json`, but its bucket only accepts the servers, so on a laptop you build a snapshot from NCBI's public files and point the API at it. From `catalog/py_package`, with `catalog/build/py/requirements.txt` installed on Python 3.12:
+The gene endpoints read a gene snapshot, a DuckDB file. The servers download the one pinned in `app/data/genes/snapshot-pin.json`, but its bucket only accepts the servers, so on a laptop you build a snapshot from NCBI's public files and point the API at it. From the repository root, with [uv](https://docs.astral.sh/uv/) installed:
 
 ```bash
-python -m catalog_build.genes.build_gene_snapshot --out ~/genes.duckdb
+uv run python -m catalog_build.genes.build_gene_snapshot --out ~/genes.duckdb
 ```
 
 It builds every assembly listed in `catalog/source/gene-sources.yml`. To build others, pass your own list with `--sources`.
