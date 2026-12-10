@@ -527,7 +527,14 @@ class FakeGalaxy:
                 history_id = body["history_id"]
                 object_store_id = body.get("preferred_object_store_id")
                 element = body["targets"][0]["elements"][0]
-                content = element["url"].encode()
+                match_ds = re.fullmatch(
+                    rf"{re.escape(GALAXY)}/api/datasets/(\w+)/display",
+                    element["url"],
+                )
+                if match_ds and match_ds.group(1) in self.datasets:
+                    content = self.datasets[match_ds.group(1)]["content"]
+                else:
+                    content = element["url"].encode()
             dataset_id = self.add_dataset(
                 content,
                 element["ext"],

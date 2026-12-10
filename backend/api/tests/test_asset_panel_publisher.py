@@ -580,60 +580,14 @@ def test_bundle_output_chain_auto_override_and_mixed_composition_refusal(
         pub.run(down_prod, panel="p-vivax")
     assert galaxy.requests == []
 
-    # Publish upstream bundle v1 (and a forced second run so override can pick first).
+    # Publish upstream bundle v1 and forced second run so override can pick up1.
     up1 = pub.run_and_publish(up_prod, panel="p-vivax")
     up2 = pub.run_and_publish(up_prod, panel="p-vivax", force=True)
+    assert up2.manifest.bundle_id != up1.manifest.bundle_id
 
-    # Downstream upload fetches upstream display URL; override selects up1 explicitly.
-    up1_file = up1.manifest.files[0]
-    up1_url = f"{GALAXY}/api/datasets/{up1_file.dataset_id}/display"
-    orig_handler = galaxy.handler
-
-    def serving_upstream_handler(request: httpx.Request) -> httpx.Response:
-        # When POST /api/tools/fetch fetches the upstream display URL, return
-        # the exact upstream dataset bytes rather than the URL string bytes.
-        if (request.method, request.url.path) == ("POST", "/api/tools/fetch") and (
-            not request.headers["content-type"].startswith("multipart/form-data")
-        ):
-            body = json.loads(request.content)
-            elem = body["targets"][0]["elements"][0]
-            if elem.get("url") == up1_url:
-                ds_id = galaxy.add_dataset(
-                    galaxy.datasets[up1_file.dataset_id]["content"],
-                    elem["ext"],
-                    body["history_id"],
-                    name=elem["name"],
-                    sources=[up1_url],
-                )
-                galaxy.datasets[ds_id]["auto_decompress"] = elem["auto_decompress"]
-                return httpx.Response(200, json={"outputs": [{"id": ds_id}]})
-            if elem.get("url") == (
-                f"{GALAXY}/api/datasets/{up2.manifest.files[0].dataset_id}/display"
-            ):
-                ds_id = galaxy.add_dataset(
-                    galaxy.datasets[up2.manifest.files[0].dataset_id]["content"],
-                    elem["ext"],
-                    body["history_id"],
-                    name=elem["name"],
-                    sources=[elem["url"]],
-                )
-                galaxy.datasets[ds_id]["auto_decompress"] = elem["auto_decompress"]
-                return httpx.Response(200, json={"outputs": [{"id": ds_id}]})
-        return orig_handler(request)
-
-    transport = httpx.MockTransport(serving_upstream_handler)
-    pub_chain = AssetPublisher(
-        GalaxyClient(GALAXY, KEY, transport=transport),
-        PANEL_CATALOG,
-        bundles_dir=bundles_dir,
-        assets_dir=assets_dir,
-        poll_interval=0.0,
-        gene_models={},
-        panels=panels_v1,
-    )
     galaxy.outputs = {"result": (b"og\tsites\nOG1\t3\n", "tabular")}
     galaxy.crate = _workflow_ro_crate_zip()
-    down_res = pub_chain.run_and_publish(
+    down_res = pub.run_and_publish(
         down_prod,
         panel="p-vivax",
         upstream_bundles={"QC matrix": up1.manifest.bundle_id},
@@ -672,14 +626,8 @@ def test_bundle_output_chain_auto_override_and_mixed_composition_refusal(
             PanelMember(accession=PVW1, label="PvW1"),
         ]
     )
-    pub_v2 = AssetPublisher(
-        GalaxyClient(GALAXY, KEY, transport=transport),
-        PANEL_CATALOG,
-        bundles_dir=bundles_dir,
-        assets_dir=assets_dir,
-        poll_interval=0.0,
-        gene_models={},
-        panels=PanelRegistry([panel_v2]),
+    pub_v2 = _panel_publisher(
+        galaxy, bundles_dir, PanelRegistry([panel_v2]), assets_dir=assets_dir
     )
     with pytest.raises(InputError, match="no matching-composition published panel-qc"):
         pub_v2.run(down_prod, panel="p-vivax")
@@ -688,6 +636,184 @@ def test_bundle_output_chain_auto_override_and_mixed_composition_refusal(
             down_prod,
             panel="p-vivax",
             upstream_bundles={"QC matrix": up1.manifest.bundle_id},
+        )
+
+
+def test_bundle_output_auto_resolution_and_failure_modes(tmp_path: Path):
+    assets_dir = tmp_path / "assets"
+    wf_up = _write_workflow(
+        assets_dir, "up.gxwf.yml", {"Genome assemblies": {"type": "collection"}}
+    )
+    wf_down = _write_workflow(
+        assets_dir,
+        "down.gxwf.yml",
+        {
+            "Genome assemblies": {"type": "collection"},
+            "QC matrix": {"type": "data"},
+            "Optional notes": {"type": "data"},
+        },
+    )
+    up_v1 = Producer(
+        id="panel-qc",
+        version=1,
+        title="Upstream QC v1",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_up),
+        inputs=[
+            CollectionProducerInput(
+                label="Genome assemblies",
+                datatype="fasta",
+                source="panel_assembly_fastas",
+            )
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result", role="qc-matrix", filename="qc.csv", datatype="csv"
+            )
+        ],
+    )
+    up_v2 = up_v1.model_copy(update={"version": 2, "title": "Upstream QC v2"})
+    down_opt = Producer(
+        id="panel-down",
+        version=1,
+        title="Downstream",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_down),
+        inputs=[
+            CollectionProducerInput(
+                label="Genome assemblies",
+                datatype="fasta",
+                source="panel_assembly_fastas",
+            ),
+            DatasetProducerInput(
+                label="QC matrix",
+                datatype="csv",
+                source="bundle_output",
+                upstream_producer="panel-qc",
+                upstream_role="qc-matrix",
+                optional=True,
+            ),
+            DatasetProducerInput(
+                label="Optional notes",
+                datatype="txt",
+                source="bundle_output",
+                upstream_producer="panel-qc",
+                upstream_role="missing-role",
+                optional=True,
+            ),
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result", role="out", filename="out.tsv", datatype="tabular"
+            )
+        ],
+    )
+    panel_v1 = _panel()
+    panel_v2 = _panel(
+        members=[
+            PanelMember(accession=PVP01, label="PvP01"),
+            PanelMember(accession=SALI, label="Sal-I"),
+            PanelMember(accession=PVW1, label="PvW1"),
+        ]
+    )
+    bundles_dir = tmp_path / "bundles"
+    galaxy = FakeGalaxy()
+    pub_v1 = _panel_publisher(
+        galaxy, bundles_dir, PanelRegistry([panel_v1]), assets_dir=assets_dir
+    )
+
+    # Optional bundle_output inputs omit cleanly when no upstream bundle exists.
+    down_req_only = down_opt.model_copy(update={"inputs": down_opt.inputs[:2]})
+    galaxy.outputs = {"result": (b"empty-opt\n", "tabular")}
+    omitted_res = pub_v1.run_and_publish(down_req_only, panel="p-vivax")
+    assert omitted_res.manifest.recipe.omitted_inputs == ["QC matrix"]
+
+    # Publish v1, then v2 (different output bytes), then an unrelated panel_v2 bundle.
+    galaxy.outputs = {"result": (b"v1\n", "csv")}
+    b_v1 = pub_v1.run_and_publish(up_v1, panel="p-vivax")
+    galaxy.outputs = {"result": (b"v2\n", "csv")}
+    b_v2 = pub_v1.run_and_publish(up_v2, panel="p-vivax")
+    pub_p2 = _panel_publisher(
+        galaxy, bundles_dir, PanelRegistry([panel_v2]), assets_dir=assets_dir
+    )
+    galaxy.outputs = {"result": (b"v2-panel2\n", "csv")}
+    pub_p2.run_and_publish(up_v2, panel="p-vivax")
+
+    # Auto-resolution (upstream_bundles=None) selects newest matching-composition v2.
+    galaxy.outputs = {"result": (b"out\n", "tabular")}
+    galaxy.crate = _workflow_ro_crate_zip()
+    auto_started = pub_v1.run(down_req_only, panel="p-vivax")
+    assert auto_started.inputs["QC matrix"].upstream_bundle_id == (
+        b_v2.manifest.bundle_id
+    )
+    auto_pub = pub_v1.publish(
+        down_req_only, panel="p-vivax", invocation_id=auto_started.invocation_id
+    )
+    assert auto_pub.manifest.recipe.inputs["QC matrix"].upstream_bundle_id == (
+        b_v2.manifest.bundle_id
+    )
+
+    # Passing --input or non-bundle_output --upstream-bundle fails cleanly.
+    csv_local = tmp_path / "manual.csv"
+    csv_local.write_bytes(b"a\n1\n")
+    with pytest.raises(InputError, match="resolved from an upstream bundle"):
+        pub_v1.run(down_req_only, panel="p-vivax", inputs={"QC matrix": str(csv_local)})
+    with pytest.raises(InputError, match="not bundle_output inputs"):
+        pub_v1.publish(
+            down_req_only,
+            panel="p-vivax",
+            invocation_id=auto_started.invocation_id,
+            upstream_bundles={"Not chained": b_v1.manifest.bundle_id},
+        )
+
+    # Missing upstream role on selected bundle raises InputError.
+    with pytest.raises(InputError, match="has no missing-role output"):
+        pub_v1.run(down_opt, panel="p-vivax")
+
+    # Digest mismatch on upstream fetch fails run().
+    b_v2_ds = b_v2.manifest.files[0].dataset_id
+    orig_content = galaxy.datasets[b_v2_ds]["content"]
+    galaxy.datasets[b_v2_ds]["content"] = b"corrupted\n"
+    with pytest.raises(InputError, match="has digest"):
+        pub_v1.run(down_req_only, panel="p-vivax")
+    galaxy.datasets[b_v2_ds]["content"] = orig_content
+
+    # Unmatched upstream digest or bad override on publish() fails cleanly.
+    started2 = pub_v1.run(down_req_only, panel="p-vivax", force=True)
+    inv_in_ds = next(
+        ref["id"]
+        for ref in galaxy.invocations[started2.invocation_id]["inputs"].values()
+        if ref["label"] == "QC matrix"
+    )
+    galaxy.datasets[inv_in_ds]["content"] = b"tampered-input\n"
+    with pytest.raises(InputError, match="doesn't match the qc-matrix output"):
+        pub_v1.publish(
+            down_req_only,
+            panel="p-vivax",
+            invocation_id=started2.invocation_id,
+            force=True,
+        )
+    galaxy.datasets[inv_in_ds]["content"] = b"v2\n"
+    with pytest.raises(InputError, match="isn't a matching-composition published"):
+        pub_v1.publish(
+            down_req_only,
+            panel="p-vivax",
+            invocation_id=started2.invocation_id,
+            upstream_bundles={"QC matrix": "panel-qc-v1-p-vivax-0-0"},
+            force=True,
+        )
+
+    # Corrupt upstream manifest in bundles_dir fails run() and publish().
+    corrupt = bundles_dir / "panels" / "p-vivax" / "panel-qc-v1-p-vivax-bad.json"
+    corrupt.write_text("{not-json", encoding="utf-8")
+    with pytest.raises(InputError, match="can't inspect upstream bundles"):
+        pub_v1.run(down_req_only, panel="p-vivax")
+    with pytest.raises(InputError, match="can't inspect upstream bundles"):
+        pub_v1.publish(
+            down_req_only,
+            panel="p-vivax",
+            invocation_id=started2.invocation_id,
+            force=True,
         )
 
 
@@ -1127,52 +1253,21 @@ def test_match_upstream_bundle_uses_recorded_dataset_url_on_identical_outputs(
     up1 = pub.run_and_publish(up_prod, panel="p-vivax")
     up2 = pub.run_and_publish(up_prod, panel="p-vivax", force=True)
 
-    up1_file = up1.manifest.files[0]
-    up1_url = f"{GALAXY}/api/datasets/{up1_file.dataset_id}/display"
-    orig_handler = galaxy.handler
-
-    def serving(request: httpx.Request) -> httpx.Response:
-        if (request.method, request.url.path) == ("POST", "/api/tools/fetch") and (
-            not request.headers["content-type"].startswith("multipart/form-data")
-        ):
-            body = json.loads(request.content)
-            elem = body["targets"][0]["elements"][0]
-            if elem.get("url") == up1_url:
-                ds_id = galaxy.add_dataset(
-                    galaxy.datasets[up1_file.dataset_id]["content"],
-                    elem["ext"],
-                    body["history_id"],
-                    name=elem["name"],
-                    sources=[up1_url],
-                )
-                galaxy.datasets[ds_id]["auto_decompress"] = elem["auto_decompress"]
-                return httpx.Response(200, json={"outputs": [{"id": ds_id}]})
-        return orig_handler(request)
-
-    pub_down = AssetPublisher(
-        GalaxyClient(GALAXY, KEY, transport=httpx.MockTransport(serving)),
-        PANEL_CATALOG,
-        bundles_dir=bundles_dir,
-        assets_dir=assets_dir,
-        poll_interval=0.0,
-        gene_models={},
-        panels=panels,
-    )
     galaxy.outputs = {"result": (b"ok\n", "tabular")}
     galaxy.crate = _workflow_ro_crate_zip()
-    started = pub_down.run(
+    started = pub.run(
         down_prod,
         panel="p-vivax",
         upstream_bundles={"QC matrix": up1.manifest.bundle_id},
     )
     with pytest.raises(InputError, match="conflicts with --upstream-bundle"):
-        pub_down.publish(
+        pub.publish(
             down_prod,
             panel="p-vivax",
             invocation_id=started.invocation_id,
             upstream_bundles={"QC matrix": up2.manifest.bundle_id},
         )
-    published = pub_down.publish(
+    published = pub.publish(
         down_prod,
         panel="p-vivax",
         invocation_id=started.invocation_id,
