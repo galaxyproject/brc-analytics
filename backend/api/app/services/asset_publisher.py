@@ -100,6 +100,8 @@ from app.services.asset_registry import (
     expected_panel_fasta_sources,
     expected_parameter_value,
     genome_inputs,
+    matches_upstream_digest,
+    upstream_role_file,
 )
 from app.services.asset_store import (
     BUNDLES_DIR,
@@ -446,6 +448,35 @@ def _check_upstream_bundle_overrides(
     )
 
 
+def _upstream_candidates(
+    spec: DatasetProducerInput, subject: Subject, bundles_dir: Path
+) -> List[BundleManifest]:
+    assert spec.upstream_producer is not None
+    try:
+        return manifests_for_producer(bundles_dir, spec.upstream_producer, subject)
+    except (RegistryError, OSError) as exc:
+        raise InputError(
+            f"input {spec.label}: can't inspect upstream bundles for "
+            f"{spec.upstream_producer}: {exc}"
+        ) from exc
+
+
+def _select_override_candidate(
+    spec: DatasetProducerInput,
+    subject: Subject,
+    candidates: Sequence[BundleManifest],
+    override_id: str,
+) -> BundleManifest:
+    chosen = next((m for m in candidates if m.bundle_id == override_id), None)
+    if chosen is None:
+        raise InputError(
+            f"input {spec.label}: upstream bundle {override_id} isn't a "
+            f"matching-composition published {spec.upstream_producer} bundle "
+            f"for {subject.root_key}"
+        )
+    return chosen
+
+
 def _resolve_upstream_bundle_outputs(
     producer: Producer,
     subject: Subject,
@@ -461,25 +492,10 @@ def _resolve_upstream_bundle_outputs(
     resolved: Dict[str, Tuple[BundleManifest, BundleFile]] = {}
     for label, spec in bundle_specs.items():
         assert spec.upstream_producer is not None and spec.upstream_role is not None
-        try:
-            candidates = manifests_for_producer(
-                bundles_dir, spec.upstream_producer, subject
-            )
-        except (RegistryError, OSError) as exc:
-            raise InputError(
-                f"input {label}: can't inspect upstream bundles for "
-                f"{spec.upstream_producer}: {exc}"
-            ) from exc
-
+        candidates = _upstream_candidates(spec, subject, bundles_dir)
         override_id = overrides.get(label)
         if override_id is not None:
-            chosen = next((m for m in candidates if m.bundle_id == override_id), None)
-            if chosen is None:
-                raise InputError(
-                    f"input {label}: upstream bundle {override_id} isn't a "
-                    f"matching-composition published {spec.upstream_producer} bundle "
-                    f"for {subject.root_key}"
-                )
+            chosen = _select_override_candidate(spec, subject, candidates, override_id)
         elif candidates:
             chosen = candidates[-1]
         elif spec.optional:
@@ -490,9 +506,7 @@ def _resolve_upstream_bundle_outputs(
                 f"{spec.upstream_producer} bundle found for {subject.root_key}"
             )
 
-        matched_file = next(
-            (f for f in chosen.files if f.role == spec.upstream_role), None
-        )
+        matched_file = upstream_role_file(chosen, spec.upstream_role)
         if matched_file is None:
             raise InputError(
                 f"input {label}: upstream bundle {chosen.bundle_id} has no "
@@ -578,7 +592,14 @@ def check_subject(
     return subject
 
 
-def check_run_request(
+@dataclass(frozen=True)
+class _PreparedRunRequest:
+    subject: Subject
+    bound: Dict[str, Tuple[str, str]]
+    upstream_resolved: Dict[str, Tuple[BundleManifest, BundleFile]]
+
+
+def _prepare_run_request(
     producer: Producer,
     assemblies: Collection[str],
     accession: Optional[str] = None,
@@ -591,12 +612,7 @@ def check_run_request(
     collections: Optional[Mapping[str, Sequence[Tuple[str, str]]]] = None,
     upstream_bundles: Optional[Mapping[str, str]] = None,
     bundles_dir: Optional[Path] = None,
-) -> Subject:
-    """Everything run checks before asking anything of Galaxy: the subject,
-    that operator dataset/collection inputs match the producer's unbound
-    inputs (accounting for optional inputs), that every file/URL is recordable,
-    that panel parameter bindings resolve, and that any bundle_output inputs
-    resolve against matching-composition published bundles."""
+) -> _PreparedRunRequest:
     subject = check_subject(
         producer,
         assemblies,
@@ -630,12 +646,8 @@ def check_run_request(
             f"{_bound_of(bound[bound_spec.label][0], bound_spec.source)}, "
             "fetched from the assembly; don't pass it"
         )
-    bundle_output_labels = {
-        label
-        for label, spec in dataset_specs.items()
-        if spec.source == BUNDLE_OUTPUT_SOURCE
-    }
-    given_chained = sorted(bundle_output_labels & set(given_inputs))
+    bundle_output_labels = producer.bundle_output_inputs
+    given_chained = sorted(set(bundle_output_labels) & set(given_inputs))
     if given_chained:
         raise InputError(
             f"input {given_chained[0]} of {producer.id} v{producer.version} is a "
@@ -700,11 +712,48 @@ def check_run_request(
             _check_source_path_or_url(f"collection {label}[{ident}]", source)
 
     _check_upstream_bundle_overrides(producer, bundle_output_labels, upstream_bundles)
+    upstream_resolved: Dict[str, Tuple[BundleManifest, BundleFile]] = {}
     if bundles_dir is not None and (bundle_output_labels or upstream_bundles):
-        _resolve_upstream_bundle_outputs(
+        upstream_resolved = _resolve_upstream_bundle_outputs(
             producer, subject, bundles_dir, upstream_bundles
         )
-    return subject
+    return _PreparedRunRequest(
+        subject=subject, bound=bound, upstream_resolved=upstream_resolved
+    )
+
+
+def check_run_request(
+    producer: Producer,
+    assemblies: Collection[str],
+    accession: Optional[str] = None,
+    inputs: Optional[Mapping[str, str]] = None,
+    compared_to: Optional[str] = None,
+    *,
+    gene_models: Mapping[str, str],
+    panel: Optional[str] = None,
+    panels: Optional[PanelRegistry] = None,
+    collections: Optional[Mapping[str, Sequence[Tuple[str, str]]]] = None,
+    upstream_bundles: Optional[Mapping[str, str]] = None,
+    bundles_dir: Optional[Path] = None,
+) -> Subject:
+    """Everything run checks before asking anything of Galaxy: the subject,
+    that operator dataset/collection inputs match the producer's unbound
+    inputs (accounting for optional inputs), that every file/URL is recordable,
+    that panel parameter bindings resolve, and that any bundle_output inputs
+    resolve against matching-composition published bundles."""
+    return _prepare_run_request(
+        producer,
+        assemblies,
+        accession,
+        inputs,
+        compared_to,
+        gene_models=gene_models,
+        panel=panel,
+        panels=panels,
+        collections=collections,
+        upstream_bundles=upstream_bundles,
+        bundles_dir=bundles_dir,
+    ).subject
 
 
 class AssetPublisher:
@@ -1160,7 +1209,7 @@ class AssetPublisher:
         """
         given_inputs = inputs or {}
         panels = self._panel_registry() if producer.for_panel else None
-        subject = check_run_request(
+        prepared = _prepare_run_request(
             producer,
             self.assemblies,
             accession,
@@ -1173,10 +1222,9 @@ class AssetPublisher:
             upstream_bundles=upstream_bundles,
             bundles_dir=self.bundles_dir,
         )
-        bound = bound_inputs(producer, subject, gene_models=self.gene_models)
-        upstream_resolved = _resolve_upstream_bundle_outputs(
-            producer, subject, self.bundles_dir, upstream_bundles
-        )
+        subject = prepared.subject
+        bound = prepared.bound
+        upstream_resolved = prepared.upstream_resolved
         given_collections = collections or {}
 
         workflow_id = self.workflow(producer)
@@ -1645,25 +1693,14 @@ class AssetPublisher:
         upstream_bundles: Optional[Mapping[str, str]],
     ) -> str:
         assert spec.upstream_producer is not None and spec.upstream_role is not None
-        try:
-            candidates = manifests_for_producer(
-                self.bundles_dir, spec.upstream_producer, subject
-            )
-        except (RegistryError, OSError) as exc:
-            raise InputError(
-                f"input {spec.label}: can't inspect upstream bundles for "
-                f"{spec.upstream_producer}: {exc}"
-            ) from exc
+        candidates = _upstream_candidates(spec, subject, self.bundles_dir)
 
         digest_matches: List[Tuple[BundleManifest, BundleFile]] = []
         for candidate in reversed(candidates):
-            matched_file = next(
-                (f for f in candidate.files if f.role == spec.upstream_role), None
-            )
-            if matched_file is not None and (
-                matched_file.sha256,
-                matched_file.size,
-            ) == (recorded.sha256, recorded.size):
+            matched_file = upstream_role_file(candidate, spec.upstream_role)
+            if matched_file is not None and matches_upstream_digest(
+                matched_file, recorded
+            ):
                 digest_matches.append((candidate, matched_file))
 
         url_matched = [
@@ -1674,12 +1711,7 @@ class AssetPublisher:
 
         override_id = (upstream_bundles or {}).get(spec.label)
         if override_id is not None:
-            if not any(m.bundle_id == override_id for m in candidates):
-                raise InputError(
-                    f"input {spec.label}: upstream bundle {override_id} isn't a "
-                    f"matching-composition published {spec.upstream_producer} bundle "
-                    f"for {subject.root_key}"
-                )
+            _select_override_candidate(spec, subject, candidates, override_id)
             if url_matched and not any(m.bundle_id == override_id for m in url_matched):
                 raise InputError(
                     f"input {spec.label}: fetched from {recorded.source} "

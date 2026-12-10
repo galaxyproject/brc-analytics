@@ -35,6 +35,8 @@ from app.services.asset_registry import (
     RegistryError,
     UnknownProducer,
     check_bundle,
+    matches_upstream_digest,
+    upstream_role_file,
 )
 from app.services.asset_store import (
     BUNDLES_DIR,
@@ -221,18 +223,13 @@ def _upstream_error(
                     f"input {spec.label} upstream bundle {upstream_id} has a "
                     "different panel membership_sha256 (mixed-composition chain)"
                 )
-        matched_file = next(
-            (f for f in upstream.files if f.role == spec.upstream_role), None
-        )
+        matched_file = upstream_role_file(upstream, spec.upstream_role)
         if matched_file is None:
             return (
                 f"input {spec.label} upstream bundle {upstream_id} has no "
                 f"{spec.upstream_role} output"
             )
-        if (matched_file.sha256, matched_file.size) != (
-            recorded.sha256,
-            recorded.size,
-        ):
+        if not matches_upstream_digest(matched_file, recorded):
             return (
                 f"input {spec.label} ({recorded.sha256}, {recorded.size} bytes) "
                 f"doesn't match upstream {upstream_id} {spec.upstream_role} "

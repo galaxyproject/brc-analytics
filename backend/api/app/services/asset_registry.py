@@ -35,6 +35,7 @@ from app.models.assets import (
     RO_CRATE_DATATYPE,
     RO_CRATE_FILENAME,
     RO_CRATE_ROLE,
+    BundleFile,
     BundleManifest,
     CollectionProducerInput,
     DatasetProducerInput,
@@ -538,6 +539,20 @@ def check_collection_identifiers(
                     f"{where}: element identifier(s) not in panel "
                     f"{panel.panel_id}: {', '.join(unknown)}"
                 )
+
+
+def upstream_role_file(
+    upstream: BundleManifest, role: Optional[str]
+) -> Optional[BundleFile]:
+    """The published file on upstream matching role, or None if missing."""
+    if role is None:
+        return None
+    return next((f for f in upstream.files if f.role == role), None)
+
+
+def matches_upstream_digest(file: BundleFile, recorded: RecipeInput) -> bool:
+    """Whether a published upstream file matches a recorded input's sha256 and size."""
+    return (file.sha256, file.size) == (recorded.sha256, recorded.size)
 
 
 def _check_recipe_datasets(
