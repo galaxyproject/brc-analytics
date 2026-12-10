@@ -773,7 +773,7 @@ class AssetPublisher:
         client: GalaxyClient,
         assemblies: Collection[str],
         bundles_dir: Path = BUNDLES_DIR,
-        assets_dir: Path = ASSETS_DIR,
+        assets_dir: Optional[Path] = None,
         poll_interval: float = 5.0,
         upload_timeout: float = 3600.0,
         invocation_timeout: float = 24 * 3600.0,
@@ -791,7 +791,7 @@ class AssetPublisher:
         self.assemblies = assemblies
         self.gene_models = gene_models
         self.bundles_dir = bundles_dir
-        self.assets_dir = assets_dir
+        self.assets_dir = ASSETS_DIR if assets_dir is None else assets_dir
         self._panels = panels
         self.poll_interval = poll_interval
         self.upload_timeout = upload_timeout

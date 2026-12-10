@@ -2,8 +2,10 @@
 panel-bound workflow parameters, optional inputs, bundle_output chains, the
 vendored comparative-panel-qc v1 producer, and panel CLI flags."""
 
+import argparse
 import io
 import json
+import shutil
 import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -22,6 +24,7 @@ from app.models.assets import (
     ProducerOutput,
     ProducerWorkflow,
 )
+from app.services import asset_publisher
 from app.services.asset_catalog import AssetCatalog
 from app.services.asset_check import check_bundles
 from app.services.asset_galaxy import AnonymousClient, GalaxyClient
@@ -34,7 +37,7 @@ from app.services.asset_publisher import (
     UnknownPanelError,
     check_run_request,
 )
-from app.services.asset_registry import ProducerRegistry, check_bundle
+from app.services.asset_registry import ASSETS_DIR, ProducerRegistry, check_bundle
 from app.services.asset_store import load_manifest
 from app.services.catalog_data import assembly_fasta_url
 from scripts import publish_assets
@@ -959,10 +962,27 @@ def test_cli_panel_run_and_publish(monkeypatch, tmp_path: Path, capsys):
     panel = _panel()
     assets_dir = tmp_path / "assets"
     _write_panel_yaml(assets_dir, panel)
+    (assets_dir / "workflows").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(
+        ASSETS_DIR / qc_prod.workflow.file,
+        assets_dir / qc_prod.workflow.file,
+    )
     bundles_dir = tmp_path / "bundles"
-    prot = _make_proteome(tmp_path)
-    col_yaml = tmp_path / "proteomes.yml"
-    col_yaml.write_text(yaml.safe_dump({"PvP01": str(prot)}), encoding="utf-8")
+    col_dir = tmp_path / "cols"
+    col_dir.mkdir()
+    prot = _make_proteome(col_dir)
+    prot2 = col_dir / "sali.faa"
+    prot2.write_bytes(b">sali\nMVLSPADKTNV\n")
+    col_yaml = col_dir / "proteomes.yml"
+    col_yaml.write_text(
+        yaml.safe_dump(
+            [
+                {"identifier": "PvP01", "source": str(prot)},
+                {"identifier": "Sal-I", "path": prot2.name},
+            ]
+        ),
+        encoding="utf-8",
+    )
 
     galaxy = FakeGalaxy()
     runs_like(galaxy, qc_prod)
@@ -976,20 +996,7 @@ def test_cli_panel_run_and_publish(monkeypatch, tmp_path: Path, capsys):
         "GalaxyClient",
         lambda url, key: GalaxyClient(url, key, transport=transport),
     )
-    orig_publisher = publish_assets._publisher
-    monkeypatch.setattr(
-        publish_assets,
-        "_publisher",
-        lambda client, args, assemblies, gene_models: AssetPublisher(
-            client,
-            assemblies,
-            bundles_dir=args.bundles_dir,
-            poll_interval=0.0,
-            gene_models=gene_models,
-            panels=PanelRegistry.load(assets_dir),
-        ),
-    )
-    assert orig_publisher is not None
+    monkeypatch.setattr(asset_publisher, "ASSETS_DIR", assets_dir)
 
     rc = publish_assets.main(
         [
@@ -1011,8 +1018,33 @@ def test_cli_panel_run_and_publish(monkeypatch, tmp_path: Path, capsys):
     assert rc == 0
     out = capsys.readouterr().out
     assert "panel:      p-vivax (2 members)" in out
+    first_bundles = sorted((bundles_dir / "panels" / "p-vivax").glob("*.json"))
+    assert len(first_bundles) == 1
 
-    # Also test --collection-item syntax with --force.
+    # Rerunning without --force returns EXIT_ALREADY_PUBLISHED.
+    rc_dup = publish_assets.main(
+        [
+            "run",
+            "--producer",
+            "comparative-panel-qc",
+            "--version",
+            "1",
+            "--panel",
+            "p-vivax",
+            "--collection-item",
+            f"Annotated proteomes:PvP01={prot}",
+            "--collection-item",
+            f"Annotated proteomes:Sal-I={prot2}",
+            "--bundles-dir",
+            str(bundles_dir),
+            "--poll-interval",
+            "0",
+        ]
+    )
+    assert rc_dup == publish_assets.EXIT_ALREADY_PUBLISHED
+    assert "pass --force" in capsys.readouterr().err
+
+    # --force writes a new bundle beside the first.
     rc2 = publish_assets.main(
         [
             "run",
@@ -1024,6 +1056,8 @@ def test_cli_panel_run_and_publish(monkeypatch, tmp_path: Path, capsys):
             "p-vivax",
             "--collection-item",
             f"Annotated proteomes:PvP01={prot}",
+            "--collection-item",
+            f"Annotated proteomes:Sal-I={prot2}",
             "--bundles-dir",
             str(bundles_dir),
             "--poll-interval",
@@ -1032,6 +1066,77 @@ def test_cli_panel_run_and_publish(monkeypatch, tmp_path: Path, capsys):
         ]
     )
     assert rc2 == 0
+    forced_bundles = sorted((bundles_dir / "panels" / "p-vivax").glob("*.json"))
+    assert len(forced_bundles) == 2
+
+    # Exercise CLI `publish --panel` and `--upstream-bundle` together.
+    wf_down = _write_workflow(
+        assets_dir, "down_cli.gxwf.yml", {"QC matrix": {"type": "data"}}
+    )
+    down_prod = Producer(
+        id="panel-downstream-cli",
+        version=1,
+        title="Downstream CLI",
+        scope="panel",
+        workflow=ProducerWorkflow(file=wf_down),
+        inputs=[
+            DatasetProducerInput(
+                label="QC matrix",
+                datatype="csv",
+                source="bundle_output",
+                upstream_producer="comparative-panel-qc",
+                upstream_role="jaccard-matrix",
+            )
+        ],
+        outputs=[
+            ProducerOutput(
+                label="result", role="out", filename="out.tsv", datatype="tabular"
+            )
+        ],
+    )
+    galaxy.outputs = {"result": (b"ok\n", "tabular")}
+    galaxy.crate = _workflow_ro_crate_zip(wf_down)
+    up_id = load_manifest(first_bundles[0]).bundle_id
+    pub_direct = AssetPublisher(
+        GalaxyClient(GALAXY, KEY, transport=transport),
+        PANEL_CATALOG,
+        bundles_dir=bundles_dir,
+        assets_dir=assets_dir,
+        poll_interval=0.0,
+        gene_models={},
+    )
+    started_cli = pub_direct.run(
+        down_prod, panel="p-vivax", upstream_bundles={"QC matrix": up_id}
+    )
+
+    class _FakeReg:
+        def get(self, producer_id: str, version: int) -> Producer:
+            assert (producer_id, version) == ("panel-downstream-cli", 1)
+            return down_prod
+
+    monkeypatch.setattr(publish_assets.ProducerRegistry, "load", lambda: _FakeReg())
+    rc_pub = publish_assets.main(
+        [
+            "publish",
+            "--producer",
+            "panel-downstream-cli",
+            "--version",
+            "1",
+            "--panel",
+            "p-vivax",
+            "--invocation",
+            started_cli.invocation_id,
+            "--upstream-bundle",
+            f"QC matrix={up_id}",
+            "--bundles-dir",
+            str(bundles_dir),
+            "--poll-interval",
+            "0",
+        ]
+    )
+    assert rc_pub == 0
+    pub_out = capsys.readouterr().out
+    assert "panel:      p-vivax (2 members)" in pub_out
 
     # Mixing --collection and --collection-item for the same label fails cleanly.
     rc_bad = publish_assets.main(
@@ -1069,6 +1174,115 @@ def test_cli_panel_run_and_publish(monkeypatch, tmp_path: Path, capsys):
                 "p-vivax",
             ]
         )
+
+
+def test_panel_registry_lazy_load_and_error_translation(tmp_path: Path):
+    assets_dir = tmp_path / "assets"
+    (assets_dir / "panels").mkdir(parents=True)
+    (assets_dir / "panels" / "broken.yml").write_text(
+        "id: Bad_Slug\n", encoding="utf-8"
+    )
+    pub = AssetPublisher(
+        GalaxyClient(GALAXY, KEY, transport=httpx.MockTransport(FakeGalaxy().handler)),
+        PANEL_CATALOG,
+        bundles_dir=tmp_path / "bundles",
+        assets_dir=assets_dir,
+        gene_models={},
+    )
+    with pytest.raises(InputError, match="can't load panel registry"):
+        pub._panel_registry()
+
+
+def test_cli_panel_parsers_direct(tmp_path: Path):
+    assert publish_assets.parse_upstream_bundles(["QC=bundle-1"]) == {"QC": "bundle-1"}
+    with pytest.raises(ValueError, match="expected LABEL=BUNDLE_ID"):
+        publish_assets.parse_upstream_bundles(["QC"])
+    with pytest.raises(ValueError, match="given twice"):
+        publish_assets.parse_upstream_bundles(["QC=b1", "QC=b2"])
+    with pytest.raises(argparse.ArgumentTypeError, match="not a panel id"):
+        publish_assets._slug("Invalid_Slug")
+
+    for bad_col in (["bad"], ["A=1.yml", "A=2.yml"]):
+        with pytest.raises(ValueError):
+            publish_assets.parse_collections(bad_col, [])
+    with pytest.raises(ValueError, match="expected LABEL:IDENTIFIER=PATH_OR_URL"):
+        publish_assets.parse_collections([], ["bad"])
+
+    for label, content in [
+        ("missing", None),
+        ("scalar", "just-a-string"),
+        ("bad-map", "{123: a.faa}"),
+        ("bad-list-elem", "- not-a-dict\n"),
+        ("both", "- identifier: PvP01\n  source: a.faa\n  path: b.faa\n"),
+    ]:
+        col_path = tmp_path / f"{label}.yml"
+        if content is not None:
+            col_path.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError):
+            publish_assets.parse_collections([f"Proteomes={col_path}"], [])
+
+
+@pytest.mark.parametrize(
+    "bad_url, secret",
+    [
+        ("https://user:SECRET@example.org/p.faa", "SECRET"),
+        ("https://example.org/p.faa?token=SECRET", "SECRET"),
+        ("https://example.org/p.faa#SECRET", "SECRET"),
+    ],
+)
+def test_collection_element_url_credentials_and_redaction(
+    tmp_path: Path, bad_url: str, secret: str
+):
+    registry = ProducerRegistry.load()
+    qc_prod = registry.get("comparative-panel-qc", 1)
+    galaxy = FakeGalaxy()
+    runs_like(galaxy, qc_prod)
+    pub = _panel_publisher(galaxy, tmp_path / "bundles", PanelRegistry([_panel()]))
+
+    with pytest.raises(InputError, match="user name or password") as raised:
+        pub.run(
+            qc_prod,
+            panel="p-vivax",
+            collections={"Annotated proteomes": [("PvP01", bad_url)]},
+        )
+    assert secret not in str(raised.value)
+    assert galaxy.requests == []
+
+    for bad_ident in ("../PvP01", "PvP01/sub"):
+        with pytest.raises(InputError, match="invalid collection element identifier"):
+            pub.run(
+                qc_prod,
+                panel="p-vivax",
+                collections={
+                    "Annotated proteomes": [(bad_ident, "https://example.org/p.faa")]
+                },
+            )
+
+    prot = _make_proteome(tmp_path)
+    started = pub.run(
+        qc_prod,
+        panel="p-vivax",
+        collections={"Annotated proteomes": [("PvP01", str(prot))]},
+    )
+    inv = galaxy.invocations[started.invocation_id]
+    [ap_hdca] = [
+        r["id"] for r in inv["inputs"].values() if r["label"] == "Annotated proteomes"
+    ]
+    col_id = galaxy.collections[ap_hdca]["collection_id"]
+    ds_id = galaxy.collection_contents[(ap_hdca, col_id)][0]["object"]["id"]
+    galaxy.datasets[ds_id]["sources"] = [
+        {"extra_files_path": None, "source_uri": bad_url}
+    ]
+    with pytest.raises(InputError, match="source can't be recorded") as pub_raised:
+        pub.publish(qc_prod, panel="p-vivax", invocation_id=started.invocation_id)
+    assert secret not in str(pub_raised.value)
+
+    galaxy.datasets[ds_id]["sources"] = [
+        {"extra_files_path": None, "source_uri": "https://example.org/1.faa"},
+        {"extra_files_path": None, "source_uri": "https://example.org/2.faa"},
+    ]
+    with pytest.raises(InputError, match="fetched from 2 places"):
+        pub.publish(qc_prod, panel="p-vivax", invocation_id=started.invocation_id)
 
 
 def test_collection_yaml_redacts_parse_errors_and_rejects_duplicate_keys(
