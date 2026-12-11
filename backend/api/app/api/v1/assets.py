@@ -21,25 +21,30 @@ doesn't match, or isn't published, is a 404.
 """
 
 import re
-from typing import Optional
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse
 from pydantic import TypeAdapter, ValidationError
 
 from app.core.dependencies import get_asset_catalog
-from app.models.assets import (
-    Accession,
+from app.models.asset_manifests import BundleManifest
+from app.models.asset_panels import PanelMember
+from app.models.asset_primitives import Accession, Filename, PanelRank, Slug
+from app.models.asset_responses import (
     AssemblyAssetsResponse,
-    BundleManifest,
     BundleResponse,
-    Filename,
+    PanelAssetsResponse,
+    PanelBundleResponse,
+    PanelProducerBundles,
+    PanelsListResponse,
+    PanelSummary,
     ProducerBundles,
     ResolvedFile,
     ResolvedIndexFile,
-    Slug,
 )
-from app.services.asset_catalog import AssetCatalog
+from app.services.asset_catalog import AssetCatalog, PanelBundleGroup
 
 ASSETS_PREFIX = "/api/v1/assets"
 
@@ -83,7 +88,7 @@ def stable_url(bundle_id: str, filename: str) -> str:
     return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
 
 
-def _resolved(manifest: BundleManifest) -> BundleResponse:
+def _resolved_fields(manifest: BundleManifest) -> Dict[str, Any]:
     def resolve(file) -> ResolvedFile:
         index = None
         if file.index is not None:
@@ -97,11 +102,15 @@ def _resolved(manifest: BundleManifest) -> BundleResponse:
             stable_url=stable_url(manifest.bundle_id, file.filename),
         )
 
-    return BundleResponse(
+    return {
         **manifest.model_dump(exclude={"files", "ro_crate"}),
-        files=[resolve(f) for f in manifest.files],
-        ro_crate=resolve(manifest.ro_crate),
-    )
+        "files": [resolve(f) for f in manifest.files],
+        "ro_crate": resolve(manifest.ro_crate),
+    }
+
+
+def _resolved(manifest: BundleManifest) -> BundleResponse:
+    return BundleResponse(**_resolved_fields(manifest))
 
 
 @router.get("/assemblies/{accession}", response_model=AssemblyAssetsResponse)
@@ -127,6 +136,140 @@ def get_assembly_assets(
             )
         )
     return AssemblyAssetsResponse(accession=accession, producers=producers)
+
+
+@dataclass(frozen=True)
+class _PanelMetadata:
+    title: str
+    description: Optional[str]
+    rank: Optional[PanelRank]
+    taxon_id: Optional[str]
+    reference_assembly: Optional[str]
+    members: List[PanelMember]
+    membership_sha256: str
+    ucsc_hub_url: Optional[str]
+
+
+def _resolved_panel_bundle(
+    catalog: AssetCatalog, manifest: BundleManifest
+) -> PanelBundleResponse:
+    return PanelBundleResponse(
+        **_resolved_fields(manifest),
+        is_current_composition=catalog.is_current_composition(manifest),
+    )
+
+
+def _panel_producer_bundles(
+    catalog: AssetCatalog, groups: List[PanelBundleGroup]
+) -> List[PanelProducerBundles]:
+    producers = []
+    for group in groups:
+        resolved = [_resolved_panel_bundle(catalog, m) for m in group.bundles]
+        producers.append(
+            PanelProducerBundles(
+                producer=group.producer,
+                latest=group.bundles[0].bundle_id,
+                is_current_composition=resolved[0].is_current_composition,
+                bundles=resolved,
+            )
+        )
+    return producers
+
+
+def _panel_metadata(
+    catalog: AssetCatalog,
+    panel_id: str,
+    groups: Optional[List[PanelBundleGroup]] = None,
+) -> _PanelMetadata:
+    definition = catalog.panel_definition(panel_id)
+    if definition is not None:
+        return _PanelMetadata(
+            title=definition.title,
+            description=definition.description,
+            rank=definition.rank,
+            taxon_id=definition.taxon_id,
+            reference_assembly=definition.reference_assembly,
+            members=list(definition.members),
+            membership_sha256=definition.membership_sha256,
+            ucsc_hub_url=definition.ucsc_hub_url,
+        )
+    resolved_groups = groups if groups is not None else catalog.panel_groups(panel_id)
+    if not resolved_groups:
+        raise _not_found("No such panel")
+    snapshot = resolved_groups[0].bundles[0].subject.panel
+    assert snapshot is not None
+    return _PanelMetadata(
+        title=panel_id,
+        description=None,
+        rank=snapshot.rank,
+        taxon_id=snapshot.taxon_id,
+        reference_assembly=snapshot.reference_assembly,
+        members=list(snapshot.members),
+        membership_sha256=snapshot.membership_sha256,
+        ucsc_hub_url=None,
+    )
+
+
+@router.get("/panels", response_model=PanelsListResponse)
+def list_panels(
+    assembly: Optional[str] = Query(
+        default=None,
+        description="Filter panels to those containing this assembly accession",
+    ),
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> PanelsListResponse:
+    """Published comparative panels, optionally filtered by member assembly."""
+    if assembly is not None:
+        _check_accession(assembly)
+        panel_ids = catalog.assembly_panels(assembly)
+    else:
+        panel_ids = catalog.published_panel_ids()
+    summaries = []
+    for panel_id in panel_ids:
+        groups = catalog.panel_groups(panel_id)
+        meta = _panel_metadata(catalog, panel_id, groups=groups)
+        summaries.append(
+            PanelSummary(
+                panel_id=panel_id,
+                title=meta.title,
+                description=meta.description,
+                rank=meta.rank,
+                taxon_id=meta.taxon_id,
+                reference_assembly=meta.reference_assembly,
+                member_count=len(meta.members),
+                membership_sha256=meta.membership_sha256,
+                ucsc_hub_url=meta.ucsc_hub_url,
+                producers=_panel_producer_bundles(catalog, groups),
+            )
+        )
+    return PanelsListResponse(panels=summaries)
+
+
+@router.get("/panels/{panel_id}", response_model=PanelAssetsResponse)
+def get_panel_assets(
+    panel_id: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> PanelAssetsResponse:
+    """Full curated panel metadata and every producer's published bundles."""
+    if not _valid(_slug, panel_id):
+        raise _not_found("Not a panel id")
+    groups = catalog.panel_groups(panel_id)
+    producers = _panel_producer_bundles(catalog, groups)
+    if not producers:
+        raise _not_found("No such panel")
+    meta = _panel_metadata(catalog, panel_id, groups=groups)
+    return PanelAssetsResponse(
+        panel_id=panel_id,
+        title=meta.title,
+        description=meta.description,
+        rank=meta.rank,
+        taxon_id=meta.taxon_id,
+        reference_assembly=meta.reference_assembly,
+        members=meta.members,
+        membership_sha256=meta.membership_sha256,
+        ucsc_hub_url=meta.ucsc_hub_url,
+        producers=producers,
+    )
 
 
 @router.get("/bundles/{bundle_id}", response_model=BundleResponse)
@@ -169,6 +312,19 @@ def resolve_bundle_file(
     return _redirect(catalog, catalog.bundle(bundle_id), filename, BUNDLE_CACHE)
 
 
+def _select_version_bundle(
+    version: Optional[str],
+    get_latest: Callable[[], Optional[BundleManifest]],
+    get_version: Callable[[int], List[BundleManifest]],
+) -> Optional[BundleManifest]:
+    if version is None:
+        return get_latest()
+    if not _VERSION.fullmatch(version):
+        return None
+    bundles = get_version(int(version))
+    return bundles[0] if bundles else None
+
+
 def _producer_bundle(
     catalog: AssetCatalog,
     accession: str,
@@ -180,12 +336,63 @@ def _producer_bundle(
         return None
     if other is not None and not _valid(_accession, other):
         return None
-    if version is None:
-        return catalog.latest(accession, producer, other)
-    if not _VERSION.fullmatch(version):
+    return _select_version_bundle(
+        version,
+        lambda: catalog.latest(accession, producer, other),
+        lambda v: catalog.version_bundles(accession, producer, v, other),
+    )
+
+
+def _panel_producer_bundle(
+    catalog: AssetCatalog,
+    panel_id: str,
+    producer: str,
+    version: Optional[str],
+) -> Optional[BundleManifest]:
+    if not (_valid(_slug, panel_id) and _valid(_slug, producer)):
         return None
-    bundles = catalog.version_bundles(accession, producer, int(version), other)
-    return bundles[0] if bundles else None
+    return _select_version_bundle(
+        version,
+        lambda: catalog.panel_latest(panel_id, producer),
+        lambda v: catalog.panel_version_bundles(panel_id, producer, v),
+    )
+
+
+# Registered before /files/{accession}/... so "panels" is never treated as an
+# assembly accession.
+@router.head(
+    "/files/panels/{panel_id}/{producer}/latest/{filename}", include_in_schema=False
+)
+@router.get("/files/panels/{panel_id}/{producer}/latest/{filename}", status_code=302)
+def resolve_panel_latest_file(
+    panel_id: str,
+    producer: str,
+    filename: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> RedirectResponse:
+    """Redirect to a file of the producer's latest bundle for the panel."""
+    manifest = _panel_producer_bundle(catalog, panel_id, producer, None)
+    return _redirect(catalog, manifest, filename, LATEST_CACHE)
+
+
+@router.head(
+    "/files/panels/{panel_id}/{producer}/v{version}/{filename}",
+    include_in_schema=False,
+)
+@router.get(
+    "/files/panels/{panel_id}/{producer}/v{version}/{filename}", status_code=302
+)
+def resolve_panel_version_file(
+    panel_id: str,
+    producer: str,
+    version: str,
+    filename: str,
+    catalog: AssetCatalog = Depends(get_asset_catalog),
+) -> RedirectResponse:
+    """Redirect to a file of the newest bundle of one producer version for
+    the panel."""
+    manifest = _panel_producer_bundle(catalog, panel_id, producer, version)
+    return _redirect(catalog, manifest, filename, VERSION_CACHE)
 
 
 @router.head("/files/{accession}/{producer}/latest/{filename}", include_in_schema=False)

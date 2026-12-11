@@ -218,8 +218,8 @@ def test_resolver_not_found(client, versions, path, method):
 def test_resolver_routes_are_in_the_schema_once(client):
     paths = client.get("/openapi.json").json()["paths"]
     resolver = [p for p in paths if p.startswith(f"{PREFIX}/files/")]
-    # Three forms, and the comparison versions of the version and latest ones.
-    assert len(resolver) == 5
+    # Three base forms, comparison version/latest, and panel version/latest.
+    assert len(resolver) == 7
     for path in resolver:
         assert list(paths[path]) == ["get"]
 

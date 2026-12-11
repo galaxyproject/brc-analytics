@@ -452,7 +452,7 @@ def set_file(entry, position, **changes):
 @pytest.mark.parametrize(
     "change",
     [
-        lambda e: e.update(schema_version=2),
+        lambda e: e.update(schema_version=3),
         lambda e: e.update(published_at="2026-11-23T12:00:00"),
         lambda e: e.update(extra=1),
         lambda e: e.update(files=[]),

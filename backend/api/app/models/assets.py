@@ -1,463 +1,197 @@
-"""The Galaxy asset catalog's records: producer registry entries and bundle
-manifests.
+"""The Galaxy asset catalog's records: producer registry entries, curated
+panels, bundle manifests, and API response schemas.
 
-A producer is a pinned Galaxy workflow whose labelled outputs are published
-as files under fixed roles and filenames. A bundle is one run of a producer
-for one assembly; its manifest records the run's inputs, where in Galaxy it
-ran, and every published file's URL, size and sha256.
+Submodules hold the layered definitions (`asset_primitives`, `asset_panels`,
+`asset_producers`, `asset_manifests`, `asset_responses`); this module
+re-exports the public surface for backwards-compatible imports.
 """
 
-import hashlib
-import json
-import re
-from pathlib import PurePosixPath
-from typing import (
-    Annotated,
-    Dict,
-    Iterable,
-    Iterator,
-    List,
-    Literal,
-    Mapping,
-    Optional,
-    Union,
+from app.models.asset_manifests import (
+    BundleFile,
+    BundleIndexFile,
+    BundleManifest,
+    CollectionElementDigest,
+    GalaxyRun,
+    InputDigest,
+    ManifestProducer,
+    Recipe,
+    RecipeCollectionInput,
+    RecipeInput,
+    Subject,
+    assembly_id_prefix,
+    bundle_id,
+    recipe_hash,
+    recipe_id_prefix,
+    run_hash,
+)
+from app.models.asset_panels import (
+    PanelDefinition,
+    PanelMember,
+    PanelSubject,
+    membership_sha256,
+)
+from app.models.asset_primitives import (
+    ACCESSION_PATTERN,
+    MAX_BUNDLE_PROPERTIES,
+    MAX_BUNDLE_PROPERTIES_BYTES,
+    MAX_PROPERTY_LIST_ITEMS,
+    MAX_PROPERTY_STRING_LEN,
+    Accession,
+    Datatype,
+    Filename,
+    GalaxyId,
+    InputSource,
+    Label,
+    MetadataName,
+    PanelMemberLabel,
+    PanelRank,
+    ProducerParameterType,
+    ProducerProperty,
+    PropertyName,
+    PropertyType,
+    PropertyValue,
+    RecipeParameterValue,
+    Sha256,
+    Size,
+    Slug,
+    TaxonId,
+    Url,
+    Version,
+    validate_property_value,
+)
+from app.models.asset_producers import (
+    ASSEMBLY_FASTA_DATATYPE,
+    ASSEMBLY_FASTA_SOURCE,
+    BOUND_SOURCES,
+    BUNDLE_OUTPUT_SOURCE,
+    COMPARED_ASSEMBLY_FASTA_SOURCE,
+    COMPARED_GENE_MODEL_GTF_SOURCE,
+    GENE_MODEL_GTF_DATATYPE,
+    OPERATOR_SOURCE,
+    PANEL_ASSEMBLY_FASTAS_SOURCE,
+    PANEL_ID_SOURCE,
+    PANEL_ONLY_SOURCES,
+    PANEL_REFERENCE_LABEL_SOURCE,
+    RO_CRATE_DATATYPE,
+    RO_CRATE_FILENAME,
+    RO_CRATE_ROLE,
+    BoundSourceSpec,
+    CollectionInputSource,
+    CollectionProducerInput,
+    DatasetInputSource,
+    DatasetProducerInput,
+    MatchPanelMembers,
+    ParameterInputSource,
+    ParameterProducerInput,
+    Producer,
+    ProducerInput,
+    ProducerInputKind,
+    ProducerInputSource,
+    ProducerOutput,
+    ProducerOutputIndex,
+    ProducerWorkflow,
+    check_properties,
+)
+from app.models.asset_responses import (
+    AssemblyAssetsResponse,
+    BundleResponse,
+    PanelAssetsResponse,
+    PanelBundleResponse,
+    PanelProducerBundles,
+    PanelsListResponse,
+    PanelSummary,
+    ProducerBundles,
+    ResolvedFile,
+    ResolvedIndexFile,
 )
 
-from pydantic import (
-    AfterValidator,
-    AwareDatetime,
-    BaseModel,
-    ConfigDict,
-    Field,
-    StrictInt,
-    model_validator,
-)
-
-# [0-9], not \d, which also matches non-ASCII digits.
-ACCESSION_PATTERN = r"^GC[AF]_[0-9]{9}\.[0-9]+$"
-
-Accession = Annotated[str, Field(pattern=ACCESSION_PATTERN)]
-Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-# Producer ids and roles.
-Slug = Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]
-# Galaxy datatype extensions, e.g. fastqsanger.gz.
-Datatype = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
-# Galaxy metadata element names, e.g. bam_index.
-MetadataName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
-# Workflow input and output labels, as written in the workflow.
-Label = Annotated[str, Field(min_length=1, max_length=255)]
-# Galaxy encodes ids in 16-character blocks: 16 or 32 characters in practice.
-GalaxyId = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{16})+$")]
-# Kept a string rather than HttpUrl, which would rewrite it (e.g. add a
-# trailing slash) and so change the manifest on a round trip. No "@" (or
-# backslash) before the path: a URL carrying user:password would publish the
-# password, and would let a client authenticate where anyone else can't.
-Url = Annotated[str, Field(pattern=r"^https?://[^\s/?#@\\]+(?:[/?#]\S*)?$")]
-Size = Annotated[StrictInt, Field(ge=0)]
-Version = Annotated[StrictInt, Field(gt=0)]
-
-
-def _check_filename(name: str) -> str:
-    # The charset alone admits "a..b"; ".." is rejected outright so no
-    # filename can read as a path step wherever it's joined into a URL.
-    if ".." in name:
-        raise ValueError("a filename may not contain '..'")
-    return name
-
-
-# Filenames become the last segment of the stable file URL, so only
-# characters that need no escaping, and no leading dot.
-Filename = Annotated[
-    str,
-    Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$", max_length=128),
-    AfterValidator(_check_filename),
+__all__ = [
+    "ACCESSION_PATTERN",
+    "ASSEMBLY_FASTA_DATATYPE",
+    "ASSEMBLY_FASTA_SOURCE",
+    "Accession",
+    "AssemblyAssetsResponse",
+    "BOUND_SOURCES",
+    "BUNDLE_OUTPUT_SOURCE",
+    "BoundSourceSpec",
+    "BundleFile",
+    "BundleIndexFile",
+    "BundleManifest",
+    "BundleResponse",
+    "COMPARED_ASSEMBLY_FASTA_SOURCE",
+    "COMPARED_GENE_MODEL_GTF_SOURCE",
+    "CollectionElementDigest",
+    "CollectionInputSource",
+    "CollectionProducerInput",
+    "DatasetInputSource",
+    "DatasetProducerInput",
+    "Datatype",
+    "Filename",
+    "GENE_MODEL_GTF_DATATYPE",
+    "GalaxyId",
+    "GalaxyRun",
+    "InputDigest",
+    "InputSource",
+    "Label",
+    "MAX_BUNDLE_PROPERTIES",
+    "MAX_BUNDLE_PROPERTIES_BYTES",
+    "MAX_PROPERTY_LIST_ITEMS",
+    "MAX_PROPERTY_STRING_LEN",
+    "ManifestProducer",
+    "MatchPanelMembers",
+    "MetadataName",
+    "OPERATOR_SOURCE",
+    "PANEL_ASSEMBLY_FASTAS_SOURCE",
+    "PANEL_ID_SOURCE",
+    "PANEL_ONLY_SOURCES",
+    "PANEL_REFERENCE_LABEL_SOURCE",
+    "PanelAssetsResponse",
+    "PanelBundleResponse",
+    "PanelDefinition",
+    "PanelMember",
+    "PanelMemberLabel",
+    "PanelProducerBundles",
+    "PanelRank",
+    "PanelSubject",
+    "PanelSummary",
+    "PanelsListResponse",
+    "ParameterInputSource",
+    "ParameterProducerInput",
+    "Producer",
+    "ProducerBundles",
+    "ProducerInput",
+    "ProducerInputKind",
+    "ProducerInputSource",
+    "ProducerOutput",
+    "ProducerOutputIndex",
+    "ProducerParameterType",
+    "ProducerProperty",
+    "ProducerWorkflow",
+    "PropertyName",
+    "PropertyType",
+    "PropertyValue",
+    "RO_CRATE_DATATYPE",
+    "RO_CRATE_FILENAME",
+    "RO_CRATE_ROLE",
+    "Recipe",
+    "RecipeCollectionInput",
+    "RecipeInput",
+    "RecipeParameterValue",
+    "ResolvedFile",
+    "ResolvedIndexFile",
+    "Sha256",
+    "Size",
+    "Slug",
+    "Subject",
+    "TaxonId",
+    "Url",
+    "Version",
+    "assembly_id_prefix",
+    "bundle_id",
+    "check_properties",
+    "membership_sha256",
+    "recipe_hash",
+    "recipe_id_prefix",
+    "run_hash",
+    "validate_property_value",
 ]
-
-
-def _check_workflow_file(path: str) -> str:
-    parts = PurePosixPath(path)
-    if parts.is_absolute() or ".." in parts.parts or "\\" in path:
-        raise ValueError("the workflow file must be a relative path inside assets/")
-    return path
-
-
-class _Record(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-def _duplicates(values: Iterable[str]) -> List[str]:
-    seen = set()
-    duplicates = []
-    for value in values:
-        if value in seen and value not in duplicates:
-            duplicates.append(value)
-        seen.add(value)
-    return duplicates
-
-
-def _require_unique(kind: str, values: Iterable[str]) -> None:
-    duplicates = _duplicates(values)
-    if duplicates:
-        raise ValueError(f"duplicate {kind}: {', '.join(duplicates)}")
-
-
-# Producer registry
-
-# What every bundle's RO-Crate is published as, beside its outputs.
-RO_CRATE_ROLE = "ro-crate"
-RO_CRATE_FILENAME = "ro-crate.zip"
-RO_CRATE_DATATYPE = "zip"
-
-
-class ProducerWorkflow(_Record):
-    # Relative to app/data/assets/.
-    file: Annotated[str, AfterValidator(_check_workflow_file)]
-
-
-# Where a producer input comes from: given by whoever runs the producer, or
-# a genome fetched from the URL the site uses: the bundle's own assembly's,
-# or, for a producer that compares two assemblies, the compared one's.
-OPERATOR_SOURCE = "operator"
-ASSEMBLY_FASTA_SOURCE = "assembly_fasta"
-COMPARED_ASSEMBLY_FASTA_SOURCE = "compared_assembly_fasta"
-GENOME_SOURCES = frozenset({ASSEMBLY_FASTA_SOURCE, COMPARED_ASSEMBLY_FASTA_SOURCE})
-# What a genome input is stored as. The hub serves gzipped FASTA; the
-# publisher has Galaxy decompress it, since tools take plain FASTA and an
-# implicit conversion would run a job the workflow doesn't pin.
-ASSEMBLY_FASTA_DATATYPE = "fasta"
-
-
-class ProducerInput(_Record):
-    """A workflow input the publisher must supply."""
-
-    label: Label
-    datatype: Datatype
-    source: Literal["operator", "assembly_fasta", "compared_assembly_fasta"] = (
-        OPERATOR_SOURCE
-    )
-
-    @model_validator(mode="after")
-    def _genome_is_fasta(self) -> "ProducerInput":
-        if self.source in GENOME_SOURCES and self.datatype != ASSEMBLY_FASTA_DATATYPE:
-            article = "an" if self.source == ASSEMBLY_FASTA_SOURCE else "a"
-            raise ValueError(
-                f"input {self.label}: {article} {self.source} input is "
-                f"{ASSEMBLY_FASTA_DATATYPE}, not {self.datatype}"
-            )
-        return self
-
-
-class ProducerOutputIndex(_Record):
-    """An output's index, published from one of the dataset's metadata files."""
-
-    metadata_file: MetadataName
-    filename: Filename
-
-
-class ProducerOutput(_Record):
-    """A workflow output and the role and filename it's published under."""
-
-    label: Label
-    role: Slug
-    filename: Filename
-    datatype: Datatype
-    index: Optional[ProducerOutputIndex] = None
-
-
-class Producer(_Record):
-    """One version of a producer, as registered in app/data/assets/producers/."""
-
-    id: Slug
-    # Bumped whenever the workflow, its tools or its parameters change.
-    version: Version
-    title: Annotated[str, Field(min_length=1)]
-    workflow: ProducerWorkflow
-    inputs: Annotated[List[ProducerInput], Field(min_length=1)]
-    outputs: Annotated[List[ProducerOutput], Field(min_length=1)]
-
-    @model_validator(mode="after")
-    def _unique(self) -> "Producer":
-        _require_unique("input labels", (i.label for i in self.inputs))
-        _require_unique("output labels", (o.label for o in self.outputs))
-        _require_unique("roles", (o.role for o in self.outputs))
-        _require_unique("filenames", _output_filenames(self.outputs))
-        # Caught here rather than an hour into a publish, when the manifest
-        # adds the crate and finds the clash.
-        if any(o.role == RO_CRATE_ROLE for o in self.outputs):
-            raise ValueError(f"role {RO_CRATE_ROLE} is reserved for the RO-Crate")
-        if RO_CRATE_FILENAME in _output_filenames(self.outputs):
-            raise ValueError(
-                f"filename {RO_CRATE_FILENAME} is reserved for the RO-Crate"
-            )
-        return self
-
-    @property
-    def compares(self) -> bool:
-        """Whether the producer compares its assembly with another: it has
-        an input that is the compared assembly's genome."""
-        return any(i.source == COMPARED_ASSEMBLY_FASTA_SOURCE for i in self.inputs)
-
-
-def _output_filenames(outputs: Iterable[ProducerOutput]) -> Iterable[str]:
-    for output in outputs:
-        yield output.filename
-        if output.index is not None:
-            yield output.index.filename
-
-
-# Bundle manifest
-
-
-class InputDigest(_Record):
-    sha256: Sha256
-    size: Size
-
-
-# Any scheme Galaxy fetched from (https, ftp, s3, drs, ...), with Url's rule
-# against user:password before the path. No query or fragment either: a
-# signed URL carries its credential there.
-_SOURCE_URI_PATTERN = r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#@\\]+(?:/[^\s?#]*)?"
-
-
-def _check_source(source: str) -> str:
-    if "://" in source:
-        if not re.fullmatch(_SOURCE_URI_PATTERN, source):
-            raise ValueError(
-                "a source URI needs a host, no user name or password and no "
-                "query or fragment, and may not contain whitespace"
-            )
-    elif (
-        "/" in source
-        or "\\" in source
-        or source in {".", ".."}
-        or any(ord(c) < 32 or ord(c) == 127 for c in source)
-    ):
-        # A local path would publish the layout of someone's machine.
-        raise ValueError("a source is a URI or a bare file name, not a path")
-    return source
-
-
-# Where an input came from: the URI Galaxy fetched it from, or, for a file
-# someone uploaded, the file's name only.
-InputSource = Annotated[
-    str, Field(min_length=1, max_length=2048), AfterValidator(_check_source)
-]
-
-
-class RecipeInput(InputDigest):
-    """An input as a manifest records it: its digest, and its source. The
-    source isn't part of the recipe hash, which covers only the digest."""
-
-    source: InputSource
-
-
-def recipe_hash(
-    producer_id: str, version: int, inputs: Mapping[str, InputDigest]
-) -> str:
-    """The sha256 identifying a run of a producer version on these inputs.
-
-    Bundle ids embed it and are persisted, so the canonical form (these key
-    names, sorted keys, no whitespace, json.dumps' default ASCII escaping)
-    must never change.
-    """
-    canonical = {
-        "inputs": {
-            label: {"sha256": digest.sha256, "size": digest.size}
-            for label, digest in inputs.items()
-        },
-        "producer": {"id": producer_id, "version": version},
-    }
-    text = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def run_hash(base_url: str, invocation_id: str) -> str:
-    """The sha256 identifying one Galaxy invocation: the Galaxy's base URL,
-    exactly as the manifest records it, and the invocation id.
-
-    Bundle ids embed it, so as with recipe_hash the canonical form must
-    never change.
-    """
-    canonical = {"base_url": base_url, "invocation_id": invocation_id}
-    text = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def bundle_id(
-    producer_id: str, version: int, accession: str, recipe: str, run: str
-) -> str:
-    """A bundle's id:
-    `<producer>-v<version>-<accession>-<recipe hash[:12]>-<run hash[:8]>`.
-
-    The run hash keeps the id from ever naming two publications: a re-run
-    of the same recipe, or the same recipe published from another Galaxy,
-    gets an id of its own.
-    """
-    return recipe_id_prefix(producer_id, version, accession, recipe) + run[:8]
-
-
-def recipe_id_prefix(
-    producer_id: str, version: int, accession: str, recipe: str
-) -> str:
-    """What every bundle id of one recipe starts with: all of bundle_id but
-    the run hash."""
-    return assembly_id_prefix(producer_id, version, accession) + f"{recipe[:12]}-"
-
-
-def assembly_id_prefix(producer_id: str, version: int, accession: str) -> str:
-    """What every bundle id of one producer version for one assembly starts
-    with."""
-    return f"{producer_id}-v{version}-{accession}-"
-
-
-class ManifestProducer(_Record):
-    id: Slug
-    version: Version
-
-
-class Subject(_Record):
-    """What a bundle is about: its assembly, and for a producer that
-    compares two, the assembly it's compared with. The bundle belongs to
-    the assembly, and is listed under both."""
-
-    assembly: Accession
-    compared_to: Optional[Accession] = None
-
-    @model_validator(mode="after")
-    def _two_assemblies(self) -> "Subject":
-        if self.compared_to == self.assembly:
-            raise ValueError("an assembly can't be compared with itself")
-        return self
-
-
-class Recipe(_Record):
-    """The inputs a bundle was made from, by workflow input label."""
-
-    inputs: Annotated[Dict[Label, RecipeInput], Field(min_length=1)]
-    recipe_hash: Sha256
-
-
-class GalaxyRun(_Record):
-    """Where in Galaxy the bundle's workflow ran."""
-
-    base_url: Url
-    invocation_id: GalaxyId
-    history_id: GalaxyId
-    workflow_id: GalaxyId
-
-
-class BundleIndexFile(_Record):
-    filename: Filename
-    url: Url
-    size: Size
-    sha256: Sha256
-
-
-class BundleFile(_Record):
-    """A published file: a public Galaxy dataset, by its anonymous URL."""
-
-    role: Slug
-    filename: Filename
-    datatype: Datatype
-    dataset_id: GalaxyId
-    url: Url
-    size: Size
-    sha256: Sha256
-    index: Optional[BundleIndexFile] = None
-
-
-class BundleManifest(_Record):
-    """A published bundle, as written to app/data/assets/bundles/."""
-
-    schema_version: Literal[1]
-    bundle_id: str
-    published_at: AwareDatetime
-    producer: ManifestProducer
-    subject: Subject
-    recipe: Recipe
-    galaxy: GalaxyRun
-    files: Annotated[List[BundleFile], Field(min_length=1)]
-    # The Workflow Run RO-Crate, kept in the history as a public dataset.
-    ro_crate: BundleFile
-
-    @model_validator(mode="after")
-    def _consistent(self) -> "BundleManifest":
-        expected_hash = recipe_hash(
-            self.producer.id, self.producer.version, self.recipe.inputs
-        )
-        if self.recipe.recipe_hash != expected_hash:
-            raise ValueError(
-                f"recipe_hash is {self.recipe.recipe_hash}, but the producer "
-                f"and inputs hash to {expected_hash}"
-            )
-        expected_id = bundle_id(
-            self.producer.id,
-            self.producer.version,
-            self.subject.assembly,
-            self.recipe.recipe_hash,
-            run_hash(self.galaxy.base_url, self.galaxy.invocation_id),
-        )
-        if self.bundle_id != expected_id:
-            raise ValueError(
-                f"bundle_id is {self.bundle_id}, but its parts make {expected_id}"
-            )
-        _require_unique("roles", (f.role for f in [*self.files, self.ro_crate]))
-        _require_unique("filenames", (f.filename for f in self.published()))
-        return self
-
-    def published(self) -> Iterator[Union[BundleFile, BundleIndexFile]]:
-        """Every file the bundle publishes, each followed by its index if it
-        has one, and the RO-Crate last."""
-        for file in [*self.files, self.ro_crate]:
-            yield file
-            if file.index is not None:
-                yield file.index
-
-
-# API responses
-
-
-class ResolvedIndexFile(BundleIndexFile):
-    """An index, with the resolver URL that redirects to it."""
-
-    stable_url: str
-
-
-class ResolvedFile(BundleFile):
-    """A published file with its resolver URL. `url` stays the direct Galaxy
-    URL, which in-browser viewers fetch without a redirect."""
-
-    stable_url: str
-    index: Optional[ResolvedIndexFile] = None
-
-
-class BundleResponse(BundleManifest):
-    """A bundle's manifest, with resolver URLs for its files."""
-
-    files: List[ResolvedFile]
-    ro_crate: ResolvedFile
-
-
-class ProducerBundles(_Record):
-    """One producer's bundles for an assembly, latest first: highest producer
-    version, then newest published.
-
-    For a producer that compares two assemblies, one entry per comparison:
-    every bundle in it has the same subject, `assembly` compared with
-    `compared_to`, and `side` says which of the two the requested accession
-    is. Otherwise `compared_to` is null and `side` is `assembly`.
-    """
-
-    producer: Slug
-    assembly: Accession
-    compared_to: Optional[Accession] = None
-    side: Literal["assembly", "compared_to"] = "assembly"
-    latest: str
-    bundles: List[BundleResponse]
-
-
-class AssemblyAssetsResponse(_Record):
-    """The bundles published for an assembly, by producer."""
-
-    accession: Accession
-    producers: List[ProducerBundles]
