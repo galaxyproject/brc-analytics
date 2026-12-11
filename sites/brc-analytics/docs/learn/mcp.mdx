@@ -113,6 +113,11 @@ Explore curated BRC Analytics content:
 - `check_compatibility(iwc_id, accession)` -- check whether a workflow and genome assembly are compatible, returning ploidy, taxonomy, or annotation issues.
 - `resolve_workflow_inputs(iwc_id, accession)` -- resolve deterministic inputs (reference genome FASTA, gene models) and identify required user data (sequencing reads).
 
+**Published asset catalog tools** _(available on deployments with published Galaxy asset bundles)_:
+
+- `list_assembly_assets(accession, producer=None, limit=50)` -- list the latest published Galaxy asset bundles for an assembly (including two-assembly comparisons), with stable file/RO-Crate URLs and structured scalar `properties`.
+- `get_asset_bundle(bundle_id)` -- inspect one published bundle in full, including its recipe inputs, stable file/RO-Crate URLs, and `properties`.
+
 ### Sequencing Data Tools
 
 Search repositories for raw sequencing reads to power your analyses:
