@@ -4,8 +4,8 @@ import type {
 } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/types";
 import type { MouseEvent } from "react";
 
-export interface StyledStackProps {
-  isSetupComplete: boolean;
+export interface StyledRoundedPaperProps {
+  isDimmed: boolean;
 }
 
 /**
@@ -22,9 +22,8 @@ export interface SuggestionsProps extends Pick<
   UseAssistantChatState,
   "suggestions"
 > {
-  isBusy: boolean;
-  isSetupComplete: boolean;
   onFocusComposer: () => void;
   onFocusLog: () => void;
   onSend: UseAssistantChatActions["onSendMessage"];
+  onSkip: () => void;
 }

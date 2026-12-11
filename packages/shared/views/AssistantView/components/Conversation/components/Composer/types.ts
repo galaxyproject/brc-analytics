@@ -6,5 +6,7 @@ export interface ComposerProps {
   disabled: boolean;
   hasMessages: boolean;
   inputRef: RefObject<InputElement | null>;
+  isSuggestionsOpen: boolean;
+  onFocusComposer: () => void;
   onSend: UseAssistantChatActions["onSendMessage"];
 }

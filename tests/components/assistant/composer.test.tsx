@@ -15,6 +15,13 @@ import { createRef } from "react";
 
 const INPUT_REF = createRef<InputElement>();
 
+/**
+ * Moves focus to the composer's field, as the conversation does.
+ */
+function focusComposer(): void {
+  INPUT_REF.current?.focus();
+}
+
 const QUESTION = "Which assemblies exist for Plasmodium vivax?";
 
 interface RenderedComposer {
@@ -38,6 +45,8 @@ function renderComposer(
       disabled={disabled}
       hasMessages
       inputRef={INPUT_REF}
+      isSuggestionsOpen={false}
+      onFocusComposer={focusComposer}
       onSend={onSend}
     />
   );
@@ -74,6 +83,8 @@ describe("Composer", () => {
         disabled={false}
         hasMessages
         inputRef={INPUT_REF}
+        isSuggestionsOpen={false}
+        onFocusComposer={focusComposer}
         onSend={onSend}
       />
     );

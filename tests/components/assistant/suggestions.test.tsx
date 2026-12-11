@@ -2,6 +2,10 @@ import { createAppTheme } from "@databiosphere/findable-ui/lib/theme/theme";
 import { ThemeProvider } from "@mui/material";
 import type { SuggestionChip } from "@repo/shared/services/api-client/types";
 import {
+  ARIA_LABEL,
+  SKIP_LABEL,
+} from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/components/SuggestionInput/constants";
+import {
   HEADING,
   TYPE_SOMETHING_ELSE,
 } from "@repo/shared/views/AssistantView/components/Conversation/components/Suggestions/constants";
@@ -23,41 +27,36 @@ const SUGGESTIONS: SuggestionChip[] = [
 ];
 
 interface RenderOptions {
-  isBusy?: boolean;
-  isSetupComplete?: boolean;
   onFocusComposer?: jest.Mock;
   onFocusLog?: jest.Mock;
   onSend?: jest.Mock;
+  onSkip?: jest.Mock;
   suggestions?: SuggestionChip[];
 }
 
 /**
- * Renders the suggested next steps, under the app theme its narrow-screen
- * styles read breakpoints from.
+ * Renders the suggested next steps, under the app theme its buttons are
+ * styled by.
  * @param options - Props to override.
- * @param options.isBusy - Whether the assistant is busy.
- * @param options.isSetupComplete - Whether the setup is complete and ready to hand off.
  * @param options.onFocusComposer - Moves focus to the composer.
  * @param options.onFocusLog - Moves focus to the messages' log.
  * @param options.onSend - Sends a message to the assistant.
+ * @param options.onSkip - Closes the card.
  * @param options.suggestions - Suggested next steps.
- * @returns The render's container.
  */
 function renderSuggestions({
-  isBusy = false,
-  isSetupComplete = false,
   onFocusComposer = jest.fn(),
   onFocusLog = jest.fn(),
   onSend = jest.fn(),
+  onSkip = jest.fn(),
   suggestions = SUGGESTIONS,
-}: RenderOptions = {}): HTMLElement {
-  const { container } = render(
+}: RenderOptions = {}): void {
+  render(
     <Suggestions
-      isBusy={isBusy}
-      isSetupComplete={isSetupComplete}
       onFocusComposer={onFocusComposer}
       onFocusLog={onFocusLog}
       onSend={onSend}
+      onSkip={onSkip}
       suggestions={suggestions}
     />,
     {
@@ -66,7 +65,14 @@ function renderSuggestions({
       ),
     }
   );
-  return container;
+}
+
+/**
+ * Finds the "Type something else..." field.
+ * @returns The field.
+ */
+function getField(): HTMLElement {
+  return screen.getByRole("textbox", { name: ARIA_LABEL.INPUT });
 }
 
 /**
@@ -79,20 +85,7 @@ function getRow(text: string): HTMLElement {
 }
 
 describe("Suggestions", () => {
-  // jsdom applies no media queries, so this is the wide-screen layout; hiding
-  // them on narrow screens is covered by the assistant e2e suite.
-  test("keeps the suggestions on wide screens once the setup is complete", () => {
-    renderSuggestions({ isSetupComplete: true });
-    expect(screen.getByRole("list", { name: HEADING })).toBeVisible();
-  });
-
-  test("renders nothing when there are no suggestions", () => {
-    const container = renderSuggestions({ suggestions: [] });
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  test("lists the suggestions under the heading, then 'Type something else...'", () => {
+  test("lists the suggestions under the heading, then 'Type something else...' with Skip beside it", () => {
     renderSuggestions();
 
     const list = screen.getByRole("list", { name: HEADING });
@@ -102,8 +95,13 @@ describe("Suggestions", () => {
     ).toEqual([
       `Explore assemblies${DESCRIPTION}`,
       "Browse workflows",
-      TYPE_SOMETHING_ELSE,
+      SKIP_LABEL,
     ]);
+    expect(list).toContainElement(getField());
+    expect(list).toContainElement(
+      screen.getByRole("button", { name: SKIP_LABEL })
+    );
+    expect(getField()).toHaveAttribute("placeholder", TYPE_SOMETHING_ELSE);
   });
 
   test("sends a row's message when it is clicked", () => {
@@ -116,22 +114,87 @@ describe("Suggestions", () => {
     expect(onSend).toHaveBeenCalledWith("Which workflows can I run?");
   });
 
-  test("moves focus to the composer from 'Type something else...'", () => {
+  // The card is hidden while the assistant replies, and the composer stays.
+  test("sends what's typed in 'Type something else...', trimmed, on Enter, then focuses the composer", () => {
     const onFocusComposer = jest.fn();
     const onSend = jest.fn();
     renderSuggestions({ onFocusComposer, onSend });
+    const field = getField();
 
-    fireEvent.click(getRow(TYPE_SOMETHING_ELSE), { detail: 1 });
+    fireEvent.change(field, { target: { value: "  Use my own reads  " } });
+    fireEvent.keyDown(field, { key: "Enter" });
 
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith("Use my own reads");
     expect(onFocusComposer).toHaveBeenCalledTimes(1);
+    expect(field).toHaveValue("");
+  });
+
+  test("swaps Skip for a send button, and dims the suggestions, while 'Type something else...' holds text", () => {
+    renderSuggestions();
+    const row = getRow("Browse workflows");
+    expect(getComputedStyle(row.firstElementChild as Element).opacity).toBe(
+      "1"
+    );
+
+    fireEvent.change(getField(), { target: { value: "Use my own reads" } });
+
+    expect(
+      screen.queryByRole("button", { name: SKIP_LABEL })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: ARIA_LABEL.SUBMIT })
+    ).toBeInTheDocument();
+    expect(getComputedStyle(row.firstElementChild as Element).opacity).toBe(
+      "0.4"
+    );
+  });
+
+  test("sends what's typed in 'Type something else...' from its send button", () => {
+    const onSend = jest.fn();
+    renderSuggestions({ onSend });
+
+    fireEvent.change(getField(), { target: { value: "Use my own reads" } });
+    fireEvent.click(screen.getByRole("button", { name: ARIA_LABEL.SUBMIT }));
+
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith("Use my own reads");
+    expect(screen.getByRole("button", { name: SKIP_LABEL })).toBeVisible();
+  });
+
+  test("doesn't send from 'Type something else...' on Shift+Enter", () => {
+    const onSend = jest.fn();
+    renderSuggestions({ onSend });
+    const field = getField();
+
+    fireEvent.change(field, { target: { value: "Use my own reads" } });
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  // Until the assistant's reply arrives, the suggestions belong to the one
-  // before it.
-  test("renders nothing while the assistant is busy", () => {
-    const container = renderSuggestions({ isBusy: true });
+  test("doesn't send only whitespace from 'Type something else...', and keeps Skip", () => {
+    const onFocusComposer = jest.fn();
+    const onSend = jest.fn();
+    renderSuggestions({ onFocusComposer, onSend });
+    const field = getField();
 
-    expect(container).toBeEmptyDOMElement();
+    fireEvent.change(field, { target: { value: "   " } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(onFocusComposer).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: SKIP_LABEL })).toBeVisible();
+  });
+
+  test("closes the card from Skip", () => {
+    const onSend = jest.fn();
+    const onSkip = jest.fn();
+    renderSuggestions({ onSend, onSkip });
+
+    fireEvent.click(screen.getByRole("button", { name: SKIP_LABEL }));
+
+    expect(onSkip).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
   });
 });
