@@ -1,0 +1,47 @@
+id: comparative-panel-qc
+version: 1
+title: Comparative panel inventory and completeness QC
+scope: panel
+workflow:
+  file: workflows/comparative-panel-qc.gxwf.yml
+inputs:
+  - label: Genome assemblies
+    kind: collection
+    collection_type: list
+    datatype: fasta
+    source: panel_assembly_fastas
+  - label: Annotated proteomes
+    kind: collection
+    collection_type: list
+    datatype: fasta
+    source: operator
+    match_panel_members: subset
+  - label: BUSCO database
+    kind: parameter
+    param_type: string
+    value: v5
+  - label: BUSCO lineage
+    kind: parameter
+    param_type: string
+    value: eukaryota_odb10
+outputs:
+  - label: Jaccard similarity matrix CSV
+    role: jaccard-matrix
+    filename: jaccard.csv
+    datatype: csv
+  - label: Jaccard similarity labels
+    role: jaccard-labels
+    filename: jaccard-labels.csv
+    datatype: csv
+  - label: Max-containment similarity matrix CSV
+    role: max-containment-matrix
+    filename: max-containment.csv
+    datatype: csv
+  - label: BUSCO MultiQC report
+    role: multiqc-report
+    filename: busco-multiqc.html
+    datatype: html
+  - label: Panel member identifiers
+    role: panel-members
+    filename: panel-members.txt
+    datatype: txt

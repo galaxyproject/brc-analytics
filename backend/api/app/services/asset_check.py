@@ -11,11 +11,17 @@ producer registry, as the catalog does at startup.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from app.services.asset_catalog import BUNDLE_ERRORS, load_bundle
+from app.models.assets import BundleManifest
+from app.services.asset_catalog import (
+    BUNDLE_ERRORS,
+    _check_upstream_link_errors,
+    load_bundle,
+)
 from app.services.asset_galaxy import AnonymousAccessError, AnonymousClient
-from app.services.asset_registry import ProducerRegistry, RegistryError
+from app.services.asset_panels import PanelRegistry
+from app.services.asset_registry import ASSETS_DIR, ProducerRegistry, RegistryError
 from app.services.asset_store import BUNDLES_DIR, manifest_paths
 
 
@@ -91,11 +97,12 @@ def check_bundles(
     registry: Optional[ProducerRegistry] = None,
     bundle_id: Optional[str] = None,
     deep: bool = False,
+    panels: Optional[PanelRegistry] = None,
 ) -> CheckReport:
     """Check every manifest in bundles_dir, or only bundle_id's, and every
     file each one publishes. Never raises for a bad manifest, an
     unreachable Galaxy or a missing file; each is a problem in the report.
-    Without a registry, the shipped one is loaded."""
+    Without registries, the shipped ones are loaded."""
     report = CheckReport(deep=deep)
     if registry is None:
         try:
@@ -103,27 +110,51 @@ def check_bundles(
         except (RegistryError, OSError) as exc:
             report.problems.append(Problem("producer registry", _one_line(exc)))
             return report
+    if panels is None:
+        try:
+            panels = PanelRegistry.load(ASSETS_DIR)
+        except (RegistryError, OSError) as exc:
+            report.problems.append(Problem("panel registry", _one_line(exc)))
+            return report
     if not bundles_dir.is_dir():
         report.problems.append(Problem(str(bundles_dir), "no such directory"))
         return report
 
     paths = manifest_paths(bundles_dir)
+    target_paths = paths
     if bundle_id is not None:
         # By filename, so a manifest too broken to load is still found.
-        paths = [path for path in paths if path.stem == bundle_id]
-        if not paths:
+        target_paths = [path for path in paths if path.stem == bundle_id]
+        if not target_paths:
             report.problems.append(
                 Problem(bundle_id, f"no manifest for it in {bundles_dir}")
             )
             return report
 
+    loaded_by_path: Dict[Path, BundleManifest] = {}
+    load_errors: Dict[Path, str] = {}
     for path in paths:
-        report.bundles += 1
         try:
-            manifest = load_bundle(path, bundles_dir, registry)
+            loaded_by_path[path] = load_bundle(path, bundles_dir, registry, panels)
         except BUNDLE_ERRORS as exc:
+            load_errors[path] = _one_line(exc)
+
+    _, upstream_errors = _check_upstream_link_errors(
+        list(loaded_by_path.values()), registry
+    )
+
+    for path in target_paths:
+        report.bundles += 1
+        if path in load_errors:
             report.problems.append(
-                Problem(path.stem, f"invalid manifest: {_one_line(exc)}")
+                Problem(path.stem, f"invalid manifest: {load_errors[path]}")
+            )
+            continue
+        manifest = loaded_by_path[path]
+        upstream_err = upstream_errors.get(manifest.bundle_id)
+        if upstream_err is not None:
+            report.problems.append(
+                Problem(manifest.bundle_id, f"invalid manifest: {upstream_err}")
             )
             continue
         for file in manifest.published():

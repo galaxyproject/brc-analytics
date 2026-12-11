@@ -24,23 +24,24 @@ item's failure never stops another's.
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Annotated, Any, Collection, Dict, List, Optional, Tuple
+from typing import Annotated, Any, Collection, Dict, List, Mapping, Optional, Tuple
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.models.assets import Accession, Label, Producer, Slug, Subject, Version
 from app.services.asset_galaxy import PublishError
-from app.services.asset_publisher import (
+from app.services.asset_publish_requests import (
     AlreadyPublished,
-    AssetPublisher,
     check_run_request,
-    is_url,
+    resolve_source,
 )
+from app.services.asset_publisher import AssetPublisher
 from app.services.asset_registry import (
     ProducerRegistry,
     RegistryError,
     UnknownProducer,
+    yaml_problem,
 )
 from app.services.asset_store import manifests_for_subject
 
@@ -97,22 +98,6 @@ class Batch:
     items: List[BatchItem]
 
 
-def _yaml_problem(exc: yaml.YAMLError) -> str:
-    # PyYAML's own message quotes the line it stopped on, and a credential
-    # in a URL there would go straight to the terminal.
-    def at(text: Optional[str], mark: Optional[yaml.Mark]) -> Optional[str]:
-        if not text or mark is None:
-            return None
-        return f"{text} at line {mark.line + 1}, column {mark.column + 1}"
-
-    problem = at(getattr(exc, "problem", None), getattr(exc, "problem_mark", None))
-    if problem is None:
-        return "can't be parsed"
-    # The context says where it started, e.g. the unclosed quote.
-    context = at(getattr(exc, "context", None), getattr(exc, "context_mark", None))
-    return f"{problem} ({context})" if context else problem
-
-
 def _schema_problem(loc: Tuple[Any, ...], message: str) -> str:
     # Items are numbered from 1 here, as in every other problem and in the
     # report; pydantic counts them from 0.
@@ -123,18 +108,12 @@ def _schema_problem(loc: Tuple[Any, ...], message: str) -> str:
     return f"{where}: {message}"
 
 
-def _resolve(label: str, source: str, base: Path) -> str:
-    if is_url(source):
-        return source
-    try:
-        return str((base / Path(source).expanduser()).resolve())
-    except RuntimeError as exc:
-        # expanduser, for a ~user with no home directory.
-        raise ValueError(f"input {label}: {exc}") from exc
-
-
 def load_batch(
-    path: Path, registry: ProducerRegistry, assemblies: Collection[str]
+    path: Path,
+    registry: ProducerRegistry,
+    assemblies: Collection[str],
+    *,
+    gene_models: Mapping[str, str],
 ) -> Batch:
     """Read a batch file and check every item as run would, without Galaxy.
 
@@ -147,7 +126,7 @@ def load_batch(
     except (OSError, UnicodeDecodeError) as exc:
         raise BatchError(path, [f"can't read it: {exc}"]) from exc
     except yaml.YAMLError as exc:
-        raise BatchError(path, [f"isn't YAML: {_yaml_problem(exc)}"]) from exc
+        raise BatchError(path, [f"isn't YAML: {yaml_problem(exc)}"]) from exc
     if not isinstance(document, dict):
         raise BatchError(path, ["isn't a batch: expected producer, version, items"])
     try:
@@ -171,7 +150,7 @@ def load_batch(
             item = item.model_copy(
                 update={
                     "inputs": {
-                        label: _resolve(label, source, base)
+                        label: resolve_source(f"input {label}", source, base)
                         for label, source in item.inputs.items()
                     }
                 }
@@ -183,7 +162,12 @@ def load_batch(
         earlier = first.setdefault((item.assembly, item.compare_to), number)
         try:
             check_run_request(
-                producer, assemblies, item.assembly, item.inputs, item.compare_to
+                producer,
+                assemblies,
+                item.assembly,
+                item.inputs,
+                item.compare_to,
+                gene_models=gene_models,
             )
         except PublishError as exc:
             problems.append(f"item {number} ({item.describe()}): {exc}")

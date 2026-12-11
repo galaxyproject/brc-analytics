@@ -40,11 +40,12 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
+import yaml
 from pydantic import TypeAdapter, ValidationError
 
-from app.models.assets import Accession, GalaxyId
+from app.models.assets import Accession, GalaxyId, Slug
 from app.services.asset_batch import (
     FAILED,
     INTERRUPTED,
@@ -67,10 +68,17 @@ from app.services.asset_publisher import (
     AlreadyPublished,
     AssetPublisher,
     PublishResult,
+    resolve_source,
 )
-from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
+from app.services.asset_registry import (
+    ProducerRegistry,
+    RegistryError,
+    UnknownProducer,
+    safe_load_unique,
+    yaml_problem,
+)
 from app.services.asset_store import BUNDLES_DIR
-from app.services.catalog_data import CatalogData
+from app.services.catalog_data import CatalogData, gene_model_url
 
 logger = logging.getLogger("publish_assets")
 
@@ -85,15 +93,12 @@ def _repo_catalog() -> str:
     return str(Path(__file__).resolve().parents[3] / "catalog" / "output")
 
 
-def catalog_assemblies() -> FrozenSet[str]:
-    """The accessions in the BRC assembly catalog, loaded as the backend
-    loads it, from CATALOG_PATH, else the repo's catalog."""
+def catalog_index() -> Tuple[FrozenSet[str], Dict[str, str]]:
+    """The accessions and geneModelUrls in the BRC assembly catalog, loaded as
+    the backend loads it, from CATALOG_PATH, else the repo's catalog."""
     directory = os.environ.get("CATALOG_PATH") or _repo_catalog()
-    accessions = frozenset(
-        str(a["accession"])
-        for a in CatalogData(directory).assemblies
-        if a.get("accession")
-    )
+    rows = CatalogData(directory).assemblies
+    accessions = frozenset(str(a["accession"]) for a in rows if a.get("accession"))
     # CatalogData only logs a missing file; without this every accession
     # would read as unknown.
     if not accessions:
@@ -101,36 +106,125 @@ def catalog_assemblies() -> FrozenSet[str]:
             f"no assemblies in {directory}/assemblies.json; set CATALOG_PATH "
             "to the built catalog"
         )
+    gene_models: Dict[str, str] = {}
+    for row in rows:
+        accession = row.get("accession")
+        url = gene_model_url(row)
+        if accession and url:
+            gene_models[str(accession)] = url
+    return accessions, gene_models
+
+
+def catalog_assemblies() -> FrozenSet[str]:
+    """The accessions in the BRC assembly catalog."""
+    accessions, _ = catalog_index()
     return accessions
 
 
-def _accession(value: str) -> str:
-    try:
-        return TypeAdapter(Accession).validate_python(value)
-    except ValidationError:
-        raise argparse.ArgumentTypeError(
-            f"not an assembly accession: {value}"
-        ) from None
+def _typed_arg(adapter: TypeAdapter[str], description: str) -> Callable[[str], str]:
+    def parse(value: str) -> str:
+        try:
+            return adapter.validate_python(value)
+        except ValidationError:
+            raise argparse.ArgumentTypeError(f"not {description}: {value}") from None
+
+    return parse
 
 
-def _galaxy_id(value: str) -> str:
-    try:
-        return TypeAdapter(GalaxyId).validate_python(value)
-    except ValidationError:
-        raise argparse.ArgumentTypeError(f"not a Galaxy id: {value}") from None
+_accession = _typed_arg(TypeAdapter(Accession), "an assembly accession")
+_slug = _typed_arg(TypeAdapter(Slug), "a panel id")
+_galaxy_id = _typed_arg(TypeAdapter(GalaxyId), "a Galaxy id")
+
+
+def _parse_kv_flags(values: List[str], flag: str, placeholder: str) -> Dict[str, str]:
+    parsed: Dict[str, str] = {}
+    for value in values:
+        label, sep, rhs = value.partition("=")
+        if not sep or not label or not rhs:
+            raise ValueError(f"{flag} {value}: expected {placeholder}")
+        if label in parsed:
+            raise ValueError(f"{flag} {label} is given twice")
+        parsed[label] = rhs
+    return parsed
 
 
 def parse_inputs(values: List[str]) -> Dict[str, str]:
     """LABEL=PATH_OR_URL arguments, by label."""
-    inputs: Dict[str, str] = {}
-    for value in values:
-        label, sep, source = value.partition("=")
-        if not sep or not label or not source:
-            raise ValueError(f"--input {value}: expected LABEL=PATH_OR_URL")
-        if label in inputs:
-            raise ValueError(f"--input {label} is given twice")
-        inputs[label] = source
-    return inputs
+    return _parse_kv_flags(values, "--input", "LABEL=PATH_OR_URL")
+
+
+def parse_upstream_bundles(values: List[str]) -> Dict[str, str]:
+    """LABEL=BUNDLE_ID overrides for bundle_output inputs."""
+    return _parse_kv_flags(values, "--upstream-bundle", "LABEL=BUNDLE_ID")
+
+
+def _load_collection_file(label: str, path: Path) -> List[Tuple[str, str]]:
+    """Load an ordered `[(identifier, source)]` list from a YAML mapping or
+    list of `{identifier, source|path}` records."""
+    where = f"--collection {label} ({path})"
+    try:
+        raw = safe_load_unique(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"--collection {label}: can't read {path}: {exc}") from exc
+    except yaml.YAMLError as exc:
+        raise ValueError(
+            f"--collection {label}: {path} isn't YAML: {yaml_problem(exc)}"
+        ) from None
+
+    if isinstance(raw, dict):
+        pairs: List[Tuple[Any, Any]] = list(raw.items())
+        bad_entry = "entries must map identifier strings to path/URL strings"
+    elif isinstance(raw, list):
+        pairs = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                raise ValueError(f"{where}: list entries must be mappings")
+            if "source" in entry and "path" in entry:
+                raise ValueError(f"{where}: entry cannot set both 'source' and 'path'")
+            src = entry["source"] if "source" in entry else entry.get("path")
+            pairs.append((entry.get("identifier"), src))
+        bad_entry = "each entry needs 'identifier' and 'source' (or 'path')"
+    else:
+        raise ValueError(f"{where}: expected a YAML mapping or list of elements")
+
+    base = path.parent
+    elements: List[Tuple[str, str]] = []
+    for ident, source in pairs:
+        if (
+            not isinstance(ident, str)
+            or not ident
+            or not isinstance(source, str)
+            or not source
+        ):
+            raise ValueError(f"{where}: {bad_entry}")
+        elements.append((ident, resolve_source(where, source, base)))
+    return elements
+
+
+def parse_collections(
+    collection_files: List[str], collection_items: List[str]
+) -> Dict[str, List[Tuple[str, str]]]:
+    """Parse --collection LABEL=YAML_PATH and --collection-item LABEL:IDENT=SRC."""
+    file_args = _parse_kv_flags(collection_files, "--collection", "LABEL=YAML_PATH")
+    collections: Dict[str, List[Tuple[str, str]]] = {
+        label: _load_collection_file(label, Path(file_str))
+        for label, file_str in file_args.items()
+    }
+    from_file = set(file_args)
+    for value in collection_items:
+        head, sep, source = value.partition("=")
+        label, colon, ident = head.rpartition(":")
+        if not sep or not colon or not label or not ident or not source:
+            raise ValueError(
+                f"--collection-item {value}: expected LABEL:IDENTIFIER=PATH_OR_URL"
+            )
+        if label in from_file:
+            raise ValueError(
+                f"collection {label} cannot be passed with both --collection "
+                "and --collection-item"
+            )
+        collections.setdefault(label, []).append((ident, source))
+    return collections
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -142,8 +236,12 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--version", required=True, type=int, help="producer version"
         )
-        command.add_argument(
-            "--assembly", required=True, type=_accession, help="assembly accession"
+        subject_group = command.add_mutually_exclusive_group(required=True)
+        subject_group.add_argument(
+            "--assembly", type=_accession, help="assembly accession"
+        )
+        subject_group.add_argument(
+            "--panel", type=_slug, help="curated comparative panel id"
         )
         command.add_argument(
             "--compare-to",
@@ -151,6 +249,14 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="ACCESSION",
             help="the assembly to compare with, for a producer that compares "
             "two (required for one, refused otherwise)",
+        )
+        command.add_argument(
+            "--upstream-bundle",
+            action="append",
+            default=[],
+            metavar="LABEL=BUNDLE_ID",
+            help="explicit upstream bundle id for a bundle_output input; repeat "
+            "for each",
         )
         command.add_argument(
             "--bundles-dir",
@@ -196,7 +302,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="LABEL=PATH_OR_URL",
-        help="a workflow input, by label; repeat for each",
+        help="a workflow dataset input, by label; repeat for each",
+    )
+    run.add_argument(
+        "--collection",
+        action="append",
+        default=[],
+        metavar="LABEL=YAML_PATH",
+        help="a list collection input from a YAML mapping or list; repeat for each",
+    )
+    run.add_argument(
+        "--collection-item",
+        action="append",
+        default=[],
+        metavar="LABEL:IDENTIFIER=PATH_OR_URL",
+        help="one element of a list collection input, in order; repeat for each",
     )
     object_store_args(run)
 
@@ -264,7 +384,12 @@ def _summary(result: PublishResult) -> str:
         path = result.path
     subject = manifest.subject
     lines = [f"bundle:     {manifest.bundle_id}"]
-    if subject.compared_to is not None:
+    if subject.panel is not None:
+        lines.append(
+            f"panel:      {subject.panel.panel_id} "
+            f"({len(subject.panel.members)} members)"
+        )
+    elif subject.compared_to is not None:
         lines.append(f"compared:   {subject.assembly} vs {subject.compared_to}")
     lines += [
         f"manifest:   {path}",
@@ -300,7 +425,10 @@ def _galaxy_settings() -> Tuple[str, str]:
 
 
 def _publisher(
-    client: GalaxyClient, args: argparse.Namespace, assemblies: FrozenSet[str]
+    client: GalaxyClient,
+    args: argparse.Namespace,
+    assemblies: FrozenSet[str],
+    gene_models: Mapping[str, str],
 ) -> AssetPublisher:
     return AssetPublisher(
         client,
@@ -308,6 +436,7 @@ def _publisher(
         bundles_dir=args.bundles_dir,
         poll_interval=args.poll_interval,
         invocation_timeout=args.timeout,
+        gene_models=gene_models,
     )
 
 
@@ -315,8 +444,10 @@ def batch(args: argparse.Namespace) -> int:
     """The batch command: one line per item, then a count. Galaxy is only
     asked anything if an item runs."""
     try:
-        assemblies = catalog_assemblies()
-        loaded = load_batch(args.file, ProducerRegistry.load(), assemblies)
+        assemblies, gene_models = catalog_index()
+        loaded = load_batch(
+            args.file, ProducerRegistry.load(), assemblies, gene_models=gene_models
+        )
     except BatchError as exc:
         print(f"error: {exc.path}:", file=sys.stderr)
         for problem in exc.problems:
@@ -335,7 +466,7 @@ def batch(args: argparse.Namespace) -> int:
             return EXIT_FAILED
         with GalaxyClient(*settings) as client:
             outcomes = run_batch(
-                _publisher(client, args, assemblies),
+                _publisher(client, args, assemblies, gene_models),
                 loaded,
                 outcomes,
                 force=args.rerun,
@@ -379,14 +510,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         settings = _galaxy_settings()
         inputs = parse_inputs(args.input) if args.command == "run" else {}
+        collections = (
+            parse_collections(args.collection, args.collection_item)
+            if args.command == "run"
+            else {}
+        )
+        upstream_bundles = parse_upstream_bundles(args.upstream_bundle)
         producer = ProducerRegistry.load().get(args.producer, args.version)
-        assemblies = catalog_assemblies()
+        assemblies, gene_models = catalog_index()
     except (ValueError, RegistryError, UnknownProducer) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
 
     with GalaxyClient(*settings) as client:
-        publisher = _publisher(client, args, assemblies)
+        publisher = _publisher(client, args, assemblies, gene_models)
         try:
             if args.command == "run":
                 result = publisher.run_and_publish(
@@ -397,6 +534,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     intermediate_object_store_id=args.intermediate_object_store,
                     outputs_object_store_id=args.outputs_object_store,
                     compared_to=args.compare_to,
+                    panel=args.panel,
+                    collections=collections,
+                    upstream_bundles=upstream_bundles,
                 )
             else:
                 result = publisher.publish(
@@ -405,6 +545,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     args.invocation,
                     force=args.force,
                     compared_to=args.compare_to,
+                    panel=args.panel,
+                    upstream_bundles=upstream_bundles,
                 )
         except AlreadyPublished as exc:
             print(f"error: {exc}", file=sys.stderr)

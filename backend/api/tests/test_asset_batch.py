@@ -77,18 +77,17 @@ def producer():
 
 @pytest.fixture
 def comparison_producer(producer):
-    """The pilot producer with its reads swapped for the compared assembly's
-    genome, as in the publisher's tests."""
+    """A comparison producer backed by genome-alignment's two-input workflow,
+    as in the publisher's tests."""
     data = producer.model_dump()
+    data["workflow"] = {"file": "workflows/genome-alignment.gxwf.yml"}
     data["inputs"] = [
-        i
-        if i["label"] == "genome"
-        else {
+        {"label": "target", "datatype": "fasta", "source": "assembly_fasta"},
+        {
             "label": "query",
             "datatype": "fasta",
             "source": "compared_assembly_fasta",
-        }
-        for i in data["inputs"]
+        },
     ]
     return Producer.model_validate(data)
 
@@ -123,6 +122,7 @@ def make_publisher(galaxy, bundles_dir, assemblies=CATALOG):
         bundles_dir=bundles_dir,
         poll_interval=0,
         sleep=lambda _: None,
+        gene_models={},
     )
 
 
@@ -141,7 +141,7 @@ def test_load_batch_resolves_inputs_beside_the_file(tmp_path, reads):
             {"assembly": OTHER_ACCESSION, "inputs": {"reads": "https://x.test/r.fq"}},
         ],
     )
-    batch = load_batch(path, ProducerRegistry.load(), CATALOG)
+    batch = load_batch(path, ProducerRegistry.load(), CATALOG, gene_models={})
     assert (batch.producer.id, batch.producer.version) == ("read-coverage", 1)
     assert [i.inputs["reads"] for i in batch.items] == [
         str(reads["good"]),
@@ -177,7 +177,7 @@ def test_a_malformed_batch_is_refused(tmp_path, document, message):
     path = tmp_path / "b.yml"
     path.write_text(document if isinstance(document, str) else yaml.safe_dump(document))
     with pytest.raises(BatchError, match=message):
-        load_batch(path, ProducerRegistry.load(), CATALOG)
+        load_batch(path, ProducerRegistry.load(), CATALOG, gene_models={})
 
 
 def test_a_schema_problem_numbers_items_as_the_other_problems_do(tmp_path):
@@ -185,7 +185,7 @@ def test_a_schema_problem_numbers_items_as_the_other_problems_do(tmp_path):
         tmp_path, [{"assembly": ACCESSION, "inputs": {"reads": "r.fq"}}, {"colour": 1}]
     )
     with pytest.raises(BatchError) as raised:
-        load_batch(path, ProducerRegistry.load(), CATALOG)
+        load_batch(path, ProducerRegistry.load(), CATALOG, gene_models={})
     assert [p.split(":")[0] for p in raised.value.problems] == [
         "item 2.assembly",
         "item 2.colour",
@@ -200,7 +200,7 @@ def test_a_yaml_error_does_not_quote_the_file(tmp_path):
         '  - {assembly: X, inputs: {reads: "https://x.test/r.fq?token=SECRET}\n'
     )
     with pytest.raises(BatchError, match="isn't YAML") as raised:
-        load_batch(path, ProducerRegistry.load(), CATALOG)
+        load_batch(path, ProducerRegistry.load(), CATALOG, gene_models={})
     assert "SECRET" not in str(raised.value)
     assert "line 4" in str(raised.value)
 
@@ -211,7 +211,7 @@ def test_a_yaml_error_with_no_place_still_refuses_the_file(tmp_path):
     path = tmp_path / "b.yml"
     path.write_text("producer: read-coverage\x07\nversion: 1\n")
     with pytest.raises(BatchError) as raised:
-        load_batch(path, ProducerRegistry.load(), CATALOG)
+        load_batch(path, ProducerRegistry.load(), CATALOG, gene_models={})
     assert raised.value.problems == ["isn't YAML: can't be parsed"]
 
 
@@ -219,7 +219,7 @@ def test_a_file_that_isnt_utf8_is_refused(tmp_path):
     path = tmp_path / "b.yml"
     path.write_bytes(b"producer: read-coverage\nversion: \xff\n")
     with pytest.raises(BatchError) as raised:
-        load_batch(path, ProducerRegistry.load(), CATALOG)
+        load_batch(path, ProducerRegistry.load(), CATALOG, gene_models={})
     [problem] = raised.value.problems
     assert problem.startswith("can't read it: 'utf-8' codec can't decode")
 
@@ -233,7 +233,7 @@ def test_an_unknown_home_directory_is_an_item_problem(tmp_path, reads):
         ],
     )
     with pytest.raises(BatchError) as raised:
-        load_batch(path, ProducerRegistry.load(), CATALOG)
+        load_batch(path, ProducerRegistry.load(), CATALOG, gene_models={})
     problems = raised.value.problems
     assert len(problems) == 2
     assert problems[0].startswith(f"item 1 ({ACCESSION}): input reads:")
@@ -267,7 +267,7 @@ def test_every_bad_item_is_reported_before_anything_runs(tmp_path, reads):
         ],
     )
     with pytest.raises(BatchError) as raised:
-        load_batch(path, ProducerRegistry.load(), CATALOG)
+        load_batch(path, ProducerRegistry.load(), CATALOG, gene_models={})
     problems = raised.value.problems
     assert len(problems) == 6
     assert problems[0].startswith("item 2 (GCF_999999999.1):")
@@ -294,7 +294,7 @@ def test_a_comparison_batch_is_checked_as_run_checks_it(tmp_path, comparison_pro
         ],
     )
     with pytest.raises(BatchError) as raised:
-        load_batch(path, registry, assemblies)
+        load_batch(path, registry, assemblies, gene_models={})
     assert [p.split(":")[0] for p in raised.value.problems] == [
         f"item 4 ({ACCESSION})",
         f"item 5 ({ACCESSION} vs {ACCESSION})",
@@ -305,13 +305,18 @@ def test_a_comparison_batch_is_checked_as_run_checks_it(tmp_path, comparison_pro
     assert "the same subject as item 1" in raised.value.problems[2]
 
 
-def test_the_example_batch_is_valid():
-    path = ASSETS_DIR / "batches" / "example-genome-alignment.yml"
-    batch = load_batch(
-        path, ProducerRegistry.load(), publish_assets.catalog_assemblies()
-    )
-    assert batch.producer.compares
-    assert len(batch.items) >= 2
+def test_all_shipped_example_batches_are_valid():
+    assemblies, gene_models = publish_assets.catalog_index()
+    registry = ProducerRegistry.load()
+    paths = sorted((ASSETS_DIR / "batches").glob("*.yml"))
+    assert {p.name for p in paths} >= {
+        "example-genome-alignment.yml",
+        "example-annotation-liftover.yml",
+    }
+    for path in paths:
+        batch = load_batch(path, registry, assemblies, gene_models=gene_models)
+        assert batch.producer.compares
+        assert len(batch.items) >= 2
 
 
 # Finding what's already published
@@ -352,7 +357,10 @@ def batch_of(tmp_path, reads, *specs, registry=None):
         for accession, which in specs
     ]
     return load_batch(
-        write_batch(tmp_path, items), registry or ProducerRegistry.load(), CATALOG
+        write_batch(tmp_path, items),
+        registry or ProducerRegistry.load(),
+        CATALOG,
+        gene_models={},
     )
 
 
@@ -420,7 +428,9 @@ def test_a_comparison_batch_runs_and_skips_by_both_assemblies(
             {"assembly": ACCESSION, "compare_to": THIRD_ACCESSION},
         ],
     )
-    batch = load_batch(path, ProducerRegistry([comparison_producer]), assemblies)
+    batch = load_batch(
+        path, ProducerRegistry([comparison_producer]), assemblies, gene_models={}
+    )
     # The same assembly twice: only what it's compared with tells them apart.
     planned = plan_batch(batch, bundles_dir)
     assert by_status(planned) == [SKIPPED, WOULD_RUN]
@@ -596,7 +606,10 @@ def test_an_interrupted_batch_still_reports_every_invocation(
         for accession in (ACCESSION, OTHER_ACCESSION, THIRD_ACCESSION)
     ]
     batch = load_batch(
-        write_batch(tmp_path, items), ProducerRegistry.load(), assemblies
+        write_batch(tmp_path, items),
+        ProducerRegistry.load(),
+        assemblies,
+        gene_models={},
     )
     outcomes = run_batch(
         make_publisher(galaxy, bundles_dir, assemblies),
@@ -627,7 +640,10 @@ def test_a_batch_interrupted_while_invoking_invokes_nothing_more(
         for accession in (ACCESSION, OTHER_ACCESSION, THIRD_ACCESSION)
     ]
     batch = load_batch(
-        write_batch(tmp_path, items), ProducerRegistry.load(), assemblies
+        write_batch(tmp_path, items),
+        ProducerRegistry.load(),
+        assemblies,
+        gene_models={},
     )
     outcomes = run_batch(
         make_publisher(galaxy, bundles_dir, assemblies),
@@ -675,7 +691,10 @@ def test_every_item_is_invoked_before_any_is_waited_on(
         for accession in (ACCESSION, OTHER_ACCESSION, THIRD_ACCESSION)
     ]
     batch = load_batch(
-        write_batch(tmp_path, items), ProducerRegistry.load(), assemblies
+        write_batch(tmp_path, items),
+        ProducerRegistry.load(),
+        assemblies,
+        gene_models={},
     )
     outcomes = run_batch(
         make_publisher(galaxy, bundles_dir, assemblies),

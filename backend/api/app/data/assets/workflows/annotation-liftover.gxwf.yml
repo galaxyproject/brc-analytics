@@ -1,0 +1,59 @@
+class: GalaxyWorkflow
+label: Projected gene annotations (BRC asset)
+doc: |
+  Convert the donor assembly's UCSC GenArk GTF to hierarchical GFF3 via AGAT,
+  project gene annotations onto the target assembly using Liftoff (so Liftoff
+  emits GFF3 rather than GTF), then sort, bgzip and tabix-index the lifted GFF3
+  as gff_tabix.gz for JBrowse 2.
+inputs:
+  target_genome:
+    type: data
+    format: fasta
+    doc: The target assembly's genome FASTA
+  donor_genome:
+    type: data
+    format: fasta
+    doc: The same-species donor assembly's genome FASTA
+  donor_annotation:
+    type: data
+    format: gtf
+    doc: The donor assembly's curated UCSC GenArk GTF
+outputs:
+  lifted_gff3:
+    outputSource: index_gff3/output1
+  unmapped_features:
+    outputSource: liftoff/unmapped
+steps:
+  gtf_to_gff3:
+    tool_id: toolshed.g2.bx.psu.edu/repos/bgruening/agat/agat/1.7.0+galaxy2
+    tool_version: 1.7.0+galaxy2
+    in:
+      tool|gff: donor_annotation
+    tool_state:
+      tool:
+        selector: convert_GTF2GFF
+  liftoff:
+    tool_id: toolshed.g2.bx.psu.edu/repos/iuc/liftoff/liftoff/1.6.3+galaxy0
+    tool_version: 1.6.3+galaxy0
+    in:
+      target_fasta: target_genome
+      reference_fasta: donor_genome
+      annotation: gtf_to_gff3/annotation_gff
+    tool_state:
+      alignment:
+        min_feature_coverage: 0.5
+        min_identity: 0.5
+        distance_factor: 2.0
+        flank_fraction: 0.0
+        exclude_partial: false
+      annotation_structure:
+        infer_genes: false
+        infer_transcripts: false
+  index_gff3:
+    tool_id: CONVERTER_interval_to_bgzip_0
+    tool_version: 1.0.3
+    in:
+      input1: liftoff/liftoff_gff
+    out:
+      output1:
+        change_datatype: gff_tabix.gz

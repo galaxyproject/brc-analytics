@@ -28,6 +28,8 @@ export interface AssetFile {
   url: string;
 }
 
+export type AssetPropertyValue = boolean | number | string | string[];
+
 /**
  * One run of a producer for one assembly.
  */
@@ -35,6 +37,7 @@ export interface AssetBundle {
   bundle_id: string;
   files: AssetFile[];
   producer: { id: string; version: number };
+  properties?: Record<string, AssetPropertyValue> | null;
   published_at: string;
   ro_crate: AssetFile;
   // compared_to is set only for a producer that compares two assemblies;
