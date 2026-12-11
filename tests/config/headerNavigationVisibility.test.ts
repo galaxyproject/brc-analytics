@@ -8,15 +8,14 @@ import { type BreakpointKey } from "@databiosphere/findable-ui/lib/hooks/useBrea
 import { headerNavigation } from "@site-config/brc-analytics/local/navigation";
 
 /** Links that stay in the header at every width the inline nav renders at. */
-const PERSISTENT_LABELS = ["Organisms", "Assemblies", "Assistant"];
+const PERSISTENT_LABELS = ["Assistant"];
 
 /** Links that collapse into the "More" menu at `sm`. */
 const COLLAPSED_LABELS = [
   "About",
   "Learn",
-  "Genes",
+  "Data",
   "Workflows",
-  "Logan Search",
   "Priority Pathogens",
   "Tools",
 ];
@@ -25,14 +24,19 @@ const COLLAPSED_LABELS = [
 const PRIMARY_LABELS = [
   "About",
   "Learn",
-  "Organisms",
-  "Assemblies",
-  "Genes",
+  "Data",
   "Workflows",
-  "Logan Search",
   "Priority Pathogens",
   "Assistant",
   "Tools",
+];
+
+/** The "Data" menu's entries, in display order. */
+const DATA_LINKS = [
+  { label: "Species", url: "/data/organisms" },
+  { label: "Assemblies", url: "/data/assemblies" },
+  { label: "Genes", url: "/data/genes" },
+  { label: "Curated Datasets", url: "/data/curated-datasets" },
 ];
 
 const CASES: { breakpoint: BreakpointKey; labels: string[] }[] = [
@@ -51,7 +55,28 @@ const CASES: { breakpoint: BreakpointKey; labels: string[] }[] = [
  * @returns Centre group links.
  */
 function centreLinks(): NavLinkItem[] | undefined {
-  return headerNavigation(true)[1];
+  return headerNavigation()[1];
+}
+
+/**
+ * Resolves the "Data" menu's entries at a breakpoint: inline in the header at
+ * `md` and `lg`, inside "More" at `sm`, and in the drawer at `xs`.
+ * @param breakpoint - Breakpoint to resolve at.
+ * @returns Data menu entries, in display order, or undefined when the menu is
+ * missing.
+ */
+function dataLinks(
+  breakpoint: BreakpointKey
+): { label: string; url: string }[] | undefined {
+  const links = getNavigationLinks(centreLinks(), breakpoint);
+  const more = links.find((link) => link.label === "More");
+  const data = [...links, ...(more?.menuItems ?? [])].find(
+    (link) => link.label === "Data"
+  );
+  return data?.menuItems?.map(({ label, url }) => ({
+    label: String(label),
+    url,
+  }));
 }
 
 /**
@@ -62,7 +87,7 @@ function centreLinks(): NavLinkItem[] | undefined {
  * @returns Drawer labels, in display order.
  */
 function drawerLabels(breakpoint: BreakpointKey): string[] {
-  const [navL, navC, navR] = headerNavigation(true);
+  const [navL, navC, navR] = headerNavigation();
   const navigation: Navigation = [
     getNavigationLinks(navL, breakpoint),
     getNavigationLinks(navC, breakpoint),
@@ -92,6 +117,13 @@ describe("header navigation visibility", () => {
     }
   );
 
+  test.each<BreakpointKey>(["xs", "sm", "md", "lg"])(
+    "the Data menu lists the catalog pages at %s",
+    (breakpoint) => {
+      expect(dataLinks(breakpoint)).toEqual(DATA_LINKS);
+    }
+  );
+
   test("the collapsed links, Join Us and Contact Us are reachable through More at sm", () => {
     const more = getNavigationLinks(centreLinks(), "sm").find(
       (link) => link.label === "More"
@@ -116,7 +148,7 @@ describe("header navigation visibility", () => {
     ]);
   });
 
-  test("the drawer lists the primary links and Contact Us at xs, and no menus", () => {
+  test("the drawer lists the primary links and Contact Us at xs, and no More menu", () => {
     // The inline nav does not render at xs, so this is the only surface there.
     // Nothing is collapsed, so "More" must not appear alongside the links it
     // would otherwise hold, and the drawer renders its own socials row in place

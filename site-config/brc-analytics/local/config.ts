@@ -67,8 +67,8 @@ function withSavedColumnGated<T>(
  * @param browserUrl - Browser URL.
  * @param gitHubUrl - GitHub URL.
  * @param loginEnabled - Whether to show the login button.
- * @param loganSearchEnabled - Whether to show the Logan Search header entry
- * and Learn card.
+ * @param loganSearchEnabled - Whether to show the Logan Search Learn card and
+ * the Account page's Logan searches.
  * @remarks
  * The `genomeEntityConfig` is typecast to `EntityConfig<BRCDataCatalogGenome>`
  * because the `SiteConfig` interface from the `@databiosphere/findable-ui` package expects
@@ -131,7 +131,7 @@ export function makeConfig(
           link: "/",
           src: "/logo/brc.svg",
         }),
-        navigation: headerNavigation(loganSearchEnabled),
+        navigation: headerNavigation(),
         socialMedia: socialMedia,
       },
     },

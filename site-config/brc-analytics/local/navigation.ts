@@ -30,14 +30,6 @@ const VISIBLE_AT_LG = visibleOnly("lg");
 /** "Contact Us" ends the nav at `lg`, and is listed in the `xs` drawer. */
 const VISIBLE_AT_XS_LG = visibleOnly("xs", "lg");
 
-/**
- * "Tools" is a menu at every width: a header dropdown at `md` and `lg`, a
- * submenu inside "More" at `sm`, and a submenu in the drawer at `xs`, so
- * phone users reach a tool in one tap.
- */
-const VISIBLE_AT_MD_LG = visibleOnly("md", "lg");
-const VISIBLE_AT_XS = visibleOnly("xs");
-
 /** The support form, opened in a new tab. */
 const CONTACT_US: NavLinkItem = {
   label: "Contact Us",
@@ -49,6 +41,28 @@ const CONTACT_US: NavLinkItem = {
 const JOIN_US: NavLinkItem = {
   label: "Join Us",
   menuItems: socialMenuItems,
+  url: "",
+};
+
+/**
+ * Catalog pages. Genes is always listed here; it is gated at runtime by the
+ * demo feature flag (see the site's `useAppConfig` hook).
+ */
+const DATA_MENU_ITEMS: NavLinkItem[] = [
+  { label: "Species", url: ROUTES.ORGANISMS },
+  { label: "Assemblies", url: ROUTES.GENOMES },
+  { label: "Genes", url: ROUTES.GENES },
+  { label: "Curated Datasets", url: SITE_ROUTES.CURATED_DATASETS },
+];
+
+/**
+ * The catalog menu. Like "Tools", it is a menu at every width: a header
+ * dropdown at `md` and `lg`, a submenu inside "More" at `sm`, and a submenu in
+ * the drawer at `xs`.
+ */
+const DATA: NavLinkItem = {
+  label: "Data",
+  menuItems: DATA_MENU_ITEMS,
   url: "",
 };
 
@@ -96,85 +110,51 @@ const TOOLS_MENU_ITEMS: NavLinkItem[] = [
 ];
 
 /**
- * Returns the Genes navigation link.
- * @param visible - Breakpoints the link is visible at.
- * @returns Genes link.
+ * The associated tools menu, at every width: a header dropdown at `md` and
+ * `lg`, a submenu inside "More" at `sm`, and a submenu in the drawer at `xs`,
+ * so phone users reach a tool in one tap.
  */
-function getGenesLink(visible?: NavLinkItem["visible"]): NavLinkItem {
-  return { label: "Genes", url: ROUTES.GENES, visible };
-}
-
-/**
- * Returns the Logan Search navigation link, when the feature is enabled.
- * @param loganSearchEnabled - Whether Logan Search is enabled.
- * @param visible - Breakpoints the link is visible at.
- * @returns Logan Search link, or an empty list when disabled.
- */
-function getLoganSearchLinks(
-  loganSearchEnabled: boolean,
-  visible?: NavLinkItem["visible"]
-): NavLinkItem[] {
-  if (!loganSearchEnabled) return [];
-  return [{ label: "Logan Search", url: SITE_ROUTES.LOGAN_SEARCH, visible }];
-}
+const TOOLS: NavLinkItem = {
+  label: "Tools",
+  menuItems: TOOLS_MENU_ITEMS,
+  url: "",
+};
 
 /**
  * Header navigation links.
- * @param loganSearchEnabled - Whether to show the Logan Search entry.
  * @remarks
  * Kept out of `config.ts` so tests can reach it: `config.ts` transitively
  * imports `next-mdx-remote`, which Jest cannot parse.
- * The Genes entry is always included here; it is gated at runtime by the
- * demo feature flag (see the site's `useAppConfig` hook).
  * @returns header navigation.
  */
-export function headerNavigation(loganSearchEnabled: boolean): Navigation {
+export function headerNavigation(): Navigation {
   return [
     undefined,
     [
       { label: "About", url: SITE_ROUTES.ABOUT, visible: HIDDEN_AT_SM },
       { label: "Learn", url: SITE_ROUTES.LEARN, visible: HIDDEN_AT_SM },
-      { label: "Organisms", url: ROUTES.ORGANISMS },
-      { label: "Assemblies", url: ROUTES.GENOMES },
-      getGenesLink(HIDDEN_AT_SM),
+      { ...DATA, visible: HIDDEN_AT_SM },
       { label: "Workflows", url: ROUTES.WORKFLOWS, visible: HIDDEN_AT_SM },
-      ...getLoganSearchLinks(loganSearchEnabled, HIDDEN_AT_SM),
       {
         label: "Priority Pathogens",
         url: SITE_ROUTES.PRIORITY_PATHOGENS,
         visible: HIDDEN_AT_SM,
       },
       { label: "Assistant", url: ROUTES.ASSISTANT },
-      {
-        label: "Tools",
-        menuItems: TOOLS_MENU_ITEMS,
-        url: "",
-        visible: VISIBLE_AT_MD_LG,
-      },
-      {
-        label: "Tools",
-        menuItems: TOOLS_MENU_ITEMS,
-        url: "",
-        visible: VISIBLE_AT_XS,
-      },
+      { ...TOOLS, visible: HIDDEN_AT_SM },
       {
         label: "More",
         menuItems: [
           ...withVisible(VISIBLE_AT_SM, [
             { label: "About", url: SITE_ROUTES.ABOUT },
             { label: "Learn", url: SITE_ROUTES.LEARN },
-            getGenesLink(),
+            DATA,
             { label: "Workflows", url: ROUTES.WORKFLOWS },
-            ...getLoganSearchLinks(loganSearchEnabled),
             {
               label: "Priority Pathogens",
               url: SITE_ROUTES.PRIORITY_PATHOGENS,
             },
-            {
-              label: "Tools",
-              menuItems: TOOLS_MENU_ITEMS,
-              url: "",
-            },
+            TOOLS,
           ]),
           JOIN_US,
           CONTACT_US,

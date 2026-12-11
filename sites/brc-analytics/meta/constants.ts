@@ -30,6 +30,11 @@ export const BRC_PAGE_META = {
     pageDescription: "View upcoming events and workshops for BRC Analytics.",
     pageTitle: "Calendar",
   },
+  CURATED_DATASETS: {
+    pageDescription:
+      "Datasets produced from workflows using assemblies in the BRC Analytics catalog.",
+    pageTitle: "Curated Datasets",
+  },
   CUSTOM_WORKFLOW: {
     pageDescription:
       "Configure a custom workflow for genome analysis on BRC Analytics.",
