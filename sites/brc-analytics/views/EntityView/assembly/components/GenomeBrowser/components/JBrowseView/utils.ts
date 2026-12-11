@@ -26,7 +26,7 @@ export function latestBundles(assets: AssemblyAssetsResponse): AssetBundle[] {
  * @param bundle - The bundle that published the file.
  * @param file - The file.
  * @returns The track, or undefined for a file JBrowse can't show: any
- * datatype but BigWig or an indexed BAM.
+ * datatype but BigBed, BigWig or an indexed BAM.
  */
 export function buildTrack(
   bundle: AssetBundle,
@@ -37,6 +37,12 @@ export function buildTrack(
     name: `${file.role} (${bundle.producer.id})`,
     trackId: `${bundle.bundle_id}-${file.role}`,
   };
+  if (file.datatype === "bigbed")
+    return {
+      ...common,
+      adapter: { bigBedLocation: uri(file.url), type: "BigBedAdapter" },
+      type: "FeatureTrack",
+    };
   if (file.datatype === "bigwig")
     return {
       ...common,
@@ -56,10 +62,15 @@ export function buildTrack(
   return undefined;
 }
 
+// Cap the opening view so gene and feature tracks render immediately on
+// multi-megabase chromosomes instead of hitting JBrowse's density cutoff.
+const MAX_INITIAL_WINDOW_BP = 250_000;
+
 /**
- * Show the assembly's first sequence in full, as the view's own "Open" button
- * would, rather than leaving the reader at JBrowse's location form: the site
- * doesn't know a sequence's name until JBrowse has read the 2bit.
+ * Show the assembly's first sequence rather than leaving the reader at
+ * JBrowse's location form: the site doesn't know a sequence's name until
+ * JBrowse has read the 2bit. Longer sequences open on their first 250 kb so
+ * feature tracks render right away without asking the user to zoom in.
  * @param state - The view state.
  * @param assemblyName - The assembly's name.
  */
@@ -71,8 +82,14 @@ export async function openFirstSequence(
     const assembly =
       await state.session.assemblyManager.waitForAssembly(assemblyName);
     const first = assembly?.regions?.[0];
-    if (first)
-      await state.session.view.navToLocString(first.refName, assemblyName);
+    if (!first) return;
+    const start = first.start ?? 0;
+    const length = typeof first.end === "number" ? first.end - start : null;
+    const loc =
+      length !== null && length > MAX_INITIAL_WINDOW_BP
+        ? `${first.refName}:${start + 1}..${start + MAX_INITIAL_WINDOW_BP}`
+        : first.refName;
+    await state.session.view.navToLocString(loc, assemblyName);
   } catch (error) {
     console.warn(`Couldn't open ${assemblyName} in the genome browser`, error);
   }
