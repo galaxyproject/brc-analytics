@@ -9,15 +9,19 @@ import {
 import { type JBrowseTrack } from "./types";
 
 /**
- * Each producer's latest bundle about this assembly alone. A comparison of
- * two assemblies belongs in a synteny view, not on a linear genome view.
+ * Each producer's latest bundle eligible for this assembly's linear genome
+ * view: every single-assembly producer, plus two-assembly producers on their
+ * target (`side === "assembly"`) page (which `partitionLatest` keeps only if
+ * they produce at least one track JBrowse's linear view can display).
  * @param assets - The assembly's published bundles.
  * @returns The bundle each such producer names as its latest.
  */
 export function latestBundles(assets: AssemblyAssetsResponse): AssetBundle[] {
-  return assets.producers
-    .filter(({ compared_to }) => !compared_to)
-    .flatMap((entry) => latestBundle(entry) ?? []);
+  return assets.producers.flatMap((entry) => {
+    if (entry.compared_to && entry.side !== "assembly") return [];
+    const bundle = latestBundle(entry);
+    return bundle ? [bundle] : [];
+  });
 }
 
 /**
@@ -26,15 +30,19 @@ export function latestBundles(assets: AssemblyAssetsResponse): AssetBundle[] {
  * @param bundle - The bundle that published the file.
  * @param file - The file.
  * @returns The track, or undefined for a file JBrowse can't show: any
- * datatype but BigWig or an indexed BAM.
+ * datatype but BigWig, indexed BAM, or tabix-indexed GFF3.
  */
 export function buildTrack(
   bundle: AssetBundle,
   file: AssetFile
 ): JBrowseTrack | undefined {
+  const donor = bundle.subject.compared_to;
+  const label = donor
+    ? `${file.role} from ${donor} (${bundle.producer.id})`
+    : `${file.role} (${bundle.producer.id})`;
   const common = {
     assemblyNames: [bundle.subject.assembly],
-    name: `${file.role} (${bundle.producer.id})`,
+    name: label,
     trackId: `${bundle.bundle_id}-${file.role}`,
   };
   if (file.datatype === "bigwig")
@@ -52,6 +60,16 @@ export function buildTrack(
         type: "BamAdapter",
       },
       type: "AlignmentsTrack",
+    };
+  if (file.datatype === "gff_tabix.gz" && file.index)
+    return {
+      ...common,
+      adapter: {
+        gffGzLocation: uri(file.url),
+        index: { indexType: "TBI", location: uri(file.index.url) },
+        type: "Gff3TabixAdapter",
+      },
+      type: "FeatureTrack",
     };
   return undefined;
 }
