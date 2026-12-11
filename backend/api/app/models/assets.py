@@ -457,7 +457,9 @@ class ProducerBundles(_Record):
 
 
 class AssemblyAssetsResponse(_Record):
-    """The bundles published for an assembly, by producer."""
+    """The bundles published for an assembly, by producer, plus display names
+    for the assemblies referenced in those bundles."""
 
     accession: Accession
     producers: List[ProducerBundles]
+    assembly_names: Dict[str, str] = Field(default_factory=dict)

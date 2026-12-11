@@ -2,7 +2,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 from app.core.errors import CallerInputError
 
@@ -50,10 +50,18 @@ def _is_assembly_scope(wf: Dict[str, Any]) -> bool:
     return (wf.get("scope") or "ASSEMBLY") == "ASSEMBLY"
 
 
+def _clean_str(value: Any) -> Optional[str]:
+    """Return a stripped non-empty string, or None for blank/non-string values."""
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
 class CatalogData:
     """
-    Loads the full BRC catalog (organisms, assemblies, workflows) into memory
-    and exposes search/lookup methods used by the MCP server.
+    Loads the BRC catalog (organisms, assemblies, workflows, and optional
+    pangenomes) into memory for the MCP server and asset API.
     """
 
     def __init__(self, catalog_path: str):
@@ -61,11 +69,13 @@ class CatalogData:
         self.organisms: List[Dict[str, Any]] = []
         self.assemblies: List[Dict[str, Any]] = []
         self.workflow_categories: List[Dict[str, Any]] = []
+        self._pangenomes: List[Dict[str, Any]] = []
 
         # Lookup indexes built after loading
         self._organisms_by_tax_id: Dict[str, Dict[str, Any]] = {}
         self._assemblies_by_accession: Dict[str, Dict[str, Any]] = {}
         self._assemblies_by_tax_id: Dict[str, List[Dict[str, Any]]] = {}
+        self._assembly_names: Dict[str, str] = {}
         self._workflows_by_iwc_id: Dict[str, Dict[str, Any]] = {}
         self._iwc_id_by_trs_key: Dict[str, str] = {}
         self._lineage_by_tax_id: Dict[str, Set[str]] = {}
@@ -88,11 +98,25 @@ class CatalogData:
                 self.assemblies = data
             elif name == "workflows":
                 self.workflow_categories = data
+        pangenomes_path = self.catalog_path / "pangenomes.json"
+        try:
+            with open(pangenomes_path, encoding="utf-8") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            logger.warning(f"Optional pangenomes overlay not found: {pangenomes_path}")
+        else:
+            if not isinstance(data, list):
+                raise ValueError(
+                    f"Expected JSON list in {pangenomes_path}, "
+                    f"got {type(data).__name__}"
+                )
+            self._pangenomes = data
         self._build_indexes()
         wf_count = sum(len(c.get("workflows", [])) for c in self.workflow_categories)
         logger.info(
             f"CatalogData loaded: {len(self.organisms)} organisms, "
-            f"{len(self.assemblies)} assemblies, {wf_count} workflows"
+            f"{len(self.assemblies)} assemblies, {wf_count} workflows, "
+            f"{len(self._pangenomes)} pangenomes"
         )
 
     def _build_indexes(self) -> None:
@@ -105,6 +129,9 @@ class CatalogData:
             accession = asm.get("accession", "")
             if accession:
                 self._assemblies_by_accession[accession] = asm
+                strain_name = _clean_str(asm.get("strainName"))
+                if strain_name:
+                    self._assembly_names[accession] = strain_name
             tax_id = str(asm.get("ncbiTaxonomyId", ""))
             if tax_id:
                 self._assemblies_by_tax_id.setdefault(tax_id, []).append(asm)
@@ -126,6 +153,16 @@ class CatalogData:
                         self._lineage_by_tax_id[tid] = set(lineage_strs)
                     else:
                         existing.update(lineage_strs)
+
+        # Pangenome member names take precedence over strainName (matching
+        # the site's pangenome display labels in PangenomeSection), and name
+        # members the assemblies catalog doesn't carry.
+        for pangenome in self._pangenomes:
+            for member in pangenome["members"]:
+                accession = _clean_str(member["accession"])
+                name = _clean_str(member["name"])
+                if accession and name:
+                    self._assembly_names[accession] = name
 
         # A workflow can be listed under several categories. Index it once,
         # preferring an ASSEMBLY-scope copy (the only kind the tools serve),
@@ -225,6 +262,15 @@ class CatalogData:
         if asm:
             return self._condense_assembly(asm)
         return None
+
+    def get_assembly_display_names(self, accessions: Iterable[str]) -> Dict[str, str]:
+        """Display names for the requested accessions, omitting any without one."""
+        names: Dict[str, str] = {}
+        for accession in accessions:
+            name = self._assembly_names.get(accession)
+            if name:
+                names[accession] = name
+        return names
 
     def _condense_assembly(self, asm: Dict[str, Any]) -> Dict[str, Any]:
         return {

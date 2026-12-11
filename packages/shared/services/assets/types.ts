@@ -59,9 +59,11 @@ export interface ProducerBundles {
 }
 
 /**
- * The bundles published for an assembly, by producer.
+ * The bundles published for an assembly, by producer, plus display names for
+ * the assemblies referenced in those bundles.
  */
 export interface AssemblyAssetsResponse {
   accession: string;
+  assembly_names: Record<string, string>;
   producers: ProducerBundles[];
 }

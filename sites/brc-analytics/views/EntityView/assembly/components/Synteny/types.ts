@@ -5,8 +5,6 @@ import {
 
 export interface Props {
   accession: string;
-  // Display names of assemblies the page may compare with, by accession.
-  assemblyNames: Record<string, string>;
 }
 
 /**
