@@ -43696,7 +43696,7 @@
       {
         "accession": "GCF_000847565.3",
         "annotationStatus": null,
-        "assemblyName": "ViralProj14675.1",
+        "assemblyName": null,
         "chromosomes": 1,
         "collectionLocation": null,
         "coverage": null,
@@ -79337,7 +79337,7 @@
         "gcPercent": 28.5,
         "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCF/027/925/085/GCF_027925085.1/genes/GCF_027925085.1_ASM2792508v1.ncbiGene.gtf.gz",
         "isRef": "Yes",
-        "isolateName": "Qtaro",
+        "isolateName": null,
         "length": 1195152,
         "level": "Complete Genome",
         "lineageTaxonomyIds": [
@@ -79400,9 +79400,7 @@
     "taxonomicLevelDomain": "Bacteria",
     "taxonomicLevelFamily": "Borreliaceae",
     "taxonomicLevelGenus": "Borrelia",
-    "taxonomicLevelIsolate": [
-      "Qtaro"
-    ],
+    "taxonomicLevelIsolate": [],
     "taxonomicLevelKingdom": "Pseudomonadati",
     "taxonomicLevelOrder": "Spirochaetales",
     "taxonomicLevelPhylum": "Spirochaetota",
@@ -102793,7 +102791,7 @@
         "gcPercent": 43.5,
         "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/900/237/765/GCA_900237765.1/genes/GCA_900237765.1_BghRACE1_v1.ncbiGene.gtf.gz",
         "isRef": "No",
-        "isolateName": "RACE1",
+        "isolateName": null,
         "length": 116475897,
         "level": "Contig",
         "lineageTaxonomyIds": [
@@ -102943,9 +102941,7 @@
     "taxonomicLevelDomain": "Eukaryota",
     "taxonomicLevelFamily": "Erysiphaceae",
     "taxonomicLevelGenus": "Blumeria",
-    "taxonomicLevelIsolate": [
-      "RACE1"
-    ],
+    "taxonomicLevelIsolate": [],
     "taxonomicLevelKingdom": "Fungi",
     "taxonomicLevelOrder": "Helotiales",
     "taxonomicLevelPhylum": "Ascomycota",
@@ -141647,7 +141643,7 @@
         "gcPercent": 39.5,
         "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/858/185/GCF_000858185.1/genes/GCF_000858185.1_ViralMultiSegProj15178.ncbiGene.gtf.gz",
         "isRef": "No",
-        "isolateName": "JKT-6423",
+        "isolateName": null,
         "length": 20682,
         "level": "Complete Genome",
         "lineageTaxonomyIds": [
@@ -141714,9 +141710,7 @@
     "taxonomicLevelDomain": null,
     "taxonomicLevelFamily": "Sedoreoviridae",
     "taxonomicLevelGenus": "Seadornavirus",
-    "taxonomicLevelIsolate": [
-      "JKT-6423"
-    ],
+    "taxonomicLevelIsolate": [],
     "taxonomicLevelKingdom": "Orthornavirae",
     "taxonomicLevelOrder": "Reovirales",
     "taxonomicLevelPhylum": "Duplornaviricota",
@@ -192757,7 +192751,7 @@
         "gcPercent": 36,
         "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/904/066/225/GCA_904066225.2/genes/GCA_904066225.2_BOKJv2.ncbiGene.gtf.gz",
         "isRef": "Yes",
-        "isolateName": "SH1",
+        "isolateName": null,
         "length": 69956301,
         "level": "Scaffold",
         "lineageTaxonomyIds": [
@@ -192824,9 +192818,7 @@
     "taxonomicLevelDomain": "Eukaryota",
     "taxonomicLevelFamily": "Aphelenchoididae",
     "taxonomicLevelGenus": "Bursaphelenchus",
-    "taxonomicLevelIsolate": [
-      "SH1"
-    ],
+    "taxonomicLevelIsolate": [],
     "taxonomicLevelKingdom": "Metazoa",
     "taxonomicLevelOrder": "Rhabditida",
     "taxonomicLevelPhylum": "Nematoda",
@@ -260395,7 +260387,7 @@
         "gcPercent": 47.5,
         "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/901/677/955/GCA_901677955.1/genes/GCA_901677955.1_C2S_WholeGenome.ncbiGene.gtf.gz",
         "isRef": "No",
-        "isolateName": "C2S",
+        "isolateName": null,
         "length": 45814433,
         "level": "Scaffold",
         "lineageTaxonomyIds": [
@@ -260463,7 +260455,7 @@
         "gcPercent": 47.5,
         "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCA/901/677/965/GCA_901677965.1/genes/GCA_901677965.1_SG4_WholeGenome.ncbiGene.gtf.gz",
         "isRef": "No",
-        "isolateName": "SG4",
+        "isolateName": null,
         "length": 46485183,
         "level": "Scaffold",
         "lineageTaxonomyIds": [
@@ -260678,9 +260670,7 @@
     "taxonomicLevelFamily": "Nectriaceae",
     "taxonomicLevelGenus": "Fusarium",
     "taxonomicLevelIsolate": [
-      "F250",
-      "C2S",
-      "SG4"
+      "F250"
     ],
     "taxonomicLevelKingdom": "Fungi",
     "taxonomicLevelOrder": "Hypocreales",
@@ -277746,7 +277736,7 @@
         "gcPercent": 51.5,
         "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCF/904/859/905/GCF_904859905.1/genes/GCF_904859905.1_MSB1_1H.ncbiGene.gtf.gz",
         "isRef": "Yes",
-        "isolateName": "MSB1_1H",
+        "isolateName": null,
         "length": 5171093,
         "level": "Complete Genome",
         "lineageTaxonomyIds": [
@@ -277822,9 +277812,7 @@
     "taxonomicLevelDomain": "Bacteria",
     "taxonomicLevelFamily": "Enterobacteriaceae",
     "taxonomicLevelGenus": "Citrobacter",
-    "taxonomicLevelIsolate": [
-      "MSB1_1H"
-    ],
+    "taxonomicLevelIsolate": [],
     "taxonomicLevelKingdom": "Pseudomonadati",
     "taxonomicLevelOrder": "Enterobacterales",
     "taxonomicLevelPhylum": "Pseudomonadota",
@@ -366014,7 +366002,7 @@
         "gcPercent": null,
         "geneModelUrl": "https://hgdownload.soe.ucsc.edu/hubs/GCF/000/003/085/GCF_000003085.2/genes/GCF_000003085.2_ASM308v2.ncbiRefSeq.gtf.gz",
         "isRef": "No",
-        "isolateName": "17XNL",
+        "isolateName": null,
         "length": 23125449,
         "level": "Contig",
         "lineageTaxonomyIds": [
@@ -366147,8 +366135,7 @@
     "taxonomicLevelFamily": "Plasmodiidae",
     "taxonomicLevelGenus": "Plasmodium",
     "taxonomicLevelIsolate": [
-      "YM",
-      "17XNL"
+      "YM"
     ],
     "taxonomicLevelKingdom": null,
     "taxonomicLevelOrder": "Haemosporida",
@@ -419091,7 +419078,7 @@
         "annotationStatus": "Full annotation",
         "assemblyName": null,
         "chromosomes": null,
-        "collectionLocation": "nd",
+        "collectionLocation": null,
         "coverage": "200",
         "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCF_000747765.1/",
         "gcPercent": 61,
@@ -424891,7 +424878,7 @@
         "annotationStatus": null,
         "assemblyName": null,
         "chromosomes": null,
-        "collectionLocation": "nd",
+        "collectionLocation": null,
         "coverage": "200",
         "galaxyDatacacheUrl": "http://datacache.galaxyproject.org/brc/data/genomes/GCA_000950595.1/",
         "gcPercent": 40.5,

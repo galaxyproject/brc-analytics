@@ -50,17 +50,20 @@ export const SOURCE_GENOME_KEYS = [
 /**
  * Assembly names that say nothing beyond the accession: NCBI's placeholders
  * (ASM1484367v1, ViralProj253339, ViralMultiSegProj12345) and accessions
- * (GCA_000002765, GCF_000006355.2).
+ * (GCA_000002765), each with or without a version (ViralProj14675.1,
+ * GCF_000006355.2).
  */
 export const PLACEHOLDER_ASSEMBLY_NAME =
-  /^(ASM\d+v\d+|Viral(MultiSeg)?Proj\d+|GC[AF]_\d+(\.\d+)?)$/;
+  /^(ASM\d+v\d+|Viral(MultiSeg)?Proj\d+|GC[AF]_\d+)(\.\d+)?$/;
 
 /**
- * INSDC's terms for a missing value, as BioSamples write them in geo_loc_name.
+ * INSDC's terms for a missing value, and "nd" (not determined), as BioSamples
+ * write them in geo_loc_name.
  * "missing:" may also be followed by a reason, such as "missing: lab stock".
  */
 export const MISSING_VALUE_TERMS = new Set([
   "missing",
+  "nd",
   "not applicable",
   "not collected",
   "not determined",

@@ -9,6 +9,7 @@ import {
   parseBoolean,
   parseCollectionLocation,
   parseInformativeAssemblyName,
+  parseIsolateName,
   parseJsonList,
   parseList,
   parseListOrNull,
@@ -46,10 +47,11 @@ export async function buildAssemblies(
       row.taxonomicLevelStrain,
       row.strain
     );
-    // NCBI's isolate name, else the taxonomy's isolate.
-    const isolateName =
-      parseStringOrNull(row.isolate) ??
-      parseStringOrNull(row.taxonomicLevelIsolate);
+    const isolateName = parseIsolateName(
+      row.isolate,
+      row.taxonomicLevelIsolate,
+      strainName
+    );
     mappedRows.push({
       accession: row.accession,
       annotationStatus: parseStringOrNull(row.annotationStatus),

@@ -10,6 +10,7 @@ import {
   getSpeciesStrainName,
   parseCollectionLocation,
   parseInformativeAssemblyName,
+  parseIsolateName,
   parseRequiredString,
 } from "../../../../catalog/build/ts/utils";
 
@@ -78,6 +79,7 @@ describe("parseInformativeAssemblyName", () => {
     ["NCBI's placeholder", "ASM1484367v1"],
     ["NCBI's viral placeholder", "ViralProj253339"],
     ["NCBI's segmented viral placeholder", "ViralMultiSegProj12345"],
+    ["NCBI's viral placeholder with a version", "ViralProj14675.1"],
     ["an accession without its version", "GCA_900093545"],
     ["an accession with its version", "GCF_000006355.2"],
     ["the species name", "plasmodium vivax"],
@@ -93,6 +95,29 @@ describe("parseInformativeAssemblyName", () => {
   });
 });
 
+describe("parseIsolateName", () => {
+  test("gives NCBI's isolate name", () => {
+    expect(parseIsolateName("NB45", "", null)).toBe("NB45");
+  });
+
+  test("leaves out NCBI's isolate name when it repeats the strain", () => {
+    expect(parseIsolateName("race1", "", "RACE1")).toBeNull();
+  });
+
+  test("falls back to the taxonomy's isolate", () => {
+    expect(parseIsolateName("", "Trichomonas vaginalis G3", null)).toBe(
+      "Trichomonas vaginalis G3"
+    );
+    expect(parseIsolateName("RACE1", "Taxon isolate", "RACE1")).toBe(
+      "Taxon isolate"
+    );
+  });
+
+  test("keeps an isolate name that differs from the strain", () => {
+    expect(parseIsolateName("NB45", "", "Sal-1")).toBe("NB45");
+  });
+});
+
 describe("parseCollectionLocation", () => {
   test.each([
     "missing",
@@ -102,6 +127,7 @@ describe("parseCollectionLocation", () => {
     "not provided",
     "restricted access",
     "missing: lab stock",
+    "nd",
     "",
   ])("gives null for %j", (value) => {
     expect(parseCollectionLocation(value)).toBeNull();

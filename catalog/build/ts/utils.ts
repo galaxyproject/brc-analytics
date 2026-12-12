@@ -222,6 +222,29 @@ export function parseInformativeAssemblyName(
 }
 
 /**
+ * Returns NCBI's isolate name, else the taxonomy's isolate, or null. NCBI's
+ * isolate name is left out when it repeats the strain name.
+ * @param isolate - Isolate name as NCBI writes it.
+ * @param taxonomicLevelIsolate - The taxonomy's isolate.
+ * @param strainName - NCBI's strain name, or null.
+ * @returns isolate name, or null.
+ */
+export function parseIsolateName(
+  isolate: string,
+  taxonomicLevelIsolate: string,
+  strainName: string | null
+): string | null {
+  const ncbiIsolate = parseStringOrNull(isolate);
+  const repeatsStrain =
+    ncbiIsolate !== null &&
+    ncbiIsolate.toLowerCase() === strainName?.toLowerCase();
+  return (
+    (repeatsStrain ? null : ncbiIsolate) ??
+    parseStringOrNull(taxonomicLevelIsolate)
+  );
+}
+
+/**
  * Returns a BioSample's geo_loc_name, or null for INSDC's missing-value terms.
  * @param value - geo_loc_name as NCBI writes it.
  * @returns collection location, or null.

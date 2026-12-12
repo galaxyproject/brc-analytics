@@ -69,20 +69,33 @@ describe("built catalog", () => {
 
   test("no assembly name is an NCBI placeholder or an accession", () => {
     const placeholders = BRC_ASSEMBLIES.filter(({ assemblyName }) =>
-      /^(ASM\d+v\d+|Viral(MultiSeg)?Proj\d+|GC[AF]_\d+(\.\d+)?)$/.test(
+      /^(ASM\d+v\d+|Viral(MultiSeg)?Proj\d+|GC[AF]_\d+)(\.\d+)?$/.test(
         assemblyName ?? ""
       )
     );
     expect(placeholders).toEqual([]);
+    // NCBI names this assembly "ViralProj14675.1".
+    expect(assembly("GCF_000847565.3").assemblyName).toBeNull();
   });
 
-  test("no collection location is an INSDC missing-value term", () => {
+  test("no collection location is a missing-value term", () => {
     const missing = BRC_ASSEMBLIES.filter(({ collectionLocation }) =>
-      /^(missing|not applicable|not collected|not provided)/i.test(
+      /^(missing|nd|not applicable|not collected|not determined|not provided|restricted access)\b/i.test(
         collectionLocation ?? ""
       )
     );
     expect(missing).toEqual([]);
+  });
+
+  test("no isolate name repeats the strain name", () => {
+    const repeats = BRC_ASSEMBLIES.filter(
+      ({ isolateName, strainName }) =>
+        isolateName !== null &&
+        isolateName.toLowerCase() === strainName?.toLowerCase()
+    );
+    expect(repeats).toEqual([]);
+    // NCBI gives this assembly the strain and the isolate "RACE1".
+    expect(assembly("GCA_900237765.1").isolateName).toBeNull();
   });
 
   test("an assembly with no isolate at NCBI has its assembly name", () => {
