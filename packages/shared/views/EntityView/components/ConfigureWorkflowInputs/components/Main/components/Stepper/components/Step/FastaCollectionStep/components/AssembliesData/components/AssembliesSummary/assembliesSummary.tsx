@@ -55,7 +55,7 @@ export const AssembliesSummary = ({
           <TableHead>
             <TableRow>
               <TableCell variant="head">Accession</TableCell>
-              <TableCell variant="head">Strain</TableCell>
+              <TableCell variant="head">Name</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>

@@ -64,8 +64,7 @@ export const NodeDetails = ({
     headingRef.current?.focus();
   };
 
-  const linkUrl =
-    createFilterUrl(node.data.rank, nodeName) || "/data/assemblies";
+  const linkUrl = createFilterUrl(node.data) || "/data/assemblies";
   let linkText = "Browse All Assemblies";
   if (!isRoot) {
     const count = node.data.assembly_count;

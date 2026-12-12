@@ -51,11 +51,23 @@ function genomeWithNames(
 
 describe("getAssemblyLabel", () => {
   test.each([
-    ["strain", { strainName: "Sal-1", taxonomicLevelSerotype: "O1" }, "Sal-1"],
-    ["serotype", { isolateName: "NB45", taxonomicLevelSerotype: "O1" }, "O1"],
-    ["isolate", { assemblyName: "ASM1", isolateName: "NB45" }, "NB45"],
-    ["assembly name", { assemblyName: "PvT01" }, "PvT01"],
-  ])("takes the %s first", (_, names, label) => {
+    [
+      "strain",
+      { strainName: "Sal-1", taxonomicLevelSerotype: "O1" },
+      "Strain: Sal-1",
+    ],
+    [
+      "serotype",
+      { isolateName: "NB45", taxonomicLevelSerotype: "O1" },
+      "Serotype: O1",
+    ],
+    [
+      "isolate",
+      { assemblyName: "PvMHC087", isolateName: "NB45" },
+      "Isolate: NB45",
+    ],
+    ["assembly name", { assemblyName: "PvT01" }, "Assembly name: PvT01"],
+  ])("labels the %s, taken first", (_, names, label) => {
     expect(getAssemblyLabel(withNames(names), "Unspecified")).toBe(label);
   });
 

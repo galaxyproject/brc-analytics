@@ -631,7 +631,8 @@ export function getGenomeStrainText(
 
 /**
  * Get a one-line name for an assembly, for places with room for one name: the
- * first of its strain, serotype, isolate and assembly name.
+ * first of its strain, serotype, isolate and assembly name, labelled with its
+ * kind, such as "Isolate: NB45".
  * @param assembly - Assembly entity.
  * @param defaultValue - Default value if the assembly has none of these names.
  * @returns assembly label.
@@ -640,13 +641,20 @@ export function getAssemblyLabel(
   assembly: AssemblyContract,
   defaultValue: string
 ): string {
-  return (
-    getGenomeStrainText(assembly) ||
-    getGenomeSerotypeText(assembly) ||
-    getGenomeIsolateText(assembly) ||
-    assembly.assemblyName ||
-    defaultValue
-  );
+  const names: [string, string | null | undefined][] = [
+    [ENTITY_DETAIL_LABEL.TAXONOMIC_LEVEL_STRAIN, getGenomeStrainText(assembly)],
+    [
+      ENTITY_DETAIL_LABEL.TAXONOMIC_LEVEL_SEROTYPE,
+      getGenomeSerotypeText(assembly),
+    ],
+    [
+      ENTITY_DETAIL_LABEL.TAXONOMIC_LEVEL_ISOLATE,
+      getGenomeIsolateText(assembly),
+    ],
+    [ENTITY_DETAIL_LABEL.ASSEMBLY_NAME, assembly.assemblyName],
+  ];
+  const named = names.find(([, name]) => name);
+  return named ? `${named[0]}: ${named[1]}` : defaultValue;
 }
 
 /**
