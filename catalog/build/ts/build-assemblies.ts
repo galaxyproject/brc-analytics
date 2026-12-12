@@ -4,16 +4,18 @@ import { getGenomeId } from "../../../sites/brc-analytics/apis/utils";
 import { SOURCE_GENOME_KEYS } from "./constants";
 import { type SourceGenome } from "./entities";
 import {
-  defaultStringToNone,
   getOutbreakMatchingLineage,
   getSpeciesStrainName,
   parseBoolean,
+  parseCollectionLocation,
+  parseInformativeAssemblyName,
   parseJsonList,
   parseList,
   parseListOrNull,
   parseNumber,
   parseNumberOrNull,
   parsePloidyForAssembly,
+  parseRequiredString,
   parseStringOrNull,
   readValuesFile,
   verifyUniqueIds,
@@ -38,15 +40,33 @@ export async function buildAssemblies(
       outbreaksByTaxonomyId,
       lineageTaxonomyIds
     );
+    const strainName = parseStringOrNull(row.strain);
+    const taxonomicLevelStrain = getSpeciesStrainName(
+      row.taxonomicLevelSpecies,
+      row.taxonomicLevelStrain,
+      row.strain
+    );
+    // NCBI's isolate name, else the taxonomy's isolate.
+    const isolateName =
+      parseStringOrNull(row.isolate) ??
+      parseStringOrNull(row.taxonomicLevelIsolate);
     mappedRows.push({
       accession: row.accession,
       annotationStatus: parseStringOrNull(row.annotationStatus),
+      assemblyName: parseInformativeAssemblyName(row.assemblyName, [
+        row.taxonomicLevelSpecies,
+        strainName,
+        taxonomicLevelStrain,
+        isolateName,
+      ]),
       chromosomes: parseNumberOrNull(row.chromosomeCount),
+      collectionLocation: parseCollectionLocation(row.collectionLocation),
       coverage: parseStringOrNull(row.coverage),
       galaxyDatacacheUrl: parseStringOrNull(row.galaxyDatacacheUrl),
       gcPercent: parseNumberOrNull(row.gcPercent),
       geneModelUrl: parseStringOrNull(row.geneModelUrl),
       isRef: parseBoolean(row.isRef),
+      isolateName,
       length: parseNumber(row.length),
       level: row.level,
       lineageTaxonomyIds,
@@ -61,24 +81,23 @@ export async function buildAssemblies(
       scaffoldL50: parseNumberOrNull(row.scaffoldL50),
       scaffoldN50: parseNumberOrNull(row.scaffoldN50),
       speciesTaxonomyId: row.speciesTaxonomyId,
-      strainName: parseStringOrNull(row.strain),
+      strainName,
       taxonomicGroup: parseList(row.taxonomicGroup),
-      taxonomicLevelClass: defaultStringToNone(row.taxonomicLevelClass),
-      taxonomicLevelDomain: defaultStringToNone(row.taxonomicLevelDomain),
-      taxonomicLevelFamily: defaultStringToNone(row.taxonomicLevelFamily),
-      taxonomicLevelGenus: defaultStringToNone(row.taxonomicLevelGenus),
-      taxonomicLevelIsolate: defaultStringToNone(row.taxonomicLevelIsolate),
-      taxonomicLevelKingdom: defaultStringToNone(row.taxonomicLevelKingdom),
-      taxonomicLevelOrder: defaultStringToNone(row.taxonomicLevelOrder),
-      taxonomicLevelPhylum: defaultStringToNone(row.taxonomicLevelPhylum),
-      taxonomicLevelRealm: defaultStringToNone(row.taxonomicLevelRealm),
-      taxonomicLevelSerotype: defaultStringToNone(row.taxonomicLevelSerotype),
-      taxonomicLevelSpecies: defaultStringToNone(row.taxonomicLevelSpecies),
-      taxonomicLevelStrain: getSpeciesStrainName(
+      taxonomicLevelClass: parseStringOrNull(row.taxonomicLevelClass),
+      taxonomicLevelDomain: parseStringOrNull(row.taxonomicLevelDomain),
+      taxonomicLevelFamily: parseStringOrNull(row.taxonomicLevelFamily),
+      taxonomicLevelGenus: parseStringOrNull(row.taxonomicLevelGenus),
+      taxonomicLevelIsolate: parseStringOrNull(row.taxonomicLevelIsolate),
+      taxonomicLevelKingdom: parseStringOrNull(row.taxonomicLevelKingdom),
+      taxonomicLevelOrder: parseStringOrNull(row.taxonomicLevelOrder),
+      taxonomicLevelPhylum: parseStringOrNull(row.taxonomicLevelPhylum),
+      taxonomicLevelRealm: parseStringOrNull(row.taxonomicLevelRealm),
+      taxonomicLevelSerotype: parseStringOrNull(row.taxonomicLevelSerotype),
+      taxonomicLevelSpecies: parseRequiredString(
         row.taxonomicLevelSpecies,
-        row.taxonomicLevelStrain,
-        row.strain
+        "taxonomicLevelSpecies"
       ),
+      taxonomicLevelStrain,
       ucscBrowserUrl: parseStringOrNull(row.ucscBrowser),
     });
   }

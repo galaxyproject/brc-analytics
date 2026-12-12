@@ -11,11 +11,13 @@ const APP_TITLE = "BRC Analytics";
 const BROWSER_URL = "https://brc-analytics.org";
 
 // Trichomonas vaginalis G3, as the catalog has it: no chromosome count, and
-// "None" for its kingdom.
+// no kingdom.
 const ASSEMBLY: BRCDataCatalogGenome = {
   accession: "GCA_000002825.3",
   annotationStatus: null,
+  assemblyName: null,
   chromosomes: null,
+  collectionLocation: null,
   coverage: "7.2",
   galaxyDatacacheUrl:
     "http://datacache.galaxyproject.org/brc/data/genomes/GCA_000002825.3/",
@@ -23,6 +25,7 @@ const ASSEMBLY: BRCDataCatalogGenome = {
   geneModelUrl:
     "https://hgdownload.soe.ucsc.edu/hubs/GCA/000/002/825/GCA_000002825.3/genes/GCA_000002825.3_ASM282v3.ncbiGene.gtf.gz",
   isRef: "No",
+  isolateName: null,
   length: 176420065,
   level: "Scaffold",
   lineageTaxonomyIds: [
@@ -50,16 +53,16 @@ const ASSEMBLY: BRCDataCatalogGenome = {
   speciesTaxonomyId: "5722",
   strainName: "G3",
   taxonomicGroup: ["Metamonada"],
-  taxonomicLevelClass: "None",
+  taxonomicLevelClass: null,
   taxonomicLevelDomain: "Eukaryota",
   taxonomicLevelFamily: "Trichomonadidae",
   taxonomicLevelGenus: "Trichomonas",
   taxonomicLevelIsolate: "Trichomonas vaginalis G3",
-  taxonomicLevelKingdom: "None",
+  taxonomicLevelKingdom: null,
   taxonomicLevelOrder: "Trichomonadida",
   taxonomicLevelPhylum: "Parabasalia",
-  taxonomicLevelRealm: "None",
-  taxonomicLevelSerotype: "None",
+  taxonomicLevelRealm: null,
+  taxonomicLevelSerotype: null,
   taxonomicLevelSpecies: "Trichomonas vaginalis",
   taxonomicLevelStrain: "Trichomonas vaginalis strain G3",
   ucscBrowserUrl: "https://genome.ucsc.edu/h/GCA_000002825.3",
@@ -189,7 +192,7 @@ describe("buildAssemblyJsonLd", () => {
       priorityPathogenName: "Trichomonas",
       taxonomicGroup: ["Metamonada", "Metamonada"],
     });
-    // The genus repeats the pathogen name, and the kingdom is "None".
+    // The genus repeats the pathogen name, and the kingdom is null.
     expect(keywords).toStrictEqual([
       "Trichomonas",
       "Metamonada",

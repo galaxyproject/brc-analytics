@@ -310,26 +310,21 @@ def fetch_file(source: str, workdir: Path) -> FileVersion:
     return _hash_file(_download(source, workdir), source)
 
 
-def _not_none(value: Any) -> Optional[str]:
-    # The catalog writes missing taxonomy levels as the string "None".
-    return None if value in (None, "None") else str(value)
-
-
 def assembly_row(catalog_path: Path, accession: str) -> Dict[str, Any]:
     assemblies = json.loads(catalog_path.read_text(encoding="utf-8"))
     record = next((a for a in assemblies if a.get("accession") == accession), None)
     if record is None:
         raise ValueError(f"{accession} is not in the catalog ({catalog_path})")
     organism_name = (
-        _not_none(record.get("taxonomicLevelStrain"))
-        or _not_none(record.get("taxonomicLevelIsolate"))
-        or _not_none(record.get("taxonomicLevelSpecies"))
+        record.get("taxonomicLevelStrain")
+        or record.get("taxonomicLevelIsolate")
+        or record.get("taxonomicLevelSpecies")
     )
     return {
         "accession": accession,
         "organism_name": organism_name,
         "taxonomy_id": str(record["ncbiTaxonomyId"]),
-        "species_taxonomy_id": _not_none(record.get("speciesTaxonomyId")),
+        "species_taxonomy_id": record.get("speciesTaxonomyId"),
         "is_ref": record.get("isRef") == "Yes",
         "ucsc_browser_url": record.get("ucscBrowserUrl"),
     }

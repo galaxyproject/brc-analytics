@@ -17,7 +17,7 @@ function makeAssembly(
   return {
     accession,
     strainName,
-    taxonomicLevelStrain: "None",
+    taxonomicLevelStrain: null,
   } as AssemblyContract;
 }
 

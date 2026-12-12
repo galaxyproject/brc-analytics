@@ -12,9 +12,6 @@ export const GENOME_SEQUENCE_NAME =
 // Google Dataset Search reads at most 5000 characters of a description.
 export const MAX_DESCRIPTION_LENGTH = 5000;
 
-// The catalog's value for a taxonomic level an assembly's lineage lacks.
-export const MISSING_TAXONOMIC_LEVEL = "None";
-
 // The assembly statistics a dataset record lists, in order, named as the
 // site's columns name them, with their units.
 export const VARIABLES_MEASURED = [

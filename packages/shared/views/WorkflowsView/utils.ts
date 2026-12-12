@@ -1,3 +1,4 @@
+import { LABEL } from "@databiosphere/findable-ui/lib/apis/azul/common/entities";
 import type {
   AssemblyContract,
   OrganismContract,
@@ -10,7 +11,11 @@ import { TAXON_ANY } from "@repo/shared/viewModelBuilders/constants";
 import type { WorkflowGates } from "@repo/shared/workflow/gates";
 import { UNCATALOGED_WORKFLOW_GROUPS } from "@repo/shared/workflow/listedWorkflows";
 import { workflowMeetsAssemblyMinimum } from "@repo/shared/workflow/utils";
-import type { WorkflowAssembly, WorkflowEntity } from "./types";
+import type {
+  WorkflowAssembly,
+  WorkflowEntity,
+  WorkflowTaxonomicLevelKey,
+} from "./types";
 
 /**
  * Finds the first assembly matching the given taxonomy ID from a pre-built index.
@@ -42,15 +47,20 @@ function getOtherNames(assembly: AssemblyContract | undefined): string[] {
 }
 
 /**
- * Returns the taxonomic level realm of the assembly, or "Any" if the assembly is undefined.
- * `taxonomicLevelRealm` is only present on some assemblies; those without it return "Any".
+ * Returns a taxonomic level of the assembly: "Any" if the assembly is
+ * undefined or its catalog lacks the level (as some catalogs lack realm), and
+ * "Unspecified" if the assembly has none at that level.
  * @param assembly - Assembly.
- * @returns The taxonomic level realm, or "Any".
+ * @param key - Taxonomic level.
+ * @returns The taxonomic level, "Any" or "Unspecified".
  */
-function getTaxonomicLevelRealm(
-  assembly: AssemblyContract | undefined
+function getTaxonomicLevel(
+  assembly: AssemblyContract | undefined,
+  key: WorkflowTaxonomicLevelKey
 ): string {
-  return assembly?.taxonomicLevelRealm ?? TAXON_ANY;
+  const value = assembly?.[key];
+  if (value === undefined) return TAXON_ANY;
+  return value ?? LABEL.UNSPECIFIED;
 }
 
 /**
@@ -156,14 +166,14 @@ function indexAssemblyByTaxonomyId(
 function mapAssembly(assembly: AssemblyContract | undefined): WorkflowAssembly {
   return {
     otherNames: getOtherNames(assembly),
-    taxonomicLevelClass: assembly?.taxonomicLevelClass ?? TAXON_ANY,
-    taxonomicLevelDomain: assembly?.taxonomicLevelDomain ?? TAXON_ANY,
-    taxonomicLevelFamily: assembly?.taxonomicLevelFamily ?? TAXON_ANY,
-    taxonomicLevelGenus: assembly?.taxonomicLevelGenus ?? TAXON_ANY,
-    taxonomicLevelKingdom: assembly?.taxonomicLevelKingdom ?? TAXON_ANY,
-    taxonomicLevelOrder: assembly?.taxonomicLevelOrder ?? TAXON_ANY,
-    taxonomicLevelPhylum: assembly?.taxonomicLevelPhylum ?? TAXON_ANY,
-    taxonomicLevelRealm: getTaxonomicLevelRealm(assembly),
+    taxonomicLevelClass: getTaxonomicLevel(assembly, "taxonomicLevelClass"),
+    taxonomicLevelDomain: getTaxonomicLevel(assembly, "taxonomicLevelDomain"),
+    taxonomicLevelFamily: getTaxonomicLevel(assembly, "taxonomicLevelFamily"),
+    taxonomicLevelGenus: getTaxonomicLevel(assembly, "taxonomicLevelGenus"),
+    taxonomicLevelKingdom: getTaxonomicLevel(assembly, "taxonomicLevelKingdom"),
+    taxonomicLevelOrder: getTaxonomicLevel(assembly, "taxonomicLevelOrder"),
+    taxonomicLevelPhylum: getTaxonomicLevel(assembly, "taxonomicLevelPhylum"),
+    taxonomicLevelRealm: getTaxonomicLevel(assembly, "taxonomicLevelRealm"),
     taxonomicLevelSpecies: assembly?.taxonomicLevelSpecies ?? TAXON_ANY,
   };
 }
