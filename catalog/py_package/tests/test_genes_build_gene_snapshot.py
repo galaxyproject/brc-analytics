@@ -31,7 +31,7 @@ CATALOG = [
         "speciesTaxonomyId": "5833",
         "taxonomicLevelIsolate": "Plasmodium falciparum 3D7",
         "taxonomicLevelSpecies": "Plasmodium falciparum",
-        "taxonomicLevelStrain": "None",
+        "taxonomicLevelStrain": None,
         "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCF_000002765.6",
     },
     {
@@ -39,9 +39,9 @@ CATALOG = [
         "isRef": "No",
         "ncbiTaxonomyId": "5855",
         "speciesTaxonomyId": "5855",
-        "taxonomicLevelIsolate": "None",
+        "taxonomicLevelIsolate": None,
         "taxonomicLevelSpecies": "Plasmodium vivax",
-        "taxonomicLevelStrain": "None",
+        "taxonomicLevelStrain": None,
         "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCA_900093555.2",
     },
     {
@@ -49,9 +49,9 @@ CATALOG = [
         "isRef": "Yes",
         "ncbiTaxonomyId": "162145",
         "speciesTaxonomyId": "162145",
-        "taxonomicLevelIsolate": "None",
+        "taxonomicLevelIsolate": None,
         "taxonomicLevelSpecies": "Human metapneumovirus",
-        "taxonomicLevelStrain": "None",
+        "taxonomicLevelStrain": None,
         "ucscBrowserUrl": None,
     },
 ]

@@ -106,8 +106,8 @@ export const buildOtherNames = (
 /**
  * Build props for the consolidated species cell on the assembly list page.
  * Combines the species name and taxonomy id with the populated minor taxonomy
- * fields (strain, serotype, isolate, taxonomic group) and priority pathogen,
- * each surfaced as a chip only when present.
+ * fields (strain, serotype, isolate, assembly name, taxonomic group) and
+ * priority pathogen, each surfaced as a chip only when present.
  * @param genome - Genome entity.
  * @returns Props to be used for the SpeciesCell component.
  */
@@ -123,6 +123,12 @@ export const buildGenomeSpecies = (
   const isolate = getGenomeIsolateText(genome);
   if (isolate)
     tags.push({ label: "isolate", tooltip: isolate, value: isolate });
+  if (genome.assemblyName)
+    tags.push({
+      label: "assembly",
+      tooltip: genome.assemblyName,
+      value: genome.assemblyName,
+    });
   const groupTag = buildGroupTag(genome.taxonomicGroup);
   if (groupTag) tags.push(groupTag);
   const priorityTag = buildPriorityTag(

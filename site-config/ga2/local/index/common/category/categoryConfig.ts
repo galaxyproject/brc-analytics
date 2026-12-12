@@ -1,4 +1,5 @@
 import { type CategoryConfig } from "@databiosphere/findable-ui/lib/common/categories/config/types";
+import { mapUnspecifiedCategoryValue } from "@repo/shared/utils/mapSelectCategoryValue";
 import {
   GA2_CATEGORY_KEY,
   GA2_CATEGORY_LABEL,
@@ -42,36 +43,43 @@ export const TAXONOMIC_GROUP: CategoryConfig = {
 export const TAXONOMIC_LEVEL_DOMAIN: CategoryConfig = {
   key: GA2_CATEGORY_KEY.TAXONOMIC_LEVEL_DOMAIN,
   label: GA2_CATEGORY_LABEL.TAXONOMIC_LEVEL_DOMAIN,
+  mapSelectCategoryValue: mapUnspecifiedCategoryValue,
 };
 
 export const TAXONOMIC_LEVEL_KINGDOM: CategoryConfig = {
   key: GA2_CATEGORY_KEY.TAXONOMIC_LEVEL_KINGDOM,
   label: GA2_CATEGORY_LABEL.TAXONOMIC_LEVEL_KINGDOM,
+  mapSelectCategoryValue: mapUnspecifiedCategoryValue,
 };
 
 export const TAXONOMIC_LEVEL_PHYLUM: CategoryConfig = {
   key: GA2_CATEGORY_KEY.TAXONOMIC_LEVEL_PHYLUM,
   label: GA2_CATEGORY_LABEL.TAXONOMIC_LEVEL_PHYLUM,
+  mapSelectCategoryValue: mapUnspecifiedCategoryValue,
 };
 
 export const TAXONOMIC_LEVEL_CLASS: CategoryConfig = {
   key: GA2_CATEGORY_KEY.TAXONOMIC_LEVEL_CLASS,
   label: GA2_CATEGORY_LABEL.TAXONOMIC_LEVEL_CLASS,
+  mapSelectCategoryValue: mapUnspecifiedCategoryValue,
 };
 
 export const TAXONOMIC_LEVEL_ORDER: CategoryConfig = {
   key: GA2_CATEGORY_KEY.TAXONOMIC_LEVEL_ORDER,
   label: GA2_CATEGORY_LABEL.TAXONOMIC_LEVEL_ORDER,
+  mapSelectCategoryValue: mapUnspecifiedCategoryValue,
 };
 
 export const TAXONOMIC_LEVEL_FAMILY: CategoryConfig = {
   key: GA2_CATEGORY_KEY.TAXONOMIC_LEVEL_FAMILY,
   label: GA2_CATEGORY_LABEL.TAXONOMIC_LEVEL_FAMILY,
+  mapSelectCategoryValue: mapUnspecifiedCategoryValue,
 };
 
 export const TAXONOMIC_LEVEL_GENUS: CategoryConfig = {
   key: GA2_CATEGORY_KEY.TAXONOMIC_LEVEL_GENUS,
   label: GA2_CATEGORY_LABEL.TAXONOMIC_LEVEL_GENUS,
+  mapSelectCategoryValue: mapUnspecifiedCategoryValue,
 };
 
 export const TAXONOMIC_LEVEL_SPECIES: CategoryConfig = {
@@ -82,6 +90,7 @@ export const TAXONOMIC_LEVEL_SPECIES: CategoryConfig = {
 export const TAXONOMIC_LEVEL_STRAIN: CategoryConfig = {
   key: GA2_CATEGORY_KEY.TAXONOMIC_LEVEL_STRAIN,
   label: GA2_CATEGORY_LABEL.TAXONOMIC_LEVEL_STRAIN,
+  mapSelectCategoryValue: mapUnspecifiedCategoryValue,
 };
 
 export const TAXONOMY_ID: CategoryConfig = {

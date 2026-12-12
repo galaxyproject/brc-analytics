@@ -26,7 +26,7 @@ jest.mock("@repo/shared/workflow/differentialExpressionAnalysis", () => ({
   },
 }));
 
-describe("getWorkflows - other names projection", () => {
+describe("getWorkflows - assembly projection", () => {
   const MAPPINGS: WorkflowAssemblyMapping[] = [
     { compatibleAssemblyCount: 1, workflowTrsId: "#trs-taxon" },
   ];
@@ -71,7 +71,9 @@ describe("getWorkflows - other names projection", () => {
     ];
   };
 
-  function taxonWorkflowAssembly(organisms: OrganismContract[]): string[] {
+  function taxonWorkflowAssembly(
+    organisms: OrganismContract[]
+  ): WorkflowAssembly {
     const workflows = getWorkflows(
       CATEGORIES,
       MAPPINGS,
@@ -80,9 +82,9 @@ describe("getWorkflows - other names projection", () => {
     );
     const entity = workflows.find((w) => w.trsId === "#trs-taxon");
     expect(entity).toBeDefined();
-    // otherNames is present at runtime for every site but only typed on the
-    // site-specific extension, so read it through that type.
-    return (entity?.assembly as WorkflowAssembly).otherNames;
+    // otherNames and realm are present at runtime for every site but only
+    // typed on the site-specific extension, so read them through that type.
+    return entity?.assembly as WorkflowAssembly;
   }
 
   test("exposes the matched assembly's other names on the workflow entity", () => {
@@ -91,15 +93,44 @@ describe("getWorkflows - other names projection", () => {
     expect(
       taxonWorkflowAssembly(
         organismsWithNames(["Bacillus tuberculosis", "Bacterium tuberculosis"])
-      )
+      ).otherNames
     ).toEqual(["Bacillus tuberculosis", "Bacterium tuberculosis"]);
   });
 
   test("reads ['None'] when the matched assembly has no other names", () => {
-    expect(taxonWorkflowAssembly(organismsWithNames([]))).toEqual(["None"]);
+    expect(taxonWorkflowAssembly(organismsWithNames([])).otherNames).toEqual([
+      "None",
+    ]);
   });
 
   test("reads ['Any'] when no assembly matches the workflow's taxon", () => {
-    expect(taxonWorkflowAssembly([])).toEqual(["Any"]);
+    expect(taxonWorkflowAssembly([]).otherNames).toEqual(["Any"]);
+  });
+
+  test("shows a missing taxonomic level as Unspecified, not Any", () => {
+    // A genome with no class and no realm, as the catalog writes them.
+    const genome = {
+      lineageTaxonomyIds: ["999"],
+      otherNames: [],
+      taxonomicLevelClass: null,
+      taxonomicLevelGenus: "Mycobacterium",
+      taxonomicLevelRealm: null,
+    };
+    const assembly = taxonWorkflowAssembly([
+      {
+        genomes: [genome],
+        ncbiTaxonomyId: "999",
+        taxonomicLevelSpecies: "Mycobacterium tuberculosis",
+      },
+    ]);
+    expect(assembly.taxonomicLevelClass).toBe("Unspecified");
+    expect(assembly.taxonomicLevelRealm).toBe("Unspecified");
+    expect(assembly.taxonomicLevelGenus).toBe("Mycobacterium");
+  });
+
+  test("shows Any for every level when no assembly matches the workflow's taxon", () => {
+    const assembly = taxonWorkflowAssembly([]);
+    expect(assembly.taxonomicLevelClass).toBe("Any");
+    expect(assembly.taxonomicLevelRealm).toBe("Any");
   });
 });

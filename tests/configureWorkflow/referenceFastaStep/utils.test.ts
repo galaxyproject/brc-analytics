@@ -17,7 +17,7 @@ function makeAssembly(
   return {
     accession,
     strainName,
-    taxonomicLevelStrain: "None",
+    taxonomicLevelStrain: null,
   } as AssemblyContract;
 }
 
@@ -32,8 +32,8 @@ describe("getReferenceOptions", () => {
     expect(
       getReferenceOptions(ASSEMBLIES, ["GCF_3.1", "GCF_1.1"])
     ).toStrictEqual([
-      { description: "Strain C", value: "GCF_3.1" },
-      { description: "Strain A", value: "GCF_1.1" },
+      { description: "Strain: Strain C", value: "GCF_3.1" },
+      { description: "Strain: Strain A", value: "GCF_1.1" },
     ]);
   });
 

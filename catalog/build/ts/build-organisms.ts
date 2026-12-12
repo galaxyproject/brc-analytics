@@ -5,6 +5,7 @@ import {
   accumulateArrayOrNullValues,
   accumulateArrayValue,
   incrementValue,
+  listOfNonNull,
   verifyUniqueIds,
 } from "./utils";
 
@@ -55,7 +56,7 @@ function buildOrganism(
     taxonomicLevelGenus: genome.taxonomicLevelGenus,
     taxonomicLevelIsolate: accumulateArrayValue(
       organism?.taxonomicLevelIsolate,
-      genome.taxonomicLevelIsolate
+      ...listOfNonNull(genome.isolateName)
     ),
     taxonomicLevelKingdom: genome.taxonomicLevelKingdom,
     taxonomicLevelOrder: genome.taxonomicLevelOrder,
@@ -63,12 +64,12 @@ function buildOrganism(
     taxonomicLevelRealm: genome.taxonomicLevelRealm,
     taxonomicLevelSerotype: accumulateArrayValue(
       organism?.taxonomicLevelSerotype,
-      genome.taxonomicLevelSerotype
+      ...listOfNonNull(genome.taxonomicLevelSerotype)
     ),
     taxonomicLevelSpecies: genome.taxonomicLevelSpecies,
     taxonomicLevelStrain: accumulateArrayValue(
       organism?.taxonomicLevelStrain,
-      genome.taxonomicLevelStrain
+      ...listOfNonNull(genome.taxonomicLevelStrain)
     ),
   };
 }
