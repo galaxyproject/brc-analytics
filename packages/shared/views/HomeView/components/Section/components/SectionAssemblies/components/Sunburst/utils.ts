@@ -311,8 +311,9 @@ const RANK_CATEGORY_KEYS: Record<string, string> = {
 };
 /* eslint-enable sort-keys -- re-enable sort keys */
 
-// An isolate node is named "<species> <isolate>", which no isolate filter
-// value matches, so its link filters by the node's own taxonomy ID.
+// An isolate node's link filters by its taxonomy ID, not its name: an
+// assembly's isolate name can be NCBI's own ("3D7") rather than the node's
+// ("Plasmodium falciparum 3D7"), so a name filter would miss it.
 const ISOLATE_RANK = "isolate";
 const TAXONOMY_ID_CATEGORY_KEY = "ncbiTaxonomyId";
 

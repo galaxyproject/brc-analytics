@@ -128,6 +128,23 @@ describe("getWorkflows - assembly projection", () => {
     expect(assembly.taxonomicLevelGenus).toBe("Mycobacterium");
   });
 
+  test("shows Any for a level the catalog lacks, as GA2 lacks realm", () => {
+    const genome = {
+      lineageTaxonomyIds: ["999"],
+      otherNames: [],
+      taxonomicLevelClass: null,
+    };
+    const assembly = taxonWorkflowAssembly([
+      {
+        genomes: [genome],
+        ncbiTaxonomyId: "999",
+        taxonomicLevelSpecies: "Mycobacterium tuberculosis",
+      },
+    ]);
+    expect(assembly.taxonomicLevelRealm).toBe("Any");
+    expect(assembly.taxonomicLevelClass).toBe("Unspecified");
+  });
+
   test("shows Any for every level when no assembly matches the workflow's taxon", () => {
     const assembly = taxonWorkflowAssembly([]);
     expect(assembly.taxonomicLevelClass).toBe("Any");

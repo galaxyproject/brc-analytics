@@ -45,12 +45,6 @@ export const TAXONOMIC_LEVEL_GENUS: CategoryConfig = {
   mapSelectCategoryValue: mapUnspecifiedCategoryValue,
 };
 
-export const TAXONOMIC_LEVEL_ISOLATE: CategoryConfig = {
-  key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_ISOLATE,
-  label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_ISOLATE,
-  mapSelectCategoryValue: mapUnspecifiedCategoryValue,
-};
-
 export const TAXONOMIC_LEVEL_KINGDOM: CategoryConfig = {
   key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_KINGDOM,
   label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_KINGDOM,

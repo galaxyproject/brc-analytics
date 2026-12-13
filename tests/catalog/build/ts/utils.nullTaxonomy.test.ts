@@ -19,12 +19,14 @@ import {
  * @param accession - Accession.
  * @param taxonomicLevelStrain - Strain, or null.
  * @param isolateName - Isolate name, or null.
+ * @param taxonomicLevelSerotype - Serotype, or null.
  * @returns genome.
  */
 function genome(
   accession: string,
   taxonomicLevelStrain: string | null,
-  isolateName: string | null = null
+  isolateName: string | null = null,
+  taxonomicLevelSerotype: string | null = null
 ): BRCDataCatalogGenome {
   return {
     accession,
@@ -34,7 +36,7 @@ function genome(
     otherTaxa: null,
     speciesTaxonomyId: "5855",
     taxonomicLevelIsolate: null,
-    taxonomicLevelSerotype: null,
+    taxonomicLevelSerotype,
     taxonomicLevelStrain,
   } as unknown as BRCDataCatalogGenome;
 }
@@ -60,15 +62,16 @@ describe("parseRequiredString", () => {
 });
 
 describe("buildOrganisms", () => {
-  test("collects strains and isolate names, leaving out missing ones", () => {
+  test("collects strains, serotypes and isolate names, leaving out missing ones", () => {
     const [organism] = buildOrganisms([
       genome("GCA_1", null),
-      genome("GCA_2", "Plasmodium vivax strain Sal-1", "NB45"),
+      genome("GCA_2", "Plasmodium vivax strain Sal-1", "NB45", "Serotype A"),
     ]);
     expect(organism.taxonomicLevelStrain).toEqual([
       "Plasmodium vivax strain Sal-1",
     ]);
     expect(organism.taxonomicLevelIsolate).toEqual(["NB45"]);
+    expect(organism.taxonomicLevelSerotype).toEqual(["Serotype A"]);
   });
 });
 
