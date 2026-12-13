@@ -1147,3 +1147,62 @@ class TestComparativePanelEndpoints:
         assert og_rep.locus_tag is None
         assert og_rep.gene_uid is None
         assert og_rep.alternatives == []
+
+    def test_pinned_gene_selection_avoids_scanning_other_panels_and_thrashing(
+        self,
+    ) -> None:
+        import threading
+
+        catalog, _, fetcher, _, pv_manifest, genus_manifest = _setup_two_panel_fixture()
+        uid_shared = gene_uid(PVP01, "PVP01_0104700")
+
+        # Two panels with max_cached_indexes=1: each pinned request must only fetch
+        # the pinned panel's two tables, never the unpinned panel's tables.
+        tf = FakeTableFetcher(fetcher.blobs)
+        store = ComparativeBundleStore(
+            catalog,
+            table_fetcher=tf,
+            zip_reader=RemoteZipReader(transport=MemoryRangeTransport(fetcher.blobs)),
+            max_cached_indexes=1,
+        )
+        r1 = store.get_gene_selection(uid_shared, panel_id="p-vivax")
+        assert r1 is not None and r1.panel_id == "p-vivax"
+        assert len(tf.calls) == 2
+
+        r2 = store.get_gene_selection(uid_shared, panel_id="plasmodium-genus")
+        assert r2 is not None and r2.panel_id == "plasmodium-genus"
+        assert len(tf.calls) == 4  # 2 + 2 (never 4 + 4)
+
+        # After warming, unpinned lookups resolve alternatives via lightweight lookup
+        # without re-fetching evicted full indexes for non-selected panels.
+        store._warm_all_panels()
+        calls_after_warm = len(tf.calls)
+        r_unpinned = store.get_gene_selection(uid_shared)
+        assert r_unpinned is not None and r_unpinned.panel_id == "p-vivax"
+        assert len(r_unpinned.alternatives) == 3
+        # Only p-vivax (the selected evicted winner) reloaded; genus stayed in lookup.
+        assert len(tf.calls) == calls_after_warm + 2
+
+        # Slow unrelated panel must not delay pinned ?panel= or ?bundle_id= requests.
+        pv_sel_url = next(
+            f.url for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
+        )
+        gate = threading.Event()
+
+        class SlowUnrelatedFetcher(FakeTableFetcher):
+            def fetch(self, url: str, size: int, sha256: str) -> bytes:
+                if url == pv_sel_url:
+                    assert gate.wait(timeout=5)
+                return super().fetch(url, size, sha256)
+
+        slow_store = ComparativeBundleStore(
+            catalog,
+            table_fetcher=SlowUnrelatedFetcher(fetcher.blobs),
+            zip_reader=RemoteZipReader(transport=MemoryRangeTransport(fetcher.blobs)),
+        )
+        res_pinned = slow_store.get_gene_selection(
+            uid_shared, bundle_id=genus_manifest.bundle_id
+        )
+        assert res_pinned is not None
+        assert res_pinned.panel_id == "plasmodium-genus"
+        gate.set()

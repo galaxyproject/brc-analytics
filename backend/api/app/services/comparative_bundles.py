@@ -15,6 +15,7 @@ import logging
 import re
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Protocol, Set, Tuple
 from uuid import UUID
@@ -63,6 +64,8 @@ logger = logging.getLogger(__name__)
 
 MAX_CACHED_INDEXES = 32
 MAX_CACHED_INDEX_BYTES = 256 * 1024 * 1024
+MAX_GENE_LOOKUP_BUNDLES = 512
+MAX_GENE_LOOKUP_BYTES = 256 * 1024 * 1024
 MAX_CACHED_REPORTS = 256
 MAX_CACHED_REPORT_BYTES = 256 * 1024 * 1024
 MAX_REPORT_ENTRY_BYTES = 64 * 1024 * 1024
@@ -98,6 +101,29 @@ class MemberDownload:
     content: bytes
     media_type: str
     filename: str
+
+
+@dataclass(frozen=True)
+class _BundleGeneLookup:
+    manifest: BundleManifest
+    panel_id: str
+    panel_title: str
+    rank: Optional[PanelRank]
+    gene_to_hits: Dict[UUID, Tuple[GeneOrthogroupHit, ...]]
+    weight_bytes: int
+
+    def matches(self, target_gene_uid: UUID) -> List["_CandidateMatch"]:
+        hits = self.gene_to_hits.get(target_gene_uid, ())
+        return [
+            _CandidateMatch(
+                manifest=self.manifest,
+                panel_id=self.panel_id,
+                panel_title=self.panel_title,
+                rank=self.rank,
+                hit=hit,
+            )
+            for hit in hits
+        ]
 
 
 @dataclass(frozen=True)
@@ -252,6 +278,12 @@ class ComparativeBundleStore:
             clock=clock,
         )
 
+        # Lightweight gene-to-OG lookup retained separately from full index tables
+        # so multi-panel gene selection never thrashes the index LRU.
+        self._gene_lookup_lock = threading.Lock()
+        self._gene_lookup: "OrderedDict[str, _BundleGeneLookup]" = OrderedDict()
+        self._gene_lookup_bytes = 0
+
         self._stop = threading.Event()
         self._warmer: Optional[threading.Thread] = None
 
@@ -321,8 +353,46 @@ class ComparativeBundleStore:
             return manifest
         return self._catalog.panel_latest(panel_id, self._producer)
 
+    def _record_gene_lookup(
+        self, manifest: BundleManifest, index: PanelComparativeIndex
+    ) -> _BundleGeneLookup:
+        panel = manifest.subject.panel
+        assert panel is not None
+        hit_count = sum(len(hits) for hits in index.gene_to_hits.values())
+        weight = 1024 + hit_count * 256
+        entry = _BundleGeneLookup(
+            manifest=manifest,
+            panel_id=panel.panel_id,
+            panel_title=self._panel_title(panel.panel_id),
+            rank=self._panel_rank(manifest),
+            gene_to_hits=index.gene_to_hits,
+            weight_bytes=weight,
+        )
+        with self._gene_lookup_lock:
+            prev = self._gene_lookup.pop(manifest.bundle_id, None)
+            if prev is not None:
+                self._gene_lookup_bytes -= prev.weight_bytes
+            if weight <= MAX_GENE_LOOKUP_BYTES:
+                self._gene_lookup[manifest.bundle_id] = entry
+                self._gene_lookup.move_to_end(manifest.bundle_id)
+                self._gene_lookup_bytes += weight
+                while (
+                    len(self._gene_lookup) > MAX_GENE_LOOKUP_BUNDLES
+                    or self._gene_lookup_bytes > MAX_GENE_LOOKUP_BYTES
+                ):
+                    _, evicted = self._gene_lookup.popitem(last=False)
+                    self._gene_lookup_bytes -= evicted.weight_bytes
+        return entry
+
+    def _get_cached_lookup(self, bundle_id: str) -> Optional[_BundleGeneLookup]:
+        with self._gene_lookup_lock:
+            entry = self._gene_lookup.get(bundle_id)
+            if entry is not None:
+                self._gene_lookup.move_to_end(bundle_id)
+            return entry
+
     def _get_index(self, manifest: BundleManifest) -> PanelComparativeIndex:
-        return self._index_cache.get_or_load(
+        index = self._index_cache.get_or_load(
             manifest.bundle_id,
             lambda: self._load_index(manifest),
             format_error=lambda key, exc: f"bundle {key}: {exc}",
@@ -330,6 +400,8 @@ class ComparativeBundleStore:
                 "Comparative panel index unavailable: %s", reason
             ),
         )
+        self._record_gene_lookup(manifest, index)
+        return index
 
     def _load_index(self, manifest: BundleManifest) -> PanelComparativeIndex:
         sel_file = _find_role(manifest, GENE_SELECTION_TABLE_ROLE)
@@ -414,10 +486,11 @@ class ComparativeBundleStore:
             orthogroups=[og.to_summary(present_uids) for og in page],
         )
 
-    def _load_base_report(
+    def _load_base_report_with_index(
         self, manifest: BundleManifest, og_id: str
-    ) -> Optional[HyphaeonSelectionReport]:
-        """Fetch and cache the base orthogroup report for (bundle_id, og_id)."""
+    ) -> Optional[Tuple[HyphaeonSelectionReport, PanelComparativeIndex]]:
+        """Fetch and cache the base orthogroup report for (bundle_id, og_id),
+        returning (report, index) so callers don't reload an evicted index."""
         index = self._get_index(manifest)
         og = index.by_og_id.get(og_id)
         if og is None:
@@ -462,9 +535,10 @@ class ComparativeBundleStore:
             )
 
         try:
-            return self._report_cache.get_or_load(key, _fetch_report)
+            report = self._report_cache.get_or_load(key, _fetch_report)
         except ComparativeMemberNotFound:
             return None
+        return report, index
 
     def _overlay_request_context(
         self,
@@ -506,11 +580,111 @@ class ComparativeBundleStore:
         manifest = self._resolve_panel_bundle(panel_id, bundle_id)
         if manifest is None:
             return None
-        base = self._load_base_report(manifest, og_id)
-        if base is None:
+        loaded = self._load_base_report_with_index(manifest, og_id)
+        if loaded is None:
             return None
-        index = self._get_index(manifest)
+        base, index = loaded
         return self._overlay_request_context(base, index, gene_catalog=gene_catalog)
+
+    def _latest_panel_manifests(self) -> List[BundleManifest]:
+        manifests: List[BundleManifest] = []
+        seen: Set[str] = set()
+        for pid in self._catalog.published_panel_ids():
+            latest = self._catalog.panel_latest(pid, self._producer)
+            if latest is not None and latest.bundle_id not in seen:
+                manifests.append(latest)
+                seen.add(latest.bundle_id)
+        return manifests
+
+    def _get_or_load_lookup(self, manifest: BundleManifest) -> _BundleGeneLookup:
+        lookup = self._get_cached_lookup(manifest.bundle_id)
+        if lookup is not None:
+            return lookup
+        index = self._get_index(manifest)
+        return self._record_gene_lookup(manifest, index)
+
+    def _collect_cached_alternatives(
+        self,
+        target_gene_uid: UUID,
+        pinned_lookup: Optional[_BundleGeneLookup],
+    ) -> List[_CandidateMatch]:
+        matches: List[_CandidateMatch] = []
+        seen_bundles: Set[str] = set()
+        for manifest in self._latest_panel_manifests():
+            lookup = self._get_cached_lookup(manifest.bundle_id)
+            if lookup is None:
+                continue
+            seen_bundles.add(manifest.bundle_id)
+            matches.extend(lookup.matches(target_gene_uid))
+        if (
+            pinned_lookup is not None
+            and pinned_lookup.manifest.bundle_id not in seen_bundles
+        ):
+            matches.extend(pinned_lookup.matches(target_gene_uid))
+        matches.sort(key=lambda m: m.sort_key())
+        return matches
+
+    def _resolve_pinned_selector(
+        self,
+        target_gene_uid: UUID,
+        *,
+        panel_id: Optional[str],
+        bundle_id: Optional[str],
+        orthogroup_id: Optional[str],
+    ) -> Optional[Tuple[_CandidateMatch, List[_CandidateMatch]]]:
+        if bundle_id is not None:
+            manifest = self._catalog.bundle(bundle_id)
+            if (
+                manifest is None
+                or manifest.subject.panel is None
+                or manifest.producer.id != self._producer
+            ):
+                return None
+            if panel_id is not None and manifest.subject.panel.panel_id != panel_id:
+                return None
+        else:
+            assert panel_id is not None
+            manifest = self._catalog.panel_latest(panel_id, self._producer)
+            if manifest is None:
+                return None
+
+        lookup = self._get_or_load_lookup(manifest)
+        pinned_matches = [
+            m
+            for m in lookup.matches(target_gene_uid)
+            if orthogroup_id is None or m.hit.orthogroup_id == orthogroup_id
+        ]
+        pinned_matches.sort(key=lambda m: m.sort_key())
+        if not pinned_matches:
+            return None
+        alternatives = self._collect_cached_alternatives(target_gene_uid, lookup)
+        return pinned_matches[0], alternatives
+
+    def _resolve_unpinned_selector(
+        self,
+        target_gene_uid: UUID,
+        *,
+        orthogroup_id: Optional[str],
+    ) -> Optional[Tuple[_CandidateMatch, List[_CandidateMatch]]]:
+        matches: List[_CandidateMatch] = []
+        failed: List[str] = []
+        for manifest in self._latest_panel_manifests():
+            try:
+                lookup = self._get_or_load_lookup(manifest)
+            except ComparativeBundleUnavailable as exc:
+                failed.append(str(exc))
+                continue
+            matches.extend(lookup.matches(target_gene_uid))
+        matches.sort(key=lambda m: m.sort_key())
+        if orthogroup_id is not None:
+            candidates = [m for m in matches if m.hit.orthogroup_id == orthogroup_id]
+        else:
+            candidates = matches
+        if not candidates:
+            if failed:
+                raise ComparativeBundleUnavailable(failed[0])
+            return None
+        return candidates[0], matches
 
     def get_gene_selection(
         self,
@@ -522,114 +696,33 @@ class ComparativeBundleStore:
         gene_catalog: Optional[GeneExistenceChecker] = None,
         extra_alternatives: Iterable[SelectionAlternative] = (),
     ) -> Optional[HyphaeonSelectionReport]:
-        """Resolve a gene's comparative selection report across all published
+        """Resolve a gene's comparative selection report across published
         panels, honoring optional `?panel=`, `?bundle_id=`, and `?orthogroup=`
         selectors and attaching `alternatives[]`."""
-        manifests_to_scan: List[BundleManifest] = []
-        seen_bundles: Set[str] = set()
-        for pid in self._catalog.published_panel_ids():
-            latest = self._catalog.panel_latest(pid, self._producer)
-            if latest is not None and latest.bundle_id not in seen_bundles:
-                manifests_to_scan.append(latest)
-                seen_bundles.add(latest.bundle_id)
-
-        explicit_bundle_manifest: Optional[BundleManifest] = None
-        if bundle_id is not None:
-            cand = self._catalog.bundle(bundle_id)
-            if (
-                cand is None
-                or cand.subject.panel is None
-                or cand.producer.id != self._producer
-            ):
-                return None
-            if panel_id is not None and cand.subject.panel.panel_id != panel_id:
-                return None
-            explicit_bundle_manifest = cand
-            if cand.bundle_id not in seen_bundles:
-                manifests_to_scan.append(cand)
-                seen_bundles.add(cand.bundle_id)
-
-        matches: List[_CandidateMatch] = []
-        failed_by_panel: Dict[str, str] = {}
-        failed_by_bundle: Dict[str, str] = {}
-
-        for manifest in manifests_to_scan:
-            panel = manifest.subject.panel
-            assert panel is not None
-            try:
-                index = self._get_index(manifest)
-            except ComparativeBundleUnavailable as exc:
-                failed_by_panel[panel.panel_id] = str(exc)
-                failed_by_bundle[manifest.bundle_id] = str(exc)
-                continue
-            hits = index.gene_to_hits.get(target_gene_uid, ())
-            if not hits:
-                continue
-            title = self._panel_title(panel.panel_id)
-            rank = self._panel_rank(manifest)
-            for hit in hits:
-                matches.append(
-                    _CandidateMatch(
-                        manifest=manifest,
-                        panel_id=panel.panel_id,
-                        panel_title=title,
-                        rank=rank,
-                        hit=hit,
-                    )
-                )
-
-        matches.sort(key=lambda m: m.sort_key())
-
-        # Alternatives include every discovered panel analysis (plus any caller-
-        # supplied single-gene alternatives) in deterministic precedence order.
+        if panel_id is not None or bundle_id is not None:
+            resolved = self._resolve_pinned_selector(
+                target_gene_uid,
+                panel_id=panel_id,
+                bundle_id=bundle_id,
+                orthogroup_id=orthogroup_id,
+            )
+        else:
+            resolved = self._resolve_unpinned_selector(
+                target_gene_uid,
+                orthogroup_id=orthogroup_id,
+            )
+        if resolved is None:
+            return None
+        selected, matches = resolved
         alternatives = [m.to_alternative() for m in matches]
         alternatives.extend(extra_alternatives)
 
-        selected: Optional[_CandidateMatch] = None
-        if explicit_bundle_manifest is not None:
-            if explicit_bundle_manifest.bundle_id in failed_by_bundle:
-                raise ComparativeBundleUnavailable(
-                    failed_by_bundle[explicit_bundle_manifest.bundle_id]
-                )
-            bundle_matches = [
-                m
-                for m in matches
-                if m.manifest.bundle_id == explicit_bundle_manifest.bundle_id
-                and (orthogroup_id is None or m.hit.orthogroup_id == orthogroup_id)
-            ]
-            selected = bundle_matches[0] if bundle_matches else None
-        elif panel_id is not None:
-            if panel_id in failed_by_panel:
-                raise ComparativeBundleUnavailable(failed_by_panel[panel_id])
-            panel_matches = [
-                m
-                for m in matches
-                if m.panel_id == panel_id
-                and (orthogroup_id is None or m.hit.orthogroup_id == orthogroup_id)
-            ]
-            selected = panel_matches[0] if panel_matches else None
-        elif orthogroup_id is not None:
-            og_matches = [m for m in matches if m.hit.orthogroup_id == orthogroup_id]
-            if not og_matches and failed_by_bundle:
-                raise ComparativeBundleUnavailable(
-                    next(iter(failed_by_bundle.values()))
-                )
-            selected = og_matches[0] if og_matches else None
-        else:
-            if matches:
-                selected = matches[0]
-            elif failed_by_bundle:
-                raise ComparativeBundleUnavailable(
-                    next(iter(failed_by_bundle.values()))
-                )
-
-        if selected is None:
+        loaded = self._load_base_report_with_index(
+            selected.manifest, selected.hit.orthogroup_id
+        )
+        if loaded is None:
             return None
-
-        base = self._load_base_report(selected.manifest, selected.hit.orthogroup_id)
-        if base is None:
-            return None
-        index = self._get_index(selected.manifest)
+        base, index = loaded
         return self._overlay_request_context(
             base,
             index,
