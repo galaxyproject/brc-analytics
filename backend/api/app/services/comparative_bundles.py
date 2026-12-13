@@ -81,6 +81,7 @@ _RANK_PRIORITY: Dict[Optional[PanelRank], int] = {
 
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _ALLOWED_MEMBER_PREFIXES = ("genes/", "msa/", "tables/")
+_LOGICAL_MEMBER_DIRS = frozenset(p.rstrip("/") for p in _ALLOWED_MEMBER_PREFIXES)
 _MSA_SUFFIXES = (".fa", ".fasta", ".fa.gz", ".fasta.gz")
 
 
@@ -171,7 +172,9 @@ def _detect_archive_prefix(zip_index: RemoteZipIndex) -> str:
         return manifest_prefixes[0]
     roots = {name.split("/", 1)[0] for name in zip_index.entries if "/" in name}
     if len(roots) == 1 and all("/" in name for name in zip_index.entries):
-        return f"{next(iter(roots))}/"
+        root = next(iter(roots))
+        if root not in _LOGICAL_MEMBER_DIRS:
+            return f"{root}/"
     return ""
 
 

@@ -597,6 +597,47 @@ class TestGeneUidAndTableIndexing:
                 "ortholog_table.tsv",
             )
 
+    def test_flat_archive_without_manifest_resolves_genes_directly(self) -> None:
+        catalog, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+        flat_zip = _make_zip(
+            {
+                "genes/OG000001.json.gz": _make_drawer_payload(
+                    "OG000001", "PVP01_0104700", lrt_peak=22.0
+                ),
+            }
+        )
+        archive_file = next(
+            f for f in pv_manifest.files if f.role == COMPARATIVE_ARCHIVE_ROLE
+        )
+        updated_blobs = dict(fetcher.blobs)
+        updated_blobs[archive_file.url] = flat_zip
+        updated_manifest = pv_manifest.model_copy(
+            update={
+                "files": [
+                    f.model_copy(
+                        update={"size": len(flat_zip), "sha256": _sha256(flat_zip)}
+                    )
+                    if f.role == COMPARATIVE_ARCHIVE_ROLE
+                    else f
+                    for f in pv_manifest.files
+                ]
+            }
+        )
+        flat_catalog = AssetCatalog([updated_manifest], panels=catalog._panels)
+        flat_store = ComparativeBundleStore(
+            flat_catalog,
+            table_fetcher=FakeTableFetcher(updated_blobs),
+            zip_reader=RemoteZipReader(transport=MemoryRangeTransport(updated_blobs)),
+        )
+        report = flat_store.get_orthogroup_selection("p-vivax", "OG000001")
+        assert report is not None
+        assert report.orthogroup_id == "OG000001"
+        member = flat_store.get_bundle_member(
+            updated_manifest.bundle_id, "genes/OG000001.json.gz"
+        )
+        assert member is not None
+        assert member.filename == "OG000001.json.gz"
+
 
 class TestComparativePanelEndpoints:
     def test_list_orthogroups_filters_paginates_and_hydrates_gene_catalog(self) -> None:
