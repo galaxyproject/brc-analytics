@@ -11,9 +11,10 @@ import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from uuid import UUID
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -110,8 +111,10 @@ def _make_drawer_payload(
     *,
     focal_taxon: str = "PvP01",
     lrt_peak: float = 18.5,
+    attributions: Optional[Dict[str, Any]] = None,
+    attribution_enabled: Optional[bool] = None,
 ) -> bytes:
-    payload = {
+    payload: Dict[str, Any] = {
         "artifacts_masked": [{"site": 3, "reason": "gap_edge"}],
         "epistasis_edges": [{"site_a": 1, "site_b": 2, "score": 0.91}],
         "epistasis_sectors": [{"sector_id": 1, "sites": [1, 2]}],
@@ -149,6 +152,10 @@ def _make_drawer_payload(
             ],
         },
     }
+    if attributions is not None:
+        payload["attributions"] = attributions
+    if attribution_enabled is not None:
+        payload["attribution_enabled"] = attribution_enabled
     return gzip.compress(json.dumps(payload, sort_keys=True).encode("utf-8"))
 
 
@@ -866,12 +873,59 @@ class TestComparativePanelEndpoints:
         assert iso_client.get(f"/api/v1/genes/{uid_sali}/selection").status_code == 503
 
     def test_background_warmer_loads_tables_without_touching_zips(self) -> None:
-        catalog, store, fetcher, range_transport, _, _ = _setup_two_panel_fixture()
-        store._warm_all_panels()
-        # 2 panels x 2 tables = 4 table fetches, 0 ZIP Range requests.
-        assert len(fetcher.calls) == 4
-        assert range_transport.calls == []
-        store.close()
+        import threading
+
+        catalog, store, fetcher, range_transport, pv_manifest, _ = (
+            _setup_two_panel_fixture()
+        )
+        done = threading.Event()
+        calls: List[str] = []
+
+        class CountingFetcher(FakeTableFetcher):
+            def fetch(self, url: str, size: int, sha256: str) -> bytes:
+                calls.append(url)
+                if len(calls) == 4:
+                    done.set()
+                return super().fetch(url, size, sha256)
+
+        bg_store = ComparativeBundleStore(
+            catalog,
+            table_fetcher=CountingFetcher(fetcher.blobs),
+            zip_reader=RemoteZipReader(transport=range_transport),
+        )
+        bg_store.start()
+        try:
+            assert done.wait(timeout=5)
+            # Idempotent repeated start() spawns no duplicate thread.
+            warmer = bg_store._warmer
+            bg_store.start()
+            assert bg_store._warmer is warmer
+            assert warmer is not None
+            warmer.join(timeout=5)
+            assert len(calls) == 4
+            assert range_transport.calls == []
+        finally:
+            bg_store.close()
+
+        # Partial failure in one panel does not stop warming remaining panels.
+        pv_sel_url = next(
+            f.url for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
+        )
+        fail_fetcher = FakeTableFetcher(fetcher.blobs)
+        fail_fetcher.broken.add(pv_sel_url)
+        iso_store = ComparativeBundleStore(
+            catalog,
+            table_fetcher=fail_fetcher,
+            zip_reader=RemoteZipReader(transport=range_transport),
+        )
+        iso_store.start()
+        try:
+            assert iso_store._warmer is not None
+            iso_store._warmer.join(timeout=5)
+            # plasmodium-genus still warmed cleanly despite p-vivax failing.
+            assert iso_store.list_orthogroups("plasmodium-genus") is not None
+        finally:
+            iso_store.close()
 
     def test_gene_catalog_existing_gene_uids_with_duckdb(
         self, tmp_path: Path, gene_snapshot_path: Path
@@ -1265,3 +1319,206 @@ class TestComparativePanelEndpoints:
         )
         assert unknown.status_code == 404
         assert unknown.json()["detail"] == "No such bundle"
+
+    def test_galaxy_table_fetcher_verifies_bytes_and_wraps_errors(self) -> None:
+        from app.services.comparative_tables import GalaxyTableFetcher
+
+        body = b"orthogroup_id\tlabel\nOG1\tCORE\n"
+        digest = _sha256(body)
+        mode = ["ok"]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if mode[0] == "ok":
+                return httpx.Response(200, stream=httpx.ByteStream(body))
+            if mode[0] == "short":
+                return httpx.Response(200, stream=httpx.ByteStream(body[:-3]))
+            if mode[0] == "wrong":
+                return httpx.Response(200, stream=httpx.ByteStream(b"X" * len(body)))
+            if mode[0] == "404":
+                return httpx.Response(404, stream=httpx.ByteStream(b"missing"))
+            raise httpx.ConnectError("offline")
+
+        fetcher = GalaxyTableFetcher(
+            max_bytes=64, transport=httpx.MockTransport(handler)
+        )
+        url = "https://usegalaxy.org/api/datasets/table/display"
+        assert fetcher.fetch(url, len(body), digest) == body
+
+        with pytest.raises(ComparativeBundleUnavailable, match="exceeds limit"):
+            fetcher.fetch(url, 65, digest)
+
+        for bad_mode, msg in (
+            ("short", "downloaded"),
+            ("wrong", "sha256 mismatch"),
+            ("404", "404"),
+            ("err", "offline"),
+        ):
+            mode[0] = bad_mode
+            with pytest.raises(ComparativeBundleUnavailable, match=msg):
+                fetcher.fetch(url, len(body), digest)
+
+    def test_drawer_attributions_adaptation(self) -> None:
+        catalog, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+        fetcher.blobs["https://example.org/attr.json.gz"] = _make_drawer_payload(
+            "OG000001",
+            "PVP01_0104700",
+            attributions={
+                "1": {
+                    "site_0indexed": 0,
+                    "site_1indexed": 1,
+                    "predicted_lrt": 17.8,
+                    "consensus_codon": "ATG",
+                    "consensus_aa": "M",
+                    "num_mutated_taxa": 2,
+                    "driving_species": [
+                        {
+                            "taxon": "PvP01",
+                            "taxon_index": 0,
+                            "observed_codon": "ACG",
+                            "observed_aa": "T",
+                            "consensus_codon": "ATG",
+                            "consensus_aa": "M",
+                            "delta_lrt": 11.4,
+                            "pct_signal_explained": 64.0,
+                            "mean_patristic_depth": 0.125,
+                        }
+                    ],
+                    "when_selection_occurred": {
+                        "evolutionary_epoch": "recent",
+                        "mode_of_adaptation": "tip",
+                        "weighted_patristic_depth": 0.125,
+                        "tree_depth_ratio": 0.35,
+                    },
+                },
+                "2": {
+                    "site_0indexed": 1,
+                    "site_1indexed": 2,
+                    "predicted_lrt": 3.5,
+                    "consensus_codon": "GGT",
+                    "consensus_aa": "G",
+                    "num_mutated_taxa": 1,
+                    "driving_species": None,
+                },
+            },
+        )
+        index = build_panel_index(
+            pv_manifest,
+            fetcher.blobs[
+                next(
+                    f.url
+                    for f in pv_manifest.files
+                    if f.role == GENE_SELECTION_TABLE_ROLE
+                )
+            ],
+            "gene_selection.tsv",
+            fetcher.blobs[
+                next(f.url for f in pv_manifest.files if f.role == ORTHOLOG_TABLE_ROLE)
+            ],
+            "ortholog_table.tsv.gz",
+        )
+        og = index.by_og_id["OG000001"]
+        drawer_gz = fetcher.blobs["https://example.org/attr.json.gz"]
+        report = build_comparative_selection_report(
+            pv_manifest,
+            "P. vivax strain panel",
+            og,
+            gzip.decompress(drawer_gz),
+            report_member_path="genes/OG000001.json.gz",
+        )
+        assert report.attribution_enabled is True
+        assert set(report.attributions.keys()) == {"1", "2"}
+        site1 = report.attributions["1"]
+        assert site1.driving_species[0].taxon == "PvP01"
+        assert site1.driving_species[0].mean_patristic_depth == 0.125
+        assert site1.when_selection_occurred is not None
+        assert site1.when_selection_occurred.evolutionary_epoch == "recent"
+        assert site1.when_selection_occurred.tree_depth_ratio == 0.35
+        assert report.attributions["2"].driving_species == []
+
+        # Explicit attribution_enabled=False overrides inferred presence.
+        disabled_gz = _make_drawer_payload(
+            "OG000001",
+            "PVP01_0104700",
+            attributions={
+                "1": json.loads(gzip.decompress(drawer_gz))["attributions"]["1"]
+            },
+            attribution_enabled=False,
+        )
+        disabled = build_comparative_selection_report(
+            pv_manifest,
+            "P. vivax strain panel",
+            og,
+            gzip.decompress(disabled_gz),
+            report_member_path="genes/OG000001.json.gz",
+        )
+        assert disabled.attribution_enabled is False
+
+    def test_comparative_bundle_dependency_singleton_and_lifespan_nonblocking(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import threading
+        from unittest.mock import AsyncMock, MagicMock
+
+        from app import main
+        from app.core import dependencies
+        from app.core.config import get_settings
+
+        get_settings.cache_clear()
+        dependencies.reset_all_services()
+        try:
+            a = dependencies.get_comparative_bundles()
+            b = dependencies.get_comparative_bundles()
+            assert a is b
+            dependencies.reset_all_services()
+            assert dependencies.get_comparative_bundles() is not a
+        finally:
+            dependencies.reset_all_services()
+
+        for name in ("assemblies.json", "organisms.json", "workflows.json"):
+            (tmp_path / name).write_text("[]")
+        monkeypatch.setenv("CATALOG_PATH", str(tmp_path))
+
+        fake_cache = MagicMock()
+        fake_cache.clear_caches = AsyncMock(return_value=0)
+        fake_cache.close = AsyncMock()
+        fake_auth = MagicMock()
+        fake_auth.close = AsyncMock()
+        monkeypatch.setattr(
+            main, "get_cache_service", MagicMock(return_value=fake_cache)
+        )
+        monkeypatch.setattr(main, "get_auth_service", MagicMock(return_value=fake_auth))
+
+        async def noop_kmindex() -> None:
+            return None
+
+        monkeypatch.setattr(main, "warm_kmindex_indexes", noop_kmindex)
+
+        warm_started = threading.Event()
+        release_warm = threading.Event()
+        catalog, _, fetcher, rt, _, _ = _setup_two_panel_fixture()
+
+        class BlockingFetcher(FakeTableFetcher):
+            def fetch(self, url: str, size: int, sha256: str) -> bytes:
+                warm_started.set()
+                release_warm.wait(timeout=5)
+                return super().fetch(url, size, sha256)
+
+        blocking_store = ComparativeBundleStore(
+            catalog,
+            table_fetcher=BlockingFetcher(fetcher.blobs),
+            zip_reader=RemoteZipReader(transport=rt),
+        )
+        monkeypatch.setattr(main, "get_comparative_bundles", lambda: blocking_store)
+
+        try:
+            app = main.create_app()
+            with TestClient(app) as client:
+                assert warm_started.wait(timeout=5)
+                assert client.get("/api/v1/version").status_code == 200
+            assert blocking_store._stop.is_set()
+        finally:
+            release_warm.set()
+            if blocking_store._warmer is not None:
+                blocking_store._warmer.join(timeout=5)
+            get_settings.cache_clear()
+            dependencies.reset_all_services()

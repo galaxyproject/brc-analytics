@@ -941,3 +941,59 @@ class TestRemoteZipReader:
         multi_bomb = gzip.compress(b"a" * 20) + gzip.compress(b"b" * 20)
         with pytest.raises(DecompressionError, match="expands beyond 32"):
             gunzip_bounded(multi_bomb, max_bytes=32)
+
+    def test_galaxy_range_transport_reads_206_and_wraps_errors(self) -> None:
+        from app.services.remote_zip import GalaxyRangeTransport
+
+        payload = b"0123456789abcdef"
+        seen_headers: List[Dict[str, str]] = []
+        mode = ["206"]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_headers.append(dict(request.headers))
+            if mode[0] == "206":
+                return httpx.Response(
+                    206,
+                    stream=_ByteStream(payload[2:6]),
+                    headers={
+                        "Content-Range": f"bytes 2-5/{len(payload)}",
+                        "ETag": '"etag-v1"',
+                        "Last-Modified": "Mon, 01 Jan 2026 00:00:00 GMT",
+                    },
+                )
+            if mode[0] == "200":
+                return httpx.Response(200, stream=_ByteStream(payload))
+            if mode[0] == "500":
+                return httpx.Response(500, stream=_ByteStream(b"server error"))
+            raise httpx.ReadTimeout("slow")
+
+        gt = GalaxyRangeTransport(timeout=5.0, transport=httpx.MockTransport(handler))
+        sliced = gt.read_range(
+            "https://usegalaxy.org/api/datasets/1/display",
+            2,
+            5,
+            expected_total=len(payload),
+            if_match='"etag-v1"',
+            if_unmodified_since="Mon, 01 Jan 2026 00:00:00 GMT",
+        )
+        assert sliced.content == b"2345"
+        assert sliced.total_size == len(payload)
+        assert sliced.etag == '"etag-v1"'
+        assert sliced.last_modified == "Mon, 01 Jan 2026 00:00:00 GMT"
+        assert seen_headers[0]["range"] == "bytes=2-5"
+        assert seen_headers[0]["if-match"] == '"etag-v1"'
+        assert "if-unmodified-since" not in seen_headers[0]
+
+        gt.read_range(
+            "https://usegalaxy.org/api/datasets/1/display",
+            2,
+            5,
+            expected_total=len(payload),
+            if_unmodified_since="Mon, 01 Jan 2026 00:00:00 GMT",
+        )
+        assert seen_headers[1]["if-unmodified-since"] == "Mon, 01 Jan 2026 00:00:00 GMT"
+
+        for bad_mode in ("200", "500", "timeout"):
+            mode[0] = bad_mode
+            with pytest.raises(RemoteZipError):
+                gt.read_range("https://usegalaxy.org/api/datasets/1/display", 0, 3)

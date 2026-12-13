@@ -19,6 +19,7 @@ from dataclasses import dataclass, fields
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Set, Tuple
 from uuid import UUID
 
+import httpx
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -95,9 +96,11 @@ class GalaxyTableFetcher:
         self,
         timeout: float = FETCH_TIMEOUT,
         max_bytes: int = MAX_TABLE_DOWNLOAD_BYTES,
+        transport: Optional[httpx.BaseTransport] = None,
     ):
         self._timeout = timeout
         self._max_bytes = max_bytes
+        self._transport = transport
 
     def fetch(self, url: str, size: int, sha256: str) -> bytes:
         if size > self._max_bytes:
@@ -105,7 +108,9 @@ class GalaxyTableFetcher:
                 f"table size {size} exceeds limit {self._max_bytes}"
             )
         try:
-            with AnonymousClient(timeout=self._timeout) as client:
+            with AnonymousClient(
+                transport=self._transport, timeout=self._timeout
+            ) as client:
                 raw = client.read(url, max_bytes=size)
         except AnonymousAccessError as exc:
             raise ComparativeBundleUnavailable(str(exc)) from exc
