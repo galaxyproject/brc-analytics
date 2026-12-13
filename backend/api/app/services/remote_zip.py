@@ -12,18 +12,18 @@ from __future__ import annotations
 import logging
 import stat
 import struct
-import threading
 import time
 import zlib
-from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Callable, Dict, Mapping, Optional, Protocol, Tuple
 
 from app.services.asset_galaxy import (
+    DEFAULT_ANONYMOUS_FETCH_TIMEOUT,
     AnonymousAccessError,
     AnonymousClient,
     RangeSlice,
 )
+from app.services.single_flight_cache import SingleFlightLruCache
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,9 @@ MAX_CD_BYTES = 64 * 1024 * 1024
 MAX_ENTRY_COMPRESSED_BYTES = 16 * 1024 * 1024
 MAX_ENTRY_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
 MAX_CACHED_INDEXES = 32
-FETCH_TIMEOUT = 15.0
+MAX_CACHED_ZIP_INDEX_BYTES = 128 * 1024 * 1024
+MAX_CONCURRENT_ZIP_INDEX_LOADS = 16
+FETCH_TIMEOUT = DEFAULT_ANONYMOUS_FETCH_TIMEOUT
 FAILURE_TTL = 60.0
 
 _DECOMPRESS_CHUNK = 64 * 1024
@@ -475,6 +477,8 @@ class RemoteZipReader:
         transport: Optional[RangeTransport] = None,
         *,
         max_cached_indexes: int = MAX_CACHED_INDEXES,
+        max_cached_index_bytes: int = MAX_CACHED_ZIP_INDEX_BYTES,
+        max_concurrent_loads: int = MAX_CONCURRENT_ZIP_INDEX_LOADS,
         max_entries: int = MAX_ZIP_ENTRIES,
         max_cd_bytes: int = MAX_CD_BYTES,
         max_entry_compressed_bytes: int = MAX_ENTRY_COMPRESSED_BYTES,
@@ -485,63 +489,36 @@ class RemoteZipReader:
         clock: Callable[[], float] = time.monotonic,
     ):
         self._transport: RangeTransport = transport or GalaxyRangeTransport()
-        self._max_cached = max(1, max_cached_indexes)
         self._max_entries = max_entries
         self._max_cd_bytes = max_cd_bytes
         self._max_comp = max_entry_compressed_bytes
         self._max_uncomp = max_entry_uncompressed_bytes
         self._tail_read_bytes = max(_EOCD_MIN_SIZE, tail_read_bytes)
         self._local_slack = max(0, local_header_slack)
-        self._failure_ttl = failure_ttl
-        self._clock = clock
 
-        self._indexes: "OrderedDict[str, RemoteZipIndex]" = OrderedDict()
-        self._cache_lock = threading.Lock()
-        self._failed: Dict[str, Tuple[float, str]] = {}
-        self._locks: Dict[str, threading.Lock] = {}
-        self._locks_lock = threading.Lock()
-
-    def _bundle_lock(self, bundle_id: str) -> threading.Lock:
-        with self._locks_lock:
-            return self._locks.setdefault(bundle_id, threading.Lock())
-
-    def _get_cached_index(self, bundle_id: str) -> Optional[RemoteZipIndex]:
-        with self._cache_lock:
-            index = self._indexes.get(bundle_id)
-            if index is not None:
-                self._indexes.move_to_end(bundle_id)
-            return index
-
-    def _put_cached_index(self, bundle_id: str, index: RemoteZipIndex) -> None:
-        with self._cache_lock:
-            self._indexes[bundle_id] = index
-            self._indexes.move_to_end(bundle_id)
-            while len(self._indexes) > self._max_cached:
-                self._indexes.popitem(last=False)
+        self._index_cache: SingleFlightLruCache[str, RemoteZipIndex, RemoteZipError] = (
+            SingleFlightLruCache(
+                max_entries=max_cached_indexes,
+                max_bytes=max_cached_index_bytes,
+                max_concurrent_loads=max_concurrent_loads,
+                error_cls=RemoteZipError,
+                failure_ttl=failure_ttl,
+                weigh=lambda idx: 1024 + len(idx.entries) * 256,
+                clock=clock,
+            )
+        )
 
     def get_index(self, bundle_id: str, url: str, expected_size: int) -> RemoteZipIndex:
         """Return the cached Central Directory for bundle_id, fetching it via
         bounded HTTP Range requests on first use."""
-        cached = self._get_cached_index(bundle_id)
-        if cached is not None:
-            return cached
-        with self._bundle_lock(bundle_id):
-            cached = self._get_cached_index(bundle_id)
-            if cached is not None:
-                return cached
-            failed = self._failed.get(bundle_id)
-            if failed is not None and self._clock() - failed[0] < self._failure_ttl:
-                raise RemoteZipError(failed[1])
-            try:
-                index = self._load_index(bundle_id, url, expected_size)
-            except RemoteZipError as exc:
-                reason = f"bundle {bundle_id}: {exc}"
-                self._failed[bundle_id] = (self._clock(), reason)
-                logger.error("Remote ZIP index unavailable: %s", reason)
-                raise RemoteZipError(reason) from exc
-            self._failed.pop(bundle_id, None)
-            self._put_cached_index(bundle_id, index)
-            return index
+        return self._index_cache.get_or_load(
+            bundle_id,
+            lambda: self._load_index(bundle_id, url, expected_size),
+            format_error=lambda key, exc: f"bundle {key}: {exc}",
+            on_error=lambda reason: logger.error(
+                "Remote ZIP index unavailable: %s", reason
+            ),
+        )
 
     def _load_index(
         self, bundle_id: str, url: str, expected_size: int
