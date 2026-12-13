@@ -38,6 +38,7 @@ class AnonymousAccessError(PublishError):
 # How much of a ranged response's body the probe reads: one byte asked for,
 # a little slack for a server that sends more.
 PROBE_MAX_BYTES = 16
+DEFAULT_ANONYMOUS_FETCH_TIMEOUT = 15.0
 
 
 def check_galaxy_url(url: str) -> str:
@@ -202,78 +203,119 @@ class AnonymousClient:
             )
         return None
 
+    def _stream_get(
+        self,
+        url: str,
+        *,
+        headers: Optional[Mapping[str, str]] = None,
+        timeout_action: str,
+        error_action: str,
+        on_response: Callable[[httpx.Response, float], Any],
+    ) -> Any:
+        deadline = self._clock() + self._timeout
+        try:
+            with self._client.stream("GET", url, headers=headers) as response:
+                return on_response(response, deadline)
+        except httpx.TimeoutException as exc:
+            raise AnonymousAccessError(
+                f"{timeout_action} {url} took longer than {self._timeout:.0f}s"
+            ) from exc
+        except httpx.RequestError as exc:
+            raise AnonymousAccessError(f"{error_action} {url} failed: {exc}") from exc
+
+    def _read_stream_body(
+        self,
+        response: httpx.Response,
+        deadline: float,
+        max_bytes: int,
+        *,
+        expected_len: Optional[int],
+        truncate: bool = False,
+        overflow_error: Optional[str] = None,
+    ) -> bytes:
+        content = bytearray()
+
+        def is_late() -> bool:
+            complete = expected_len is not None and len(content) >= expected_len
+            return not complete and self._clock() > deadline
+
+        with _reads_until(response, deadline, self._clock):
+            for chunk in response.iter_raw():
+                if truncate:
+                    content.extend(chunk[: max_bytes - len(content)])
+                    if len(content) >= max_bytes or is_late():
+                        break
+                else:
+                    if len(content) + len(chunk) > max_bytes:
+                        raise AnonymousAccessError(
+                            overflow_error or f"response exceeded {max_bytes} bytes"
+                        )
+                    content.extend(chunk)
+                    if is_late():
+                        raise httpx.ReadTimeout("past the deadline")
+        if is_late():
+            raise httpx.ReadTimeout("past the deadline")
+        return bytes(content)
+
     def first_byte(self, url: str) -> RangeProbe:
         """GET with Range: bytes=0-0, streamed so a server that ignores the
         range can't make this download the file: the body is read only on a
         206, and then at most PROBE_MAX_BYTES of it, raw (not decoded), and
         within the timeout overall, even if the server stalls between bytes.
         (Until the headers arrive, httpx's own timeouts bound it.)"""
-        deadline = self._clock() + self._timeout
-        try:
-            with self._client.stream(
-                "GET", url, headers={"Range": "bytes=0-0"}
-            ) as response:
-                content_range = response.headers.get("content-range")
-                if response.status_code != 206:
-                    return RangeProbe(response.status_code, content_range, b"")
-                # A body as long as the server says it is is complete, even
-                # if the deadline passed as its last byte came in. (It's
-                # still read to its end, which takes no more reads, so the
-                # connection can go back to the pool.)
-                whole = content_length(response)
-                content = b""
 
-                def late() -> bool:
-                    complete = whole is not None and len(content) >= whole
-                    return not complete and self._clock() > deadline
+        def handle(response: httpx.Response, deadline: float) -> RangeProbe:
+            content_range = response.headers.get("content-range")
+            if response.status_code != 206:
+                return RangeProbe(response.status_code, content_range, b"")
+            # A body as long as the server says it is is complete, even if the
+            # deadline passed as its last byte came in. (It's still read to its
+            # end, which takes no more reads, so the connection returns to the
+            # pool.)
+            content = self._read_stream_body(
+                response,
+                deadline,
+                PROBE_MAX_BYTES,
+                expected_len=content_length(response),
+                truncate=True,
+            )
+            return RangeProbe(206, content_range, content)
 
-                with _reads_until(response, deadline, self._clock):
-                    for chunk in response.iter_raw():
-                        content += chunk[: PROBE_MAX_BYTES - len(content)]
-                        if len(content) >= PROBE_MAX_BYTES or late():
-                            break
-                if late():
-                    raise httpx.ReadTimeout("past the deadline")
-                return RangeProbe(206, content_range, content)
-        except httpx.TimeoutException as exc:
-            raise AnonymousAccessError(
-                f"anonymous ranged GET {url} took longer than {self._timeout:.0f}s"
-            ) from exc
-        except httpx.RequestError as exc:
-            raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
+        return self._stream_get(
+            url,
+            headers={"Range": "bytes=0-0"},
+            timeout_action="anonymous ranged GET",
+            error_action="anonymous GET",
+            on_response=handle,
+        )
 
     def read(self, url: str, max_bytes: int) -> bytes:
         """Download a file anonymously into memory, refusing as soon as it
         exceeds max_bytes or runs past the overall timeout."""
-        deadline = self._clock() + self._timeout
-        content = bytearray()
-        try:
-            with self._client.stream("GET", url) as response:
-                if response.status_code != 200:
-                    raise AnonymousAccessError(
-                        f"anonymous GET {url} -> {response.status_code}"
-                    )
-                whole = content_length(response)
-                if whole is not None and whole > max_bytes:
-                    raise AnonymousAccessError(
-                        f"anonymous GET {url} is longer than {max_bytes} bytes"
-                    )
-                with _reads_until(response, deadline, self._clock):
-                    for chunk in response.iter_raw():
-                        if len(content) + len(chunk) > max_bytes:
-                            raise AnonymousAccessError(
-                                f"anonymous GET {url} is longer than {max_bytes} bytes"
-                            )
-                        content += chunk
-                        if self._clock() > deadline:
-                            raise httpx.ReadTimeout("past the deadline")
-        except httpx.TimeoutException as exc:
-            raise AnonymousAccessError(
-                f"anonymous GET {url} took longer than {self._timeout:.0f}s"
-            ) from exc
-        except httpx.RequestError as exc:
-            raise AnonymousAccessError(f"anonymous GET {url} failed: {exc}") from exc
-        return bytes(content)
+        overflow_error = f"anonymous GET {url} is longer than {max_bytes} bytes"
+
+        def handle(response: httpx.Response, deadline: float) -> bytes:
+            if response.status_code != 200:
+                raise AnonymousAccessError(
+                    f"anonymous GET {url} -> {response.status_code}"
+                )
+            whole = content_length(response)
+            if whole is not None and whole > max_bytes:
+                raise AnonymousAccessError(overflow_error)
+            return self._read_stream_body(
+                response,
+                deadline,
+                max_bytes,
+                expected_len=whole,
+                overflow_error=overflow_error,
+            )
+
+        return self._stream_get(
+            url,
+            timeout_action="anonymous GET",
+            error_action="anonymous GET",
+            on_response=handle,
+        )
 
     def read_range(
         self,
@@ -281,6 +323,9 @@ class AnonymousClient:
         start: int,
         end: int,
         expected_total: Optional[int] = None,
+        *,
+        if_match: Optional[str] = None,
+        if_unmodified_since: Optional[str] = None,
     ) -> RangeSlice:
         """Read an inclusive byte range [start, end] anonymously.
 
@@ -290,66 +335,72 @@ class AnonymousClient:
         """
         if start < 0 or end < start:
             raise ValueError(f"invalid byte range {start}-{end}")
-        deadline = self._clock() + self._timeout
-        try:
-            with self._client.stream(
-                "GET", url, headers={"Range": f"bytes={start}-{end}"}
-            ) as response:
-                if response.status_code != 206:
-                    raise AnonymousAccessError(
-                        f"anonymous ranged GET {url} -> {response.status_code} "
-                        "(expected 206 Partial Content)"
-                    )
-                header = response.headers.get("content-range") or ""
-                match = _CONTENT_RANGE_RE.fullmatch(header.strip())
-                if match is None:
-                    raise AnonymousAccessError(
-                        f"anonymous ranged GET {url} returned invalid "
-                        f"Content-Range: {header!r}"
-                    )
-                cr_start, cr_end, cr_total = (int(g) for g in match.groups())
-                if expected_total is not None and cr_total != expected_total:
-                    raise AnonymousAccessError(
-                        f"anonymous ranged GET {url} reported total size "
-                        f"{cr_total}, expected {expected_total}"
-                    )
-                expected_end = min(end, cr_total - 1)
-                if cr_total <= 0 or cr_start != start or cr_end != expected_end:
-                    raise AnonymousAccessError(
-                        f"anonymous ranged GET {url} returned unexpected range "
-                        f"{cr_start}-{cr_end}/{cr_total} for {start}-{end}"
-                    )
-                slice_len = cr_end - cr_start + 1
-                content = bytearray()
-                with _reads_until(response, deadline, self._clock):
-                    for chunk in response.iter_raw():
-                        if len(content) + len(chunk) > slice_len:
-                            raise AnonymousAccessError(
-                                f"anonymous ranged GET {url} exceeded "
-                                f"Content-Range length {slice_len}"
-                            )
-                        content += chunk
-                        if len(content) < slice_len and self._clock() > deadline:
-                            raise httpx.ReadTimeout("past the deadline")
-                if len(content) != slice_len:
-                    raise AnonymousAccessError(
-                        f"anonymous ranged GET {url} returned {len(content)} "
-                        f"bytes, expected {slice_len}"
-                    )
-                return RangeSlice(
-                    content=bytes(content),
-                    total_size=cr_total,
-                    etag=response.headers.get("etag"),
-                    last_modified=response.headers.get("last-modified"),
+        req_headers = {"Range": f"bytes={start}-{end}"}
+        if if_match is not None:
+            req_headers["If-Match"] = if_match
+        elif if_unmodified_since is not None:
+            req_headers["If-Unmodified-Since"] = if_unmodified_since
+
+        def handle(response: httpx.Response, deadline: float) -> RangeSlice:
+            if response.status_code != 206:
+                raise AnonymousAccessError(
+                    f"anonymous ranged GET {url} -> {response.status_code} "
+                    "(expected 206 Partial Content)"
                 )
-        except httpx.TimeoutException as exc:
-            raise AnonymousAccessError(
-                f"anonymous ranged GET {url} took longer than {self._timeout:.0f}s"
-            ) from exc
-        except httpx.RequestError as exc:
-            raise AnonymousAccessError(
-                f"anonymous ranged GET {url} failed: {exc}"
-            ) from exc
+            header = response.headers.get("content-range") or ""
+            match = _CONTENT_RANGE_RE.fullmatch(header.strip())
+            if match is None:
+                raise AnonymousAccessError(
+                    f"anonymous ranged GET {url} returned invalid "
+                    f"Content-Range: {header!r}"
+                )
+            cr_start, cr_end, cr_total = (int(g) for g in match.groups())
+            if expected_total is not None and cr_total != expected_total:
+                raise AnonymousAccessError(
+                    f"anonymous ranged GET {url} reported total size "
+                    f"{cr_total}, expected {expected_total}"
+                )
+            expected_end = min(end, cr_total - 1)
+            if (
+                cr_total <= 0
+                or cr_start != start
+                or cr_end < cr_start
+                or cr_end != expected_end
+            ):
+                raise AnonymousAccessError(
+                    f"anonymous ranged GET {url} returned unexpected range "
+                    f"{cr_start}-{cr_end}/{cr_total} for {start}-{end}"
+                )
+            slice_len = cr_end - cr_start + 1
+            content = self._read_stream_body(
+                response,
+                deadline,
+                slice_len,
+                expected_len=slice_len,
+                overflow_error=(
+                    f"anonymous ranged GET {url} exceeded "
+                    f"Content-Range length {slice_len}"
+                ),
+            )
+            if len(content) != slice_len:
+                raise AnonymousAccessError(
+                    f"anonymous ranged GET {url} returned {len(content)} "
+                    f"bytes, expected {slice_len}"
+                )
+            return RangeSlice(
+                content=content,
+                total_size=cr_total,
+                etag=response.headers.get("etag"),
+                last_modified=response.headers.get("last-modified"),
+            )
+
+        return self._stream_get(
+            url,
+            headers=req_headers,
+            timeout_action="anonymous ranged GET",
+            error_action="anonymous ranged GET",
+            on_response=handle,
+        )
 
     def digest(self, url: str) -> Tuple[str, int]:
         """The sha256 and size of a file, downloaded with no key."""

@@ -144,11 +144,11 @@ class MemoryRangeTransport:
 
 
 class _ByteStream(httpx.SyncByteStream):
-    def __init__(self, data: bytes):
-        self._data = data
+    def __init__(self, *chunks: bytes):
+        self._chunks = chunks
 
     def __iter__(self):
-        yield self._data
+        yield from self._chunks
 
 
 def _range_mock_transport(
@@ -157,33 +157,40 @@ def _range_mock_transport(
     ignore_range: bool = False,
     content_range_override: Optional[str] = None,
     etag: str = '"abc"',
+    omit_content_length: bool = False,
+    body_override: Optional[bytes] = None,
+    chunk_size: Optional[int] = None,
 ) -> httpx.MockTransport:
+    def _stream(data: bytes) -> _ByteStream:
+        if chunk_size is None:
+            return _ByteStream(data)
+        return _ByteStream(
+            *(data[i : i + chunk_size] for i in range(0, len(data), chunk_size))
+        )
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.headers.get("range") and not ignore_range:
             spec = request.headers["range"].removeprefix("bytes=")
             start_s, end_s = spec.split("-")
             start = int(start_s)
             end = min(int(end_s), len(payload) - 1)
-            body = payload[start : end + 1]
+            body = (
+                body_override if body_override is not None else payload[start : end + 1]
+            )
             cr = (
                 content_range_override
                 if content_range_override is not None
                 else f"bytes {start}-{end}/{len(payload)}"
             )
-            return httpx.Response(
-                206,
-                stream=_ByteStream(body),
-                headers={
-                    "Content-Range": cr,
-                    "Content-Length": str(len(body)),
-                    "ETag": etag,
-                },
-            )
-        return httpx.Response(
-            200,
-            stream=_ByteStream(payload),
-            headers={"Content-Length": str(len(payload)), "ETag": etag},
-        )
+            headers = {"Content-Range": cr, "ETag": etag}
+            if not omit_content_length:
+                headers["Content-Length"] = str(len(body))
+            return httpx.Response(206, stream=_stream(body), headers=headers)
+        body = body_override if body_override is not None else payload
+        headers = {"ETag": etag}
+        if not omit_content_length:
+            headers["Content-Length"] = str(len(body))
+        return httpx.Response(200, stream=_stream(body), headers=headers)
 
     return httpx.MockTransport(handler)
 
@@ -219,12 +226,82 @@ class TestAnonymousClientRangeAndRead:
             with pytest.raises(AnonymousAccessError, match="expected 99"):
                 client.read_range("https://example.org/a.zip", 0, 4, expected_total=99)
 
-    def test_read_enforces_max_bytes(self) -> None:
+    def test_read_range_refuses_inverted_content_range_when_start_past_eof(
+        self,
+    ) -> None:
+        data = b"0123456789"
+        transport = _range_mock_transport(
+            data, content_range_override="bytes 10-9/10", body_override=b""
+        )
+        with AnonymousClient(transport=transport) as client:
+            with pytest.raises(AnonymousAccessError, match="unexpected range"):
+                client.read_range("https://example.org/a.zip", 10, 20)
+
+    @pytest.mark.parametrize("bad_cr", ["", "items 0-4/10", "bytes 0-4/*", "bytes bad"])
+    def test_read_range_refuses_malformed_content_range(self, bad_cr: str) -> None:
+        transport = _range_mock_transport(b"0123456789", content_range_override=bad_cr)
+        with AnonymousClient(transport=transport) as client:
+            with pytest.raises(AnonymousAccessError, match="invalid Content-Range"):
+                client.read_range("https://example.org/a.zip", 0, 4, expected_total=10)
+
+    def test_read_range_refuses_oversized_and_truncated_bodies(self) -> None:
+        over = _range_mock_transport(
+            b"0123456789",
+            content_range_override="bytes 0-4/10",
+            body_override=b"012345",
+        )
+        with AnonymousClient(transport=over) as client:
+            with pytest.raises(AnonymousAccessError, match="exceeded Content-Range"):
+                client.read_range("https://example.org/a.zip", 0, 4, expected_total=10)
+
+        short = _range_mock_transport(
+            b"0123456789", content_range_override="bytes 0-4/10", body_override=b"012"
+        )
+        with AnonymousClient(transport=short) as client:
+            with pytest.raises(AnonymousAccessError, match="returned 3 bytes"):
+                client.read_range("https://example.org/a.zip", 0, 4, expected_total=10)
+
+    @pytest.mark.parametrize("start,end", [(-1, 5), (5, 4)])
+    def test_read_range_rejects_invalid_bounds(self, start: int, end: int) -> None:
+        with AnonymousClient(transport=_range_mock_transport(b"0123456789")) as client:
+            with pytest.raises(ValueError, match="invalid byte range"):
+                client.read_range("https://example.org/a.zip", start, end)
+
+    def test_read_enforces_max_bytes_with_and_without_content_length(self) -> None:
         data = b"a" * 100
         with AnonymousClient(transport=_range_mock_transport(data)) as client:
             assert client.read("https://example.org/f.tsv", max_bytes=100) == data
             with pytest.raises(AnonymousAccessError, match="longer than 50"):
                 client.read("https://example.org/f.tsv", max_bytes=50)
+
+        streamed = _range_mock_transport(data, omit_content_length=True, chunk_size=16)
+        with AnonymousClient(transport=streamed) as client:
+            assert client.read("https://example.org/f.tsv", max_bytes=100) == data
+            with pytest.raises(AnonymousAccessError, match="longer than 50"):
+                client.read("https://example.org/f.tsv", max_bytes=50)
+
+    def test_read_allows_final_byte_arriving_on_deadline(self) -> None:
+        ticks = iter([0.0, 11.0])
+        with AnonymousClient(
+            transport=_range_mock_transport(b"0123456789"),
+            timeout=10.0,
+            clock=lambda: next(ticks),
+        ) as client:
+            assert (
+                client.read("https://example.org/f.tsv", max_bytes=10) == b"0123456789"
+            )
+
+    def test_read_and_read_range_refuse_credentialed_redirects(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                302, headers={"Location": "https://user:secret@example.org/target"}
+            )
+
+        with AnonymousClient(transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(AnonymousAccessError, match="user name or password"):
+                client.read("https://example.org/f.tsv", max_bytes=64)
+            with pytest.raises(AnonymousAccessError, match="user name or password"):
+                client.read_range("https://example.org/a.zip", 0, 4)
 
 
 class TestRemoteZipReader:
