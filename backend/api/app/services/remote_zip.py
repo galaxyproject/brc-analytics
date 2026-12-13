@@ -25,11 +25,14 @@ from app.services.asset_galaxy import (
     AnonymousClient,
     RangeSlice,
 )
+from app.services.compression import (
+    DecompressionError,
+    inflate_bounded_member,
+)
 from app.services.single_flight_cache import SingleFlightLruCache
 
 logger = logging.getLogger(__name__)
 
-# Signatures
 _SIG_LOCAL_FILE = b"PK\x03\x04"
 _SIG_CENTRAL_DIR = b"PK\x01\x02"
 _SIG_EOCD = b"PK\x05\x06"
@@ -62,10 +65,8 @@ MAX_CONCURRENT_ZIP_INDEX_LOADS = 16
 FETCH_TIMEOUT = DEFAULT_ANONYMOUS_FETCH_TIMEOUT
 FAILURE_TTL = 60.0
 
-_DECOMPRESS_CHUNK = 64 * 1024
 
-
-class RemoteZipError(RuntimeError):
+class RemoteZipError(DecompressionError):
     """A remote ZIP archive could not be fetched, parsed, or verified."""
 
 
@@ -150,62 +151,12 @@ class RemoteZipIndex:
     cd_offset: int = 0
 
 
-def gunzip_bounded(raw: bytes, max_bytes: int) -> bytes:
-    """Decompress gzip bytes with a hard ceiling on expanded size.
-
-    Uses incremental decompression so a gzip bomb cannot exhaust memory before
-    the size check fires. Supports multi-member gzip streams and rejects
-    trailing non-gzip garbage.
-    """
-    if max_bytes < 0:
-        raise ValueError("max_bytes must be non-negative")
-    out = bytearray()
-    remaining = memoryview(raw)
-    if not remaining:
-        raise RemoteZipError("empty gzip payload")
-    try:
-        while remaining:
-            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            pos = 0
-            while pos < len(remaining) and not decomp.eof:
-                chunk = remaining[pos : pos + _DECOMPRESS_CHUNK]
-                pos += len(chunk)
-                allow = max_bytes - len(out) + 1
-                piece = decomp.decompress(chunk, allow)
-                if len(out) + len(piece) > max_bytes:
-                    raise RemoteZipError(
-                        f"gzip payload expands beyond {max_bytes} bytes"
-                    )
-                out.extend(piece)
-                if decomp.unconsumed_tail:
-                    raise RemoteZipError(
-                        f"gzip payload expands beyond {max_bytes} bytes"
-                    )
-            if not decomp.eof:
-                raise RemoteZipError("truncated gzip payload")
-            tail = decomp.flush()
-            if len(out) + len(tail) > max_bytes:
-                raise RemoteZipError(f"gzip payload expands beyond {max_bytes} bytes")
-            out.extend(tail)
-            # unused_data holds bytes from the last chunk after the gzip trailer,
-            # plus any unread chunks from remaining[pos:].
-            unused_len = len(decomp.unused_data)
-            next_offset = pos - unused_len
-            if next_offset <= 0:
-                raise RemoteZipError("malformed gzip stream")
-            remaining = remaining[next_offset:]
-    except zlib.error as exc:
-        raise RemoteZipError(f"invalid gzip payload: {exc}") from exc
-    return bytes(out)
-
-
-def _validate_entry_name(raw_name: bytes, flags: int) -> Tuple[str, bool]:
+def _validate_entry_name(raw_name: bytes) -> Tuple[str, bool]:
     """Decode and validate a ZIP entry path, returning (name, is_dir)."""
     try:
         name = raw_name.decode("utf-8")
     except UnicodeDecodeError as exc:
-        if flags & 0x0800:
-            raise RemoteZipError("ZIP entry has invalid UTF-8 filename") from exc
+        # Non-UTF-8 (including legacy CP437) archive filenames are rejected outright.
         raise RemoteZipError("ZIP entry filename is not valid UTF-8") from exc
     if not name or "\x00" in name or "\\" in name:
         raise RemoteZipError(f"unsafe ZIP entry name: {name!r}")
@@ -383,7 +334,7 @@ def _parse_central_directory(
         if flags & 0x0001:
             raise RemoteZipError("encrypted ZIP entries are not supported")
 
-        name, is_dir = _validate_entry_name(raw_name, flags)
+        name, is_dir = _validate_entry_name(raw_name)
         if name in seen_all:
             raise RemoteZipError(f"duplicate ZIP entry name: {name!r}")
         seen_all.add(name)
@@ -458,43 +409,20 @@ def _decompress_entry(
             )
         data = compressed
     elif entry.compression == 8:
-        decomp = zlib.decompressobj(-zlib.MAX_WBITS)
         out = bytearray()
-        view = memoryview(compressed)
-        pos = 0
         try:
-            while pos < len(view):
-                chunk = view[pos : pos + _DECOMPRESS_CHUNK]
-                pos += len(chunk)
-                allow = limit - len(out) + 1
-                piece = decomp.decompress(chunk, allow)
-                if len(out) + len(piece) > limit:
-                    raise RemoteZipError(
-                        f"ZIP entry {entry.name!r} expands past {limit} bytes"
-                    )
-                out.extend(piece)
-                if decomp.unconsumed_tail:
-                    raise RemoteZipError(
-                        f"ZIP entry {entry.name!r} expands past {limit} bytes"
-                    )
-                if decomp.eof:
-                    if pos < len(view) or decomp.unused_data:
-                        raise RemoteZipError(
-                            f"ZIP entry {entry.name!r} has trailing compressed data"
-                        )
-                    break
-            tail = decomp.flush()
-            if len(out) + len(tail) > limit:
-                raise RemoteZipError(
-                    f"ZIP entry {entry.name!r} expands past {limit} bytes"
-                )
-            out.extend(tail)
-        except zlib.error as exc:
-            raise RemoteZipError(
-                f"failed to inflate ZIP entry {entry.name!r}: {exc}"
-            ) from exc
-        if not decomp.eof:
-            raise RemoteZipError(f"truncated deflate stream for {entry.name!r}")
+            inflate_bounded_member(
+                memoryview(compressed),
+                0,
+                wbits=-zlib.MAX_WBITS,
+                max_total_bytes=limit,
+                out=out,
+                label=f"ZIP entry {entry.name!r}",
+                reject_trailing=True,
+                limit_verb="past",
+            )
+        except DecompressionError as exc:
+            raise RemoteZipError(str(exc)) from exc
         data = bytes(out)
     else:
         raise RemoteZipError(f"unsupported ZIP compression method {entry.compression}")
@@ -511,6 +439,47 @@ def _decompress_entry(
             f"(expected {entry.crc32:#010x}, got {actual_crc:#010x})"
         )
     return data
+
+
+def _parse_zip64_locator(loc_bytes: bytes, loc_abs: int) -> int:
+    """Validate a ZIP64 EOCD locator and return the ZIP64 EOCD offset."""
+    if len(loc_bytes) < _ZIP64_LOCATOR_SIZE or loc_bytes[:4] != _SIG_ZIP64_LOCATOR:
+        raise RemoteZipError("invalid ZIP64 locator signature")
+    z64_disk, z64_eocd_offset, z64_total_disks = struct.unpack_from(
+        "<IQI", loc_bytes, 4
+    )
+    if z64_disk != 0 or z64_total_disks != 1:
+        raise RemoteZipError("multi-disk ZIP64 archives are not supported")
+    if z64_eocd_offset + _ZIP64_EOCD_MIN_SIZE > loc_abs:
+        raise RemoteZipError("ZIP64 EOCD offset is out of bounds")
+    return z64_eocd_offset
+
+
+def _parse_zip64_eocd(z64_record: bytes) -> Tuple[int, int, int, int, int, int]:
+    """Validate and unpack a ZIP64 End of Central Directory record."""
+    if len(z64_record) < _ZIP64_EOCD_MIN_SIZE or z64_record[:4] != _SIG_ZIP64_EOCD:
+        raise RemoteZipError("invalid ZIP64 EOCD signature")
+    (
+        z64_rec_size,
+        _v_made,
+        _v_need,
+        z_disk_no,
+        z_cd_disk,
+        z_disk_entries,
+        z_total_entries,
+        z_cd_size,
+        z_cd_offset,
+    ) = struct.unpack_from("<QHHIIQQQQ", z64_record, 4)
+    if z64_rec_size < _ZIP64_EOCD_MIN_SIZE - 12:
+        raise RemoteZipError("invalid ZIP64 EOCD record size")
+    return (
+        z_disk_no,
+        z_cd_disk,
+        z_disk_entries,
+        z_total_entries,
+        z_cd_size,
+        z_cd_offset,
+    )
 
 
 class RemoteZipReader:
@@ -584,6 +553,76 @@ class RemoteZipReader:
         _check_identity_match(etag, last_modified, sl)
         return sl
 
+    def _read_tail_or_remote(
+        self,
+        url: str,
+        tail: bytes,
+        tail_start: int,
+        expected_size: int,
+        offset: int,
+        length: int,
+        etag: Optional[str],
+        last_modified: Optional[str],
+    ) -> bytes:
+        if length == 0:
+            return b""
+        if offset >= tail_start and offset + length <= expected_size:
+            rel = offset - tail_start
+            return tail[rel : rel + length]
+        sl = self._read_verified_range(
+            url,
+            offset,
+            offset + length - 1,
+            expected_size,
+            etag,
+            last_modified,
+        )
+        return sl.content
+
+    def _resolve_zip64(
+        self,
+        url: str,
+        tail: bytes,
+        tail_start: int,
+        expected_size: int,
+        eocd_abs: int,
+        needs_zip64: bool,
+        etag: Optional[str],
+        last_modified: Optional[str],
+    ) -> Optional[Tuple[int, int, int, int, int, int, int]]:
+        loc_bytes: Optional[bytes] = None
+        loc_abs = eocd_abs - _ZIP64_LOCATOR_SIZE
+        if eocd_abs >= _ZIP64_LOCATOR_SIZE:
+            if loc_abs >= tail_start or needs_zip64:
+                candidate = self._read_tail_or_remote(
+                    url,
+                    tail,
+                    tail_start,
+                    expected_size,
+                    loc_abs,
+                    _ZIP64_LOCATOR_SIZE,
+                    etag,
+                    last_modified,
+                )
+                if candidate[:4] == _SIG_ZIP64_LOCATOR:
+                    loc_bytes = candidate
+        if loc_bytes is None:
+            if needs_zip64:
+                raise RemoteZipError("ZIP64 sentinel present without ZIP64 locator")
+            return None
+        z64_eocd_offset = _parse_zip64_locator(loc_bytes, loc_abs)
+        z64_record = self._read_tail_or_remote(
+            url,
+            tail,
+            tail_start,
+            expected_size,
+            z64_eocd_offset,
+            _ZIP64_EOCD_MIN_SIZE,
+            etag,
+            last_modified,
+        )
+        return (*_parse_zip64_eocd(z64_record), z64_eocd_offset)
+
     def _load_index(
         self, bundle_id: str, url: str, expected_size: int
     ) -> RemoteZipIndex:
@@ -629,74 +668,27 @@ class RemoteZipReader:
             or cd_size == _U32_MAX
             or cd_offset == _U32_MAX
         )
-
-        # Check for ZIP64 EOCD locator immediately preceding the EOCD record.
-        loc_bytes: Optional[bytes] = None
-        if eocd_abs >= _ZIP64_LOCATOR_SIZE:
-            loc_abs = eocd_abs - _ZIP64_LOCATOR_SIZE
-            if loc_abs >= tail_start:
-                loc_rel = loc_abs - tail_start
-                candidate = tail[loc_rel : loc_rel + _ZIP64_LOCATOR_SIZE]
-                if candidate[:4] == _SIG_ZIP64_LOCATOR:
-                    loc_bytes = candidate
-            elif needs_zip64:
-                loc_slice = self._read_verified_range(
-                    url,
-                    loc_abs,
-                    eocd_abs - 1,
-                    expected_size,
-                    etag,
-                    last_modified,
-                )
-                if loc_slice.content[:4] == _SIG_ZIP64_LOCATOR:
-                    loc_bytes = loc_slice.content
-
-        if loc_bytes is not None:
-            z64_disk, z64_eocd_offset, z64_total_disks = struct.unpack_from(
-                "<IQI", loc_bytes, 4
-            )
-            if z64_disk != 0 or z64_total_disks != 1:
-                raise RemoteZipError("multi-disk ZIP64 archives are not supported")
-            if z64_eocd_offset + _ZIP64_EOCD_MIN_SIZE > eocd_abs:
-                raise RemoteZipError("ZIP64 EOCD offset is out of bounds")
-            if z64_eocd_offset >= tail_start:
-                zrel = z64_eocd_offset - tail_start
-                z64_record = tail[zrel : zrel + _ZIP64_EOCD_MIN_SIZE]
-            else:
-                z64_slice = self._read_verified_range(
-                    url,
-                    z64_eocd_offset,
-                    z64_eocd_offset + _ZIP64_EOCD_MIN_SIZE - 1,
-                    expected_size,
-                    etag,
-                    last_modified,
-                )
-                z64_record = z64_slice.content
-            if z64_record[:4] != _SIG_ZIP64_EOCD:
-                raise RemoteZipError("invalid ZIP64 EOCD signature")
+        z64 = self._resolve_zip64(
+            url,
+            tail,
+            tail_start,
+            expected_size,
+            eocd_abs,
+            needs_zip64,
+            etag,
+            last_modified,
+        )
+        if z64 is not None:
             (
-                z64_rec_size,
-                _v_made,
-                _v_need,
-                z_disk_no,
-                z_cd_disk,
-                z_disk_entries,
-                z_total_entries,
-                z_cd_size,
-                z_cd_offset,
-            ) = struct.unpack_from("<QHHIIQQQQ", z64_record, 4)
-            if z64_rec_size < _ZIP64_EOCD_MIN_SIZE - 12:
-                raise RemoteZipError("invalid ZIP64 EOCD record size")
-            disk_no = z_disk_no
-            cd_disk = z_cd_disk
-            disk_entries = z_disk_entries
-            total_entries = z_total_entries
-            cd_size = z_cd_size
-            cd_offset = z_cd_offset
-            cd_end_limit = z64_eocd_offset
+                disk_no,
+                cd_disk,
+                disk_entries,
+                total_entries,
+                cd_size,
+                cd_offset,
+                cd_end_limit,
+            ) = z64
         else:
-            if needs_zip64:
-                raise RemoteZipError("ZIP64 sentinel present without ZIP64 locator")
             cd_end_limit = eocd_abs
 
         if disk_no != 0 or cd_disk != 0 or disk_entries != total_entries:
@@ -714,21 +706,16 @@ class RemoteZipReader:
         if cd_offset + cd_size > cd_end_limit:
             raise RemoteZipError("ZIP central directory extends past EOCD")
 
-        if cd_size == 0:
-            cd_bytes = b""
-        elif cd_offset >= tail_start and cd_offset + cd_size <= expected_size:
-            rel = cd_offset - tail_start
-            cd_bytes = tail[rel : rel + cd_size]
-        else:
-            cd_slice = self._read_verified_range(
-                url,
-                cd_offset,
-                cd_offset + cd_size - 1,
-                expected_size,
-                etag,
-                last_modified,
-            )
-            cd_bytes = cd_slice.content
+        cd_bytes = self._read_tail_or_remote(
+            url,
+            tail,
+            tail_start,
+            expected_size,
+            cd_offset,
+            cd_size,
+            etag,
+            last_modified,
+        )
 
         entries = _parse_central_directory(cd_bytes, total_entries, cd_offset)
         return RemoteZipIndex(

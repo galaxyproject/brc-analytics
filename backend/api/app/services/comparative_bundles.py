@@ -48,6 +48,7 @@ from app.services.comparative_tables import (
     hydrate_member_gene,
     safe_name,
 )
+from app.services.compression import DecompressionError, gunzip_bounded
 from app.services.remote_zip import (
     MAX_ENTRY_COMPRESSED_BYTES,
     MAX_ENTRY_UNCOMPRESSED_BYTES,
@@ -55,7 +56,6 @@ from app.services.remote_zip import (
     RemoteZipError,
     RemoteZipIndex,
     RemoteZipReader,
-    gunzip_bounded,
 )
 from app.services.single_flight_cache import SingleFlightLruCache
 
@@ -444,7 +444,7 @@ class ComparativeBundleStore:
                 json_bytes = gunzip_bounded(gz_bytes, MAX_DRAWER_JSON_BYTES)
             except RemoteZipEntryNotFound as exc:
                 raise ComparativeMemberNotFound(str(exc)) from exc
-            except RemoteZipError as exc:
+            except DecompressionError as exc:
                 raise ComparativeBundleUnavailable(str(exc)) from exc
             msa_logical = _resolve_msa_member(zip_index, prefix, og_id)
             panel = manifest.subject.panel

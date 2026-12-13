@@ -18,11 +18,11 @@ from app.services.asset_galaxy import (
     AnonymousClient,
     RangeSlice,
 )
+from app.services.compression import DecompressionError, gunzip_bounded
 from app.services.remote_zip import (
     RemoteZipEntryNotFound,
     RemoteZipError,
     RemoteZipReader,
-    gunzip_bounded,
 )
 
 
@@ -32,6 +32,7 @@ def _build_zip(
     compression: int = zipfile.ZIP_DEFLATED,
     comment: bytes = b"",
     force_zip64: bool = False,
+    include_entry_extra: bool = False,
 ) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=compression) as zf:
@@ -43,13 +44,13 @@ def _build_zip(
             zf.comment = comment
     raw = buf.getvalue()
     if force_zip64:
-        return _convert_to_zip64(raw)
+        return _convert_to_zip64(raw, include_entry_extra=include_entry_extra)
     return raw
 
 
-def _convert_to_zip64(raw: bytes) -> bytes:
-    """Rewrite a standard ZIP's EOCD to include a valid ZIP64 EOCD + locator
-    and ZIP64 sentinels so ZIP64 parsing is exercised without allocating >4 GiB."""
+def _convert_to_zip64(raw: bytes, *, include_entry_extra: bool = False) -> bytes:
+    """Rewrite a standard ZIP's EOCD (and optionally CD entries) to include valid
+    ZIP64 records and 0x0001 extra fields without allocating >4 GiB."""
     eocd_pos = raw.rfind(b"PK\x05\x06")
     assert eocd_pos >= 0
     (
@@ -63,6 +64,42 @@ def _convert_to_zip64(raw: bytes) -> bytes:
     ) = struct.unpack_from("<HHHHIIH", raw, eocd_pos + 4)
     comment = raw[eocd_pos + 22 : eocd_pos + 22 + comment_len]
     prefix = raw[:eocd_pos]
+
+    if include_entry_extra:
+        cd_bytes = prefix[cd_offset : cd_offset + cd_size]
+        rebuilt_cd = bytearray()
+        pos = 0
+        while pos < len(cd_bytes):
+            assert cd_bytes[pos : pos + 4] == b"PK\x01\x02"
+            fields = list(struct.unpack_from("<HHHHHHIIIHHHHHII", cd_bytes, pos + 4))
+            comp_size = fields[7]
+            uncomp_size = fields[8]
+            fname_len = fields[9]
+            extra_len = fields[10]
+            comment_len_entry = fields[11]
+            local_off = fields[15]
+            var_start = pos + 46
+            fname = cd_bytes[var_start : var_start + fname_len]
+            extra = cd_bytes[var_start + fname_len : var_start + fname_len + extra_len]
+            entry_comment = cd_bytes[
+                var_start + fname_len + extra_len : var_start
+                + fname_len
+                + extra_len
+                + comment_len_entry
+            ]
+            z64_payload = struct.pack("<QQQ", uncomp_size, comp_size, local_off)
+            z64_field = struct.pack("<HH", 0x0001, len(z64_payload)) + z64_payload
+            new_extra = extra + z64_field
+            fields[7] = 0xFFFFFFFF
+            fields[8] = 0xFFFFFFFF
+            fields[10] = len(new_extra)
+            fields[15] = 0xFFFFFFFF
+            rebuilt_cd.extend(b"PK\x01\x02")
+            rebuilt_cd.extend(struct.pack("<HHHHHHIIIHHHHHII", *fields))
+            rebuilt_cd.extend(fname + new_extra + entry_comment)
+            pos = var_start + fname_len + extra_len + comment_len_entry
+        prefix = prefix[:cd_offset] + bytes(rebuilt_cd)
+        cd_size = len(rebuilt_cd)
 
     z64_eocd_offset = len(prefix)
     z64_eocd = struct.pack(
@@ -136,6 +173,8 @@ class MemoryRangeTransport:
             raise RemoteZipError(msg)
         data = self.blobs[url]
         total = len(data)
+        if start < 0 or end < start or start >= total:
+            raise RemoteZipError(f"out of bounds range {start}-{end} for total {total}")
         if expected_total is not None and total != expected_total:
             raise RemoteZipError(f"total mismatch {total} != {expected_total}")
         clamped_end = min(end, total - 1)
@@ -362,18 +401,85 @@ class TestRemoteZipReader:
             reader.read_entry("b-comment", url, len(archive), "genes/OG1.json") == b"{}"
         )
 
-    def test_handles_zip64_eocd_and_locator(self) -> None:
+    def test_handles_zip64_eocd_cd_extra_and_out_of_tail_fetches(self) -> None:
         url = "https://galaxy.example/zip64.zip"
         archive = _build_zip(
             {"manifest.json": b'{"ok": true}', "genes/OG1.json": b'{"sites": []}'},
             force_zip64=True,
+            include_entry_extra=True,
         )
         transport = MemoryRangeTransport({url: archive})
-        reader = RemoteZipReader(transport=transport)
+        # tail_read_bytes=22 forces separate fetches for ZIP64 locator, EOCD, and CD.
+        reader = RemoteZipReader(transport=transport, tail_read_bytes=22)
         assert (
             reader.read_entry("b-z64", url, len(archive), "genes/OG1.json")
             == b'{"sites": []}'
         )
+        assert len(transport.calls) >= 4
+
+    def test_rejects_missing_or_truncated_zip64_extra_field(self) -> None:
+        url = "https://galaxy.example/zip64-bad.zip"
+        base = bytearray(
+            _build_zip(
+                {"genes/OG1.json": b"{}"},
+                force_zip64=True,
+                include_entry_extra=True,
+            )
+        )
+        # Truncate the 0x0001 extra field data length in the CD entry.
+        cd_pos = base.rfind(b"PK\x01\x02")
+        extra_marker = base.index(b"\x01\x00\x18\x00", cd_pos)
+        struct.pack_into("<H", base, extra_marker + 2, 4)
+        # Adjust extra_len so CD size still lines up? Easier: keep size and test
+        # sentinel without 0x0001 extra field by zeroing header id to 0x9999.
+        missing_id = bytearray(base)
+        struct.pack_into("<H", missing_id, extra_marker, 0x9999)
+        struct.pack_into("<H", missing_id, extra_marker + 2, 24)
+        transport = MemoryRangeTransport({url: bytes(missing_id)})
+        reader = RemoteZipReader(transport=transport)
+        with pytest.raises(RemoteZipError, match="without 0x0001 extra field"):
+            reader.get_index("b-no-z64-extra", url, len(missing_id))
+
+        # Truncated 0x0001 payload (sentinel with 4-byte 0x0001 extra).
+        short_payload = bytearray(
+            _build_zip(
+                {"genes/OG1.json": b"{}"},
+                force_zip64=True,
+                include_entry_extra=False,
+            )
+        )
+        cd2 = short_payload.rfind(b"PK\x01\x02")
+        # Inject a 4-byte 0x0001 extra block and shift EOCD/locator.
+        z64_pos = short_payload.rfind(b"PK\x06\x06")
+        cd_bytes = short_payload[cd2:z64_pos]
+        fields = list(struct.unpack_from("<HHHHHHIIIHHHHHII", cd_bytes, 4))
+        fields[8] = 0xFFFFFFFF  # uncomp_size sentinel
+        fields[10] += 8
+        entry_end = len(cd_bytes)
+        new_cd = (
+            b"PK\x01\x02"
+            + struct.pack("<HHHHHHIIIHHHHHII", *fields)
+            + cd_bytes[46:entry_end]
+            + struct.pack("<HHI", 0x0001, 4, 0)
+        )
+        rebuilt = _convert_to_zip64(
+            bytes(short_payload[:cd2])
+            + new_cd
+            + struct.pack(
+                "<4sHHHHIIH",
+                b"PK\x05\x06",
+                0,
+                0,
+                1,
+                1,
+                len(new_cd),
+                cd2,
+                0,
+            )
+        )
+        transport.blobs[url] = rebuilt
+        with pytest.raises(RemoteZipError, match="truncated ZIP64 uncompressed size"):
+            reader.get_index("b-short-z64", url, len(rebuilt))
 
     def test_large_local_extra_field_falls_back_to_second_range_read(self) -> None:
         url = "https://galaxy.example/extra.zip"
@@ -430,7 +536,7 @@ class TestRemoteZipReader:
 
         # Gzip bomb inside gunzip_bounded
         gz_huge = gzip.compress(huge)
-        with pytest.raises(RemoteZipError, match="expands beyond"):
+        with pytest.raises(DecompressionError, match="expands beyond"):
             gunzip_bounded(gz_huge, max_bytes=32 * 1024)
 
     def test_rejects_path_traversal_duplicates_and_symlinks(self) -> None:
@@ -648,9 +754,9 @@ class TestRemoteZipReader:
     def test_gunzip_bounded_supports_multi_member_and_rejects_corrupt(self) -> None:
         multi = gzip.compress(b"part1-") + gzip.compress(b"part2")
         assert gunzip_bounded(multi, max_bytes=64) == b"part1-part2"
-        with pytest.raises(RemoteZipError):
+        with pytest.raises(DecompressionError):
             gunzip_bounded(b"", max_bytes=64)
-        with pytest.raises(RemoteZipError):
+        with pytest.raises(DecompressionError):
             gunzip_bounded(gzip.compress(b"ok") + b"garbage", max_bytes=64)
 
     def test_fetches_cd_separately_when_larger_than_tail_window_and_evicts_lru(
@@ -704,3 +810,134 @@ class TestRemoteZipReader:
         transport.blobs[url] = bytes(multi)
         with pytest.raises(RemoteZipError, match="multi-disk"):
             reader.get_index("b-disk", url, len(multi))
+
+    def test_enforces_compressed_and_cd_caps_and_bounds(self) -> None:
+        url = "https://galaxy.example/caps.zip"
+        archive = _build_zip({"a.bin": b"ABCD" * 500})
+        transport = MemoryRangeTransport({url: archive})
+
+        # Compressed entry cap
+        comp_reader = RemoteZipReader(transport=transport, max_entry_compressed_bytes=4)
+        with pytest.raises(RemoteZipError, match="compressed size"):
+            comp_reader.read_entry("b-comp", url, len(archive), "a.bin")
+
+        # CD byte size cap
+        cd_reader = RemoteZipReader(transport=transport, max_cd_bytes=4)
+        with pytest.raises(RemoteZipError, match="central directory is"):
+            cd_reader.get_index("b-cdcap", url, len(archive))
+
+        # CD extending past EOCD
+        bad_cd_end = bytearray(archive)
+        eocd_pos = bad_cd_end.rfind(b"PK\x05\x06")
+        struct.pack_into("<I", bad_cd_end, eocd_pos + 12, 99999)
+        transport.blobs[url] = bytes(bad_cd_end)
+        with pytest.raises(RemoteZipError, match="extends past EOCD"):
+            RemoteZipReader(transport=transport).get_index(
+                "b-cd-end", url, len(bad_cd_end)
+            )
+
+        # Entry extending past CD offset
+        bad_entry_end = bytearray(archive)
+        cd_pos = bad_entry_end.rfind(b"PK\x01\x02")
+        struct.pack_into("<I", bad_entry_end, cd_pos + 20, 99999)
+        transport.blobs[url] = bytes(bad_entry_end)
+        with pytest.raises(RemoteZipError, match="extends past central directory"):
+            RemoteZipReader(transport=transport).get_index(
+                "b-ent-end", url, len(bad_entry_end)
+            )
+
+        # Invalid local header signature
+        bad_lh = bytearray(archive)
+        lh_pos = bad_lh.index(b"PK\x03\x04")
+        bad_lh[lh_pos : lh_pos + 4] = b"NOPE"
+        transport.blobs[url] = bytes(bad_lh)
+        with pytest.raises(RemoteZipError, match="invalid local file header signature"):
+            RemoteZipReader(transport=transport).read_entry(
+                "b-badlh", url, len(bad_lh), "a.bin"
+            )
+
+    def test_detects_last_modified_mutation_across_cd_and_second_read(self) -> None:
+        url = "https://galaxy.example/lm.zip"
+        archive = _build_zip(
+            {f"genes/OG{i:04d}.json": b'{"sites":[]}' for i in range(10)}
+        )
+
+        # Mutate Last-Modified between tail read and separate CD fetch
+        class MutateOnCallTransport(MemoryRangeTransport):
+            def __init__(self, *args, mutate_at_call: int, **kwargs):
+                super().__init__(*args, **kwargs)
+                self._mutate_at = mutate_at_call
+
+            def read_range(self, *args, **kwargs):
+                if len(self.calls) + 1 == self._mutate_at:
+                    self.last_modified = "Wed, 03 Jan 2026 00:00:00 GMT"
+                return super().read_range(*args, **kwargs)
+
+        tr_cd = MutateOnCallTransport(
+            {url: archive},
+            etag=None,
+            last_modified="Mon, 01 Jan 2026 00:00:00 GMT",
+            mutate_at_call=2,
+        )
+        r_cd = RemoteZipReader(transport=tr_cd, tail_read_bytes=64)
+        with pytest.raises(RemoteZipError, match="Last-Modified changed"):
+            r_cd.get_index("b-lm-cd", url, len(archive))
+
+        # Mutate Last-Modified on second data Range read (extra field fallback)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            info = zipfile.ZipInfo("genes/OG1.json")
+            info.extra = b"\xde\xad" + struct.pack("<H", 100) + (b"Z" * 100)
+            zf.writestr(info, b'{"ok": 1}')
+        extra_zip = buf.getvalue()
+        tr_2nd = MutateOnCallTransport(
+            {url: extra_zip},
+            etag=None,
+            last_modified="Mon, 01 Jan 2026 00:00:00 GMT",
+            mutate_at_call=3,
+        )
+        r_2nd = RemoteZipReader(transport=tr_2nd, local_header_slack=0)
+        with pytest.raises(RemoteZipError, match="Last-Modified changed"):
+            r_2nd.read_entry("b-lm-2nd", url, len(extra_zip), "genes/OG1.json")
+
+    def test_deflate_trailing_truncated_and_multi_member_gzip_bomb_edges(self) -> None:
+        # Trailing compressed bytes after deflate EOF & truncated deflate stream
+        import zlib
+
+        url = "https://galaxy.example/deflate-edges.zip"
+        # Swap method to deflate and craft a stream with trailing bytes
+        comp_ok = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        raw_ok = comp_ok.compress(b"hello world") + comp_ok.flush()
+        with_trailing = raw_ok + b"JUNK"
+        # Build clean entry matching trailing compressed size via ZIP_STORED rewrite
+        trail_zip = bytearray(
+            _build_zip({"a.txt": with_trailing}, compression=zipfile.ZIP_STORED)
+        )
+        lh = trail_zip.index(b"PK\x03\x04")
+        cd = trail_zip.rfind(b"PK\x01\x02")
+        struct.pack_into("<H", trail_zip, lh + 8, zipfile.ZIP_DEFLATED)
+        struct.pack_into("<H", trail_zip, cd + 10, zipfile.ZIP_DEFLATED)
+        struct.pack_into("<I", trail_zip, cd + 24, 11)
+        transport = MemoryRangeTransport({url: bytes(trail_zip)})
+        reader = RemoteZipReader(transport=transport)
+        with pytest.raises(RemoteZipError, match="trailing compressed data"):
+            reader.read_entry("b-trail", url, len(trail_zip), "a.txt")
+
+        # Truncated deflate stream (missing EOF block)
+        trunc = raw_ok[:-2]
+        trunc_zip = bytearray(
+            _build_zip({"a.txt": trunc}, compression=zipfile.ZIP_STORED)
+        )
+        lh2 = trunc_zip.index(b"PK\x03\x04")
+        cd2 = trunc_zip.rfind(b"PK\x01\x02")
+        struct.pack_into("<H", trunc_zip, lh2 + 8, zipfile.ZIP_DEFLATED)
+        struct.pack_into("<H", trunc_zip, cd2 + 10, zipfile.ZIP_DEFLATED)
+        struct.pack_into("<I", trunc_zip, cd2 + 24, 11)
+        transport.blobs[url] = bytes(trunc_zip)
+        with pytest.raises(RemoteZipError, match="truncated"):
+            reader.read_entry("b-trunc", url, len(trunc_zip), "a.txt")
+
+        # Multi-member gzip bomb overflowing on second member
+        multi_bomb = gzip.compress(b"a" * 20) + gzip.compress(b"b" * 20)
+        with pytest.raises(DecompressionError, match="expands beyond 32"):
+            gunzip_bounded(multi_bomb, max_bytes=32)

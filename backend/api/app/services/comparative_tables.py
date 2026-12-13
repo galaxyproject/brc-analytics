@@ -46,7 +46,7 @@ from app.services.asset_galaxy import (
     AnonymousAccessError,
     AnonymousClient,
 )
-from app.services.remote_zip import RemoteZipError, gunzip_bounded
+from app.services.compression import DecompressionError, gunzip_bounded
 
 ASSETS_PREFIX = "/api/v1/assets"
 
@@ -240,7 +240,7 @@ def _decode_table_text(
     if raw[:2] == _GZIP_MAGIC or filename.endswith(".gz"):
         try:
             data = gunzip_bounded(raw, max_uncompressed)
-        except RemoteZipError as exc:
+        except DecompressionError as exc:
             raise ComparativeBundleUnavailable(
                 f"invalid gzip table {filename}: {exc}"
             ) from exc
