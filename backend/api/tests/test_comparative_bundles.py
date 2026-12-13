@@ -5,10 +5,9 @@ from __future__ import annotations
 
 import gzip
 import hashlib
-import io
 import json
 import uuid
-import zipfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -64,9 +63,9 @@ from app.services.comparative_tables import (
     build_panel_index,
 )
 from app.services.gene_catalog import GeneCatalogService
-from app.services.remote_zip import RemoteZipError, RemoteZipReader
+from app.services.remote_zip import RemoteZipReader
 from tests.genes_helpers import altered_snapshot
-from tests.test_remote_zip import MemoryRangeTransport
+from tests.test_remote_zip import MemoryRangeTransport, _build_zip
 
 PVP01 = "GCA_900093555.2"
 SALI = "GCA_000002415.2"
@@ -157,14 +156,6 @@ def _make_drawer_payload(
     if attribution_enabled is not None:
         payload["attribution_enabled"] = attribution_enabled
     return gzip.compress(json.dumps(payload, sort_keys=True).encode("utf-8"))
-
-
-def _make_zip(entries: Dict[str, bytes]) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for name, data in entries.items():
-            zf.writestr(name, data)
-    return buf.getvalue()
 
 
 def _make_panel_bundle(
@@ -270,7 +261,22 @@ def _make_panel_bundle(
     return manifest, blobs
 
 
-def _setup_two_panel_fixture():
+@dataclass(frozen=True)
+class TwoPanelFixture:
+    catalog: AssetCatalog
+    store: ComparativeBundleStore
+    fetcher: FakeTableFetcher
+    range_transport: MemoryRangeTransport
+    pv_manifest: BundleManifest
+    genus_manifest: BundleManifest
+
+
+@pytest.fixture
+def two_panel() -> TwoPanelFixture:
+    return _setup_two_panel_fixture()
+
+
+def _setup_two_panel_fixture() -> TwoPanelFixture:
     """Create a P. vivax species panel + a Plasmodium genus panel sharing PvP01."""
     pv_members = [
         PanelMember(accession=PVP01, label="PvP01"),
@@ -321,7 +327,7 @@ def _setup_two_panel_fixture():
         ).encode("utf-8")
     )
 
-    pv_zip = _make_zip(
+    pv_zip = _build_zip(
         {
             "p-vivax_v1/manifest.json": (
                 b'{"bundleId": "p-vivax", "bundleVersion": "v1"}'
@@ -359,7 +365,7 @@ def _setup_two_panel_fixture():
         "orthogroup_id\tlabel\tn_strains\tmax_copies\tclique\tdensity\tPvP01\tPknowlesi\n"
         "OG_GENUS_1\tCORE-1:1\t2\t1\t1.0\t1.0\tPVP01_0104700\tPKNH_0101000\n"
     ).encode("utf-8")
-    genus_zip = _make_zip(
+    genus_zip = _build_zip(
         {
             "manifest.json": b'{"bundleId": "plasmodium-genus"}',
             "genes/OG_GENUS_1.json.gz": _make_drawer_payload(
@@ -392,13 +398,13 @@ def _setup_two_panel_fixture():
         table_fetcher=table_fetcher,
         zip_reader=zip_reader,
     )
-    return (
-        catalog,
-        store,
-        table_fetcher,
-        range_transport,
-        pv_manifest,
-        genus_manifest,
+    return TwoPanelFixture(
+        catalog=catalog,
+        store=store,
+        fetcher=table_fetcher,
+        range_transport=range_transport,
+        pv_manifest=pv_manifest,
+        genus_manifest=genus_manifest,
     )
 
 
@@ -423,17 +429,22 @@ class TestGeneUidAndTableIndexing:
             "f0adadd3-973b-5c61-9e11-7c688b4e0895"
         )
 
-    def test_build_panel_index_sorts_and_normalizes_paralog_cells(self) -> None:
-        _, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+    def test_build_panel_index_sorts_and_normalizes_paralog_cells(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
         sel_f = next(
-            f for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
+            f
+            for f in two_panel.pv_manifest.files
+            if f.role == GENE_SELECTION_TABLE_ROLE
         )
-        orth_f = next(f for f in pv_manifest.files if f.role == ORTHOLOG_TABLE_ROLE)
+        orth_f = next(
+            f for f in two_panel.pv_manifest.files if f.role == ORTHOLOG_TABLE_ROLE
+        )
         index = build_panel_index(
-            pv_manifest,
-            fetcher.blobs[sel_f.url],
+            two_panel.pv_manifest,
+            two_panel.fetcher.blobs[sel_f.url],
             sel_f.filename,
-            fetcher.blobs[orth_f.url],
+            two_panel.fetcher.blobs[orth_f.url],
             orth_f.filename,
         )
         # OG000002 has fdr10=2, OG000001 has fdr10=1 -> OG000002 sorts first.
@@ -452,18 +463,18 @@ class TestGeneUidAndTableIndexing:
         assert gene_uid(PVP01, "PVP01_9999999") not in index.gene_to_hits
 
     def test_build_comparative_selection_report_rejects_nonfinite_and_og_mismatch(
-        self,
+        self, two_panel: TwoPanelFixture
     ) -> None:
-        _, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+        pv_manifest = two_panel.pv_manifest
         sel_f = next(
             f for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
         )
         orth_f = next(f for f in pv_manifest.files if f.role == ORTHOLOG_TABLE_ROLE)
         index = build_panel_index(
             pv_manifest,
-            fetcher.blobs[sel_f.url],
+            two_panel.fetcher.blobs[sel_f.url],
             sel_f.filename,
-            fetcher.blobs[orth_f.url],
+            two_panel.fetcher.blobs[orth_f.url],
             orth_f.filename,
         )
         og = index.by_og_id["OG000001"]
@@ -493,9 +504,9 @@ class TestGeneUidAndTableIndexing:
             )
 
     def test_preserves_dotted_locus_tags_normalizes_liftoff_isoforms_and_ref_gene_id(
-        self,
+        self, two_panel: TwoPanelFixture
     ) -> None:
-        _, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+        pv_manifest = two_panel.pv_manifest
         sel_f = next(
             f for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
         )
@@ -545,11 +556,14 @@ class TestGeneUidAndTableIndexing:
         assert gene_uid(SALI, "LmjF.01.0010") in index.gene_to_hits
 
     def test_csv_errors_and_oversized_fields_isolate_broken_panel_during_warm(
-        self,
+        self, two_panel: TwoPanelFixture
     ) -> None:
         from app.services.comparative_tables import MAX_TSV_FIELD_BYTES
 
-        catalog, _, fetcher, _, pv_manifest, genus_manifest = _setup_two_panel_fixture()
+        catalog = two_panel.catalog
+        fetcher = two_panel.fetcher
+        pv_manifest = two_panel.pv_manifest
+        genus_manifest = two_panel.genus_manifest
         pv_orth_url = next(
             f.url for f in pv_manifest.files if f.role == ORTHOLOG_TABLE_ROLE
         )
@@ -605,9 +619,13 @@ class TestGeneUidAndTableIndexing:
                 "ortholog_table.tsv",
             )
 
-    def test_flat_archive_without_manifest_resolves_genes_directly(self) -> None:
-        catalog, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
-        flat_zip = _make_zip(
+    def test_flat_archive_without_manifest_resolves_genes_directly(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
+        catalog = two_panel.catalog
+        fetcher = two_panel.fetcher
+        pv_manifest = two_panel.pv_manifest
+        flat_zip = _build_zip(
             {
                 "genes/OG000001.json.gz": _make_drawer_payload(
                     "OG000001", "PVP01_0104700", lrt_peak=22.0
@@ -648,10 +666,15 @@ class TestGeneUidAndTableIndexing:
 
 
 class TestComparativePanelEndpoints:
-    def test_list_orthogroups_filters_paginates_and_hydrates_gene_catalog(self) -> None:
-        catalog, store, _, range_transport, pv_manifest, _ = _setup_two_panel_fixture()
+    def test_list_orthogroups_filters_paginates_and_hydrates_gene_catalog(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
         uid_0104700 = gene_uid(PVP01, "PVP01_0104700")
-        client = _make_client(catalog, store, FakeGeneCatalog([uid_0104700]))
+        client = _make_client(
+            two_panel.catalog, two_panel.store, FakeGeneCatalog([uid_0104700])
+        )
+        pv_manifest = two_panel.pv_manifest
+        range_transport = two_panel.range_transport
 
         resp = client.get("/api/v1/assets/panels/p-vivax/orthogroups")
         assert resp.status_code == 200
@@ -702,10 +725,15 @@ class TestComparativePanelEndpoints:
             "OG000001"
         ]
 
-    def test_orthogroup_selection_report_and_member_downloads(self) -> None:
-        catalog, store, _, _, pv_manifest, genus_manifest = _setup_two_panel_fixture()
+    def test_orthogroup_selection_report_and_member_downloads(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
         uid_0104700 = gene_uid(PVP01, "PVP01_0104700")
-        client = _make_client(catalog, store, FakeGeneCatalog([uid_0104700]))
+        client = _make_client(
+            two_panel.catalog, two_panel.store, FakeGeneCatalog([uid_0104700])
+        )
+        pv_manifest = two_panel.pv_manifest
+        genus_manifest = two_panel.genus_manifest
 
         # Reference-anchored species panel OG with MSA present in ZIP
         resp = client.get(
@@ -779,16 +807,13 @@ class TestComparativePanelEndpoints:
         assert g_data["downloads"]["msaFasta"] is None
 
     def test_multi_panel_gene_selection_precedence_switching_and_fault_isolation(
-        self,
+        self, two_panel: TwoPanelFixture
     ) -> None:
-        (
-            catalog,
-            store,
-            fetcher,
-            _,
-            pv_manifest,
-            genus_manifest,
-        ) = _setup_two_panel_fixture()
+        catalog = two_panel.catalog
+        store = two_panel.store
+        fetcher = two_panel.fetcher
+        pv_manifest = two_panel.pv_manifest
+        genus_manifest = two_panel.genus_manifest
         uid_shared = gene_uid(PVP01, "PVP01_0104700")
         uid_sali = gene_uid(SALI, "PVX_001000")
         uid_pk = gene_uid(PKNOWLESI, "PKNH_0101000")
@@ -872,12 +897,15 @@ class TestComparativePanelEndpoints:
         # Asking for a gene only in the broken panel returns 503 (not false 404).
         assert iso_client.get(f"/api/v1/genes/{uid_sali}/selection").status_code == 503
 
-    def test_background_warmer_loads_tables_without_touching_zips(self) -> None:
+    def test_background_warmer_loads_tables_without_touching_zips(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
         import threading
 
-        catalog, store, fetcher, range_transport, pv_manifest, _ = (
-            _setup_two_panel_fixture()
-        )
+        catalog = two_panel.catalog
+        fetcher = two_panel.fetcher
+        range_transport = two_panel.range_transport
+        pv_manifest = two_panel.pv_manifest
         done = threading.Event()
         calls: List[str] = []
 
@@ -971,29 +999,25 @@ class TestComparativePanelEndpoints:
         )
         assert loading.existing_gene_uids([uid_present]) == set()
 
-    def test_member_download_returns_503_on_zip_error(self) -> None:
-        catalog, store, _, range_transport, pv_manifest, _ = _setup_two_panel_fixture()
-        range_transport.fail_next = "corral4 timeout"
-        client = _make_client(catalog, store, FakeGeneCatalog())
+    def test_member_download_returns_503_on_zip_error(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
+        two_panel.range_transport.fail_next = "corral4 timeout"
+        client = _make_client(two_panel.catalog, two_panel.store, FakeGeneCatalog())
         resp = client.get(
-            f"/api/v1/assets/files/bundles/{pv_manifest.bundle_id}/members/genes/OG000001.json.gz"
+            f"/api/v1/assets/files/bundles/{two_panel.pv_manifest.bundle_id}"
+            "/members/genes/OG000001.json.gz"
         )
         assert resp.status_code == 503
-        # Ensure RemoteZipError is distinct and doesn't leak internals.
         assert "corral4" not in resp.json()["detail"]
-        assert issubclass(RemoteZipError, RuntimeError)
 
     def test_sibling_gene_reuses_cached_report_and_cross_panel_bundle_id_404s(
-        self,
+        self, two_panel: TwoPanelFixture
     ) -> None:
-        (
-            catalog,
-            store,
-            _,
-            range_transport,
-            pv_manifest,
-            genus_manifest,
-        ) = _setup_two_panel_fixture()
+        catalog = two_panel.catalog
+        store = two_panel.store
+        range_transport = two_panel.range_transport
+        genus_manifest = two_panel.genus_manifest
         uid_ref = gene_uid(PVP01, "PVP01_0104700")
         uid_sali = gene_uid(SALI, "PVX_001000")
         client = _make_client(catalog, store, FakeGeneCatalog([uid_ref]))
@@ -1047,9 +1071,11 @@ class TestComparativePanelEndpoints:
         )
 
     def test_stale_composition_panel_bundle_still_serves_using_manifest_snapshot(
-        self,
+        self, two_panel: TwoPanelFixture
     ) -> None:
-        _, _, fetcher, range_transport, pv_manifest, _ = _setup_two_panel_fixture()
+        fetcher = two_panel.fetcher
+        range_transport = two_panel.range_transport
+        pv_manifest = two_panel.pv_manifest
         # Panel YAML evolves to add a 3rd member after pv_manifest was published.
         evolved_panel = PanelDefinition(
             id="p-vivax",
@@ -1075,10 +1101,14 @@ class TestComparativePanelEndpoints:
         assert body["isCurrentComposition"] is False
         assert body["total"] == 2
 
-    def test_store_report_byte_budget_eviction_and_admission_limit(self) -> None:
+    def test_store_report_byte_budget_eviction_and_admission_limit(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
         from app.services.comparative_tables import estimate_report_memory_bytes
 
-        catalog, base_store, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+        catalog = two_panel.catalog
+        base_store = two_panel.store
+        fetcher = two_panel.fetcher
         report_1 = base_store.get_orthogroup_selection("p-vivax", "OG000001")
         report_2 = base_store.get_orthogroup_selection("p-vivax", "OG000002")
         assert report_1 is not None and report_2 is not None
@@ -1120,12 +1150,14 @@ class TestComparativePanelEndpoints:
             strict_store.get_orthogroup_selection("p-vivax", "OG000001")
 
     def test_store_index_lru_failure_ttl_single_flight_and_cache_immutability(
-        self,
+        self, two_panel: TwoPanelFixture
     ) -> None:
         import threading
 
         now = [50.0]
-        catalog, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+        catalog = two_panel.catalog
+        fetcher = two_panel.fetcher
+        pv_manifest = two_panel.pv_manifest
         tf = FakeTableFetcher(fetcher.blobs)
         pv_sel_url = next(
             f.url for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
@@ -1203,11 +1235,14 @@ class TestComparativePanelEndpoints:
         assert og_rep.alternatives == []
 
     def test_pinned_gene_selection_avoids_scanning_other_panels_and_thrashing(
-        self,
+        self, two_panel: TwoPanelFixture
     ) -> None:
         import threading
 
-        catalog, _, fetcher, _, pv_manifest, genus_manifest = _setup_two_panel_fixture()
+        catalog = two_panel.catalog
+        fetcher = two_panel.fetcher
+        pv_manifest = two_panel.pv_manifest
+        genus_manifest = two_panel.genus_manifest
         uid_shared = gene_uid(PVP01, "PVP01_0104700")
 
         # Two panels with max_cached_indexes=1: each pinned request must only fetch
@@ -1261,8 +1296,12 @@ class TestComparativePanelEndpoints:
         assert res_pinned.panel_id == "plasmodium-genus"
         gate.set()
 
-    def test_rejects_dotdot_orthogroup_id_and_non_comparative_member_404(self) -> None:
-        catalog, store, _, _, pv_manifest, _ = _setup_two_panel_fixture()
+    def test_rejects_dotdot_orthogroup_id_and_non_comparative_member_404(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
+        catalog = two_panel.catalog
+        store = two_panel.store
+        pv_manifest = two_panel.pv_manifest
         gene_catalog = FakeGeneCatalog(set())
         client = _make_client(catalog, store, gene_catalog)
         uid_pvp = gene_uid(PVP01, "PVP01_0104700")
@@ -1357,8 +1396,9 @@ class TestComparativePanelEndpoints:
             with pytest.raises(ComparativeBundleUnavailable, match=msg):
                 fetcher.fetch(url, len(body), digest)
 
-    def test_drawer_attributions_adaptation(self) -> None:
-        catalog, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+    def test_drawer_attributions_adaptation(self, two_panel: TwoPanelFixture) -> None:
+        fetcher = two_panel.fetcher
+        pv_manifest = two_panel.pv_manifest
         fetcher.blobs["https://example.org/attr.json.gz"] = _make_drawer_payload(
             "OG000001",
             "PVP01_0104700",
@@ -1495,7 +1535,7 @@ class TestComparativePanelEndpoints:
 
         warm_started = threading.Event()
         release_warm = threading.Event()
-        catalog, _, fetcher, rt, _, _ = _setup_two_panel_fixture()
+        fx = _setup_two_panel_fixture()
 
         class BlockingFetcher(FakeTableFetcher):
             def fetch(self, url: str, size: int, sha256: str) -> bytes:
@@ -1504,9 +1544,9 @@ class TestComparativePanelEndpoints:
                 return super().fetch(url, size, sha256)
 
         blocking_store = ComparativeBundleStore(
-            catalog,
-            table_fetcher=BlockingFetcher(fetcher.blobs),
-            zip_reader=RemoteZipReader(transport=rt),
+            fx.catalog,
+            table_fetcher=BlockingFetcher(fx.fetcher.blobs),
+            zip_reader=RemoteZipReader(transport=fx.range_transport),
         )
         monkeypatch.setattr(main, "get_comparative_bundles", lambda: blocking_store)
 
@@ -1522,3 +1562,600 @@ class TestComparativePanelEndpoints:
                 blocking_store._warmer.join(timeout=5)
             get_settings.cache_clear()
             dependencies.reset_all_services()
+
+    def test_table_parsing_edges_and_drawer_json_validation(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
+        from app.services.comparative_tables import (
+            _opt_float,
+            _opt_int,
+            normalize_gene_id,
+        )
+
+        pv_manifest = two_panel.pv_manifest
+        sel_url = next(
+            f.url for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
+        )
+        sel_bytes = two_panel.fetcher.blobs[sel_url]
+
+        # Numeric parsing and double-underscore Liftoff guard.
+        assert _opt_int(" 12.0 ", "codon_count") == 12
+        assert _opt_int("-", "codon_count") is None
+        assert _opt_float("  ", "clique") is None
+        with pytest.raises(ComparativeBundleUnavailable, match="invalid integer"):
+            _opt_int("12.5", "codon_count")
+        for bad in ("NaN", "inf", "-inf"):
+            with pytest.raises(ComparativeBundleUnavailable, match="invalid integer"):
+                _opt_int(bad, "codon_count")
+            with pytest.raises(ComparativeBundleUnavailable, match="non-finite"):
+                _opt_float(bad, "clique")
+        assert normalize_gene_id("gene__1") == "gene__1"
+
+        # BOM, lowercase/uppercase `og`/`OG` aliases, and collapsed duplicate pairs.
+        bom_orth = (
+            "\ufeffOG\tPvP01\tSalI\nOG000001\tPVP01_0104700|PVP01_0104700.1\t-\n"
+        ).encode("utf-8")
+        idx_bom = build_panel_index(
+            pv_manifest,
+            sel_bytes,
+            "gene_selection.tsv",
+            bom_orth,
+            "ortholog_table.tsv",
+        )
+        assert [m.locus_tag for m in idx_bom.by_og_id["OG000001"].members] == [
+            "PVP01_0104700"
+        ]
+
+        # OG lowercase alias also works.
+        og_lower = "og\tPvP01\nOG000001\tPVP01_0104700\n".encode("utf-8")
+        idx_lower = build_panel_index(
+            pv_manifest,
+            sel_bytes,
+            "gene_selection.tsv",
+            og_lower,
+            "ortholog_table.tsv",
+        )
+        assert len(idx_lower.by_og_id["OG000001"].members) == 1
+
+        # Zero matching panel columns, duplicate OG, invalid gzip, invalid UTF-8,
+        # and max_rows limit.
+        with pytest.raises(ComparativeBundleUnavailable, match="match none"):
+            build_panel_index(
+                pv_manifest,
+                sel_bytes,
+                "gene_selection.tsv",
+                b"orthogroup_id\tOtherSpecies\nOG000001\tg1\n",
+                "ortholog_table.tsv",
+            )
+        with pytest.raises(
+            ComparativeBundleUnavailable, match="duplicate orthogroup_id"
+        ):
+            build_panel_index(
+                pv_manifest,
+                sel_bytes,
+                "gene_selection.tsv",
+                b"orthogroup_id\tPvP01\nOG000001\tA\nOG000001\tB\n",
+                "ortholog_table.tsv",
+            )
+        with pytest.raises(ComparativeBundleUnavailable, match="invalid gzip"):
+            build_panel_index(
+                pv_manifest,
+                sel_bytes,
+                "gene_selection.tsv",
+                b"not-gzip",
+                "ortholog_table.tsv.gz",
+            )
+        with pytest.raises(ComparativeBundleUnavailable, match="UTF-8"):
+            build_panel_index(
+                pv_manifest,
+                sel_bytes,
+                "gene_selection.tsv",
+                b"\xff\xfeorthogroup_id\tPvP01\n",
+                "ortholog_table.tsv",
+            )
+        with pytest.raises(ComparativeBundleUnavailable, match="exceeds 1 rows"):
+            build_panel_index(
+                pv_manifest,
+                sel_bytes,
+                "gene_selection.tsv",
+                b"orthogroup_id\tPvP01\nOG000001\tA\n",
+                "ortholog_table.tsv",
+                max_rows=1,
+            )
+
+        # Drawer JSON adaptation edges: codon_count mismatch, Infinity/-Infinity,
+        # non-dict, schema-invalid, bool->float rejection, focal & filter fallback.
+        og_no_ref = idx_bom.by_og_id["OG000001"]
+        no_ref_og = type(og_no_ref)(
+            **{
+                **{
+                    k: getattr(og_no_ref, k)
+                    for k in og_no_ref.__dataclass_fields__
+                    if k != "ref_gene_id"
+                },
+                "ref_gene_id": None,
+            }
+        )
+        rep = build_comparative_selection_report(
+            pv_manifest,
+            "P. vivax strain panel",
+            no_ref_og,
+            gzip.decompress(_make_drawer_payload("OG000001", None)),
+            report_member_path="genes/OG000001.json.gz",
+        )
+        assert rep.locus_tag == "PVP01_0104700"
+        assert rep.filter_enabled is True
+
+        no_mask = json.loads(
+            gzip.decompress(_make_drawer_payload("OG000001", None)).decode("utf-8")
+        )
+        no_mask["artifacts_masked"] = []
+        rep_clean = build_comparative_selection_report(
+            pv_manifest,
+            "P. vivax strain panel",
+            no_ref_og,
+            json.dumps(no_mask).encode("utf-8"),
+            report_member_path="genes/OG000001.json.gz",
+        )
+        assert rep_clean.filter_enabled is False
+
+        bad_drawer_cases = [
+            (
+                b'{"orthogroupId": "OG000001", "codon_count": 5, "sites": []}',
+                "codon_count",
+            ),
+            (
+                b'{"sites": [{"site": 1, "hyphaeon_lrt": Infinity,'
+                b' "p_value": 0.1, "q_value": 0.1}]}',
+                "non-finite",
+            ),
+            (
+                b'{"sites": [{"site": 1, "hyphaeon_lrt": -Infinity,'
+                b' "p_value": 0.1, "q_value": 0.1}]}',
+                "non-finite",
+            ),
+            (b"[]", "must be a JSON object"),
+            (b'{"sites": [{"site": 0}]}', "failed validation"),
+            (
+                b'{"sites": [{"site": 1, "hyphaeon_lrt": true,'
+                b' "p_value": 0.1, "q_value": 0.1}]}',
+                "failed validation",
+            ),
+            (
+                b'{"runtime_sec": true, "sites": []}',
+                "failed validation",
+            ),
+        ]
+        for raw_json, msg in bad_drawer_cases:
+            with pytest.raises(ComparativeBundleUnavailable, match=msg):
+                build_comparative_selection_report(
+                    pv_manifest,
+                    "P. vivax strain panel",
+                    og_no_ref,
+                    raw_json,
+                    report_member_path="genes/OG000001.json.gz",
+                )
+
+    def test_orthogroup_query_pagination_msa_archive_and_member_path_edges(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
+        from app.services.comparative_bundles import (
+            ComparativeMemberNotFound,
+            _detect_archive_prefix,
+            _validate_logical_member_path,
+        )
+        from app.services.remote_zip import RemoteZipIndex, ZipEntry
+
+        client = _make_client(two_panel.catalog, two_panel.store, FakeGeneCatalog())
+
+        # Search by orthogroup_id, ref_gene_id, whitespace q, offset >= total, and 422.
+        assert [
+            o["orthogroupId"]
+            for o in client.get(
+                "/api/v1/assets/panels/p-vivax/orthogroups", params={"q": "OG000001"}
+            ).json()["orthogroups"]
+        ] == ["OG000001"]
+        assert [
+            o["orthogroupId"]
+            for o in client.get(
+                "/api/v1/assets/panels/p-vivax/orthogroups", params={"q": "PVP01_0200"}
+            ).json()["orthogroups"]
+        ] == ["OG000002"]
+        assert (
+            client.get(
+                "/api/v1/assets/panels/p-vivax/orthogroups", params={"q": "   "}
+            ).json()["total"]
+            == 2
+        )
+        past = client.get(
+            "/api/v1/assets/panels/p-vivax/orthogroups", params={"offset": 99}
+        )
+        assert past.status_code == 200
+        assert past.json()["orthogroups"] == []
+        assert past.json()["total"] == 2
+        for bad_params in ({"offset": -1}, {"limit": 0}, {"limit": 201}):
+            assert (
+                client.get(
+                    "/api/v1/assets/panels/p-vivax/orthogroups", params=bad_params
+                ).status_code
+                == 422
+            )
+
+        # Member path validation edge cases and valid manifest.json / tables/ TSV.
+        for bad_path in (
+            "genes/a\x00b.json",
+            "genes\\a.json",
+            "/genes/a.json",
+            "genes//a.json",
+            "genes/.hidden",
+            "genes/sub/a.json",
+            "scripts/a.sh",
+        ):
+            with pytest.raises(ComparativeMemberNotFound):
+                _validate_logical_member_path(bad_path)
+
+        m_resp = client.get(
+            f"/api/v1/assets/files/bundles/{two_panel.pv_manifest.bundle_id}/members/manifest.json"
+        )
+        assert m_resp.status_code == 200
+        assert m_resp.headers["content-type"].startswith("application/json")
+
+        # Single-root archive prefix without manifest.json vs flat/multi-root.
+        def _fake_index(names: Iterable[str]) -> RemoteZipIndex:
+            return RemoteZipIndex(
+                bundle_id="b1",
+                total_size=100,
+                etag='"e"',
+                last_modified=None,
+                cd_offset=50,
+                entries={
+                    n: ZipEntry(
+                        name=n,
+                        compression=0,
+                        compressed_size=0,
+                        uncompressed_size=0,
+                        crc32=0,
+                        flags=0,
+                        local_header_offset=0,
+                    )
+                    for n in names
+                },
+            )
+
+        assert (
+            _detect_archive_prefix(
+                _fake_index(["bundle_v1/genes/OG1.json.gz", "bundle_v1/msa/OG1.fa"])
+            )
+            == "bundle_v1/"
+        )
+        assert (
+            _detect_archive_prefix(_fake_index(["genes/OG1.json.gz", "msa/OG1.fa"]))
+            == ""
+        )
+        assert (
+            _detect_archive_prefix(
+                _fake_index(["root_a/genes/OG1.json.gz", "root_b/msa/OG1.fa"])
+            )
+            == ""
+        )
+
+        # MSA suffix resolution (.fasta, .fa.gz, .fasta.gz), tables TSV, and non-ZIP.
+        pv_manifest = two_panel.pv_manifest
+        pv_panel = two_panel.catalog.panel_definition("p-vivax")
+        assert pv_panel is not None
+        for suffix in (".fasta", ".fa.gz", ".fasta.gz"):
+            alt_zip = _build_zip(
+                {
+                    "genes/OG000001.json.gz": _make_drawer_payload(
+                        "OG000001", "PVP01_0104700"
+                    ),
+                    f"msa/OG000001{suffix}": b">PvP01\nATG\n",
+                    "tables/summary.tsv": b"og\tscore\nOG000001\t1.0\n",
+                }
+            )
+            blobs = dict(two_panel.fetcher.blobs)
+            arch = next(
+                f for f in pv_manifest.files if f.role == COMPARATIVE_ARCHIVE_ROLE
+            )
+            blobs[arch.url] = alt_zip
+            m_alt = pv_manifest.model_copy(
+                update={
+                    "bundle_id": f"pv-{suffix.strip('.')}",
+                    "files": [
+                        f.model_copy(
+                            update={"size": len(alt_zip), "sha256": _sha256(alt_zip)}
+                        )
+                        if f.role == COMPARATIVE_ARCHIVE_ROLE
+                        else f
+                        for f in pv_manifest.files
+                    ],
+                }
+            )
+            cat_alt = AssetCatalog([m_alt], panels=PanelRegistry([pv_panel]))
+            st_alt = ComparativeBundleStore(
+                cat_alt,
+                table_fetcher=FakeTableFetcher(blobs),
+                zip_reader=RemoteZipReader(transport=MemoryRangeTransport(blobs)),
+            )
+            alt_client = _make_client(cat_alt, st_alt, FakeGeneCatalog())
+            sel = alt_client.get(
+                "/api/v1/assets/panels/p-vivax/orthogroups/OG000001/selection"
+            )
+            assert sel.status_code == 200
+            assert sel.json()["downloads"]["msaFasta"].endswith(
+                f"/members/msa/OG000001{suffix}"
+            )
+            tsv_resp = alt_client.get(
+                f"/api/v1/assets/files/bundles/{m_alt.bundle_id}/members/tables/summary.tsv"
+            )
+            assert tsv_resp.status_code == 200
+            assert "text/tab-separated-values" in tsv_resp.headers["content-type"]
+
+        non_zip_m = pv_manifest.model_copy(
+            update={
+                "bundle_id": "tarball-bundle",
+                "files": [
+                    f.model_copy(
+                        update={"filename": "bundle.tar.gz", "datatype": "tabular"}
+                    )
+                    if f.role == COMPARATIVE_ARCHIVE_ROLE
+                    else f
+                    for f in pv_manifest.files
+                ],
+            }
+        )
+        nz_cat = AssetCatalog([non_zip_m], panels=PanelRegistry([pv_panel]))
+        nz_client = _make_client(
+            nz_cat,
+            ComparativeBundleStore(
+                nz_cat,
+                table_fetcher=FakeTableFetcher(two_panel.fetcher.blobs),
+                zip_reader=RemoteZipReader(transport=two_panel.range_transport),
+            ),
+            FakeGeneCatalog(),
+        )
+        assert (
+            nz_client.get(
+                "/api/v1/assets/panels/p-vivax/orthogroups/OG000001/selection"
+            ).status_code
+            == 503
+        )
+        assert (
+            nz_client.get(
+                f"/api/v1/assets/files/bundles/{non_zip_m.bundle_id}/members/genes/OG000001.json.gz"
+            ).status_code
+            == 503
+        )
+
+    def test_multi_panel_selector_precedence_and_pinning_edges(
+        self, two_panel: TwoPanelFixture
+    ) -> None:
+        from app.models.selection import SelectionAlternative
+
+        uid_shared = gene_uid(PVP01, "PVP01_0104700")
+        pv_manifest = two_panel.pv_manifest
+        genus_manifest = two_panel.genus_manifest
+
+        # Broken narrower species panel falls back to healthy genus panel.
+        broken_fetcher = FakeTableFetcher(two_panel.fetcher.blobs)
+        pv_sel_url = next(
+            f.url for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
+        )
+        broken_fetcher.broken.add(pv_sel_url)
+        fallback_store = ComparativeBundleStore(
+            two_panel.catalog,
+            table_fetcher=broken_fetcher,
+            zip_reader=RemoteZipReader(
+                transport=MemoryRangeTransport(two_panel.fetcher.blobs)
+            ),
+        )
+        fb_client = _make_client(two_panel.catalog, fallback_store, FakeGeneCatalog())
+        fb_resp = fb_client.get(f"/api/v1/genes/{uid_shared}/selection")
+        assert fb_resp.status_code == 200
+        assert fb_resp.json()["panelId"] == "plasmodium-genus"
+
+        # Pinning a historical non-latest v1 ?bundle_id= keeps latest v2 and pinned v1
+        # distinct in alternatives[], without duplicating v2.
+        pv_panel = two_panel.catalog.panel_definition("p-vivax")
+        genus_panel = two_panel.catalog.panel_definition("plasmodium-genus")
+        assert pv_panel is not None and genus_panel is not None
+        pv_v2_zip = _build_zip(
+            {
+                "genes/OG000001.json.gz": _make_drawer_payload(
+                    "OG000001", "PVP01_0104700", lrt_peak=99.0
+                ),
+                "genes/OG000002.json.gz": _make_drawer_payload(
+                    "OG000002", "PVP01_0200100"
+                ),
+            }
+        )
+        pv_v2, pv_v2_blobs = _make_panel_bundle(
+            panel_id="p-vivax",
+            members=pv_panel.members,
+            reference_assembly=PVP01,
+            rank="species",
+            version=2,
+            published_at=datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc),
+            archive_bytes=pv_v2_zip,
+            gene_sel_bytes=two_panel.fetcher.blobs[pv_sel_url],
+            ortholog_bytes=two_panel.fetcher.blobs[
+                next(f.url for f in pv_manifest.files if f.role == ORTHOLOG_TABLE_ROLE)
+            ],
+            invocation_id="3333333333333333",
+        )
+        all_blobs = {**two_panel.fetcher.blobs, **pv_v2_blobs}
+        v_cat = AssetCatalog(
+            [pv_manifest, pv_v2, genus_manifest],
+            panels=PanelRegistry([pv_panel, genus_panel]),
+        )
+        v_store = ComparativeBundleStore(
+            v_cat,
+            table_fetcher=FakeTableFetcher(all_blobs),
+            zip_reader=RemoteZipReader(transport=MemoryRangeTransport(all_blobs)),
+        )
+        v_client = _make_client(v_cat, v_store, FakeGeneCatalog())
+        # Warm first so _gene_lookup contains latest panels (v2 + genus).
+        v_store.list_orthogroups("p-vivax")
+        v_store.list_orthogroups("plasmodium-genus")
+        r_old = v_client.get(
+            f"/api/v1/genes/{uid_shared}/selection",
+            params={"bundle_id": pv_manifest.bundle_id},
+        )
+        assert r_old.status_code == 200
+        old_data = r_old.json()
+        assert old_data["bundleId"] == pv_manifest.bundle_id
+        alt_ids = [
+            (a["panelId"], a["orthogroupId"], a["bundleId"])
+            for a in old_data["alternatives"]
+        ]
+        assert len(alt_ids) == len(set(alt_ids))
+        assert ("p-vivax", "OG000001", pv_v2.bundle_id) in alt_ids
+        assert ("p-vivax", "OG000001", pv_manifest.bundle_id) in alt_ids
+
+        # Conflicting ?panel= + ?bundle_id=, wrong producer, bad/missing ?orthogroup=.
+        assert (
+            v_client.get(
+                f"/api/v1/genes/{uid_shared}/selection",
+                params={"panel": "p-vivax", "bundle_id": genus_manifest.bundle_id},
+            ).status_code
+            == 404
+        )
+        wrong_prod = pv_manifest.model_copy(
+            update={
+                "bundle_id": "other-prod-v1",
+                "producer": ManifestProducer(id="other-producer", version=1),
+            }
+        )
+        wp_cat = AssetCatalog([wrong_prod], panels=PanelRegistry([pv_panel]))
+        wp_client = _make_client(
+            wp_cat,
+            ComparativeBundleStore(
+                wp_cat,
+                table_fetcher=FakeTableFetcher(all_blobs),
+                zip_reader=RemoteZipReader(transport=MemoryRangeTransport(all_blobs)),
+            ),
+            FakeGeneCatalog(),
+        )
+        assert (
+            wp_client.get(
+                f"/api/v1/genes/{uid_shared}/selection",
+                params={"bundle_id": wrong_prod.bundle_id},
+            ).status_code
+            == 404
+        )
+        assert (
+            v_client.get(
+                f"/api/v1/genes/{uid_shared}/selection",
+                params={"orthogroup": "BAD OG"},
+            ).status_code
+            == 404
+        )
+        assert (
+            v_client.get(
+                f"/api/v1/genes/{uid_shared}/selection",
+                params={"orthogroup": "OG_NONEXISTENT"},
+            ).status_code
+            == 404
+        )
+
+        # Equal-rank tie-breaking and rank ordering (species > clade > custom > None).
+        ranked_manifests: List[BundleManifest] = []
+        ranked_panels: List[PanelDefinition] = []
+        ranked_blobs: Dict[str, bytes] = {}
+        for idx_i, (pid, rank) in enumerate(
+            [
+                ("zeta-none", None),
+                ("delta-custom", "custom"),
+                ("gamma-clade", "clade"),
+                ("beta-species", "species"),
+                ("alpha-species", "species"),
+            ]
+        ):
+            pdef = PanelDefinition(
+                id=pid,
+                title=pid,
+                rank=rank,  # type: ignore[arg-type]
+                reference_assembly=None,
+                members=[
+                    PanelMember(accession=PVP01, label="PvP01"),
+                    PanelMember(accession=SALI, label="SalI"),
+                ],
+            )
+            ranked_panels.append(pdef)
+            zbytes = _build_zip(
+                {"genes/OG1.json.gz": _make_drawer_payload("OG1", "PVP01_0104700")}
+            )
+            m, b = _make_panel_bundle(
+                panel_id=pid,
+                members=pdef.members,
+                reference_assembly=None,
+                rank=rank,  # type: ignore[arg-type]
+                archive_bytes=zbytes,
+                gene_sel_bytes=b"orthogroup_id\tlabel\nOG1\tCORE\n",
+                ortholog_bytes=b"orthogroup_id\tPvP01\tSalI\nOG1\tPVP01_0104700\t-\n",
+                ortholog_filename="ortholog_table.tsv",
+                invocation_id=f"{idx_i + 1:016d}",
+            )
+            ranked_manifests.append(m)
+            ranked_blobs.update(b)
+        rk_cat = AssetCatalog(ranked_manifests, panels=PanelRegistry(ranked_panels))
+        rk_store = ComparativeBundleStore(
+            rk_cat,
+            table_fetcher=FakeTableFetcher(ranked_blobs),
+            zip_reader=RemoteZipReader(transport=MemoryRangeTransport(ranked_blobs)),
+        )
+        extra = SelectionAlternative(panel_id=None, bundle_id="single-gene-v1")
+        rk_rep = rk_store.get_gene_selection(uid_shared, extra_alternatives=[extra])
+        assert rk_rep is not None
+        assert [a.panel_id for a in rk_rep.alternatives] == [
+            "alpha-species",
+            "beta-species",
+            "gamma-clade",
+            "delta-custom",
+            "zeta-none",
+            None,
+        ]
+        assert rk_rep.panel_id == "alpha-species"
+
+        # ZIP error (503) and missing drawer entry (404) on /genes/{uid}/selection.
+        two_panel.range_transport.fail_next = "corral4 timeout"
+        err_client = _make_client(two_panel.catalog, two_panel.store, FakeGeneCatalog())
+        assert (
+            err_client.get(
+                f"/api/v1/genes/{uid_shared}/selection", params={"panel": "p-vivax"}
+            ).status_code
+            == 503
+        )
+        missing_zip = _build_zip({"manifest.json": b"{}"})
+        pv_arch = next(
+            f for f in pv_manifest.files if f.role == COMPARATIVE_ARCHIVE_ROLE
+        )
+        miss_blobs = {**two_panel.fetcher.blobs, pv_arch.url: missing_zip}
+        miss_pv = pv_manifest.model_copy(
+            update={
+                "files": [
+                    f.model_copy(
+                        update={
+                            "size": len(missing_zip),
+                            "sha256": _sha256(missing_zip),
+                        }
+                    )
+                    if f.role == COMPARATIVE_ARCHIVE_ROLE
+                    else f
+                    for f in pv_manifest.files
+                ]
+            }
+        )
+        miss_cat = AssetCatalog([miss_pv], panels=PanelRegistry([pv_panel]))
+        miss_client = _make_client(
+            miss_cat,
+            ComparativeBundleStore(
+                miss_cat,
+                table_fetcher=FakeTableFetcher(miss_blobs),
+                zip_reader=RemoteZipReader(transport=MemoryRangeTransport(miss_blobs)),
+            ),
+            FakeGeneCatalog(),
+        )
+        assert (
+            miss_client.get(f"/api/v1/genes/{uid_shared}/selection").status_code == 404
+        )
