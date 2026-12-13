@@ -135,6 +135,7 @@ class ZipEntry:
     compressed_size: int
     uncompressed_size: int
     local_header_offset: int
+    flags: int = 0
 
 
 @dataclass(frozen=True)
@@ -146,6 +147,7 @@ class RemoteZipIndex:
     etag: Optional[str]
     last_modified: Optional[str]
     entries: Mapping[str, ZipEntry]
+    cd_offset: int = 0
 
 
 def gunzip_bounded(raw: bytes, max_bytes: int) -> bytes:
@@ -422,6 +424,7 @@ def _parse_central_directory(
             compressed_size=comp_size,
             uncompressed_size=uncomp_size,
             local_header_offset=local_offset,
+            flags=flags,
         )
 
     if pos != len(cd_bytes):
@@ -734,6 +737,7 @@ class RemoteZipReader:
             etag=etag,
             last_modified=last_modified,
             entries=entries,
+            cd_offset=cd_offset,
         )
 
     def read_entry(
@@ -774,15 +778,16 @@ class RemoteZipReader:
                 f"{entry.uncompressed_size} exceeds limit {uncomp_cap}"
             )
 
-        name_len_guess = len(entry.name.encode("utf-8"))
+        name_bytes = entry.name.encode("utf-8")
         initial_len = (
             _LOCAL_HEADER_SIZE
-            + name_len_guess
+            + len(name_bytes)
             + self._local_slack
             + entry.compressed_size
         )
         fetch_start = entry.local_header_offset
-        fetch_end = min(index.total_size - 1, fetch_start + initial_len - 1)
+        upper_bound = index.cd_offset if index.cd_offset > 0 else index.total_size
+        fetch_end = min(upper_bound - 1, fetch_start + initial_len - 1)
         if fetch_end - fetch_start + 1 < _LOCAL_HEADER_SIZE:
             raise RemoteZipError(f"ZIP entry {entry.name!r} local header is truncated")
         first = self._read_verified_range(
@@ -798,13 +803,37 @@ class RemoteZipReader:
             raise RemoteZipError(
                 f"ZIP entry {entry.name!r} has invalid local file header signature"
             )
+        local_flags, local_compression = struct.unpack_from("<HH", buf, 6)
+        if local_flags & 0x0001:
+            raise RemoteZipError("encrypted ZIP entries are not supported")
+        if local_compression != entry.compression:
+            raise RemoteZipError(
+                f"ZIP entry {entry.name!r} local compression method "
+                f"{local_compression} does not match central directory "
+                f"({entry.compression})"
+            )
+        if (local_flags & ~0x0006) != (entry.flags & ~0x0006):
+            raise RemoteZipError(
+                f"ZIP entry {entry.name!r} local flags {local_flags:#06x} "
+                f"do not match central directory ({entry.flags:#06x})"
+            )
         local_fname_len, local_extra_len = struct.unpack_from("<HH", buf, 26)
+        if (
+            local_fname_len != len(name_bytes)
+            or len(buf) < _LOCAL_HEADER_SIZE + local_fname_len
+            or buf[_LOCAL_HEADER_SIZE : _LOCAL_HEADER_SIZE + local_fname_len]
+            != name_bytes
+        ):
+            raise RemoteZipError(
+                f"ZIP entry {entry.name!r} local filename does not match "
+                "central directory"
+            )
         data_rel = _LOCAL_HEADER_SIZE + local_fname_len + local_extra_len
         data_abs_start = fetch_start + data_rel
         data_abs_end = data_abs_start + entry.compressed_size
-        if data_abs_end > index.total_size:
+        if data_abs_end > upper_bound:
             raise RemoteZipError(
-                f"ZIP entry {entry.name!r} data extends past end of archive"
+                f"ZIP entry {entry.name!r} data extends past central directory"
             )
 
         if data_rel + entry.compressed_size <= len(buf):

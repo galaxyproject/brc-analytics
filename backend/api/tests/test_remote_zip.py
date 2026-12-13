@@ -558,6 +558,43 @@ class TestRemoteZipReader:
             reader.read_entry("b-pin", url, len(archive_a), "genes/OG1.json")
         assert state["if_match_headers"] == ['"v1"']
 
+    def test_rejects_inconsistent_local_header_and_data_past_cd(self) -> None:
+        url = "https://galaxy.example/inconsistent.zip"
+        base = _build_zip({"genes/OG1.json": b"hello"}, compression=zipfile.ZIP_STORED)
+        transport = MemoryRangeTransport({})
+        reader = RemoteZipReader(transport=transport)
+
+        # Mismatched local filename (same length)
+        bad_name = base.replace(b"genes/OG1.json", b"other/BAD.json", 1)
+        transport.blobs[url] = bad_name
+        with pytest.raises(RemoteZipError, match="local filename"):
+            reader.read_entry("b-badname", url, len(bad_name), "genes/OG1.json")
+
+        # Mismatched local compression method
+        bad_method = bytearray(base)
+        lh_pos = bad_method.index(b"PK\x03\x04")
+        struct.pack_into("<H", bad_method, lh_pos + 8, zipfile.ZIP_DEFLATED)
+        transport.blobs[url] = bytes(bad_method)
+        with pytest.raises(RemoteZipError, match="local compression method"):
+            reader.read_entry("b-badmethod", url, len(bad_method), "genes/OG1.json")
+
+        # Mismatched local flags (e.g. data descriptor bit set locally only)
+        bad_flags = bytearray(base)
+        orig_flags = struct.unpack_from("<H", bad_flags, lh_pos + 6)[0]
+        struct.pack_into("<H", bad_flags, lh_pos + 6, orig_flags | 0x0008)
+        transport.blobs[url] = bytes(bad_flags)
+        with pytest.raises(RemoteZipError, match="local flags"):
+            reader.read_entry("b-badflags", url, len(bad_flags), "genes/OG1.json")
+
+        # Local extra length pushes data past Central Directory offset
+        # (even while still <= total_size)
+        past_cd = bytearray(base)
+        cd_pos = past_cd.rfind(b"PK\x01\x02")
+        struct.pack_into("<H", past_cd, lh_pos + 28, cd_pos)
+        transport.blobs[url] = bytes(past_cd)
+        with pytest.raises(RemoteZipError, match="central directory"):
+            reader.read_entry("b-pastcd", url, len(past_cd), "genes/OG1.json")
+
     def test_missing_entry_raises_not_found(self) -> None:
         url = "https://galaxy.example/ok.zip"
         archive = _build_zip({"genes/OG1.json": b"{}"})
