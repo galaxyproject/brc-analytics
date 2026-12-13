@@ -91,6 +91,9 @@ describe("parseInformativeAssemblyName", () => {
     ["a short version with a point", "v2.0"],
     ["an upper-case short version", "V1.0"],
     ["a short version with a minor number", "v1.1"],
+    ["a version spelled ver", "ver 2"],
+    ["a short version with an underscore", "v_1"],
+    ["a version with a hyphen", "version-1"],
     ["a BioProject accession", "PRJEB22701"],
     ["the species name", "plasmodium vivax"],
     ["the strain", "SAL-1"],
@@ -104,12 +107,14 @@ describe("parseInformativeAssemblyName", () => {
     expect(parseInformativeAssemblyName("PvT01", OTHER_NAMES)).toBe("PvT01");
   });
 
-  test.each(["Sal-1 v2", "PvT01 v1.1", "v1 assembly of strain X"])(
-    "keeps %j, a name with a version in it",
-    (value) => {
-      expect(parseInformativeAssemblyName(value, OTHER_NAMES)).toBe(value);
-    }
-  );
+  test.each([
+    "Sal-1 v2",
+    "PvT01 v1.1",
+    "v1 assembly of strain X",
+    "PRJEB22701 assembly",
+  ])("keeps %j, a name with a version or a BioProject in it", (value) => {
+    expect(parseInformativeAssemblyName(value, OTHER_NAMES)).toBe(value);
+  });
 });
 
 describe("parseIsolateName", () => {

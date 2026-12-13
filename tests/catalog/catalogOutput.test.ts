@@ -68,6 +68,8 @@ describe("built catalog", () => {
   });
 
   test("no assembly name is a placeholder, an accession, a version or a BioProject accession", () => {
+    // A copy of `PLACEHOLDER_ASSEMBLY_NAMES`, so this test checks the data
+    // independently of the rule; add any new pattern here too.
     const patterns = [
       /^(ASM\d+v\d+|Viral(MultiSeg)?Proj\d+|GC[AF]_\d+)(\.\d+)?$/,
       /^v(er(sion)?)?[ ._-]?\d+([._]\d+)*$/i,
