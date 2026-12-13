@@ -41,7 +41,11 @@ from app.models.selection import (
     PanelOrthogroupSummary,
     SelectionAlternative,
 )
-from app.services.asset_galaxy import AnonymousAccessError, AnonymousClient
+from app.services.asset_galaxy import (
+    DEFAULT_ANONYMOUS_FETCH_TIMEOUT,
+    AnonymousAccessError,
+    AnonymousClient,
+)
 from app.services.remote_zip import RemoteZipError, gunzip_bounded
 
 ASSETS_PREFIX = "/api/v1/assets"
@@ -57,7 +61,8 @@ MAX_TABLE_UNCOMPRESSED_BYTES = 128 * 1024 * 1024
 MAX_INDEXED_ORTHOGROUPS = 100_000
 MAX_DRAWER_COMPRESSED_BYTES = 8 * 1024 * 1024
 MAX_DRAWER_JSON_BYTES = 16 * 1024 * 1024
-FETCH_TIMEOUT = 15.0
+MAX_DRAWER_SITES = 100_000
+FETCH_TIMEOUT = DEFAULT_ANONYMOUS_FETCH_TIMEOUT
 
 _GZIP_MAGIC = b"\x1f\x8b"
 _CELL_SPLIT = re.compile(r"[,|]")
@@ -580,6 +585,29 @@ def _stable_file_url(bundle_id: str, filename: str) -> str:
     return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
 
 
+def estimate_index_memory_bytes(index: PanelComparativeIndex) -> int:
+    """Estimate retained heap size for one cached PanelComparativeIndex."""
+    member_count = sum(len(og.members) for og in index.orthogroups)
+    return 4096 + len(index.orthogroups) * 512 + member_count * 512
+
+
+def estimate_report_memory_bytes(report: HyphaeonSelectionReport) -> int:
+    """Estimate retained heap size for one parsed HyphaeonSelectionReport."""
+    driving = sum(len(a.driving_species) for a in report.attributions.values())
+    splits_bytes = len(str(report.splits)) * 4 if report.splits is not None else 0
+    return (
+        4096
+        + len(report.sites) * 1152
+        + len(report.attributions) * 2304
+        + driving * 768
+        + len(report.epistasis_edges) * 512
+        + len(report.epistasis_sectors) * 512
+        + len(report.artifacts_masked) * 512
+        + len(report.member_genes) * 512
+        + splits_bytes
+    )
+
+
 def build_comparative_selection_report(
     manifest: BundleManifest,
     panel_title: str,
@@ -625,6 +653,10 @@ def build_comparative_selection_report(
         raise ComparativeBundleUnavailable(
             f"drawer codon_count is {parsed.codon_count}, "
             f"but sites has {len(parsed.sites)}"
+        )
+    if len(parsed.sites) > MAX_DRAWER_SITES:
+        raise ComparativeBundleUnavailable(
+            f"drawer for {og.orthogroup_id} exceeds {MAX_DRAWER_SITES} sites"
         )
 
     sites = [

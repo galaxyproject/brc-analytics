@@ -893,3 +893,130 @@ class TestComparativePanelEndpoints:
         body = resp.json()
         assert body["isCurrentComposition"] is False
         assert body["total"] == 2
+
+    def test_store_report_byte_budget_eviction_and_admission_limit(self) -> None:
+        from app.services.comparative_tables import estimate_report_memory_bytes
+
+        catalog, base_store, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+        report_1 = base_store.get_orthogroup_selection("p-vivax", "OG000001")
+        report_2 = base_store.get_orthogroup_selection("p-vivax", "OG000002")
+        assert report_1 is not None and report_2 is not None
+        weight_1 = estimate_report_memory_bytes(report_1)
+        weight_2 = estimate_report_memory_bytes(report_2)
+
+        # Capacity fits either report alone, not both together -> OG000002 evicts OG1.
+        range_transport = MemoryRangeTransport(fetcher.blobs)
+        budgeted = ComparativeBundleStore(
+            catalog,
+            table_fetcher=FakeTableFetcher(fetcher.blobs),
+            zip_reader=RemoteZipReader(transport=range_transport),
+            max_cached_reports=256,
+            max_cached_report_bytes=max(weight_1, weight_2) + 128,
+        )
+        assert budgeted.get_orthogroup_selection("p-vivax", "OG000001") is not None
+        assert budgeted._report_cache.cached_count == 1
+        assert budgeted._report_cache.inflight_count == 0
+        calls_after_og1 = len(range_transport.calls)
+
+        assert budgeted.get_orthogroup_selection("p-vivax", "OG000002") is not None
+        assert budgeted._report_cache.cached_count == 1
+        assert len(range_transport.calls) > calls_after_og1
+
+        # OG000001 was evicted by byte budget, so requesting it reloads from ZIP.
+        calls_before_reload = len(range_transport.calls)
+        assert budgeted.get_orthogroup_selection("p-vivax", "OG000001") is not None
+        assert len(range_transport.calls) > calls_before_reload
+        assert budgeted._report_cache.inflight_count == 0
+
+        # Admission cap rejects oversized parsed reports.
+        strict_store = ComparativeBundleStore(
+            catalog,
+            table_fetcher=FakeTableFetcher(fetcher.blobs),
+            zip_reader=RemoteZipReader(transport=MemoryRangeTransport(fetcher.blobs)),
+            max_report_entry_bytes=512,
+        )
+        with pytest.raises(ComparativeBundleUnavailable, match="admission limit"):
+            strict_store.get_orthogroup_selection("p-vivax", "OG000001")
+
+    def test_store_index_lru_failure_ttl_single_flight_and_cache_immutability(
+        self,
+    ) -> None:
+        import threading
+
+        now = [50.0]
+        catalog, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+        tf = FakeTableFetcher(fetcher.blobs)
+        pv_sel_url = next(
+            f.url for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
+        )
+        tf.broken.add(pv_sel_url)
+
+        store = ComparativeBundleStore(
+            catalog,
+            table_fetcher=tf,
+            zip_reader=RemoteZipReader(transport=MemoryRangeTransport(fetcher.blobs)),
+            max_cached_indexes=1,
+            failure_ttl=30.0,
+            clock=lambda: now[0],
+        )
+
+        # Index failure caches within TTL, then recovers after TTL expiry.
+        with pytest.raises(ComparativeBundleUnavailable):
+            store.list_orthogroups("p-vivax")
+        calls_after_fail = len(tf.calls)
+        with pytest.raises(ComparativeBundleUnavailable):
+            store.list_orthogroups("p-vivax")
+        assert len(tf.calls) == calls_after_fail
+
+        tf.broken.clear()
+        now[0] += 31.0
+        assert store.list_orthogroups("p-vivax") is not None
+
+        # 1-slot index LRU evicts p-vivax when plasmodium-genus loads.
+        assert store.list_orthogroups("plasmodium-genus") is not None
+        calls_before_evict_reload = len(tf.calls)
+        assert store.list_orthogroups("p-vivax") is not None
+        assert len(tf.calls) == calls_before_evict_reload + 2
+
+        # Concurrent single-flight report load runs ZIP read once.
+        gate = threading.Barrier(4)
+        results: List[str] = []
+        rt = MemoryRangeTransport(fetcher.blobs)
+        conc_store = ComparativeBundleStore(
+            catalog,
+            table_fetcher=FakeTableFetcher(fetcher.blobs),
+            zip_reader=RemoteZipReader(transport=rt),
+        )
+
+        def worker() -> None:
+            gate.wait()
+            rep = conc_store.get_orthogroup_selection("p-vivax", "OG000001")
+            assert rep is not None
+            results.append(rep.bundle_id)
+
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+        assert len(results) == 4
+        # 1 tail/CD fetch + 1 entry fetch across all 4 concurrent callers.
+        assert len(rt.calls) == 2
+
+        # Cross-request cache immutability on no-reference genus panel:
+        # gene selection sets focal gene + alternatives without mutating base report.
+        uid_shared = gene_uid(PVP01, "PVP01_0104700")
+        gene_rep = conc_store.get_gene_selection(
+            uid_shared, panel_id="plasmodium-genus"
+        )
+        assert gene_rep is not None
+        assert gene_rep.assembly == PVP01
+        assert gene_rep.locus_tag == "PVP01_0104700"
+        assert gene_rep.alternatives
+
+        og_rep = conc_store.get_orthogroup_selection("plasmodium-genus", "OG_GENUS_1")
+        assert og_rep is not None
+        assert og_rep.assembly is None
+        assert og_rep.locus_tag is None
+        assert og_rep.gene_uid is None
+        assert og_rep.alternatives == []

@@ -15,7 +15,6 @@ import logging
 import re
 import threading
 import time
-from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Protocol, Set, Tuple
 from uuid import UUID
@@ -44,6 +43,8 @@ from app.services.comparative_tables import (
     TableFetcher,
     build_comparative_selection_report,
     build_panel_index,
+    estimate_index_memory_bytes,
+    estimate_report_memory_bytes,
     hydrate_member_gene,
     safe_name,
 )
@@ -56,11 +57,16 @@ from app.services.remote_zip import (
     RemoteZipReader,
     gunzip_bounded,
 )
+from app.services.single_flight_cache import SingleFlightLruCache
 
 logger = logging.getLogger(__name__)
 
 MAX_CACHED_INDEXES = 32
+MAX_CACHED_INDEX_BYTES = 256 * 1024 * 1024
 MAX_CACHED_REPORTS = 256
+MAX_CACHED_REPORT_BYTES = 256 * 1024 * 1024
+MAX_REPORT_ENTRY_BYTES = 64 * 1024 * 1024
+MAX_CONCURRENT_BUNDLE_LOADS = 16
 FAILURE_TTL = 60.0
 
 # Narrower taxonomic scopes take precedence when a gene belongs to multiple
@@ -203,7 +209,11 @@ class ComparativeBundleStore:
         zip_reader: Optional[RemoteZipReader] = None,
         producer: str = COMPARATIVE_SELECTION_PRODUCER,
         max_cached_indexes: int = MAX_CACHED_INDEXES,
+        max_cached_index_bytes: int = MAX_CACHED_INDEX_BYTES,
         max_cached_reports: int = MAX_CACHED_REPORTS,
+        max_cached_report_bytes: int = MAX_CACHED_REPORT_BYTES,
+        max_report_entry_bytes: int = MAX_REPORT_ENTRY_BYTES,
+        max_concurrent_loads: int = MAX_CONCURRENT_BUNDLE_LOADS,
         failure_ttl: float = FAILURE_TTL,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -211,25 +221,33 @@ class ComparativeBundleStore:
         self._table_fetcher: TableFetcher = table_fetcher or GalaxyTableFetcher()
         self._zip_reader: RemoteZipReader = zip_reader or RemoteZipReader()
         self._producer = producer
-        self._max_cached_indexes = max(1, max_cached_indexes)
-        self._max_cached_reports = max(1, max_cached_reports)
-        self._failure_ttl = failure_ttl
-        self._clock = clock
 
-        self._indexes: "OrderedDict[str, PanelComparativeIndex]" = OrderedDict()
-        self._index_cache_lock = threading.Lock()
-        self._index_failed: Dict[str, Tuple[float, str]] = {}
-        self._index_locks: Dict[str, threading.Lock] = {}
-        self._index_locks_lock = threading.Lock()
+        self._index_cache: SingleFlightLruCache[
+            str, PanelComparativeIndex, ComparativeBundleUnavailable
+        ] = SingleFlightLruCache(
+            max_entries=max_cached_indexes,
+            max_bytes=max_cached_index_bytes,
+            max_concurrent_loads=max_concurrent_loads,
+            error_cls=ComparativeBundleUnavailable,
+            failure_ttl=failure_ttl,
+            weigh=estimate_index_memory_bytes,
+            clock=clock,
+        )
 
         # Keyed by (bundle_id, orthogroup_id); stores the base orthogroup report
         # before overlaying request-specific focal gene / catalog flags / alternatives.
-        self._reports: "OrderedDict[Tuple[str, str], HyphaeonSelectionReport]" = (
-            OrderedDict()
+        self._report_cache: SingleFlightLruCache[
+            Tuple[str, str], HyphaeonSelectionReport, ComparativeBundleUnavailable
+        ] = SingleFlightLruCache(
+            max_entries=max_cached_reports,
+            max_bytes=max_cached_report_bytes,
+            max_entry_bytes=max_report_entry_bytes,
+            max_concurrent_loads=max_concurrent_loads,
+            error_cls=ComparativeBundleUnavailable,
+            failure_ttl=0.0,
+            weigh=estimate_report_memory_bytes,
+            clock=clock,
         )
-        self._report_cache_lock = threading.Lock()
-        self._report_locks: Dict[Tuple[str, str], threading.Lock] = {}
-        self._report_locks_lock = threading.Lock()
 
         self._stop = threading.Event()
         self._warmer: Optional[threading.Thread] = None
@@ -272,46 +290,6 @@ class ComparativeBundleStore:
                     exc,
                 )
 
-    def _index_lock(self, bundle_id: str) -> threading.Lock:
-        with self._index_locks_lock:
-            return self._index_locks.setdefault(bundle_id, threading.Lock())
-
-    def _report_lock(self, key: Tuple[str, str]) -> threading.Lock:
-        with self._report_locks_lock:
-            return self._report_locks.setdefault(key, threading.Lock())
-
-    def _get_cached_index(self, bundle_id: str) -> Optional[PanelComparativeIndex]:
-        with self._index_cache_lock:
-            idx = self._indexes.get(bundle_id)
-            if idx is not None:
-                self._indexes.move_to_end(bundle_id)
-            return idx
-
-    def _put_cached_index(self, bundle_id: str, index: PanelComparativeIndex) -> None:
-        with self._index_cache_lock:
-            self._indexes[bundle_id] = index
-            self._indexes.move_to_end(bundle_id)
-            while len(self._indexes) > self._max_cached_indexes:
-                self._indexes.popitem(last=False)
-
-    def _get_cached_report(
-        self, key: Tuple[str, str]
-    ) -> Optional[HyphaeonSelectionReport]:
-        with self._report_cache_lock:
-            report = self._reports.get(key)
-            if report is not None:
-                self._reports.move_to_end(key)
-            return report
-
-    def _put_cached_report(
-        self, key: Tuple[str, str], report: HyphaeonSelectionReport
-    ) -> None:
-        with self._report_cache_lock:
-            self._reports[key] = report
-            self._reports.move_to_end(key)
-            while len(self._reports) > self._max_cached_reports:
-                self._reports.popitem(last=False)
-
     def _panel_title(self, panel_id: str) -> str:
         definition = self._catalog.panel_definition(panel_id)
         return definition.title if definition is not None else panel_id
@@ -341,27 +319,14 @@ class ComparativeBundleStore:
         return self._catalog.panel_latest(panel_id, self._producer)
 
     def _get_index(self, manifest: BundleManifest) -> PanelComparativeIndex:
-        bundle_id = manifest.bundle_id
-        cached = self._get_cached_index(bundle_id)
-        if cached is not None:
-            return cached
-        with self._index_lock(bundle_id):
-            cached = self._get_cached_index(bundle_id)
-            if cached is not None:
-                return cached
-            failed = self._index_failed.get(bundle_id)
-            if failed is not None and self._clock() - failed[0] < self._failure_ttl:
-                raise ComparativeBundleUnavailable(failed[1])
-            try:
-                index = self._load_index(manifest)
-            except ComparativeBundleUnavailable as exc:
-                reason = f"bundle {bundle_id}: {exc}"
-                self._index_failed[bundle_id] = (self._clock(), reason)
-                logger.error("Comparative panel index unavailable: %s", reason)
-                raise ComparativeBundleUnavailable(reason) from exc
-            self._index_failed.pop(bundle_id, None)
-            self._put_cached_index(bundle_id, index)
-            return index
+        return self._index_cache.get_or_load(
+            manifest.bundle_id,
+            lambda: self._load_index(manifest),
+            format_error=lambda key, exc: f"bundle {key}: {exc}",
+            on_error=lambda reason: logger.error(
+                "Comparative panel index unavailable: %s", reason
+            ),
+        )
 
     def _load_index(self, manifest: BundleManifest) -> PanelComparativeIndex:
         sel_file = _find_role(manifest, GENE_SELECTION_TABLE_ROLE)
@@ -455,13 +420,8 @@ class ComparativeBundleStore:
         if og is None:
             return None
         key = (manifest.bundle_id, og_id)
-        cached = self._get_cached_report(key)
-        if cached is not None:
-            return cached
-        with self._report_lock(key):
-            cached = self._get_cached_report(key)
-            if cached is not None:
-                return cached
+
+        def _fetch_report() -> HyphaeonSelectionReport:
             archive = self._archive_file(manifest)
             try:
                 zip_index = self._zip_reader.get_index(
@@ -482,14 +442,14 @@ class ComparativeBundleStore:
                     max_uncompressed_bytes=MAX_DRAWER_COMPRESSED_BYTES,
                 )
                 json_bytes = gunzip_bounded(gz_bytes, MAX_DRAWER_JSON_BYTES)
-            except RemoteZipEntryNotFound:
-                return None
+            except RemoteZipEntryNotFound as exc:
+                raise ComparativeMemberNotFound(str(exc)) from exc
             except RemoteZipError as exc:
                 raise ComparativeBundleUnavailable(str(exc)) from exc
             msa_logical = _resolve_msa_member(zip_index, prefix, og_id)
             panel = manifest.subject.panel
             assert panel is not None
-            report = build_comparative_selection_report(
+            return build_comparative_selection_report(
                 manifest,
                 self._panel_title(panel.panel_id),
                 og,
@@ -497,8 +457,11 @@ class ComparativeBundleStore:
                 report_member_path=logical_json,
                 msa_member_path=msa_logical,
             )
-            self._put_cached_report(key, report)
-            return report
+
+        try:
+            return self._report_cache.get_or_load(key, _fetch_report)
+        except ComparativeMemberNotFound:
+            return None
 
     def _overlay_request_context(
         self,
