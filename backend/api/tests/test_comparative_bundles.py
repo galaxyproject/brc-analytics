@@ -1206,3 +1206,62 @@ class TestComparativePanelEndpoints:
         assert res_pinned is not None
         assert res_pinned.panel_id == "plasmodium-genus"
         gate.set()
+
+    def test_rejects_dotdot_orthogroup_id_and_non_comparative_member_404(self) -> None:
+        catalog, store, _, _, pv_manifest, _ = _setup_two_panel_fixture()
+        gene_catalog = FakeGeneCatalog(set())
+        client = _make_client(catalog, store, gene_catalog)
+        uid_pvp = gene_uid(PVP01, "PVP01_0104700")
+
+        r_og = client.get("/api/v1/assets/panels/p-vivax/orthogroups/OG..1/selection")
+        assert r_og.status_code == 404
+        assert r_og.json()["detail"] == "Not an orthogroup id"
+
+        r_gene = client.get(f"/api/v1/genes/{uid_pvp}/selection?orthogroup=OG..1")
+        assert r_gene.status_code == 404
+        assert r_gene.json()["detail"] == "Not an orthogroup id"
+
+        # Existing panel bundle missing a comparative-bundle ZIP reports
+        # missing archive member rather than falsely claiming no such bundle.
+        no_zip = pv_manifest.model_copy(
+            update={
+                "bundle_id": "nozip-bundle-v1",
+                "files": [
+                    f for f in pv_manifest.files if f.role != COMPARATIVE_ARCHIVE_ROLE
+                ],
+            }
+        )
+        asm_bundle = pv_manifest.model_copy(
+            update={
+                "bundle_id": "asm-bundle-v1",
+                "subject": Subject(assembly=PVP01),
+            }
+        )
+        pv_panel = catalog.panel_definition("p-vivax")
+        assert pv_panel is not None
+        mixed_catalog = AssetCatalog(
+            [pv_manifest, no_zip, asm_bundle],
+            panels=PanelRegistry([pv_panel]),
+        )
+        mixed_client = _make_client(
+            mixed_catalog,
+            ComparativeBundleStore(
+                mixed_catalog,
+                table_fetcher=store._table_fetcher,
+                zip_reader=store._zip_reader,
+            ),
+            gene_catalog,
+        )
+
+        for bid in (no_zip.bundle_id, asm_bundle.bundle_id):
+            resp = mixed_client.get(
+                f"/api/v1/assets/files/bundles/{bid}/members/genes/OG000001.json.gz"
+            )
+            assert resp.status_code == 404
+            assert resp.json()["detail"] == "No such archive member"
+
+        unknown = mixed_client.get(
+            "/api/v1/assets/files/bundles/does-not-exist/members/genes/OG000001.json.gz"
+        )
+        assert unknown.status_code == 404
+        assert unknown.json()["detail"] == "No such bundle"

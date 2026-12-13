@@ -26,7 +26,6 @@ from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse, Response
-from pydantic import TypeAdapter, ValidationError
 
 from app.core.dependencies import (
     get_asset_catalog,
@@ -35,7 +34,16 @@ from app.core.dependencies import (
 )
 from app.models.asset_manifests import BundleManifest
 from app.models.asset_panels import PanelMember
-from app.models.asset_primitives import Accession, Filename, PanelRank, Slug
+from app.models.asset_primitives import (
+    ACCESSION_ADAPTER,
+    FILENAME_ADAPTER,
+    ORTHOGROUP_ID_ADAPTER,
+    SLUG_ADAPTER,
+    PanelRank,
+    is_valid_primitive,
+)
+from app.models.asset_primitives import ASSETS_PREFIX as ASSETS_PREFIX
+from app.models.asset_primitives import stable_file_url as stable_url
 from app.models.asset_responses import (
     AssemblyAssetsResponse,
     BundleResponse,
@@ -57,8 +65,6 @@ from app.services.comparative_bundles import (
 from app.services.comparative_tables import ComparativeBundleUnavailable
 from app.services.gene_catalog import GeneCatalogService
 
-ASSETS_PREFIX = "/api/v1/assets"
-
 # A bundle's content never changes, but where its files are served from can:
 # a day, not a year, so moving them off Galaxy later doesn't strand cached
 # redirects. Long enough that a viewer's range reads skip the resolver.
@@ -68,24 +74,11 @@ LATEST_CACHE = "public, max-age=300"
 
 # Bounded so a version can't be an arbitrarily long number.
 _VERSION = re.compile(r"[1-9][0-9]{0,8}")
-_OG_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 DEFAULT_ORTHOGROUP_LIMIT = 50
 MAX_ORTHOGROUP_LIMIT = 200
 MAX_ORTHOGROUP_QUERY_LENGTH = 128
 
-_accession = TypeAdapter(Accession)
-_slug = TypeAdapter(Slug)
-_filename = TypeAdapter(Filename)
-
 router = APIRouter()
-
-
-def _valid(adapter: TypeAdapter, value: str) -> bool:
-    try:
-        adapter.validate_python(value)
-    except ValidationError:
-        return False
-    return True
 
 
 def _not_found(detail: str) -> HTTPException:
@@ -93,14 +86,8 @@ def _not_found(detail: str) -> HTTPException:
 
 
 def _check_accession(accession: str) -> None:
-    if not _valid(_accession, accession):
+    if not is_valid_primitive(ACCESSION_ADAPTER, accession):
         raise _not_found("Not an assembly accession")
-
-
-def stable_url(bundle_id: str, filename: str) -> str:
-    """The stable resolver URL of a file in a bundle, relative to the
-    host."""
-    return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
 
 
 def _resolved_fields(manifest: BundleManifest) -> Dict[str, Any]:
@@ -266,7 +253,7 @@ def get_panel_assets(
     catalog: AssetCatalog = Depends(get_asset_catalog),
 ) -> PanelAssetsResponse:
     """Full curated panel metadata and every producer's published bundles."""
-    if not _valid(_slug, panel_id):
+    if not is_valid_primitive(SLUG_ADAPTER, panel_id):
         raise _not_found("Not a panel id")
     groups = catalog.panel_groups(panel_id)
     producers = _panel_producer_bundles(catalog, groups)
@@ -313,7 +300,7 @@ def list_panel_orthogroups(
     gene_catalog: GeneCatalogService = Depends(get_gene_catalog_service),
 ) -> PanelOrthogroupsResponse:
     """Paginated, filterable orthogroup table for a comparative panel."""
-    if not _valid(_slug, panel_id):
+    if not is_valid_primitive(SLUG_ADAPTER, panel_id):
         raise _not_found("Not a panel id")
     try:
         response = bundles.list_orthogroups(
@@ -351,9 +338,9 @@ def get_panel_orthogroup_selection(
     gene_catalog: GeneCatalogService = Depends(get_gene_catalog_service),
 ) -> HyphaeonSelectionReport:
     """Site-level HyphAeon selection report for one orthogroup of a panel."""
-    if not _valid(_slug, panel_id):
+    if not is_valid_primitive(SLUG_ADAPTER, panel_id):
         raise _not_found("Not a panel id")
-    if not _OG_ID.fullmatch(og_id):
+    if not is_valid_primitive(ORTHOGROUP_ID_ADAPTER, og_id):
         raise _not_found("Not an orthogroup id")
     try:
         report = bundles.get_orthogroup_selection(
@@ -391,7 +378,7 @@ def _redirect(
     cache_control: str,
 ) -> RedirectResponse:
     url = None
-    if manifest is not None and _valid(_filename, filename):
+    if manifest is not None and is_valid_primitive(FILENAME_ADAPTER, filename):
         url = catalog.file_url(manifest.bundle_id, filename)
     if url is None:
         raise _not_found("No such file")
@@ -408,7 +395,7 @@ def download_bundle_member(
     member_path: str,
     bundles: ComparativeBundleStore = Depends(get_comparative_bundles),
 ) -> Response:
-    """Stream one bounded, CRC32-verified entry from a comparative ZIP bundle."""
+    """Return one bounded, CRC32-verified entry from a comparative ZIP bundle."""
     try:
         download = bundles.get_bundle_member(bundle_id, member_path)
     except ComparativeMemberNotFound:
@@ -463,9 +450,12 @@ def _producer_bundle(
     version: Optional[str],
     other: Optional[str] = None,
 ) -> Optional[BundleManifest]:
-    if not (_valid(_accession, accession) and _valid(_slug, producer)):
+    if not (
+        is_valid_primitive(ACCESSION_ADAPTER, accession)
+        and is_valid_primitive(SLUG_ADAPTER, producer)
+    ):
         return None
-    if other is not None and not _valid(_accession, other):
+    if other is not None and not is_valid_primitive(ACCESSION_ADAPTER, other):
         return None
     return _select_version_bundle(
         version,
@@ -480,7 +470,10 @@ def _panel_producer_bundle(
     producer: str,
     version: Optional[str],
 ) -> Optional[BundleManifest]:
-    if not (_valid(_slug, panel_id) and _valid(_slug, producer)):
+    if not (
+        is_valid_primitive(SLUG_ADAPTER, panel_id)
+        and is_valid_primitive(SLUG_ADAPTER, producer)
+    ):
         return None
     return _select_version_bundle(
         version,

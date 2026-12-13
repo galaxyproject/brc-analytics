@@ -16,6 +16,8 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
+    TypeAdapter,
+    ValidationError,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
@@ -114,6 +116,20 @@ Filename = Annotated[
     Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$", max_length=128),
     AfterValidator(_check_filename),
 ]
+
+ACCESSION_ADAPTER: TypeAdapter[str] = TypeAdapter(Accession)
+SLUG_ADAPTER: TypeAdapter[str] = TypeAdapter(Slug)
+FILENAME_ADAPTER: TypeAdapter[str] = TypeAdapter(Filename)
+ORTHOGROUP_ID_ADAPTER: TypeAdapter[str] = TypeAdapter(OrthogroupId)
+
+
+def is_valid_primitive(adapter: TypeAdapter[str], value: str) -> bool:
+    """Return whether `value` satisfies a primitive TypeAdapter without echoing it."""
+    try:
+        adapter.validate_python(value)
+    except ValidationError:
+        return False
+    return True
 
 
 def _check_workflow_file(path: str) -> str:

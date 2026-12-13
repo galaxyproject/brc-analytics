@@ -1,18 +1,20 @@
 """Gene API: genes read from the gene snapshot, and BioNym's claims about them."""
 
-import re
 from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import TypeAdapter, ValidationError
 
 from app.core.dependencies import (
     get_bionym_graphs,
     get_comparative_bundles,
     get_gene_catalog_service,
 )
-from app.models.asset_primitives import Slug
+from app.models.asset_primitives import (
+    ORTHOGROUP_ID_ADAPTER,
+    SLUG_ADAPTER,
+    is_valid_primitive,
+)
 from app.models.genes import BionymClaims, BionymGraph, GeneResponse, GeneSearchResponse
 from app.models.selection import HyphaeonSelectionReport
 from app.services.bionym_graphs import BionymGraphStore
@@ -21,8 +23,6 @@ from app.services.comparative_tables import ComparativeBundleUnavailable
 from app.services.gene_catalog import GeneCatalogService
 
 router = APIRouter()
-_slug = TypeAdapter(Slug)
-_OG_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 DEFAULT_SEARCH_LIMIT = 10
 MAX_SEARCH_LIMIT = 50
@@ -152,12 +152,11 @@ def get_gene_selection(
     even while the snapshot is loading or when a member strain isn't in the
     gene snapshot yet.
     """
-    if panel is not None:
-        try:
-            _slug.validate_python(panel)
-        except ValidationError:
-            raise HTTPException(status_code=404, detail="Not a panel id") from None
-    if orthogroup is not None and not _OG_ID.fullmatch(orthogroup):
+    if panel is not None and not is_valid_primitive(SLUG_ADAPTER, panel):
+        raise HTTPException(status_code=404, detail="Not a panel id")
+    if orthogroup is not None and not is_valid_primitive(
+        ORTHOGROUP_ID_ADAPTER, orthogroup
+    ):
         raise HTTPException(status_code=404, detail="Not an orthogroup id")
     try:
         report = bundles.get_gene_selection(

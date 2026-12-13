@@ -157,10 +157,6 @@ class _CandidateMatch:
         )
 
 
-def _find_role(manifest: BundleManifest, role: str) -> Optional[BundleFile]:
-    return next((f for f in manifest.files if f.role == role), None)
-
-
 def _validate_logical_member_path(member_path: str) -> str:
     """Validate a caller-supplied archive-relative member path.
 
@@ -408,12 +404,12 @@ class ComparativeBundleStore:
         return index
 
     def _load_index(self, manifest: BundleManifest) -> PanelComparativeIndex:
-        sel_file = _find_role(manifest, GENE_SELECTION_TABLE_ROLE)
+        sel_file = manifest.file_for_role(GENE_SELECTION_TABLE_ROLE)
         if sel_file is None:
             raise ComparativeBundleUnavailable(
                 f"bundle has no {GENE_SELECTION_TABLE_ROLE} file"
             )
-        orth_file = _find_role(manifest, ORTHOLOG_TABLE_ROLE)
+        orth_file = manifest.file_for_role(ORTHOLOG_TABLE_ROLE)
         if orth_file is None:
             raise ComparativeBundleUnavailable(
                 f"bundle has no {ORTHOLOG_TABLE_ROLE} file"
@@ -432,17 +428,18 @@ class ComparativeBundleStore:
             orth_file.filename,
         )
 
-    def _archive_file(self, manifest: BundleManifest) -> BundleFile:
-        archive = _find_role(manifest, COMPARATIVE_ARCHIVE_ROLE)
-        if archive is None:
-            raise ComparativeBundleUnavailable(
-                f"bundle {manifest.bundle_id} has no {COMPARATIVE_ARCHIVE_ROLE} file"
-            )
+    def _open_archive(
+        self, bundle_id: str, archive: BundleFile
+    ) -> Tuple[RemoteZipIndex, str]:
         if archive.datatype != "zip" and not archive.filename.endswith(".zip"):
             raise ComparativeBundleUnavailable(
-                f"bundle {manifest.bundle_id} comparative archive must be a .zip file"
+                f"bundle {bundle_id} comparative archive must be a .zip file"
             )
-        return archive
+        try:
+            zip_index = self._zip_reader.get_index(bundle_id, archive.url, archive.size)
+        except RemoteZipError as exc:
+            raise ComparativeBundleUnavailable(str(exc)) from exc
+        return zip_index, _detect_archive_prefix(zip_index)
 
     def list_orthogroups(
         self,
@@ -502,14 +499,13 @@ class ComparativeBundleStore:
         key = (manifest.bundle_id, og_id)
 
         def _fetch_report() -> HyphaeonSelectionReport:
-            archive = self._archive_file(manifest)
-            try:
-                zip_index = self._zip_reader.get_index(
-                    manifest.bundle_id, archive.url, archive.size
+            archive = manifest.file_for_role(COMPARATIVE_ARCHIVE_ROLE)
+            if archive is None:
+                raise ComparativeBundleUnavailable(
+                    f"bundle {manifest.bundle_id} has no "
+                    f"{COMPARATIVE_ARCHIVE_ROLE} file"
                 )
-            except RemoteZipError as exc:
-                raise ComparativeBundleUnavailable(str(exc)) from exc
-            prefix = _detect_archive_prefix(zip_index)
+            zip_index, prefix = self._open_archive(manifest.bundle_id, archive)
             logical_json = f"genes/{safe_name(og_id)}.json.gz"
             zip_member = f"{prefix}{logical_json}"
             try:
@@ -741,20 +737,14 @@ class ComparativeBundleStore:
         """Read and verify one bounded file from a comparative bundle's ZIP."""
         logical = _validate_logical_member_path(member_path)
         manifest = self._catalog.bundle(bundle_id)
-        if manifest is None or manifest.subject.panel is None:
+        if manifest is None:
             return None
-        archive = _find_role(manifest, COMPARATIVE_ARCHIVE_ROLE)
+        if manifest.subject.panel is None:
+            raise ComparativeMemberNotFound("Bundle is not a comparative panel")
+        archive = manifest.file_for_role(COMPARATIVE_ARCHIVE_ROLE)
         if archive is None:
-            return None
-        if archive.datatype != "zip" and not archive.filename.endswith(".zip"):
-            raise ComparativeBundleUnavailable(
-                f"bundle {bundle_id} comparative archive must be a .zip file"
-            )
-        try:
-            zip_index = self._zip_reader.get_index(bundle_id, archive.url, archive.size)
-        except RemoteZipError as exc:
-            raise ComparativeBundleUnavailable(str(exc)) from exc
-        prefix = _detect_archive_prefix(zip_index)
+            raise ComparativeMemberNotFound("Bundle has no comparative archive")
+        _, prefix = self._open_archive(bundle_id, archive)
         zip_member = f"{prefix}{logical}"
         try:
             content = self._zip_reader.read_entry(
