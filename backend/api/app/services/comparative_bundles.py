@@ -36,7 +36,6 @@ from app.services.comparative_tables import (
     MAX_DRAWER_JSON_BYTES,
     ORTHOLOG_TABLE_ROLE,
     ComparativeBundleUnavailable,
-    ComparativeMemberNotFound,
     GalaxyTableFetcher,
     GeneOrthogroupHit,
     IndexedMemberGene,
@@ -61,6 +60,11 @@ from app.services.remote_zip import (
 from app.services.single_flight_cache import SingleFlightLruCache
 
 logger = logging.getLogger(__name__)
+
+
+class ComparativeMemberNotFound(KeyError):
+    """The requested archive member or orthogroup does not exist in the bundle."""
+
 
 MAX_CACHED_INDEXES = 32
 MAX_CACHED_INDEX_BYTES = 256 * 1024 * 1024

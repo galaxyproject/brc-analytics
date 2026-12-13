@@ -547,7 +547,7 @@ def upstream_role_file(
     """The published file on upstream matching role, or None if missing."""
     if role is None:
         return None
-    return next((f for f in upstream.files if f.role == role), None)
+    return upstream.file_for_role(role)
 
 
 def matches_upstream_digest(file: BundleFile, recorded: RecipeInput) -> bool:

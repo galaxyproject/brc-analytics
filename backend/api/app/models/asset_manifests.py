@@ -366,6 +366,10 @@ class BundleManifest(_Record):
                 )
         return self
 
+    def file_for_role(self, role: str) -> Optional[BundleFile]:
+        """Published file matching `role`, or None if absent."""
+        return next((f for f in self.files if f.role == role), None)
+
     def published(self) -> Iterator[Union[BundleFile, BundleIndexFile]]:
         """Every file the bundle publishes, each followed by its index if it
         has one, and the RO-Crate last."""

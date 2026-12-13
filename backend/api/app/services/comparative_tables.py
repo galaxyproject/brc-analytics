@@ -15,7 +15,7 @@ import io
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Set, Tuple
 from uuid import UUID
 
@@ -29,12 +29,15 @@ from pydantic import (
 )
 
 from app.models.asset_manifests import BundleManifest
-from app.models.asset_primitives import gene_uid
+from app.models.asset_primitives import (
+    FiniteFloat,
+    bundle_member_url,
+    gene_uid,
+    stable_file_url,
+)
 from app.models.selection import (
     HyphaeonDownloads,
-    HyphaeonDrivingSpecies,
     HyphaeonSelectionReport,
-    HyphaeonSelectionTiming,
     HyphaeonSite,
     HyphaeonSiteAttribution,
     OrthogroupMemberGene,
@@ -47,8 +50,6 @@ from app.services.asset_galaxy import (
     AnonymousClient,
 )
 from app.services.compression import DecompressionError, gunzip_bounded
-
-ASSETS_PREFIX = "/api/v1/assets"
 
 COMPARATIVE_SELECTION_PRODUCER = "selection-hyphaeon"
 COMPARATIVE_ARCHIVE_ROLE = "comparative-bundle"
@@ -78,10 +79,6 @@ _ISOFORM_SUFFIX_RE = re.compile(r"^([^.]+(?:\.[^.]+){2,}|[^.]+)\.(\d{1,2})$")
 
 class ComparativeBundleUnavailable(RuntimeError):
     """A comparative bundle's tables or archive couldn't be fetched or verified."""
-
-
-class ComparativeMemberNotFound(KeyError):
-    """The requested archive member or orthogroup does not exist in the bundle."""
 
 
 class TableFetcher(Protocol):
@@ -148,7 +145,7 @@ def normalize_locus_tag(raw_id: str) -> str:
     return normalize_gene_id(base_gene_id(raw_id))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class IndexedMemberGene:
     """One member gene resolved from an ortholog table cell and panel snapshot."""
 
@@ -158,7 +155,7 @@ class IndexedMemberGene:
     taxon: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class IndexedOrthogroup:
     """One orthogroup row from gene_selection.tsv joined with ortholog members."""
 
@@ -186,26 +183,11 @@ class IndexedOrthogroup:
     def to_summary(
         self, present_uids: Optional[Set[UUID]] = None
     ) -> PanelOrthogroupSummary:
+        scalar = {
+            f.name: getattr(self, f.name) for f in fields(self) if f.name != "members"
+        }
         return PanelOrthogroupSummary(
-            orthogroup_id=self.orthogroup_id,
-            orthogroup_class=self.orthogroup_class,
-            ref_gene_id=self.ref_gene_id,
-            chrom=self.chrom,
-            start=self.start,
-            end=self.end,
-            strand=self.strand,
-            n_strains=self.n_strains,
-            max_copies=self.max_copies,
-            clique=self.clique,
-            density=self.density,
-            codon_count=self.codon_count,
-            selected_sites_nominal05=self.selected_sites_nominal05,
-            selected_sites_fdr10=self.selected_sites_fdr10,
-            epistatic_sectors_count=self.epistatic_sectors_count,
-            escape_hatch_codons_count=self.escape_hatch_codons_count,
-            mean_intrinsic_plasticity=self.mean_intrinsic_plasticity,
-            primary_split_eigengap=self.primary_split_eigengap,
-            dominant_epoch=self.dominant_epoch,
+            **scalar,
             member_genes=[hydrate_member_gene(m, present_uids) for m in self.members],
         )
 
@@ -418,33 +400,13 @@ def _parse_ortholog_members(
     return members_by_og
 
 
-def build_panel_index(
-    manifest: BundleManifest,
-    gene_selection_raw: bytes,
-    gene_selection_filename: str,
-    ortholog_raw: bytes,
-    ortholog_filename: str,
+def _parse_selection_rows(
+    sel_text: str,
+    members_by_og: Dict[str, Tuple[IndexedMemberGene, ...]],
     *,
-    max_rows: int = MAX_INDEXED_ORTHOGROUPS,
-    max_table_uncompressed: int = MAX_TABLE_UNCOMPRESSED_BYTES,
-    max_field_bytes: int = MAX_TSV_FIELD_BYTES,
-) -> PanelComparativeIndex:
-    """Build an in-memory PanelComparativeIndex from verified table bytes."""
-    panel = manifest.subject.panel
-    if panel is None:
-        raise ComparativeBundleUnavailable(
-            f"bundle {manifest.bundle_id} has no panel subject"
-        )
-    sel_text = _decode_table_text(
-        gene_selection_raw, gene_selection_filename, max_table_uncompressed
-    )
-    orth_text = _decode_table_text(
-        ortholog_raw, ortholog_filename, max_table_uncompressed
-    )
-    members_by_og = _parse_ortholog_members(
-        manifest, orth_text, max_rows=max_rows, max_field_bytes=max_field_bytes
-    )
-
+    max_rows: int,
+    max_field_bytes: int,
+) -> Tuple[List[IndexedOrthogroup], Tuple[str, ...]]:
     sel_fields, sel_rows = _open_tsv_reader(
         sel_text, "gene selection table", max_field_bytes=max_field_bytes
     )
@@ -522,8 +484,12 @@ def build_panel_index(
             r.orthogroup_id,
         )
     )
-    by_og_id = {r.orthogroup_id: r for r in rows}
+    return rows, tuple(sorted(classes))
 
+
+def _index_gene_hits(
+    rows: Iterable[IndexedOrthogroup],
+) -> Dict[UUID, Tuple[GeneOrthogroupHit, ...]]:
     # Only index gene memberships for OGs that actually have selection rows, so
     # gene lookups never match an unanalyzed OG.
     hits_acc: Dict[UUID, List[GeneOrthogroupHit]] = {}
@@ -536,83 +502,68 @@ def build_panel_index(
                     member=member,
                 )
             )
-    gene_to_hits = {
+    return {
         uid: tuple(sorted(hits, key=lambda h: (h.orthogroup_id, h.member.locus_tag)))
         for uid, hits in hits_acc.items()
     }
 
+
+def build_panel_index(
+    manifest: BundleManifest,
+    gene_selection_raw: bytes,
+    gene_selection_filename: str,
+    ortholog_raw: bytes,
+    ortholog_filename: str,
+    *,
+    max_rows: int = MAX_INDEXED_ORTHOGROUPS,
+    max_table_uncompressed: int = MAX_TABLE_UNCOMPRESSED_BYTES,
+    max_field_bytes: int = MAX_TSV_FIELD_BYTES,
+) -> PanelComparativeIndex:
+    """Build an in-memory PanelComparativeIndex from verified table bytes."""
+    panel = manifest.subject.panel
+    if panel is None:
+        raise ComparativeBundleUnavailable(
+            f"bundle {manifest.bundle_id} has no panel subject"
+        )
+    sel_text = _decode_table_text(
+        gene_selection_raw, gene_selection_filename, max_table_uncompressed
+    )
+    orth_text = _decode_table_text(
+        ortholog_raw, ortholog_filename, max_table_uncompressed
+    )
+    members_by_og = _parse_ortholog_members(
+        manifest, orth_text, max_rows=max_rows, max_field_bytes=max_field_bytes
+    )
+    rows, available_classes = _parse_selection_rows(
+        sel_text, members_by_og, max_rows=max_rows, max_field_bytes=max_field_bytes
+    )
     return PanelComparativeIndex(
         bundle_id=manifest.bundle_id,
         panel_id=panel.panel_id,
         orthogroups=tuple(rows),
-        by_og_id=by_og_id,
-        gene_to_hits=gene_to_hits,
-        available_classes=tuple(sorted(classes)),
+        by_og_id={r.orthogroup_id: r for r in rows},
+        gene_to_hits=_index_gene_hits(rows),
+        available_classes=available_classes,
     )
 
 
-# ---------------------------------------------------------------------------
-# Per-OG drawer payload adapter (genes/{og}.json.gz -> HyphaeonSelectionReport)
-# ---------------------------------------------------------------------------
-
-
-class _RawModel(BaseModel):
-    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
-
-
-class _RawSite(_RawModel):
-    site: StrictInt = Field(ge=1)
-    hyphaeon_lrt: float = Field(ge=0.0)
-    p_value: float = Field(ge=0.0, le=1.0)
-    q_value: float = Field(ge=0.0, le=1.0)
-    is_invariable: StrictBool = False
-
-
-class _RawDrivingSpecies(_RawModel):
-    taxon: str
-    taxon_index: StrictInt = Field(ge=0)
-    observed_codon: str
-    observed_aa: str
-    consensus_codon: str
-    consensus_aa: str
-    delta_lrt: float
-    pct_signal_explained: float
-    mean_patristic_depth: Optional[float] = None
-
-
-class _RawSelectionTiming(_RawModel):
-    evolutionary_epoch: str
-    mode_of_adaptation: str
-    weighted_patristic_depth: Optional[float] = None
-    tree_depth_ratio: Optional[float] = None
-
-
-class _RawSiteAttribution(_RawModel):
-    site_0indexed: StrictInt = Field(ge=0)
-    site_1indexed: StrictInt = Field(ge=1)
-    predicted_lrt: float = Field(ge=0.0)
-    consensus_codon: str
-    consensus_aa: str
-    num_mutated_taxa: StrictInt = Field(ge=0)
-    driving_species: Optional[List[_RawDrivingSpecies]] = None
-    when_selection_occurred: Optional[_RawSelectionTiming] = None
-
-
-class _RawDrawerPayload(_RawModel):
+class _RawDrawerPayload(BaseModel):
     """Combined MEME + epistasis + splits drawer JSON emitted by
     selection_hyphaeon (hyphaeon_bundle.py)."""
+
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
     orthogroupId: Optional[str] = None
     refGeneId: Optional[str] = None
     focalTaxon: Optional[str] = None
     taxa_count: Optional[StrictInt] = Field(default=None, ge=0)
     codon_count: Optional[StrictInt] = Field(default=None, ge=0)
-    runtime_sec: Optional[float] = Field(default=None, ge=0.0)
+    runtime_sec: Optional[FiniteFloat] = Field(default=None, ge=0.0)
     filter_enabled: Optional[StrictBool] = None
     artifacts_masked: Optional[List[Dict[str, Any]]] = None
     attribution_enabled: Optional[StrictBool] = None
-    attributions: Optional[Dict[str, _RawSiteAttribution]] = None
-    sites: List[_RawSite]
+    attributions: Optional[Dict[str, HyphaeonSiteAttribution]] = None
+    sites: List[HyphaeonSite]
     epistasis_edges: Optional[List[Dict[str, Any]]] = None
     epistasis_sectors: Optional[List[Dict[str, Any]]] = None
     splits: Optional[Dict[str, Any]] = None
@@ -622,24 +573,85 @@ def _reject_nonfinite(constant: str) -> Any:
     raise ValueError(f"non-finite JSON constant: {constant}")
 
 
-def _finite(value: float, label: str) -> float:
-    if isinstance(value, bool) or not math.isfinite(value):
-        raise ValueError(f"{label} must be finite, got {value!r}")
-    return float(value)
+def _parse_drawer_payload(drawer_json_bytes: bytes, og_id: str) -> _RawDrawerPayload:
+    try:
+        raw_obj = json.loads(
+            drawer_json_bytes.decode("utf-8"), parse_constant=_reject_nonfinite
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ComparativeBundleUnavailable(
+            f"invalid drawer JSON for {og_id}: {exc}"
+        ) from exc
+    if not isinstance(raw_obj, dict):
+        raise ComparativeBundleUnavailable(
+            f"drawer payload for {og_id} must be a JSON object"
+        )
+    try:
+        parsed = _RawDrawerPayload.model_validate(raw_obj)
+    except ValidationError as exc:
+        raise ComparativeBundleUnavailable(
+            f"drawer payload for {og_id} failed validation: {exc}"
+        ) from exc
+    if parsed.orthogroupId is not None and parsed.orthogroupId != og_id:
+        raise ComparativeBundleUnavailable(
+            f"drawer orthogroupId {parsed.orthogroupId!r} does not match "
+            f"requested {og_id!r}"
+        )
+    if parsed.codon_count is not None and len(parsed.sites) != parsed.codon_count:
+        raise ComparativeBundleUnavailable(
+            f"drawer codon_count is {parsed.codon_count}, "
+            f"but sites has {len(parsed.sites)}"
+        )
+    if len(parsed.sites) > MAX_DRAWER_SITES:
+        raise ComparativeBundleUnavailable(
+            f"drawer for {og_id} exceeds {MAX_DRAWER_SITES} sites"
+        )
+    return parsed
 
 
-def _optional_finite(value: Optional[float], label: str) -> Optional[float]:
-    if value is None:
-        return None
-    return _finite(value, label)
+def _resolve_focal_member(
+    og: IndexedOrthogroup,
+    reference_assembly: Optional[str],
+    focal_member: Optional[IndexedMemberGene],
+) -> Optional[IndexedMemberGene]:
+    if focal_member is not None or reference_assembly is None:
+        return focal_member
+    if og.ref_gene_id is not None:
+        normalized_ref = normalize_locus_tag(og.ref_gene_id)
+        matched = next(
+            (
+                m
+                for m in og.members
+                if m.assembly == reference_assembly
+                and m.locus_tag in {og.ref_gene_id, normalized_ref}
+            ),
+            None,
+        )
+        if matched is not None:
+            return matched
+    return next((m for m in og.members if m.assembly == reference_assembly), None)
 
 
-def _member_download_url(bundle_id: str, member_rel_path: str) -> str:
-    return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/members/{member_rel_path}"
-
-
-def _stable_file_url(bundle_id: str, filename: str) -> str:
-    return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
+def _build_downloads(
+    manifest: BundleManifest,
+    report_member_path: str,
+    msa_member_path: Optional[str],
+) -> HyphaeonDownloads:
+    table_file = manifest.file_for_role(GENE_SELECTION_TABLE_ROLE)
+    return HyphaeonDownloads(
+        report_json=bundle_member_url(manifest.bundle_id, report_member_path),
+        report_csv=(
+            stable_file_url(manifest.bundle_id, table_file.filename)
+            if table_file is not None
+            else None
+        ),
+        msa_fasta=(
+            bundle_member_url(manifest.bundle_id, msa_member_path)
+            if msa_member_path is not None
+            else None
+        ),
+        ro_crate=stable_file_url(manifest.bundle_id, manifest.ro_crate.filename),
+    )
 
 
 def estimate_index_memory_bytes(index: PanelComparativeIndex) -> int:
@@ -683,128 +695,11 @@ def build_comparative_selection_report(
         raise ComparativeBundleUnavailable(
             f"bundle {manifest.bundle_id} has no panel subject"
         )
-    try:
-        raw_obj = json.loads(
-            drawer_json_bytes.decode("utf-8"), parse_constant=_reject_nonfinite
-        )
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
-        raise ComparativeBundleUnavailable(
-            f"invalid drawer JSON for {og.orthogroup_id}: {exc}"
-        ) from exc
-    if not isinstance(raw_obj, dict):
-        raise ComparativeBundleUnavailable(
-            f"drawer payload for {og.orthogroup_id} must be a JSON object"
-        )
-    try:
-        parsed = _RawDrawerPayload.model_validate(raw_obj)
-    except ValidationError as exc:
-        raise ComparativeBundleUnavailable(
-            f"drawer payload for {og.orthogroup_id} failed validation: {exc}"
-        ) from exc
-    if parsed.orthogroupId is not None and parsed.orthogroupId != og.orthogroup_id:
-        raise ComparativeBundleUnavailable(
-            f"drawer orthogroupId {parsed.orthogroupId!r} does not match "
-            f"requested {og.orthogroup_id!r}"
-        )
-    if parsed.codon_count is not None and len(parsed.sites) != parsed.codon_count:
-        raise ComparativeBundleUnavailable(
-            f"drawer codon_count is {parsed.codon_count}, "
-            f"but sites has {len(parsed.sites)}"
-        )
-    if len(parsed.sites) > MAX_DRAWER_SITES:
-        raise ComparativeBundleUnavailable(
-            f"drawer for {og.orthogroup_id} exceeds {MAX_DRAWER_SITES} sites"
-        )
-
-    sites = [
-        HyphaeonSite(
-            site=s.site,
-            hyphaeon_lrt=_finite(s.hyphaeon_lrt, "hyphaeon_lrt"),
-            p_value=_finite(s.p_value, "p_value"),
-            q_value=_finite(s.q_value, "q_value"),
-            is_invariable=s.is_invariable,
-        )
-        for s in parsed.sites
-    ]
-    attributions: Dict[str, HyphaeonSiteAttribution] = {}
-    for key, attr in (parsed.attributions or {}).items():
-        timing = None
-        if attr.when_selection_occurred is not None:
-            t = attr.when_selection_occurred
-            timing = HyphaeonSelectionTiming(
-                evolutionary_epoch=t.evolutionary_epoch,
-                mode_of_adaptation=t.mode_of_adaptation,
-                weighted_patristic_depth=_optional_finite(
-                    t.weighted_patristic_depth, "weighted_patristic_depth"
-                ),
-                tree_depth_ratio=_optional_finite(
-                    t.tree_depth_ratio, "tree_depth_ratio"
-                ),
-            )
-        attributions[key] = HyphaeonSiteAttribution(
-            site_0indexed=attr.site_0indexed,
-            site_1indexed=attr.site_1indexed,
-            predicted_lrt=_finite(attr.predicted_lrt, "predicted_lrt"),
-            consensus_codon=attr.consensus_codon,
-            consensus_aa=attr.consensus_aa,
-            num_mutated_taxa=attr.num_mutated_taxa,
-            driving_species=[
-                HyphaeonDrivingSpecies(
-                    taxon=sp.taxon,
-                    taxon_index=sp.taxon_index,
-                    observed_codon=sp.observed_codon,
-                    observed_aa=sp.observed_aa,
-                    consensus_codon=sp.consensus_codon,
-                    consensus_aa=sp.consensus_aa,
-                    delta_lrt=_finite(sp.delta_lrt, "delta_lrt"),
-                    pct_signal_explained=_finite(
-                        sp.pct_signal_explained, "pct_signal_explained"
-                    ),
-                    mean_patristic_depth=_optional_finite(
-                        sp.mean_patristic_depth, "mean_patristic_depth"
-                    ),
-                )
-                for sp in (attr.driving_species or [])
-            ],
-            when_selection_occurred=timing,
-        )
-
-    resolved_focal = focal_member
-    if resolved_focal is None and panel.reference_assembly is not None:
-        if og.ref_gene_id is not None:
-            normalized_ref = normalize_locus_tag(og.ref_gene_id)
-            resolved_focal = next(
-                (
-                    m
-                    for m in og.members
-                    if m.assembly == panel.reference_assembly
-                    and m.locus_tag in {og.ref_gene_id, normalized_ref}
-                ),
-                None,
-            )
-        if resolved_focal is None:
-            resolved_focal = next(
-                (m for m in og.members if m.assembly == panel.reference_assembly),
-                None,
-            )
-
-    table_file = next(
-        (f for f in manifest.files if f.role == GENE_SELECTION_TABLE_ROLE), None
-    )
-    downloads = HyphaeonDownloads(
-        report_json=_member_download_url(manifest.bundle_id, report_member_path),
-        report_csv=(
-            _stable_file_url(manifest.bundle_id, table_file.filename)
-            if table_file is not None
-            else None
-        ),
-        msa_fasta=(
-            _member_download_url(manifest.bundle_id, msa_member_path)
-            if msa_member_path is not None
-            else None
-        ),
-        ro_crate=_stable_file_url(manifest.bundle_id, manifest.ro_crate.filename),
-    )
+    parsed = _parse_drawer_payload(drawer_json_bytes, og.orthogroup_id)
+    sites = list(parsed.sites)
+    attributions = dict(parsed.attributions or {})
+    resolved_focal = _resolve_focal_member(og, panel.reference_assembly, focal_member)
+    downloads = _build_downloads(manifest, report_member_path, msa_member_path)
 
     taxa_count = (
         parsed.taxa_count
@@ -824,7 +719,7 @@ def build_comparative_selection_report(
         properties=dict(manifest.properties or {}),
         taxa_count=taxa_count,
         codon_count=codon_count,
-        runtime_sec=_optional_finite(parsed.runtime_sec, "runtime_sec"),
+        runtime_sec=parsed.runtime_sec,
         filter_enabled=(
             parsed.filter_enabled
             if parsed.filter_enabled is not None

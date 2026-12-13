@@ -50,11 +50,11 @@ from app.models.asset_responses import (
 )
 from app.models.selection import HyphaeonSelectionReport, PanelOrthogroupsResponse
 from app.services.asset_catalog import AssetCatalog, PanelBundleGroup
-from app.services.comparative_bundles import ComparativeBundleStore
-from app.services.comparative_tables import (
-    ComparativeBundleUnavailable,
+from app.services.comparative_bundles import (
+    ComparativeBundleStore,
     ComparativeMemberNotFound,
 )
+from app.services.comparative_tables import ComparativeBundleUnavailable
 from app.services.gene_catalog import GeneCatalogService
 
 ASSETS_PREFIX = "/api/v1/assets"

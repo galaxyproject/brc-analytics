@@ -10,6 +10,7 @@ from typing import Annotated, Any, Iterable, List, Literal, Optional, Union
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StrictBool,
@@ -17,6 +18,32 @@ from pydantic import (
     StrictStr,
     model_validator,
 )
+from pydantic.alias_generators import to_camel
+
+ASSETS_PREFIX = "/api/v1/assets"
+
+
+def stable_file_url(bundle_id: str, filename: str) -> str:
+    """Stable resolver URL for one published bundle file."""
+    return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
+
+
+def bundle_member_url(bundle_id: str, member_rel_path: str) -> str:
+    """Stable proxied download URL for one member inside a comparative ZIP."""
+    return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/members/{member_rel_path}"
+
+
+class CamelModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+def _reject_bool_float(value: Any) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("a numeric field may not be a boolean")
+    return value
+
+
+FiniteFloat = Annotated[float, BeforeValidator(_reject_bool_float)]
 
 # The gene snapshot's namespace for deterministic gene UIDs.
 GENE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://brc-analytics.org/genes")
@@ -57,6 +84,19 @@ GalaxyId = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{16})+$")]
 Url = Annotated[str, Field(pattern=r"^https?://[^\s/?#@\\]+(?:[/?#]\S*)?$")]
 Size = Annotated[StrictInt, Field(ge=0)]
 Version = Annotated[StrictInt, Field(gt=0)]
+
+
+def _check_orthogroup_id(value: str) -> str:
+    if ".." in value:
+        raise ValueError("an orthogroup id may not contain '..'")
+    return value
+
+
+OrthogroupId = Annotated[
+    str,
+    Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"),
+    AfterValidator(_check_orthogroup_id),
+]
 
 
 def _check_filename(name: str) -> str:

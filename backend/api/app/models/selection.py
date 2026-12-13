@@ -1,71 +1,78 @@
 """Response models for HyphAeon selection reports and comparative panel
-orthogroup endpoints.
-
-JSON fields are camelCase to match the rest of /api/v1/genes and the frontend
-TypeScript interfaces in packages/shared/services/genes/selectionTypes.ts.
+orthogroup endpoints. JSON fields are camelCase to match /api/v1/genes.
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
-from pydantic.alias_generators import to_camel
+from pydantic import BeforeValidator, ConfigDict, Field, StrictBool, StrictInt
 
-from app.models.asset_primitives import PanelRank, PropertyValue
+from app.models.asset_primitives import (
+    CamelModel,
+    FiniteFloat,
+    PanelRank,
+    PropertyValue,
+)
 
 
-class _CamelModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+def _none_to_empty_list(value: Any) -> Any:
+    return [] if value is None else value
 
 
-class HyphaeonSite(_CamelModel):
+class _StrictCamelModel(CamelModel):
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+
+class HyphaeonSite(_StrictCamelModel):
     """Per-codon episodic selection statistics from HyphAeon MEME."""
 
-    site: int
-    hyphaeon_lrt: float
-    p_value: float
-    q_value: float
-    is_invariable: bool
+    site: StrictInt = Field(ge=1)
+    hyphaeon_lrt: FiniteFloat = Field(ge=0.0)
+    p_value: FiniteFloat = Field(ge=0.0, le=1.0)
+    q_value: FiniteFloat = Field(ge=0.0, le=1.0)
+    is_invariable: StrictBool = False
 
 
-class HyphaeonDrivingSpecies(_CamelModel):
+class HyphaeonDrivingSpecies(_StrictCamelModel):
     """One taxon driving selection signal at a site via counterfactual Delta-LRT."""
 
     taxon: str
-    taxon_index: int
+    taxon_index: StrictInt = Field(ge=0)
     observed_codon: str
     observed_aa: str
     consensus_codon: str
     consensus_aa: str
-    delta_lrt: float
-    pct_signal_explained: float
-    mean_patristic_depth: Optional[float] = None
+    delta_lrt: FiniteFloat
+    pct_signal_explained: FiniteFloat
+    mean_patristic_depth: Optional[FiniteFloat] = None
 
 
-class HyphaeonSelectionTiming(_CamelModel):
+class HyphaeonSelectionTiming(_StrictCamelModel):
     """Evolutionary epoch decomposition for an attributed codon site."""
 
     evolutionary_epoch: str
     mode_of_adaptation: str
-    weighted_patristic_depth: Optional[float] = None
-    tree_depth_ratio: Optional[float] = None
+    weighted_patristic_depth: Optional[FiniteFloat] = None
+    tree_depth_ratio: Optional[FiniteFloat] = None
 
 
-class HyphaeonSiteAttribution(_CamelModel):
+class HyphaeonSiteAttribution(_StrictCamelModel):
     """Mechanistic single-taxon attribution for one candidate codon site."""
 
-    site_0indexed: int
-    site_1indexed: int
-    predicted_lrt: float
+    site_0indexed: StrictInt = Field(ge=0)
+    site_1indexed: StrictInt = Field(ge=1)
+    predicted_lrt: FiniteFloat = Field(ge=0.0)
     consensus_codon: str
     consensus_aa: str
-    num_mutated_taxa: int
-    driving_species: List[HyphaeonDrivingSpecies] = Field(default_factory=list)
+    num_mutated_taxa: StrictInt = Field(ge=0)
+    driving_species: Annotated[
+        List[HyphaeonDrivingSpecies], BeforeValidator(_none_to_empty_list)
+    ] = Field(default_factory=list)
     when_selection_occurred: Optional[HyphaeonSelectionTiming] = None
 
 
-class HyphaeonDownloads(_CamelModel):
+class HyphaeonDownloads(CamelModel):
     """Stable resolver URLs for a HyphAeon selection bundle's published files."""
 
     report_json: str
@@ -74,7 +81,7 @@ class HyphaeonDownloads(_CamelModel):
     ro_crate: str
 
 
-class OrthogroupMemberGene(_CamelModel):
+class OrthogroupMemberGene(CamelModel):
     """One member gene belonging to a comparative-panel orthogroup."""
 
     assembly: str
@@ -84,7 +91,7 @@ class OrthogroupMemberGene(_CamelModel):
     in_gene_catalog: bool = False
 
 
-class SelectionAlternative(_CamelModel):
+class SelectionAlternative(CamelModel):
     """Another selection analysis available for the same gene (e.g. a broader
     genus panel, another strain panel, or a single-gene bundle)."""
 
@@ -96,7 +103,7 @@ class SelectionAlternative(_CamelModel):
     bundle_id: str
 
 
-class HyphaeonSelectionReport(_CamelModel):
+class HyphaeonSelectionReport(CamelModel):
     """Full site-level HyphAeon MEME selection report for a gene or orthogroup."""
 
     bundle_id: str
@@ -110,7 +117,7 @@ class HyphaeonSelectionReport(_CamelModel):
     properties: Dict[str, PropertyValue] = Field(default_factory=dict)
     taxa_count: int
     codon_count: int
-    runtime_sec: Optional[float] = None
+    runtime_sec: Optional[FiniteFloat] = None
     filter_enabled: bool = False
     artifacts_masked: List[Dict[str, Any]] = Field(default_factory=list)
     attribution_enabled: bool = False
@@ -133,7 +140,7 @@ class HyphaeonSelectionReport(_CamelModel):
     alternatives: List[SelectionAlternative] = Field(default_factory=list)
 
 
-class PanelOrthogroupSummary(_CamelModel):
+class PanelOrthogroupSummary(CamelModel):
     """One orthogroup row from a comparative panel's gene_selection table."""
 
     orthogroup_id: str
@@ -158,7 +165,7 @@ class PanelOrthogroupSummary(_CamelModel):
     member_genes: List[OrthogroupMemberGene] = Field(default_factory=list)
 
 
-class PanelOrthogroupsResponse(_CamelModel):
+class PanelOrthogroupsResponse(CamelModel):
     """Paginated, filterable orthogroup table for one comparative panel bundle."""
 
     panel_id: str
