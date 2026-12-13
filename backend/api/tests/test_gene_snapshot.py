@@ -18,7 +18,7 @@ from app.core.config import GENE_SNAPSHOT_PIN_PATH
 from app.core.dependencies import get_gene_catalog_service
 from app.services import gene_snapshot
 from app.services.gene_catalog import SCHEMA_VERSION, GeneCatalogService
-from app.services.gene_snapshot import read_pin
+from app.services.gene_snapshot import GeneSnapshotPin, read_pin
 from tests.genes_helpers import BUILD_ID, make_client
 
 AMA1 = "d9049485-ed74-5455-98c2-5dc13eef544a"
@@ -232,7 +232,7 @@ def test_a_pin_that_misstates_the_schema_version_is_refused(
 def test_a_malformed_pin_is_not_downloaded(tmp_path, store, snapshot_bytes, changes):
     pin_path = write_pin(tmp_path / "pin.json", snapshot_bytes, **changes)
     with pytest.raises(ValidationError):
-        read_pin(pin_path)
+        read_pin(pin_path, GeneSnapshotPin)
     assert load(tmp_path, pin_path).status == "unavailable"
     assert store.requests == []
 
@@ -291,7 +291,11 @@ def test_a_partial_download_left_by_a_killed_process_is_cleared(
     # Room for the snapshot only once the stale partial file is gone.
     pin_path = write_pin(tmp_path / "pin.json", snapshot_bytes)
     (tmp_path / "genes").mkdir()
-    partial = tmp_path / "genes" / f"{read_pin(pin_path).build_id}.duckdb.partial"
+    partial = (
+        tmp_path
+        / "genes"
+        / f"{read_pin(pin_path, GeneSnapshotPin).build_id}.duckdb.partial"
+    )
     partial.write_bytes(b"x" * 100)
     usage = namedtuple("usage", "total used free")
     size = len(snapshot_bytes)
@@ -316,9 +320,9 @@ def test_a_file_already_downloaded_is_reused(tmp_path, store, snapshot_bytes):
     # As when the same container restarts.
     (tmp_path / "genes").mkdir()
     pin_path = write_pin(tmp_path / "pin.json", snapshot_bytes)
-    (tmp_path / "genes" / f"{read_pin(pin_path).build_id}.duckdb").write_bytes(
-        snapshot_bytes
-    )
+    (
+        tmp_path / "genes" / f"{read_pin(pin_path, GeneSnapshotPin).build_id}.duckdb"
+    ).write_bytes(snapshot_bytes)
     assert load(tmp_path, pin_path).status == "ready"
     assert store.requests == []
 
@@ -330,7 +334,9 @@ def test_a_damaged_earlier_download_is_replaced(
     pin_path = write_pin(tmp_path / "pin.json", snapshot_bytes)
     damaged = bytearray(snapshot_bytes)
     damaged[-1] ^= 0xFF
-    cached = tmp_path / "genes" / f"{read_pin(pin_path).build_id}.duckdb"
+    cached = (
+        tmp_path / "genes" / f"{read_pin(pin_path, GeneSnapshotPin).build_id}.duckdb"
+    )
     cached.write_bytes(damaged)
     # Room for one copy only: the damaged one has to go first.
     usage = namedtuple("usage", "total used free")
@@ -415,7 +421,7 @@ def test_a_snapshot_cannot_reach_beyond_its_own_file(gene_snapshot_path, tmp_pat
 def test_the_committed_pin_is_one_this_release_reads():
     # Fails a pin change whose snapshot the backend can't read, or that
     # points anywhere but the gene data store's snapshots folder.
-    pin = read_pin(GENE_SNAPSHOT_PIN_PATH)
+    pin = read_pin(GENE_SNAPSHOT_PIN_PATH, GeneSnapshotPin)
     assert pin.schema_version == SCHEMA_VERSION
     assert pin.url.endswith(f"/snapshots/{pin.build_id}.duckdb")
 
@@ -483,3 +489,19 @@ def test_shutdown_stops_a_download_mid_stream(
     assert len(sent) <= 3
     assert service.status == "loading"
     assert os.listdir(tmp_path / "genes") == []
+
+
+def test_any_pinned_file_is_downloaded_under_its_own_extension(tmp_path, store):
+    content = b"PK\x05\x06" + bytes(18)
+    store.responses.append(httpx.Response(200, content=content))
+    pin = gene_snapshot.PinnedFile(
+        build_id="alignments-1",
+        url="https://genes.test/snapshots/alignments-1.zip",
+        sha256=hashlib.sha256(content).hexdigest(),
+        size=len(content),
+    )
+    path = gene_snapshot.download_pinned_file(
+        pin, tmp_path / "genes", threading.Event()
+    )
+    assert path == tmp_path / "genes" / "alignments-1.zip"
+    assert path.read_bytes() == content

@@ -216,3 +216,39 @@ export interface BionymGraph {
   // The id of the gene's own node, the graph's root.
   query: string;
 }
+
+/**
+ * A position, along the reference's protein, where the strains differ.
+ */
+export interface VariationPosition {
+  // Whether each strain's amino acid differs from the reference's; a gap, a
+  // stop or an unknown amino acid never does.
+  differs: boolean[];
+  position: number;
+  // Each strain's amino acid, in the order of GeneVariation.strains; "-"
+  // where the strain has none.
+  residues: string[];
+}
+
+/**
+ * Where a gene's protein differs between strains, from an alignment of the
+ * gene across them.
+ */
+export interface GeneVariation {
+  // Where the strains other than the separate ones differ.
+  between: VariationPosition[];
+  proteinLength: number;
+  // The reference's label: the strain the positions are numbered along.
+  reference: string;
+  // Where the strains differ only with the separate ones.
+  separateOnly: VariationPosition[];
+  // The strains whose differences are listed apart from the others'.
+  separateStrains: string[];
+  // Where the alignments came from.
+  sourceUrl: string;
+  // In the alignment's order, the reference named by its label.
+  strains: string[];
+}
+
+// A gene's aligned FASTA files: its protein, and its DNA aligned by codon.
+export type AlignmentSequence = "codon" | "protein";

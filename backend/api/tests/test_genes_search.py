@@ -261,7 +261,8 @@ def test_a_gene_in_an_older_annotation_set_version_is_listed_once(
     sql = """
         INSERT INTO annotation_set_version
             SELECT * REPLACE ('older' AS asv_id, 0 AS version, false AS latest)
-            FROM annotation_set_version;
+            FROM annotation_set_version
+            WHERE asv_id = (SELECT asv_id FROM gene WHERE locus_tag = 'PF3D7_1133400');
         INSERT INTO gene
             SELECT * REPLACE ('older' AS asv_id, false AS latest, 'OLD' AS name)
             FROM gene WHERE locus_tag = 'PF3D7_1133400';

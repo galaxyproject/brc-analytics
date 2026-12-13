@@ -31,6 +31,7 @@ from app.core.dependencies import (
     get_cache_service,
     get_catalog_data,
     get_ena_service,
+    get_gene_alignments,
     get_gene_catalog_service,
     get_service_galaxy,
     get_sra_mirror_service,
@@ -151,6 +152,8 @@ def create_app() -> FastAPI:
             # background, and until it is ready only gene requests fail.
             gene_catalog = get_gene_catalog_service()
             gene_catalog.start()
+            gene_alignments = get_gene_alignments()
+            gene_alignments.start()
 
             # Loaded now so a skipped manifest is logged at boot rather than
             # on the first asset request.
@@ -169,6 +172,7 @@ def create_app() -> FastAPI:
                 await warm_task
             await cancel_kmindex_index_refreshes()
             gene_catalog.close()
+            gene_alignments.close()
 
             auth_service = get_auth_service()
             await auth_service.close()

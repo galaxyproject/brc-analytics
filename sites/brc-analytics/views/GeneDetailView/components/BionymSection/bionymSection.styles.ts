@@ -1,3 +1,4 @@
+import { GenesPanel } from "@brc/components/Genes/genes.styles";
 import styled from "@emotion/styled";
 
 // The label, slider and count on one row, wrapping onto more on a narrow
@@ -36,4 +37,12 @@ export const ClaimList = styled.ul`
   gap: 12px;
   margin: 0;
   padding-left: 20px;
+`;
+
+// The section, which stays on the page while another tab shows. GenesPanel's
+// display: grid would otherwise override the hidden attribute.
+export const BionymPanel = styled(GenesPanel)`
+  &&[hidden] {
+    display: none;
+  }
 `;

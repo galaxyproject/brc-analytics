@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -53,6 +54,23 @@ def gene_service(gene_snapshot_path):
     service.close()
 
 
+@pytest.fixture(scope="module")
+def gene_uid(gene_service):
+    """Look a gene's UID up in the snapshot by its locus tag."""
+
+    def lookup(locus_tag: str) -> uuid.UUID:
+        cur = gene_service._con.cursor()
+        try:
+            row = cur.execute(
+                "SELECT gene_uid FROM gene WHERE locus_tag = ?", [locus_tag]
+            ).fetchone()
+        finally:
+            cur.close()
+        return row[0]
+
+    return lookup
+
+
 @pytest.fixture
 def gene_client(gene_service):
     """A client for the gene routes, serving gene_service."""
@@ -65,6 +83,20 @@ def gene_client(gene_service):
 def _local_gene_snapshot(gene_snapshot_path, monkeypatch):
     """Serve the test snapshot, so no test downloads the pinned one."""
     monkeypatch.setenv("GENE_SNAPSHOT_PATH", str(gene_snapshot_path))
+
+
+@pytest.fixture(scope="session")
+def gene_alignments_zip_path(tmp_path_factory) -> Path:
+    """A ZIP of the test genes' alignments."""
+    from tests.genes_helpers import alignments_zip
+
+    return alignments_zip(tmp_path_factory.mktemp("alignments") / "alignments.zip")
+
+
+@pytest.fixture(autouse=True)
+def _local_gene_alignments(gene_alignments_zip_path, monkeypatch):
+    """Serve the test alignments, so no test downloads the pinned ones."""
+    monkeypatch.setenv("GENE_ALIGNMENTS_PATH", str(gene_alignments_zip_path))
 
 
 @pytest.fixture(autouse=True)

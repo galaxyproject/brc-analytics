@@ -1,6 +1,7 @@
 import { GenesPanel } from "@brc/components/Genes/genes.styles";
 import { BackPageHero as BackPageHeroLayout } from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/backPageView.styles";
 import { BackPageHero } from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/components/BackPageHero/backPageHero";
+import { Tabs } from "@databiosphere/findable-ui/lib/components/common/Tabs/tabs";
 import { replaceParameters } from "@databiosphere/findable-ui/lib/utils/replaceParameters";
 import { sanitizeEntityId } from "@repo/shared/apis/utils";
 import { ROUTES } from "@repo/shared/routes/constants";
@@ -13,19 +14,24 @@ import { BionymSection } from "./components/BionymSection/bionymSection";
 import { BionymSummary } from "./components/BionymSummary/bionymSummary";
 import { OffSiteLink } from "./components/OffSiteLink/offSiteLink";
 import { ProteinsAndTranscripts } from "./components/ProteinsAndTranscripts/proteinsAndTranscripts";
-import { GENE_BREADCRUMBS } from "./constants";
+import { VariationPanel } from "./components/VariationPanel/variationPanel";
+import { GENE_BREADCRUMBS, GENE_TAB, GENE_TAB_LABEL } from "./constants";
 import {
   Field,
   FieldLabel,
   FieldList,
   FieldValue,
   GeneBackPageView,
+  GeneTabBar,
   WideField,
 } from "./geneDetailView.styles";
+import { useGeneTab } from "./hooks/useGeneTab";
 import { type GeneDetailViewProps, type GeneStatusViewProps } from "./types";
 import {
   formatAnnotation,
   formatLocation,
+  getActiveTab,
+  getGeneTabs,
   getGeneTypeName,
   getNcbiGeneId,
   getNcbiGeneUrl,
@@ -37,7 +43,10 @@ import {
 export const GeneDetailView = ({
   bionym,
   gene,
+  variation,
 }: GeneDetailViewProps): JSX.Element => {
+  const tabs = getGeneTabs(bionym, variation);
+  const { selectTab, tab } = useGeneTab(tabs);
   const assemblyHref = replaceParameters(ROUTES.GENOME, {
     entityId: sanitizeEntityId(gene.assemblyAccession),
   });
@@ -123,9 +132,32 @@ export const GeneDetailView = ({
           geneUid={gene.geneUid}
         />
       )}
-      <ProteinsAndTranscripts gene={gene} />
-      {bionym && bionym.summary.length > 0 && <BionymSummary bionym={bionym} />}
-      {bionym && <BionymSection bionym={bionym} />}
+      {tabs.length > 1 && (
+        <GeneTabBar>
+          <Tabs
+            onTabChange={(value): void => {
+              selectTab(getActiveTab(String(value), tabs));
+            }}
+            tabs={tabs.map((value) => ({
+              label: GENE_TAB_LABEL[value],
+              value,
+            }))}
+            value={tab}
+          />
+        </GeneTabBar>
+      )}
+      {tab === GENE_TAB.OVERVIEW && (
+        <>
+          <ProteinsAndTranscripts gene={gene} />
+          {bionym && bionym.summary.length > 0 && (
+            <BionymSummary bionym={bionym} />
+          )}
+        </>
+      )}
+      {variation && tab === GENE_TAB.VARIATION && (
+        <VariationPanel geneUid={gene.geneUid} variation={variation} />
+      )}
+      {bionym && <BionymSection bionym={bionym} tab={tab} />}
     </GeneBackPageView>
   );
 };

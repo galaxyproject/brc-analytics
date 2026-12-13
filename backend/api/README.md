@@ -34,6 +34,8 @@ It builds every assembly listed in `catalog/source/gene-sources.yml`. To build o
 
 Then set `GENE_SNAPSHOT_PATH` to the file's absolute path in `backend/api/.env` and start the API as above. `GET /api/v1/health` shows `"genes": {"status": "ready", "source": "local", …}`. Without it, gene requests return 503 "Gene data is unavailable". See [the gene snapshot release design](../../catalog/docs/gene-catalog/gene-snapshot-release-design.md) for how the servers get theirs.
 
+The Variation tab's alignments are pinned the same way, in `app/data/genes/alignments-pin.json`, and written by `catalog_build.genes.publish_gene_alignments`. To serve a local ZIP of them instead, set `GENE_ALIGNMENTS_PATH`; it is read as the pin says.
+
 ### Production (Docker)
 
 Docker Compose orchestration is managed from the parent `/backend` directory.
@@ -86,6 +88,8 @@ Read from the gene snapshot (see [Gene data (local)](#gene-data-local)); 503 whi
 - `GET /api/v1/genes/search?q=&assembly=&limit=` - Genes found by the start of their locus tag, name, symbol, old locus tag, NCBI Gene ID, transcript ID or protein accession (accessions with or without their version), or of a word of the products of their transcripts or coding sequences. Case-insensitive, and surrounding punctuation is ignored; with several words, each must match, the last as a prefix, except stop words and words of 1 or 2 characters, which are left out. Best match first, each gene once, with what it matched on; `limit` is 10 by default and at most 50, and `truncated` says there were more.
 - `GET /api/v1/genes/{gene_uid}` - One gene
 - `GET /api/v1/genes/{gene_uid}/bionym` - The claims in a gene's BioNym graph
+- `GET /api/v1/genes/{gene_uid}/variation` - Where a _P. vivax_ P01 gene's protein differs between strains, from Anton's per-gene alignments; 404 if there is no alignment of the gene's coding DNA, 503 while the alignments or the gene snapshot are unavailable. Temporary, until Rico's alignments replace Anton's (#2114).
+- `GET /api/v1/genes/{gene_uid}/variation/alignment?sequence=protein|codon` - That gene's aligned FASTA file, as published
 
 ### Assets
 

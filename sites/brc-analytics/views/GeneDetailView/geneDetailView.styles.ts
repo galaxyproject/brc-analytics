@@ -43,3 +43,9 @@ export const FieldValue = styled.dd`
 export const GeneBackPageView = styled(BackPageView)`
   align-content: start;
 `;
+
+// The page's tab bar, across the page's width as its panels are.
+export const GeneTabBar = styled.div`
+  grid-column: 1 / -1;
+  min-width: 0;
+`;

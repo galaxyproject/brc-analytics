@@ -67,3 +67,21 @@ export const GENE_TYPE_NAMES: Record<string, string> = {
   transcribed_pseudogene: "Transcribed pseudogene",
   vault_RNA: "Vault RNA",
 };
+
+// The page's tabs, each shown at its URL hash, as #variation or #graph.
+export const GENE_TAB = {
+  CLAIMS: "claims",
+  GRAPH: "graph",
+  OVERVIEW: "overview",
+  VARIATION: "variation",
+} as const;
+
+export const GENE_TAB_LABEL: Record<
+  (typeof GENE_TAB)[keyof typeof GENE_TAB],
+  string
+> = {
+  [GENE_TAB.CLAIMS]: "Claims",
+  [GENE_TAB.GRAPH]: "Graph",
+  [GENE_TAB.OVERVIEW]: "Overview",
+  [GENE_TAB.VARIATION]: "Variation",
+};

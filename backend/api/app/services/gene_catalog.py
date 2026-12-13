@@ -18,7 +18,17 @@ from contextlib import contextmanager
 from datetime import timezone
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Literal,
+    NamedTuple,
+    Optional,
+    Tuple,
+)
 from uuid import UUID
 
 import duckdb
@@ -143,6 +153,18 @@ ORDER BY v.version DESC
 LIMIT 1
 """
 
+# The fields that pick a gene's alignment: its assembly, locus tag and
+# longest coding DNA, from its latest annotation set version.
+_ALIGNMENT_KEY_SQL = """
+SELECT g.assembly_accession, g.locus_tag, c.dna
+FROM gene g
+JOIN annotation_set_version v ON v.asv_id = g.asv_id
+LEFT JOIN coding_dna c ON c.gene_uid = g.gene_uid AND c.asv_id = g.asv_id
+WHERE g.gene_uid = ? AND g.present
+ORDER BY v.version DESC
+LIMIT 1
+"""
+
 _ALIASES_SQL = f"""
 SELECT value, type, type NOT IN ({_FORMER_ALIAS_TYPES_SQL}) AS current,
        publisher, via
@@ -226,6 +248,14 @@ def _next_prefix(word: str) -> Optional[str]:
 def _records(cur: duckdb.DuckDBPyConnection) -> List[Dict[str, Any]]:
     columns = [d[0] for d in cur.description]
     return [dict(zip(columns, row, strict=True)) for row in cur.fetchall()]
+
+
+class AlignmentKey(NamedTuple):
+    """What picks a gene's alignment of its strains."""
+
+    assembly_accession: str
+    locus_tag: Optional[str]
+    dna: Optional[str]
 
 
 class GeneCatalogService:
@@ -337,6 +367,7 @@ class GeneCatalogService:
                 (_TRANSCRIPTS_SQL, [nil, ""]),
                 (_CODING_SEQUENCES_SQL, [nil, ""]),
                 (_CODING_DNA_SQL, [nil]),
+                (_ALIGNMENT_KEY_SQL, [nil]),
                 (_ALIASES_SQL, [nil, ""]),
                 (_search_sql(2, True), _search_params(["a", "b"], "", 1)),
             ):
@@ -433,6 +464,13 @@ class GeneCatalogService:
             return None
         label, bases, dna = row
         return f">{label} longest coding sequence, {bases} bases\n{dna}\n"
+
+    def get_alignment_key(self, gene_uid: UUID) -> Optional[AlignmentKey]:
+        """The gene's assembly, locus tag and longest coding DNA; None if the
+        snapshot doesn't have the gene."""
+        with self._cursor() as cur:
+            row = cur.execute(_ALIGNMENT_KEY_SQL, [gene_uid]).fetchone()
+        return None if row is None else AlignmentKey(*row)
 
     def search_words(self, query: str) -> List[str]:
         """The words of a query that search matches, normalized as the

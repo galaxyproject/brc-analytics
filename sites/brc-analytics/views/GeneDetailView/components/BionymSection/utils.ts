@@ -1,6 +1,5 @@
 import { type BionymSource } from "@repo/shared/services/genes/types";
-import { CONFIDENCE_STEP, TAB } from "./constants";
-import { type BionymTab } from "./types";
+import { CONFIDENCE_STEP } from "./constants";
 
 /**
  * The number of claims across the given sources.
@@ -18,30 +17,6 @@ export function countClaims(sources: BionymSource[]): number {
  */
 export function formatConfidence(confidence: number): string {
   return confidence.toFixed(2);
-}
-
-/**
- * The tab a URL hash selects; the Claims tab for any other hash.
- * @param hash - The URL hash, without its leading "#".
- * @returns The tab.
- */
-export function getActiveTab(hash: string): BionymTab {
-  return hash === TAB.GRAPH ? TAB.GRAPH : TAB.CLAIMS;
-}
-
-/**
- * Rethrow a navigation's error, unless Next cancelled the navigation for a
- * newer one, as it does when a second tab is chosen before the first renders.
- * @param error - The error a Next navigation rejected with.
- */
-export function rethrowUnlessCancelled(error: unknown): void {
-  if (
-    error instanceof Error &&
-    "cancelled" in error &&
-    error.cancelled === true
-  )
-    return;
-  throw error;
 }
 
 /**

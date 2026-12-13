@@ -67,22 +67,18 @@ def snapshot_url(s3: Any, bucket: str, key: str) -> str:
     return f"https://{bucket}.s3.{region or 'us-east-1'}.amazonaws.com/{key}"
 
 
-def publish_gene_snapshot(
-    snapshot: Path, bucket: str, pin_path: Path, s3: Any
-) -> Dict[str, Any]:
-    """Upload the snapshot, check the store holds it, and write its pin."""
-    identity = snapshot_identity(snapshot)
-    if not BUILD_ID.fullmatch(identity["build_id"]):
-        raise ValueError(
-            f"{snapshot}: build ID {identity['build_id']!r} isn't one a pin can name"
-        )
-    sha256 = file_sha256(snapshot)
-    checksum = base64.b64encode(sha256).decode()
-    size = snapshot.stat().st_size
-    key = f"snapshots/{identity['build_id']}.duckdb"
+def upload_to_store(path: Path, bucket: str, key: str, s3: Any) -> Dict[str, Any]:
+    """Upload path to key and return the url, sha256 and size its pin names.
 
-    with snapshot.open("rb") as body:
-        # IfNoneMatch: a published snapshot is never replaced, so a pin always
+    Raises:
+        RuntimeError: the store holds another file at key.
+        botocore.exceptions.ClientError: the upload failed.
+    """
+    sha256 = file_sha256(path)
+    checksum = base64.b64encode(sha256).decode()
+    size = path.stat().st_size
+    with path.open("rb") as body:
+        # IfNoneMatch: a published file is never replaced, so a pin always
         # names the file it was written for. S3 checks the upload against
         # the checksum.
         try:
@@ -101,17 +97,32 @@ def publish_gene_snapshot(
                 raise
     stored = s3.head_object(Bucket=bucket, Key=key, ChecksumMode="ENABLED")
     if stored["ContentLength"] != size or stored.get("ChecksumSHA256") != checksum:
-        raise RuntimeError(f"s3://{bucket}/{key} doesn't match {snapshot}")
+        raise RuntimeError(f"s3://{bucket}/{key} doesn't match {path}")
+    return {"url": snapshot_url(s3, bucket, key), "sha256": sha256.hex(), "size": size}
 
-    pin = {
-        "build_id": identity["build_id"],
-        "url": snapshot_url(s3, bucket, key),
-        "sha256": sha256.hex(),
-        "size": size,
-        "schema_version": identity["schema_version"],
-    }
+
+def write_pin(pin: Dict[str, Any], pin_path: Path) -> None:
+    """Write a pin as the backend reads it, ready to commit."""
     pin_path.parent.mkdir(parents=True, exist_ok=True)
     pin_path.write_text(json.dumps(pin, indent=2) + "\n")
+
+
+def publish_gene_snapshot(
+    snapshot: Path, bucket: str, pin_path: Path, s3: Any
+) -> Dict[str, Any]:
+    """Upload the snapshot, check the store holds it, and write its pin."""
+    identity = snapshot_identity(snapshot)
+    if not BUILD_ID.fullmatch(identity["build_id"]):
+        raise ValueError(
+            f"{snapshot}: build ID {identity['build_id']!r} isn't one a pin can name"
+        )
+    key = f"snapshots/{identity['build_id']}.duckdb"
+    pin = {
+        "build_id": identity["build_id"],
+        **upload_to_store(snapshot, bucket, key, s3),
+        "schema_version": identity["schema_version"],
+    }
+    write_pin(pin, pin_path)
     return pin
 
 

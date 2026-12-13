@@ -1,10 +1,8 @@
 import { GenesPanel } from "@brc/components/Genes/genes.styles";
 import { ClaimList } from "@brc/views/GeneDetailView/components/BionymSection/bionymSection.styles";
-import {
-  BIONYM_SECTION_ID,
-  BIONYM_URL,
-} from "@brc/views/GeneDetailView/components/BionymSection/constants";
+import { BIONYM_URL } from "@brc/views/GeneDetailView/components/BionymSection/constants";
 import { formatConfidence } from "@brc/views/GeneDetailView/components/BionymSection/utils";
+import { GENE_TAB } from "@brc/views/GeneDetailView/constants";
 import { Link } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { Link as MuiLink, Typography } from "@mui/material";
@@ -67,7 +65,7 @@ export const BionymSummary = ({ bionym }: BionymSummaryProps): JSX.Element => {
       )}
       <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400_2_LINES}>
         {hiddenCount > 0 && `${describeHidden(hiddenCount)} `}
-        <MuiLink href={`#${BIONYM_SECTION_ID}`}>
+        <MuiLink href={`#${GENE_TAB.CLAIMS}`}>
           See the evidence BioNym gathered
         </MuiLink>
         .

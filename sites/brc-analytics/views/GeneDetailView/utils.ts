@@ -1,15 +1,19 @@
 import {
+  type BionymClaims,
   type Gene,
   type GeneAlias,
   type GeneLocation,
   type GeneProvenance,
+  type GeneVariation,
 } from "@repo/shared/services/genes/types";
 import { formatNumber } from "@repo/shared/viewModelBuilders/viewModelBuilders";
 import {
+  GENE_TAB,
   GENE_TYPE_NAMES,
   NCBI_GENE_ID_ALIAS_TYPE,
   NCBI_GENE_URL,
 } from "./constants";
+import { type GeneTab } from "./types";
 
 /**
  * The gene page's line naming the annotation a gene was read from: its
@@ -148,4 +152,47 @@ export function getUcscPositionUrl(
   if (!ucscBrowserUrl) return null;
   const { end, seqName, start } = location;
   return `${ucscBrowserUrl}?position=${encodeURIComponent(seqName)}:${start}-${end}`;
+}
+
+/**
+ * The page's tabs for a gene: Overview, then a tab for each thing it has.
+ * @param bionym - The gene's BioNym claims, or null.
+ * @param variation - Where its protein differs between strains, or null.
+ * @returns The tabs, in order.
+ */
+export function getGeneTabs(
+  bionym: BionymClaims | null,
+  variation: GeneVariation | null
+): GeneTab[] {
+  return [
+    GENE_TAB.OVERVIEW,
+    ...(variation ? [GENE_TAB.VARIATION] : []),
+    ...(bionym ? [GENE_TAB.CLAIMS, GENE_TAB.GRAPH] : []),
+  ];
+}
+
+/**
+ * The tab a URL hash selects, of the gene's tabs; Overview for any other hash,
+ * or one naming a tab the gene doesn't have.
+ * @param hash - The URL hash, without its leading "#".
+ * @param tabs - The gene's tabs.
+ * @returns The tab.
+ */
+export function getActiveTab(hash: string, tabs: GeneTab[]): GeneTab {
+  return tabs.find((tab) => tab === hash) ?? GENE_TAB.OVERVIEW;
+}
+
+/**
+ * Rethrow a navigation's error, unless Next cancelled the navigation for a
+ * newer one, as it does when a second tab is chosen before the first renders.
+ * @param error - The error a Next navigation rejected with.
+ */
+export function rethrowUnlessCancelled(error: unknown): void {
+  if (
+    error instanceof Error &&
+    "cancelled" in error &&
+    error.cancelled === true
+  )
+    return;
+  throw error;
 }

@@ -15,23 +15,6 @@ from app.services.gene_catalog import GeneCatalogService
 from tests.genes_helpers import BUILD_ID, altered_snapshot, make_client
 
 
-@pytest.fixture(scope="module")
-def gene_uid(gene_service):
-    """Look a gene's UID up in the snapshot by its locus tag."""
-
-    def lookup(locus_tag: str) -> uuid.UUID:
-        cur = gene_service._con.cursor()
-        try:
-            row = cur.execute(
-                "SELECT gene_uid FROM gene WHERE locus_tag = ?", [locus_tag]
-            ).fetchone()
-        finally:
-            cur.close()
-        return row[0]
-
-    return lookup
-
-
 def test_local_snapshot_opens(gene_service):
     assert gene_service.is_available()
     assert gene_service.health() == {
@@ -186,7 +169,8 @@ FROM gene, (VALUES
 WHERE gene_uid = '{uid}';
 INSERT INTO annotation_set_version
 SELECT * REPLACE ('older' AS asv_id, 0 AS version, false AS latest)
-FROM annotation_set_version;
+FROM annotation_set_version
+WHERE asv_id = (SELECT asv_id FROM gene WHERE gene_uid = '{uid}');
 INSERT INTO gene
 SELECT * REPLACE ('older' AS asv_id, false AS latest)
 FROM gene WHERE gene_uid = '{uid}';

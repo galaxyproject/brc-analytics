@@ -3,12 +3,23 @@
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from app.core.dependencies import get_bionym_graphs, get_gene_catalog_service
-from app.models.genes import BionymClaims, BionymGraph, GeneResponse, GeneSearchResponse
+from app.core.dependencies import (
+    get_bionym_graphs,
+    get_gene_alignments,
+    get_gene_catalog_service,
+)
+from app.models.genes import (
+    BionymClaims,
+    BionymGraph,
+    GeneResponse,
+    GeneSearchResponse,
+    GeneVariation,
+)
 from app.services.bionym_graphs import BionymGraphStore
-from app.services.gene_catalog import GeneCatalogService
+from app.services.gene_alignments import AlignmentKind, GeneAlignmentService
+from app.services.gene_catalog import AlignmentKey, GeneCatalogService
 
 router = APIRouter()
 
@@ -106,3 +117,57 @@ def get_gene_bionym_graph(
             status_code=404, detail=f"Gene {gene_uid} has no BioNym graph"
         )
     return graph
+
+
+def _alignment_key(
+    gene_uid: UUID, service: GeneCatalogService, alignments: GeneAlignmentService
+) -> AlignmentKey:
+    if service.snapshot is None or not alignments.ready:
+        raise HTTPException(status_code=503, detail="Gene alignments are unavailable")
+    key = service.get_alignment_key(gene_uid)
+    if key is None:
+        raise HTTPException(status_code=404, detail=f"Gene {gene_uid} not found")
+    return key
+
+
+def _no_alignment(gene_uid: UUID) -> HTTPException:
+    return HTTPException(
+        status_code=404, detail=f"Gene {gene_uid} has no alignment of its coding DNA"
+    )
+
+
+@router.get("/{gene_uid}/variation", response_model=GeneVariation)
+def get_gene_variation(
+    gene_uid: UUID,
+    service: GeneCatalogService = Depends(get_gene_catalog_service),
+    alignments: GeneAlignmentService = Depends(get_gene_alignments),
+) -> GeneVariation:
+    """Where the gene's protein differs between strains, from an alignment of
+    its coding DNA across them."""
+    variation = alignments.variation(_alignment_key(gene_uid, service, alignments))
+    if variation is None:
+        raise _no_alignment(gene_uid)
+    return variation
+
+
+@router.get("/{gene_uid}/variation/alignment")
+def get_gene_alignment(
+    gene_uid: UUID,
+    sequence: AlignmentKind = Query(
+        ..., description="protein, or codon for the DNA aligned by codon"
+    ),
+    service: GeneCatalogService = Depends(get_gene_catalog_service),
+    alignments: GeneAlignmentService = Depends(get_gene_alignments),
+) -> Response:
+    """The gene's aligned FASTA file, as published, as an attachment."""
+    found = alignments.alignment_file(
+        _alignment_key(gene_uid, service, alignments), sequence
+    )
+    if found is None:
+        raise _no_alignment(gene_uid)
+    name, content = found
+    return Response(
+        content,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )

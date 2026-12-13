@@ -1,5 +1,4 @@
-import { GenesPanel } from "@brc/components/Genes/genes.styles";
-import { Tabs } from "@databiosphere/findable-ui/lib/components/common/Tabs/tabs";
+import { GENE_TAB } from "@brc/views/GeneDetailView/constants";
 import { Link } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { Typography } from "@mui/material";
@@ -8,18 +7,11 @@ import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sect
 import { parseISO } from "date-fns";
 import dynamic from "next/dynamic";
 import { type JSX, useId, useState } from "react";
+import { BionymPanel } from "./bionymSection.styles";
 import { ClaimsPanel } from "./components/ClaimsPanel/claimsPanel";
 import { GraphLoading } from "./components/GraphLoading/graphLoading";
-import {
-  BIONYM_SECTION_ID,
-  BIONYM_URL,
-  DEFAULT_MIN_CONFIDENCE,
-  TAB,
-  TABS,
-} from "./constants";
-import { useBionymTab } from "./hooks/useBionymTab";
+import { BIONYM_URL, DEFAULT_MIN_CONFIDENCE } from "./constants";
 import { type BionymSectionProps } from "./types";
-import { getActiveTab } from "./utils";
 
 // The graph explorer brings D3 and BioNym's components with it, so it loads
 // only when its tab is first opened, and only in the browser.
@@ -33,24 +25,32 @@ const GraphPanel = dynamic(
 
 /**
  * What BioNym gathered about a gene, kept apart from the gene's facts and
- * labelled as BioNym's scored judgments: its claims on one tab and its graph
- * on another, the tab chosen by the URL hash. The tabs share one minimum
- * confidence.
+ * labelled as BioNym's scored judgments: its claims on the gene page's Claims
+ * tab and its graph on the Graph tab. The tabs share one minimum confidence,
+ * and the section stays on the page, hidden, while another tab shows, so the
+ * confidence and the graph survive a switch.
  * @param props - Component props.
  * @param props.bionym - The claims in the gene's BioNym graph.
+ * @param props.tab - The page's tab.
  * @returns The section.
  */
-export const BionymSection = ({ bionym }: BionymSectionProps): JSX.Element => {
+export const BionymSection = ({
+  bionym,
+  tab,
+}: BionymSectionProps): JSX.Element => {
   const headingId = useId();
-  const { selectTab, tab } = useBionymTab();
   const [minConfidence, setMinConfidence] = useState(DEFAULT_MIN_CONFIDENCE);
-  const [graphOpened, setGraphOpened] = useState(tab === TAB.GRAPH);
+  const [graphOpened, setGraphOpened] = useState(tab === GENE_TAB.GRAPH);
   // Set during render, not in an effect, so the graph shows on the same render
   // as the tab that opens it.
-  if (tab === TAB.GRAPH && !graphOpened) setGraphOpened(true);
+  if (tab === GENE_TAB.GRAPH && !graphOpened) setGraphOpened(true);
 
   return (
-    <GenesPanel aria-labelledby={headingId} as="section" id={BIONYM_SECTION_ID}>
+    <BionymPanel
+      aria-labelledby={headingId}
+      as="section"
+      hidden={tab !== GENE_TAB.CLAIMS && tab !== GENE_TAB.GRAPH}
+    >
       <SectionTitle
         component="h2"
         id={headingId}
@@ -65,14 +65,7 @@ export const BionymSection = ({ bionym }: BionymSectionProps): JSX.Element => {
         They are BioNym&apos;s judgments, not facts about the gene. BioNym
         gathered them on {formatDate(parseISO(bionym.runDate))}.
       </Typography>
-      <Tabs
-        onTabChange={(value): void => {
-          selectTab(getActiveTab(String(value)));
-        }}
-        tabs={TABS}
-        value={tab}
-      />
-      {tab === TAB.CLAIMS && (
+      {tab === GENE_TAB.CLAIMS && (
         <ClaimsPanel
           bionym={bionym}
           minConfidence={minConfidence}
@@ -83,7 +76,7 @@ export const BionymSection = ({ bionym }: BionymSectionProps): JSX.Element => {
       shows, so its filters, layout and selection survive a tab switch and
       the network isn't drawn again. */}
       {graphOpened && (
-        <div hidden={tab !== TAB.GRAPH}>
+        <div hidden={tab !== GENE_TAB.GRAPH}>
           <GraphPanel
             geneUid={bionym.geneUid}
             minConfidence={minConfidence}
@@ -91,6 +84,6 @@ export const BionymSection = ({ bionym }: BionymSectionProps): JSX.Element => {
           />
         </div>
       )}
-    </GenesPanel>
+    </BionymPanel>
   );
 };

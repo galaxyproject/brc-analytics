@@ -214,3 +214,26 @@ class BionymClaims(_CamelModel):
     sources: List[BionymSource]
     # In BioNym's order; empty when the graph has no summary.
     summary: List[BionymSummaryStatement]
+
+
+class VariationPosition(_CamelModel):
+    """A position, along the reference's protein, where the strains differ."""
+
+    position: int
+    # Each strain's amino acid, in GeneVariation.strains' order; "-" for none.
+    residues: List[str]
+    differs: List[bool]  # from the reference's; a gap, stop or X never does
+
+
+class GeneVariation(_CamelModel):
+    """Where the gene's protein differs between strains."""
+
+    # In the alignment's order, with the reference (positions follow it).
+    strains: List[str]
+    reference: str
+    # Strains whose differences are listed apart, in separate_only.
+    separate_strains: List[str]
+    protein_length: int
+    between: List[VariationPosition]
+    separate_only: List[VariationPosition]
+    source_url: str

@@ -1,4 +1,4 @@
-import { rethrowUnlessCancelled } from "../../sites/brc-analytics/views/GeneDetailView/components/BionymSection/utils";
+import { rethrowUnlessCancelled } from "../../sites/brc-analytics/views/GeneDetailView/utils";
 
 describe("rethrowUnlessCancelled", () => {
   it("ignores a navigation Next cancelled for a newer one", () => {

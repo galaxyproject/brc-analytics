@@ -1,8 +1,8 @@
-"""Write the backend tests' gene snapshot: a few of 3D7's genes, as text.
+"""Write the backend tests' gene snapshot: a few of 3D7's and P01's genes.
 
     uv run python scripts/export_test_gene_snapshot.py ~/genes.duckdb
 
-(run from backend/api), where the file is a snapshot that has 3D7, as written by
+(run from backend/api), where the file is a snapshot that has 3D7 and P01, as written by
 catalog_build.genes.build_gene_snapshot. Keeps only GENES' rows and those of
 their assembly, and exports the result with EXPORT DATABASE to
 tests/data/gene_snapshot, which conftest.py imports when the tests start. Rerun
@@ -38,6 +38,10 @@ GENES = {
     "PF3D7_1130200": "PF3D7_11, for truncation",
     "PF3D7_1130300": "PF3D7_11, for truncation",
     "PF3D7_1130400": "PF3D7_11, for truncation",
+    # P01's, for the Variation tab (gene_alignments.py).
+    "PVP01_0415800": "Pvs230: strains differ, PvSY56 most of all",
+    "PVP01_0105900": "a ribosomal protein the strains don't differ in",
+    "PVP01_0913800": "its alignment's P01 DNA isn't ours",
 }
 
 
@@ -89,7 +93,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Write the backend tests' gene snapshot from a whole one."
     )
-    parser.add_argument("snapshot", type=Path, help="A gene snapshot that has 3D7")
+    parser.add_argument(
+        "snapshot", type=Path, help="A gene snapshot that has 3D7 and P01"
+    )
     args = parser.parse_args()
     export(args.snapshot, EXPORT_DIR)
 

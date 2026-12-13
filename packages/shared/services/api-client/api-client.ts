@@ -6,6 +6,7 @@ import {
   type BionymGraph,
   type GeneResponse,
   type GeneSearchResponse,
+  type GeneVariation,
 } from "@repo/shared/services/genes/types";
 import ky, { type HTTPError } from "ky";
 import type {
@@ -115,6 +116,19 @@ export const apiClient = {
     // ky doesn't retry; useGeneBionymGraph's query does.
     return httpClient
       .get(`genes/${encodeURIComponent(geneUid)}/bionym/graph`, {
+        retry: 0,
+        signal,
+      })
+      .json();
+  },
+
+  getGeneVariation: async (
+    geneUid: string,
+    signal?: AbortSignal
+  ): Promise<GeneVariation> => {
+    // ky doesn't retry; useGeneVariation's query does.
+    return httpClient
+      .get(`genes/${encodeURIComponent(geneUid)}/variation`, {
         retry: 0,
         signal,
       })

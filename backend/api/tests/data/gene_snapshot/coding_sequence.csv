@@ -1,1 +1,4 @@
 gene_uid,asv_id,gff3_row_id,protein_accession,protein_product,latest
+63a1fd11-6330-599a-a82a-b98a8ea6f295,ncbi-genbank-GCA_900093555.2-b876271f,cds-VUZ93078.1,VUZ93078.1,"40S ribosomal protein S29, putative",true
+aa81e668-721e-5480-89ab-ee319c445b75,ncbi-genbank-GCA_900093555.2-b876271f,cds-VUZ93809.1,VUZ93809.1,"6-cysteine protein P230, putative",true
+ad285464-7011-5b27-9ada-b9151fe5a9c8,ncbi-genbank-GCA_900093555.2-b876271f,cds-VUZ95790.1,VUZ95790.1,"conserved Plasmodium protein, unknown function",true

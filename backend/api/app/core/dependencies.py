@@ -8,7 +8,11 @@ from fastapi import Cookie, Depends, Header, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache import CacheService
-from app.core.config import GENE_SNAPSHOT_PIN_PATH, get_settings
+from app.core.config import (
+    GENE_ALIGNMENTS_PIN_PATH,
+    GENE_SNAPSHOT_PIN_PATH,
+    get_settings,
+)
 from app.core.galaxy_credential import GalaxyCredential
 from app.core.partner_keys import Partner, match_partner_key
 from app.core.rate_limit import RateLimiter
@@ -23,6 +27,7 @@ from app.services.bionym_graphs import BIONYM_GRAPHS_DIR, BionymGraphStore
 from app.services.catalog_data import CatalogData
 from app.services.ena_service import ENAService
 from app.services.galaxy_service import GalaxyService
+from app.services.gene_alignments import GeneAlignmentService
 from app.services.gene_catalog import GeneCatalogService
 from app.services.session_service import SessionService
 from app.services.sra_mirror import SRAMirrorService
@@ -89,6 +94,18 @@ def get_gene_catalog_service() -> GeneCatalogService:
         )
     return GeneCatalogService.pinned(
         GENE_SNAPSHOT_PIN_PATH, Path(settings.GENE_SNAPSHOT_DIR), settings.FRONTEND_URL
+    )
+
+
+@lru_cache(maxsize=1)
+def get_gene_alignments() -> GeneAlignmentService:
+    settings = get_settings()
+    if settings.GENE_ALIGNMENTS_PATH:
+        return GeneAlignmentService.local(
+            settings.GENE_ALIGNMENTS_PATH, GENE_ALIGNMENTS_PIN_PATH
+        )
+    return GeneAlignmentService.pinned(
+        GENE_ALIGNMENTS_PIN_PATH, Path(settings.GENE_SNAPSHOT_DIR)
     )
 
 
@@ -353,6 +370,7 @@ def reset_all_services() -> None:
     get_ena_service.cache_clear()
     get_sra_mirror_service.cache_clear()
     get_gene_catalog_service.cache_clear()
+    get_gene_alignments.cache_clear()
     get_bionym_graphs.cache_clear()
     get_asset_catalog.cache_clear()
     get_service_galaxy.cache_clear()

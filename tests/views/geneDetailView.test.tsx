@@ -5,19 +5,20 @@ import {
   type BionymClaims,
   type Gene,
   type GeneCodingSequence,
+  type GeneVariation,
 } from "@repo/shared/services/genes/types";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { type JSX } from "react";
 // jest-dom matchers aren't registered globally in this repo's jest config.
 import "@testing-library/jest-dom";
 
-// The navigations the section has asked Next's router for, not yet made.
+// The navigations the page's tabs have asked Next's router for, not yet made.
 const mockNavigations: { done: () => void; url: string }[] = [];
 
-// findable-ui's StaticImage reads the base path from the router; the BioNym
-// section's tabs navigate with it. A navigation changes the hash only when a
-// test makes it: Next writes the hash with no hashchange event, so the section
-// sees it only when Next renders the navigation.
+// findable-ui's StaticImage reads the base path from the router; the page's
+// tabs navigate with it. A navigation changes the hash only when a test makes
+// it: Next writes the hash with no hashchange event, so the page sees it only
+// when Next renders the navigation.
 jest.mock("next/router", () => ({
   useRouter: (): {
     basePath: string;
@@ -195,19 +196,59 @@ function getFieldValue(label: string): HTMLElement {
   return value;
 }
 
+// Where Pvs230's protein differs between strains, cut to two positions.
+const VARIATION: GeneVariation = {
+  between: [
+    { differs: [false, true, true], position: 264, residues: ["D", "A", "A"] },
+  ],
+  proteinLength: 2725,
+  reference: "P01",
+  separateOnly: [
+    { differs: [false, false, true], position: 43, residues: ["S", "S", "I"] },
+  ],
+  separateStrains: ["PvSY56"],
+  sourceUrl: "https://example.test/archive.tar.gz",
+  strains: ["P01", "Sal-I", "PvSY56"],
+};
+
 /**
  * Renders the gene page for the given gene.
  * @param gene - Gene.
  * @param bionym - The claims in the gene's BioNym graph, if it has one.
+ * @param variation - Where its protein differs between strains, if known.
  */
-function renderGene(gene: Gene, bionym: BionymClaims | null = null): void {
+function renderGene(
+  gene: Gene,
+  bionym: BionymClaims | null = null,
+  variation: GeneVariation | null = null
+): void {
   render(
     <ThemeProvider theme={theme}>
       <EmotionThemeProvider theme={theme}>
-        <GeneDetailView bionym={bionym} gene={gene} />
+        <GeneDetailView bionym={bionym} gene={gene} variation={variation} />
       </EmotionThemeProvider>
     </ThemeProvider>
   );
+}
+
+/**
+ * The labels of the page's tabs, in order.
+ * @returns The labels; none without a tab bar.
+ */
+function tabLabels(): string[] {
+  return screen.queryAllByRole("tab").map((tab) => tab.textContent ?? "");
+}
+
+/**
+ * The label of the tab shown as selected.
+ * @returns The label.
+ */
+function selectedTab(): string {
+  const selected = screen
+    .getAllByRole("tab")
+    .filter((tab) => tab.getAttribute("aria-selected") === "true");
+  expect(selected).toHaveLength(1);
+  return selected[0].textContent ?? "";
 }
 
 describe("GeneDetailView", () => {
@@ -412,7 +453,8 @@ describe("GeneDetailView", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the details, what to do with the gene, its proteins, then BioNym's summary and evidence", () => {
+  it("shows the details, what to do with the gene, then its proteins and BioNym's summary on the Overview tab", () => {
+    window.location.hash = "";
     renderGene(GENE, BIONYM);
     const section = screen.getByRole("region", { name: "Analyze this gene" });
     expect(
@@ -427,7 +469,6 @@ describe("GeneDetailView", () => {
       "Analyze this gene",
       "Proteins and transcripts",
       "Summary by BioNym",
-      "Evidence gathered by BioNym",
     ]);
   });
 });
@@ -726,10 +767,8 @@ describe("GeneDetailView's BioNym summary", () => {
   it("isn't shown when the graph has no summary", () => {
     renderSummary([]);
     expect(querySummary()).not.toBeInTheDocument();
-    // The rest of BioNym's evidence still shows.
-    expect(
-      screen.getByRole("region", { name: "Evidence gathered by BioNym" })
-    ).toBeInTheDocument();
+    // The rest of BioNym's evidence still has its tabs.
+    expect(tabLabels()).toStrictEqual(["Overview", "Claims", "Graph"]);
   });
 
   it("labels the statements as BioNym's judgments, with its date and link", () => {
@@ -768,10 +807,7 @@ describe("GeneDetailView's BioNym summary", () => {
       within(summary).getByRole("link", {
         name: "See the evidence BioNym gathered",
       })
-    ).toHaveAttribute("href", "#bionym");
-    expect(
-      screen.getByRole("region", { name: "Evidence gathered by BioNym" })
-    ).toHaveAttribute("id", "bionym");
+    ).toHaveAttribute("href", "#claims");
   });
 
   it("counts a single statement not shown", () => {
@@ -791,7 +827,7 @@ describe("GeneDetailView's BioNym summary", () => {
       within(getSummary()).getByRole("link", {
         name: "See the evidence BioNym gathered",
       })
-    ).toHaveAttribute("href", "#bionym");
+    ).toHaveAttribute("href", "#claims");
   });
 
   it("shows no empty list when every statement is below 0.8", () => {
@@ -802,26 +838,25 @@ describe("GeneDetailView's BioNym summary", () => {
     );
   });
 
-  it("shows the BioNym section's Claims tab at the summary link's hash", async () => {
+  it("opens the Claims tab from the summary's link", async () => {
+    window.location.hash = "";
     renderGene(GENE, BIONYM);
-    const section = screen.getByRole("region", {
-      name: "Evidence gathered by BioNym",
+    const link = within(getSummary()).getByRole("link", {
+      name: "See the evidence BioNym gathered",
     });
-    await setHash("graph");
-    expect(within(section).getByRole("tab", { name: "Graph" })).toHaveAttribute(
-      "aria-selected",
-      "true"
-    );
-    await setHash("bionym");
+    expect(link).toHaveAttribute("href", "#claims");
+    await setHash("claims");
+    expect(selectedTab()).toBe("Claims");
     expect(
-      within(section).getByRole("tab", { name: "Claims" })
-    ).toHaveAttribute("aria-selected", "true");
+      screen.getByRole("region", { name: "Evidence gathered by BioNym" })
+    ).toBeVisible();
   });
 });
 
 describe("GeneDetailView's BioNym section", () => {
+  // The section shows on the Claims tab.
   beforeEach(() => {
-    window.location.hash = "";
+    window.location.hash = "#claims";
     mockNavigations.length = 0;
   });
 
@@ -831,7 +866,7 @@ describe("GeneDetailView's BioNym section", () => {
    */
   function selectTab(name: string): void {
     act(() => {
-      fireEvent.click(within(getSection()).getByRole("tab", { name }));
+      fireEvent.click(screen.getByRole("tab", { name }));
     });
   }
 
@@ -864,11 +899,12 @@ describe("GeneDetailView's BioNym section", () => {
     );
   }
 
-  it("isn't shown for a gene with no graph", () => {
+  it("isn't shown for a gene with no graph, nor are its tabs", () => {
     renderGene(GENE);
     expect(
-      screen.queryByRole("region", { name: "Evidence gathered by BioNym" })
+      screen.queryByText("Evidence gathered by BioNym")
     ).not.toBeInTheDocument();
+    expect(tabLabels()).toStrictEqual([]);
   });
 
   it("labels the claims as BioNym's scored judgments and links to BioNym", () => {
@@ -933,11 +969,11 @@ describe("GeneDetailView's BioNym section", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Quote B1.");
   });
 
-  it("opens on the Claims tab, with the graph not yet loaded", () => {
+  it("is hidden on the Overview tab, with the graph not yet loaded", () => {
+    window.location.hash = "";
     renderGene(GENE, BIONYM);
-    expect(
-      within(getSection()).getByRole("tab", { name: "Claims" })
-    ).toHaveAttribute("aria-selected", "true");
+    expect(selectedTab()).toBe("Overview");
+    expect(screen.getByText("Evidence gathered by BioNym")).not.toBeVisible();
     expect(screen.queryByTestId("graph-panel")).not.toBeInTheDocument();
   });
 
@@ -959,10 +995,8 @@ describe("GeneDetailView's BioNym section", () => {
   it("shows a chosen tab before the URL hash changes", async () => {
     renderGene(GENE, BIONYM);
     selectTab("Graph");
-    expect(window.location.hash).toBe("");
-    expect(
-      within(getSection()).getByRole("tab", { name: "Graph" })
-    ).toHaveAttribute("aria-selected", "true");
+    expect(window.location.hash).toBe("#claims");
+    expect(selectedTab()).toBe("Graph");
     expect(await screen.findByTestId("graph-panel")).toBeVisible();
   });
 
@@ -988,7 +1022,7 @@ describe("GeneDetailView's BioNym section", () => {
     renderGene(GENE, BIONYM);
     selectTab("Claims");
     selectTab("Graph");
-    const graphTab = within(getSection()).getByRole("tab", { name: "Graph" });
+    const graphTab = screen.getByRole("tab", { name: "Graph" });
     expect(graphTab).toHaveAttribute("aria-selected", "true");
     // The first navigation lands, then the second: the Graph tab stays shown.
     const first = mockNavigations.shift() as { done: () => void; url: string };
@@ -1009,9 +1043,7 @@ describe("GeneDetailView's BioNym section", () => {
   it("opens on the Graph tab for a #graph link", async () => {
     window.location.hash = "#graph";
     renderGene(GENE, BIONYM);
-    expect(
-      within(getSection()).getByRole("tab", { name: "Graph" })
-    ).toHaveAttribute("aria-selected", "true");
+    expect(selectedTab()).toBe("Graph");
     expect(await screen.findByTestId("graph-panel")).toBeInTheDocument();
   });
 
@@ -1023,5 +1055,94 @@ describe("GeneDetailView's BioNym section", () => {
     expect(await screen.findByTestId("graph-panel")).toHaveTextContent(
       "at 0.95"
     );
+  });
+
+  it("keeps the minimum confidence across a visit to the Overview tab", async () => {
+    renderGene(GENE, BIONYM);
+    setMinConfidence(0.95);
+    selectTab("Overview");
+    await navigate();
+    expect(
+      await screen.findByRole("region", { name: "Proteins and transcripts" })
+    ).toBeVisible();
+    selectTab("Claims");
+    await navigate();
+    expect(getSection()).toHaveTextContent("1 of 4 claims");
+  });
+});
+
+describe("GeneDetailView's tabs", () => {
+  beforeEach(() => {
+    window.location.hash = "";
+    mockNavigations.length = 0;
+  });
+
+  it("has Overview, Claims and Graph for a gene with only BioNym's claims", () => {
+    renderGene(GENE, BIONYM);
+    expect(tabLabels()).toStrictEqual(["Overview", "Claims", "Graph"]);
+  });
+
+  it("has Overview and Variation for a gene with only an alignment", () => {
+    renderGene(GENE, null, VARIATION);
+    expect(tabLabels()).toStrictEqual(["Overview", "Variation"]);
+  });
+
+  it("has a Variation tab for a gene whose strains don't differ", () => {
+    renderGene(GENE, null, { ...VARIATION, between: [], separateOnly: [] });
+    expect(tabLabels()).toStrictEqual(["Overview", "Variation"]);
+  });
+
+  it("puts Variation before BioNym's tabs", () => {
+    renderGene(GENE, BIONYM, VARIATION);
+    expect(tabLabels()).toStrictEqual([
+      "Overview",
+      "Variation",
+      "Claims",
+      "Graph",
+    ]);
+  });
+
+  it("has no tab bar for a gene with nothing but its overview", () => {
+    renderGene(GENE);
+    expect(tabLabels()).toStrictEqual([]);
+    expect(
+      screen.getByRole("region", { name: "Proteins and transcripts" })
+    ).toBeVisible();
+  });
+
+  it.each([
+    ["variation", "Variation"],
+    ["claims", "Claims"],
+    ["graph", "Graph"],
+    ["", "Overview"],
+    ["unknown", "Overview"],
+  ])("opens the tab #%s names", (hash, label) => {
+    window.location.hash = hash;
+    renderGene(GENE, BIONYM, VARIATION);
+    expect(selectedTab()).toBe(label);
+  });
+
+  it("opens Overview for a hash naming a tab the gene doesn't have", () => {
+    window.location.hash = "#variation";
+    renderGene(GENE, BIONYM);
+    expect(selectedTab()).toBe("Overview");
+    expect(
+      screen.getByRole("region", { name: "Proteins and transcripts" })
+    ).toBeVisible();
+  });
+
+  it("shows where strains differ on the Variation tab, and navigates to its hash", async () => {
+    renderGene(GENE, BIONYM, VARIATION);
+    act(() => {
+      fireEvent.click(screen.getByRole("tab", { name: "Variation" }));
+    });
+    expect(navigationUrls()).toStrictEqual(["#variation"]);
+    await navigate();
+    expect(
+      screen.getByRole("region", { name: "Where strains differ" })
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("region", { name: "Proteins and transcripts" })
+    ).not.toBeInTheDocument();
   });
 });

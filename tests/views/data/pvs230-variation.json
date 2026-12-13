@@ -1,0 +1,430 @@
+{
+  "strains": [
+    "P01",
+    "Sal-I",
+    "PvW1",
+    "PAM",
+    "PvSY56",
+    "PvT01",
+    "PvC01",
+    "MHC087"
+  ],
+  "reference": "P01",
+  "separateStrains": ["PvSY56"],
+  "proteinLength": 2725,
+  "between": [
+    {
+      "position": 43,
+      "residues": ["S", "S", "S", "S", "S", "S", "S", "I"],
+      "differs": [false, false, false, false, false, false, false, true]
+    },
+    {
+      "position": 63,
+      "residues": ["E", "E", "E", "D", "E", "E", "E", "D"],
+      "differs": [false, false, false, true, false, false, false, true]
+    },
+    {
+      "position": 65,
+      "residues": ["I", "I", "I", "G", "I", "I", "I", "G"],
+      "differs": [false, false, false, true, false, false, false, true]
+    },
+    {
+      "position": 67,
+      "residues": ["Q", "Q", "Q", "H", "Q", "Q", "Q", "H"],
+      "differs": [false, false, false, true, false, false, false, true]
+    },
+    {
+      "position": 93,
+      "residues": ["V", "V", "A", "V", "-", "A", "A", "A"],
+      "differs": [false, false, true, false, false, true, true, true]
+    },
+    {
+      "position": 97,
+      "residues": ["I", "I", "I", "I", "I", "V", "I", "I"],
+      "differs": [false, false, false, false, false, true, false, false]
+    },
+    {
+      "position": 102,
+      "residues": ["C", "Y", "C", "Y", "C", "C", "C", "C"],
+      "differs": [false, true, false, true, false, false, false, false]
+    },
+    {
+      "position": 112,
+      "residues": ["R", "R", "R", "R", "R", "Y", "R", "R"],
+      "differs": [false, false, false, false, false, true, false, false]
+    },
+    {
+      "position": 213,
+      "residues": ["F", "V", "V", "V", "V", "F", "V", "V"],
+      "differs": [false, true, true, true, true, false, true, true]
+    },
+    {
+      "position": 252,
+      "residues": ["V", "V", "M", "V", "V", "V", "V", "V"],
+      "differs": [false, false, true, false, false, false, false, false]
+    },
+    {
+      "position": 264,
+      "residues": ["D", "A", "A", "A", "A", "D", "A", "A"],
+      "differs": [false, true, true, true, true, false, true, true]
+    },
+    {
+      "position": 285,
+      "residues": ["V", "L", "I", "L", "V", "I", "I", "L"],
+      "differs": [false, true, true, true, false, true, true, true]
+    },
+    {
+      "position": 365,
+      "residues": ["E", "E", "E", "E", "E", "E", "E", "K"],
+      "differs": [false, false, false, false, false, false, false, true]
+    },
+    {
+      "position": 720,
+      "residues": ["D", "T", "D", "T", "D", "D", "D", "D"],
+      "differs": [false, true, false, true, false, false, false, false]
+    },
+    {
+      "position": 1214,
+      "residues": ["E", "E", "E", "E", "E", "D", "E", "E"],
+      "differs": [false, false, false, false, false, true, false, false]
+    },
+    {
+      "position": 1889,
+      "residues": ["G", "G", "G", "G", "G", "E", "G", "G"],
+      "differs": [false, false, false, false, false, true, false, false]
+    },
+    {
+      "position": 2080,
+      "residues": ["L", "L", "L", "L", "L", "L", "I", "L"],
+      "differs": [false, false, false, false, false, false, true, false]
+    },
+    {
+      "position": 2407,
+      "residues": ["N", "K", "K", "K", "K", "K", "K", "K"],
+      "differs": [false, true, true, true, true, true, true, true]
+    }
+  ],
+  "separateOnly": [
+    {
+      "position": 95,
+      "residues": ["R", "R", "R", "R", "H", "R", "R", "R"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 98,
+      "residues": ["H", "H", "H", "H", "Q", "H", "H", "H"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 100,
+      "residues": ["E", "E", "E", "E", "Q", "E", "E", "E"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 121,
+      "residues": ["T", "T", "T", "T", "A", "T", "T", "T"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 144,
+      "residues": ["I", "I", "I", "I", "L", "I", "I", "I"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 149,
+      "residues": ["M", "M", "M", "M", "L", "M", "M", "M"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 153,
+      "residues": ["P", "P", "P", "P", "A", "P", "P", "P"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 179,
+      "residues": ["H", "H", "H", "H", "D", "H", "H", "H"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 180,
+      "residues": ["T", "T", "T", "T", "A", "T", "T", "T"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 194,
+      "residues": ["G", "G", "G", "G", "D", "G", "G", "G"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 201,
+      "residues": ["C", "C", "C", "C", "Y", "C", "C", "C"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 291,
+      "residues": ["A", "A", "A", "A", "S", "A", "A", "A"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 315,
+      "residues": ["N", "N", "N", "N", "D", "N", "N", "N"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 320,
+      "residues": ["E", "E", "E", "E", "G", "E", "E", "E"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 332,
+      "residues": ["A", "A", "A", "A", "S", "A", "A", "A"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 369,
+      "residues": ["L", "L", "L", "L", "I", "L", "L", "L"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 392,
+      "residues": ["A", "A", "A", "A", "S", "A", "A", "A"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 455,
+      "residues": ["R", "R", "R", "R", "K", "R", "R", "R"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 541,
+      "residues": ["A", "A", "A", "A", "S", "A", "A", "A"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 714,
+      "residues": ["S", "S", "S", "S", "N", "S", "S", "S"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 798,
+      "residues": ["N", "N", "N", "N", "S", "N", "N", "N"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 827,
+      "residues": ["T", "T", "T", "T", "A", "T", "T", "T"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 828,
+      "residues": ["S", "S", "S", "S", "T", "S", "S", "S"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 863,
+      "residues": ["R", "R", "R", "R", "G", "R", "R", "R"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1028,
+      "residues": ["C", "C", "C", "C", "F", "C", "C", "C"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1037,
+      "residues": ["I", "I", "I", "I", "T", "I", "I", "I"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1062,
+      "residues": ["N", "N", "N", "N", "H", "N", "N", "N"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1143,
+      "residues": ["I", "I", "I", "I", "T", "I", "I", "I"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1239,
+      "residues": ["R", "R", "R", "R", "S", "R", "R", "R"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1269,
+      "residues": ["G", "G", "G", "G", "S", "G", "G", "G"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1279,
+      "residues": ["A", "A", "A", "A", "S", "A", "A", "A"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1337,
+      "residues": ["L", "L", "L", "L", "M", "L", "L", "L"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1345,
+      "residues": ["D", "D", "D", "D", "E", "D", "D", "D"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1354,
+      "residues": ["K", "K", "K", "K", "E", "K", "K", "K"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1401,
+      "residues": ["T", "T", "T", "T", "A", "T", "T", "T"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1474,
+      "residues": ["N", "N", "N", "N", "Y", "N", "N", "N"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1478,
+      "residues": ["I", "I", "I", "I", "M", "I", "I", "I"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1597,
+      "residues": ["A", "A", "A", "A", "T", "A", "A", "A"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1683,
+      "residues": ["L", "L", "L", "L", "F", "L", "L", "L"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1720,
+      "residues": ["T", "T", "T", "T", "I", "T", "T", "T"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1731,
+      "residues": ["V", "V", "V", "V", "L", "V", "V", "V"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1875,
+      "residues": ["N", "N", "N", "N", "S", "N", "N", "N"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1888,
+      "residues": ["V", "V", "V", "V", "A", "V", "V", "V"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1890,
+      "residues": ["G", "G", "G", "G", "E", "G", "G", "G"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1894,
+      "residues": ["V", "V", "V", "V", "G", "V", "V", "V"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1895,
+      "residues": ["E", "E", "E", "E", "D", "E", "E", "E"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1896,
+      "residues": ["G", "G", "G", "G", "E", "G", "G", "G"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 1897,
+      "residues": ["Y", "Y", "Y", "Y", "D", "Y", "Y", "Y"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2049,
+      "residues": ["S", "S", "S", "S", "L", "S", "S", "S"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2051,
+      "residues": ["G", "G", "G", "G", "A", "G", "G", "G"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2052,
+      "residues": ["C", "C", "C", "C", "S", "C", "C", "C"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2054,
+      "residues": ["E", "E", "E", "E", "D", "E", "E", "E"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2115,
+      "residues": ["G", "G", "G", "G", "D", "G", "G", "G"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2116,
+      "residues": ["I", "I", "I", "I", "S", "I", "I", "I"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2127,
+      "residues": ["I", "I", "I", "I", "T", "I", "I", "I"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2144,
+      "residues": ["K", "K", "K", "K", "R", "K", "K", "K"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2167,
+      "residues": ["V", "V", "V", "V", "A", "V", "V", "V"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2238,
+      "residues": ["R", "R", "R", "R", "K", "R", "R", "R"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2291,
+      "residues": ["V", "V", "V", "V", "I", "V", "V", "V"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2521,
+      "residues": ["I", "I", "I", "I", "V", "I", "I", "I"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2532,
+      "residues": ["S", "S", "S", "S", "A", "S", "S", "S"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2561,
+      "residues": ["E", "E", "E", "E", "K", "E", "E", "E"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2591,
+      "residues": ["A", "A", "A", "A", "S", "A", "A", "A"],
+      "differs": [false, false, false, false, true, false, false, false]
+    },
+    {
+      "position": 2651,
+      "residues": ["D", "D", "D", "D", "E", "D", "D", "D"],
+      "differs": [false, false, false, false, true, false, false, false]
+    }
+  ],
+  "sourceUrl": "https://github.com/nekrut/Pv4-pangenome/blob/276fcbc93ea14fe59c1f57c025d0225abe219ace/v3/work/06_msa/core_relaxed_archive.tar.gz"
+}

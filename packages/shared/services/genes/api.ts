@@ -1,6 +1,11 @@
 import { apiClient } from "@repo/shared/services/api-client/api-client";
 import { HTTPError } from "ky";
-import { type BionymClaims, type BionymGraph, type Gene } from "./types";
+import {
+  type BionymClaims,
+  type BionymGraph,
+  type Gene,
+  type GeneVariation,
+} from "./types";
 
 export type GeneResult =
   | { gene: Gene; status: "found" }
@@ -39,6 +44,25 @@ export async function fetchGeneBionym(
 ): Promise<BionymClaims | null> {
   try {
     return await apiClient.getGeneBionym(geneUid, signal);
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Fetch where a gene's protein differs between strains.
+ * @param geneUid - The gene's UID.
+ * @param signal - Aborts the request.
+ * @returns The differences, or null when there is no alignment of the gene.
+ * @throws When the API can't be reached, or the alignments are unavailable.
+ */
+export async function fetchGeneVariation(
+  geneUid: string,
+  signal?: AbortSignal
+): Promise<GeneVariation | null> {
+  try {
+    return await apiClient.getGeneVariation(geneUid, signal);
   } catch (error) {
     if (isNotFound(error)) return null;
     throw error;

@@ -4,6 +4,8 @@ term,type,gene_uid,display,assembly_accession,species_taxonomy_id,type_rank
 314888158,ncbi_gene_id,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,314888158,GCF_000002765.6,5833,1
 314888234,ncbi_gene_id,3ff70d8a-9e27-5f1b-9a5b-084542dd8f0f,314888234,GCF_000002765.6,5833,1
 36312532,ncbi_gene_id,2cc320f9-66d6-58ba-a73f-e8b67bf4b03e,36312532,GCF_000002765.6,5833,1
+40s,protein_product,63a1fd11-6330-599a-a82a-b98a8ea6f295,"40S ribosomal protein S29, putative",GCA_900093555.2,5855,4
+6-cysteine,protein_product,aa81e668-721e-5480-89ab-ee319c445b75,"6-cysteine protein P230, putative",GCA_900093555.2,5855,4
 810474,ncbi_gene_id,24a6332d-046c-5378-a4b3-37a7f49793ed,810474,GCF_000002765.6,5833,1
 810858,ncbi_gene_id,797888b4-1368-5202-b4c6-25f3accdbb2c,810858,GCF_000002765.6,5833,1
 810860,ncbi_gene_id,732579b0-5fa8-5b39-8a28-551b54014712,810860,GCF_000002765.6,5833,1
@@ -37,6 +39,8 @@ atp,protein_product,7b3c7733-2509-5585-995f-694be505af1c,putative ATP-dependent 
 atp,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
 atp-dependent,protein_product,7b3c7733-2509-5585-995f-694be505af1c,putative ATP-dependent RNA helicase,GCF_000002765.6,5833,4
 atp-dependent,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
+conserved,protein_product,ad285464-7011-5b27-9ada-b9151fe5a9c8,"conserved Plasmodium protein, unknown function",GCA_900093555.2,5855,4
+cysteine,protein_product,aa81e668-721e-5480-89ab-ee319c445b75,"6-cysteine protein P230, putative",GCA_900093555.2,5855,4
 dependent,protein_product,7b3c7733-2509-5585-995f-694be505af1c,putative ATP-dependent RNA helicase,GCF_000002765.6,5833,4
 dependent,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
 der1,protein_product,24a6332d-046c-5378-a4b3-37a7f49793ed,putative DER1-like protein,GCF_000002765.6,5833,4
@@ -57,6 +61,7 @@ el38,protein_product,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,eL38 family ribosomal 
 el38,transcript_product,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,eL38 family ribosomal protein,GCF_000002765.6,5833,4
 exonemal,protein_product,f09ebfac-9e31-502b-b29a-b251d8207a3e,apical exonemal protein,GCF_000002765.6,5833,4
 exonemal,transcript_product,f09ebfac-9e31-502b-b29a-b251d8207a3e,apical exonemal protein,GCF_000002765.6,5833,4
+function,protein_product,ad285464-7011-5b27-9ada-b9151fe5a9c8,"conserved Plasmodium protein, unknown function",GCA_900093555.2,5855,4
 helicase,protein_product,7b3c7733-2509-5585-995f-694be505af1c,putative ATP-dependent RNA helicase,GCF_000002765.6,5833,4
 helicase,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
 membrane,protein_product,b26f0626-b67d-5782-98be-68fc176971da,thrombospondin-related apical membrane protein,GCF_000002765.6,5833,4
@@ -66,6 +71,7 @@ membrane,transcript_product,d9049485-ed74-5455-98c2-5dc13eef544a,apical membrane
 mutase,protein_product,797888b4-1368-5202-b4c6-25f3accdbb2c,putative phosphoacetylglucosamine mutase,GCF_000002765.6,5833,4
 mutase,transcript_product,797888b4-1368-5202-b4c6-25f3accdbb2c,putative phosphoacetylglucosamine mutase,GCF_000002765.6,5833,4
 ncrna,transcript_product,2cc320f9-66d6-58ba-a73f-e8b67bf4b03e,uncharacterized ncRNA,GCF_000002765.6,5833,4
+p230,protein_product,aa81e668-721e-5480-89ab-ee319c445b75,"6-cysteine protein P230, putative",GCA_900093555.2,5855,4
 pagm,name,797888b4-1368-5202-b4c6-25f3accdbb2c,PAGM,GCF_000002765.6,5833,0
 pagm,symbol,797888b4-1368-5202-b4c6-25f3accdbb2c,PAGM,GCF_000002765.6,5833,1
 pbgs,name,3ff70d8a-9e27-5f1b-9a5b-084542dd8f0f,PBGS,GCF_000002765.6,5833,0
@@ -99,6 +105,7 @@ pfp0,name,732579b0-5fa8-5b39-8a28-551b54014712,PfP0,GCF_000002765.6,5833,0
 pfp0,symbol,732579b0-5fa8-5b39-8a28-551b54014712,PfP0,GCF_000002765.6,5833,1
 phosphoacetylglucosamine,protein_product,797888b4-1368-5202-b4c6-25f3accdbb2c,putative phosphoacetylglucosamine mutase,GCF_000002765.6,5833,4
 phosphoacetylglucosamine,transcript_product,797888b4-1368-5202-b4c6-25f3accdbb2c,putative phosphoacetylglucosamine mutase,GCF_000002765.6,5833,4
+plasmodium,protein_product,ad285464-7011-5b27-9ada-b9151fe5a9c8,"conserved Plasmodium protein, unknown function",GCA_900093555.2,5855,4
 polar,transcript_product,864bdd95-e8c3-55bb-9e3e-af28803f4e14,putative apical polar ring protein APR1,GCF_000002765.6,5833,4
 porphobilinogen,protein_product,3ff70d8a-9e27-5f1b-9a5b-084542dd8f0f,porphobilinogen synthase,GCF_000002765.6,5833,4
 porphobilinogen,transcript_product,3ff70d8a-9e27-5f1b-9a5b-084542dd8f0f,porphobilinogen synthase,GCF_000002765.6,5833,4
@@ -109,10 +116,17 @@ protease,transcript_product,04416d00-045d-5747-a24b-67f3d1bbf2e0,putative 26S pr
 psh1,name,7b3c7733-2509-5585-995f-694be505af1c,PSH1,GCF_000002765.6,5833,0
 psh1,symbol,7b3c7733-2509-5585-995f-694be505af1c,PSH1,GCF_000002765.6,5833,1
 psh1,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
+pvp01_0105900,locus_tag,63a1fd11-6330-599a-a82a-b98a8ea6f295,PVP01_0105900,GCA_900093555.2,5855,0
+pvp01_0105900,name,63a1fd11-6330-599a-a82a-b98a8ea6f295,PVP01_0105900,GCA_900093555.2,5855,0
+pvp01_0415800,locus_tag,aa81e668-721e-5480-89ab-ee319c445b75,PVP01_0415800,GCA_900093555.2,5855,0
+pvp01_0415800,name,aa81e668-721e-5480-89ab-ee319c445b75,PVP01_0415800,GCA_900093555.2,5855,0
+pvp01_0913800,locus_tag,ad285464-7011-5b27-9ada-b9151fe5a9c8,PVP01_0913800,GCA_900093555.2,5855,0
+pvp01_0913800,name,ad285464-7011-5b27-9ada-b9151fe5a9c8,PVP01_0913800,GCA_900093555.2,5855,0
 regulatory,protein_product,04416d00-045d-5747-a24b-67f3d1bbf2e0,putative 26S protease regulatory subunit 6A,GCF_000002765.6,5833,4
 regulatory,transcript_product,04416d00-045d-5747-a24b-67f3d1bbf2e0,putative 26S protease regulatory subunit 6A,GCF_000002765.6,5833,4
 related,protein_product,b26f0626-b67d-5782-98be-68fc176971da,thrombospondin-related apical membrane protein,GCF_000002765.6,5833,4
 related,transcript_product,b26f0626-b67d-5782-98be-68fc176971da,thrombospondin-related apical membrane protein,GCF_000002765.6,5833,4
+ribosomal,protein_product,63a1fd11-6330-599a-a82a-b98a8ea6f295,"40S ribosomal protein S29, putative",GCA_900093555.2,5855,4
 ribosomal,protein_product,732579b0-5fa8-5b39-8a28-551b54014712,uL10 family ribosomal protein,GCF_000002765.6,5833,4
 ribosomal,protein_product,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,eL38 family ribosomal protein,GCF_000002765.6,5833,4
 ribosomal,transcript_product,732579b0-5fa8-5b39-8a28-551b54014712,uL10 family ribosomal protein,GCF_000002765.6,5833,4
@@ -124,6 +138,7 @@ rpl38,name,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,RPL38,GCF_000002765.6,5833,0
 rpl38,symbol,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,RPL38,GCF_000002765.6,5833,1
 rpt5,name,04416d00-045d-5747-a24b-67f3d1bbf2e0,RPT5,GCF_000002765.6,5833,0
 rpt5,symbol,04416d00-045d-5747-a24b-67f3d1bbf2e0,RPT5,GCF_000002765.6,5833,1
+s29,protein_product,63a1fd11-6330-599a-a82a-b98a8ea6f295,"40S ribosomal protein S29, putative",GCA_900093555.2,5855,4
 stromal,protein_product,b954f71c-0b4f-5ded-8ff6-a8a8ed136f7c,putative stromal-processing peptidase,GCF_000002765.6,5833,4
 stromal,transcript_product,b954f71c-0b4f-5ded-8ff6-a8a8ed136f7c,putative stromal-processing peptidase,GCF_000002765.6,5833,4
 stromal-processing,protein_product,b954f71c-0b4f-5ded-8ff6-a8a8ed136f7c,putative stromal-processing peptidase,GCF_000002765.6,5833,4
@@ -144,6 +159,13 @@ uncharacterized,protein_product,864bdd95-e8c3-55bb-9e3e-af28803f4e14,uncharacter
 uncharacterized,protein_product,9ef15f58-60fc-5de4-98b8-7c8cb0169013,uncharacterized protein,GCF_000002765.6,5833,4
 uncharacterized,transcript_product,2cc320f9-66d6-58ba-a73f-e8b67bf4b03e,uncharacterized ncRNA,GCF_000002765.6,5833,4
 uncharacterized,transcript_product,9ef15f58-60fc-5de4-98b8-7c8cb0169013,uncharacterized protein,GCF_000002765.6,5833,4
+unknown,protein_product,ad285464-7011-5b27-9ada-b9151fe5a9c8,"conserved Plasmodium protein, unknown function",GCA_900093555.2,5855,4
+vuz93078,protein_accession,63a1fd11-6330-599a-a82a-b98a8ea6f295,VUZ93078.1,GCA_900093555.2,5855,1
+vuz93078.1,protein_accession,63a1fd11-6330-599a-a82a-b98a8ea6f295,VUZ93078.1,GCA_900093555.2,5855,1
+vuz93809,protein_accession,aa81e668-721e-5480-89ab-ee319c445b75,VUZ93809.1,GCA_900093555.2,5855,1
+vuz93809.1,protein_accession,aa81e668-721e-5480-89ab-ee319c445b75,VUZ93809.1,GCA_900093555.2,5855,1
+vuz95790,protein_accession,ad285464-7011-5b27-9ada-b9151fe5a9c8,VUZ95790.1,GCA_900093555.2,5855,1
+vuz95790.1,protein_accession,ad285464-7011-5b27-9ada-b9151fe5a9c8,VUZ95790.1,GCA_900093555.2,5855,1
 xm_001347565,transcript_id,24a6332d-046c-5378-a4b3-37a7f49793ed,XM_001347565.2,GCF_000002765.6,5833,1
 xm_001347565.2,transcript_id,24a6332d-046c-5378-a4b3-37a7f49793ed,XM_001347565.2,GCF_000002765.6,5833,1
 xm_001347946,transcript_id,797888b4-1368-5202-b4c6-25f3accdbb2c,XM_001347946.2,GCF_000002765.6,5833,1

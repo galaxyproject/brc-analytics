@@ -48,6 +48,7 @@ BROWSER_COOKIE_NAME = "brc_assistant_browser"
 GENE_SNAPSHOT_PIN_PATH = (
     Path(__file__).resolve().parents[1] / "data" / "genes" / "snapshot-pin.json"
 )
+GENE_ALIGNMENTS_PIN_PATH = GENE_SNAPSHOT_PIN_PATH.with_name("alignments-pin.json")
 
 
 class Settings:
@@ -260,6 +261,8 @@ class Settings:
         # Unset, the pinned one is downloaded into GENE_SNAPSHOT_DIR.
         self.GENE_SNAPSHOT_PATH: str = os.getenv("GENE_SNAPSHOT_PATH", "")
         self.GENE_SNAPSHOT_DIR: str = os.getenv("GENE_SNAPSHOT_DIR", "/data/genes")
+        # A local ZIP of gene alignments; unset, the pinned one is downloaded.
+        self.GENE_ALIGNMENTS_PATH: str = os.getenv("GENE_ALIGNMENTS_PATH", "")
 
         # Where a kmindex search's full, mirror-enriched match set is written
         # so it can be downloaded afterwards. Empty path disables the export
