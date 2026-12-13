@@ -48,13 +48,19 @@ export const SOURCE_GENOME_KEYS = [
 ] as const;
 
 /**
- * Assembly names that say nothing beyond the accession: NCBI's placeholders
- * (ASM1484367v1, ViralProj253339, ViralMultiSegProj12345) and accessions
- * (GCA_000002765), each with or without a version (ViralProj14675.1,
- * GCF_000006355.2).
+ * Assembly names that say nothing beyond the accession. Each pattern matches the
+ * whole name:
+ * - NCBI's placeholders (ASM1484367v1, ViralProj253339, ViralMultiSegProj12345)
+ *   and accessions (GCA_000002765), each with or without a version
+ *   (ViralProj14675.1, GCF_000006355.2);
+ * - a version alone, in any case (version 1, v2.0, V1.0);
+ * - a BioProject accession (PRJEB22701).
  */
-export const PLACEHOLDER_ASSEMBLY_NAME =
-  /^(ASM\d+v\d+|Viral(MultiSeg)?Proj\d+|GC[AF]_\d+)(\.\d+)?$/;
+export const PLACEHOLDER_ASSEMBLY_NAMES = [
+  /^(ASM\d+v\d+|Viral(MultiSeg)?Proj\d+|GC[AF]_\d+)(\.\d+)?$/,
+  /^v(er(sion)?)?[ ._-]?\d+([._]\d+)*$/i,
+  /^PRJ[A-Z]{2}\d+$/,
+];
 
 /**
  * INSDC's terms for a missing value, and "nd" (not determined), as BioSamples

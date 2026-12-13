@@ -6818,7 +6818,7 @@
       {
         "accession": "GCF_000203795.2",
         "annotationStatus": "Full annotation",
-        "assemblyName": "v1.1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "8.74",
@@ -28832,7 +28832,7 @@
       {
         "accession": "GCF_900243065.1",
         "annotationStatus": null,
-        "assemblyName": "PRJEB23962",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "244",
@@ -63606,7 +63606,7 @@
       {
         "accession": "GCF_000204055.1",
         "annotationStatus": "Full annotation",
-        "assemblyName": "v1.0",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "8.4",
@@ -90206,7 +90206,7 @@
       {
         "accession": "GCF_000151355.1",
         "annotationStatus": "Full annotation",
-        "assemblyName": "v2.0",
+        "assemblyName": null,
         "chromosomes": 17,
         "collectionLocation": "USA",
         "coverage": null,
@@ -105301,7 +105301,7 @@
       {
         "accession": "GCA_900406225.1",
         "annotationStatus": null,
-        "assemblyName": "v1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "260",
@@ -137725,7 +137725,7 @@
       {
         "accession": "GCA_900101485.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "131",
@@ -177787,7 +177787,7 @@
       {
         "accession": "GCF_000213175.1",
         "annotationStatus": "Full annotation",
-        "assemblyName": "v2.0",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "31.29",
@@ -188323,7 +188323,7 @@
       {
         "accession": "GCA_900231805.1",
         "annotationStatus": null,
-        "assemblyName": "PRJEB22701",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "53",
@@ -201518,7 +201518,7 @@
       {
         "accession": "GCA_900290415.1",
         "annotationStatus": null,
-        "assemblyName": "version1",
+        "assemblyName": null,
         "chromosomes": 7,
         "collectionLocation": null,
         "coverage": "100",
@@ -259903,7 +259903,7 @@
       {
         "accession": "GCA_900096505.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "64",
@@ -259971,7 +259971,7 @@
       {
         "accession": "GCA_900096615.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "50",
@@ -260039,7 +260039,7 @@
       {
         "accession": "GCA_900096625.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "68",
@@ -260107,7 +260107,7 @@
       {
         "accession": "GCA_900096635.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "146",
@@ -260175,7 +260175,7 @@
       {
         "accession": "GCA_900096645.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "66",
@@ -260243,7 +260243,7 @@
       {
         "accession": "GCA_900096685.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "53",
@@ -260311,7 +260311,7 @@
       {
         "accession": "GCA_900096705.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "38",
@@ -261668,7 +261668,7 @@
       {
         "accession": "GCF_000167675.1",
         "annotationStatus": "Full annotation",
-        "assemblyName": "v2.0",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "9",
@@ -326680,7 +326680,7 @@
       {
         "accession": "GCA_900096695.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "46",
@@ -340537,7 +340537,7 @@
       {
         "accession": "GCA_900119595.1",
         "annotationStatus": null,
-        "assemblyName": "version 1",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "1400",
@@ -354086,7 +354086,7 @@
       {
         "accession": "GCF_000004985.1",
         "annotationStatus": "Full annotation",
-        "assemblyName": "V1.0",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": "USA",
         "coverage": "8.63",
@@ -354873,7 +354873,7 @@
       {
         "accession": "GCF_000190715.1",
         "annotationStatus": null,
-        "assemblyName": "v1.0",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "8.4",
@@ -390697,7 +390697,7 @@
       {
         "accession": "GCF_912073625.1",
         "annotationStatus": null,
-        "assemblyName": "PRJEB46774",
+        "assemblyName": null,
         "chromosomes": null,
         "collectionLocation": null,
         "coverage": "95",
@@ -401921,7 +401921,7 @@
       {
         "accession": "GCA_900162835.1",
         "annotationStatus": null,
-        "assemblyName": "version 2",
+        "assemblyName": null,
         "chromosomes": 23,
         "collectionLocation": null,
         "coverage": "34",
