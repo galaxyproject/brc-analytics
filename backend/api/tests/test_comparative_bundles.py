@@ -7,13 +7,13 @@ import gzip
 import hashlib
 import io
 import json
+import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 from uuid import UUID
 
-import duckdb
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -64,6 +64,7 @@ from app.services.comparative_tables import (
 )
 from app.services.gene_catalog import GeneCatalogService
 from app.services.remote_zip import RemoteZipError, RemoteZipReader
+from tests.genes_helpers import altered_snapshot
 from tests.test_remote_zip import MemoryRangeTransport
 
 PVP01 = "GCA_900093555.2"
@@ -872,77 +873,49 @@ class TestComparativePanelEndpoints:
         assert range_transport.calls == []
         store.close()
 
-    def test_gene_catalog_existing_gene_uids_with_duckdb(self, tmp_path: Path) -> None:
-        db_path = tmp_path / "genes.duckdb"
-        uid_present = gene_uid(PVP01, "PVP01_0104700")
-        uid_dropped = gene_uid(PVP01, "PVP01_0104701")
+    def test_gene_catalog_existing_gene_uids_with_duckdb(
+        self, tmp_path: Path, gene_snapshot_path: Path
+    ) -> None:
+        uid_present = gene_uid(PF3D7, "PF3D7_1133400")
+        uid_dropped = gene_uid(PF3D7, "PF3D7_0105400")
         uid_absent = gene_uid(PVP01, "PVP01_9999999")
 
-        con = duckdb.connect(str(db_path))
-        con.execute(
-            """
-            CREATE TABLE snapshot (
-                build_id VARCHAR, "update" INTEGER, schema_version INTEGER,
-                search_stop_words VARCHAR[], search_min_word_length INTEGER
-            );
-            INSERT INTO snapshot VALUES ('b1', 1, 2, ['the'], 3);
-            CREATE TABLE assembly (
-                accession VARCHAR, organism_name VARCHAR,
-                species_taxonomy_id VARCHAR, taxonomy_id VARCHAR,
-                ucsc_browser_url VARCHAR
-            );
-            CREATE TABLE annotation_set_version (
-                asv_id VARCHAR, version INTEGER, publisher VARCHAR,
-                provider VARCHAR, release_label VARCHAR, release_date VARCHAR,
-                genes_as_of VARCHAR, publisher_file_sha256 VARCHAR
-            );
-            CREATE TABLE annotation_file_version (
-                sha256 VARCHAR, retrieved_at TIMESTAMP
-            );
-            CREATE TABLE gene (
-                gene_uid UUID, asv_id VARCHAR, locus_tag VARCHAR, name VARCHAR,
-                symbol VARCHAR, biotype VARCHAR, assembly_accession VARCHAR,
-                seq_name VARCHAR, start INTEGER, "end" INTEGER, strand VARCHAR,
-                latest BOOLEAN, present BOOLEAN
-            );
-            CREATE TABLE transcript (
-                gene_uid UUID, asv_id VARCHAR, gff3_row_id VARCHAR,
-                transcript_id VARCHAR, transcript_product VARCHAR,
-                protein_accession VARCHAR, protein_product VARCHAR,
-                seq_name VARCHAR, start INTEGER, "end" INTEGER, strand VARCHAR
-            );
-            CREATE TABLE alt_id (
-                gene_uid UUID, asv_id VARCHAR, value VARCHAR, type VARCHAR,
-                publisher VARCHAR, via VARCHAR
-            );
-            CREATE TABLE search_term (
-                gene_uid UUID, assembly_accession VARCHAR, type VARCHAR,
-                term VARCHAR, display VARCHAR, type_rank INTEGER
-            );
-            """
+        svc = altered_snapshot(
+            tmp_path,
+            gene_snapshot_path,
+            "UPDATE gene SET present = FALSE WHERE locus_tag = 'PF3D7_0105400'",
         )
-        con.execute(
-            "INSERT INTO gene VALUES (?, 'a1', 'PVP01_0104700', NULL, NULL, "
-            "'protein_coding', ?, 'chr1', 1, 100, '+', TRUE, TRUE)",
-            [uid_present, PVP01],
-        )
-        con.execute(
-            "INSERT INTO gene VALUES (?, 'a1', 'PVP01_0104701', NULL, NULL, "
-            "'protein_coding', ?, 'chr1', 200, 300, '+', FALSE, FALSE)",
-            [uid_dropped, PVP01],
-        )
-        con.close()
-
-        svc = GeneCatalogService.local(str(db_path), "https://brc-analytics.org")
         try:
-            assert svc.existing_gene_uids([uid_present, uid_dropped, uid_absent]) == {
-                uid_present
-            }
+            # Exceed batch limit (500) to verify chunked IN (...) querying.
+            filler = [uuid.uuid4() for _ in range(1100)]
+            assert svc.existing_gene_uids(
+                [*filler, uid_present, uid_dropped, uid_absent]
+            ) == {uid_present}
             assert svc.existing_gene_uids([]) == set()
+
+            # Query exception degrades cleanly to empty set.
+            class _BrokenCon:
+                def cursor(self):
+                    raise RuntimeError("duckdb error")
+
+                def close(self):
+                    pass
+
+            real_con = svc._con
+            try:
+                svc._con = _BrokenCon()  # type: ignore[assignment]
+                assert svc.existing_gene_uids([uid_present]) == set()
+            finally:
+                svc._con = real_con
         finally:
             svc.close()
-        # Closed service degrades cleanly to empty set.
+
+        # Closed service and loading service (_con is None) both return empty set.
         assert svc.existing_gene_uids([uid_present]) == set()
+        loading = GeneCatalogService.pinned(
+            tmp_path / "missing-pin.json", tmp_path, "https://brc-analytics.org"
+        )
+        assert loading.existing_gene_uids([uid_present]) == set()
 
     def test_member_download_returns_503_on_zip_error(self) -> None:
         catalog, store, _, range_transport, pv_manifest, _ = _setup_two_panel_fixture()
