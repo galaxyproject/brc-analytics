@@ -58,11 +58,14 @@ ORTHOLOG_TABLE_ROLE = "ortholog-table"
 # Resource ceilings for downloaded tables and per-OG drawer payloads.
 MAX_TABLE_DOWNLOAD_BYTES = 64 * 1024 * 1024
 MAX_TABLE_UNCOMPRESSED_BYTES = 128 * 1024 * 1024
+MAX_TSV_FIELD_BYTES = 1024 * 1024
 MAX_INDEXED_ORTHOGROUPS = 100_000
 MAX_DRAWER_COMPRESSED_BYTES = 8 * 1024 * 1024
 MAX_DRAWER_JSON_BYTES = 16 * 1024 * 1024
 MAX_DRAWER_SITES = 100_000
 FETCH_TIMEOUT = DEFAULT_ANONYMOUS_FETCH_TIMEOUT
+
+csv.field_size_limit(max(csv.field_size_limit(), MAX_TSV_FIELD_BYTES))
 
 _GZIP_MAGIC = b"\x1f\x8b"
 _CELL_SPLIT = re.compile(r"[,|]")
@@ -307,10 +310,48 @@ def _opt_float(value: Optional[str], field: str) -> Optional[float]:
     return parsed
 
 
+def _open_tsv_reader(
+    text: str,
+    table_name: str,
+    *,
+    max_field_bytes: int = MAX_TSV_FIELD_BYTES,
+) -> Tuple[List[str], Iterable[Dict[Optional[str], Any]]]:
+    """Create a TSV DictReader and yield rows while isolating csv.Error and
+    enforcing an explicit per-field size bound."""
+    try:
+        reader = csv.DictReader(io.StringIO(text), delimiter="\t")
+        fieldnames = list(reader.fieldnames or [])
+    except csv.Error as exc:
+        raise ComparativeBundleUnavailable(f"invalid {table_name} TSV: {exc}") from exc
+
+    def _rows() -> Iterable[Dict[Optional[str], Any]]:
+        try:
+            for row in reader:
+                for value in row.values():
+                    if isinstance(value, str) and len(value) > max_field_bytes:
+                        raise ComparativeBundleUnavailable(
+                            f"{table_name} TSV field exceeds {max_field_bytes} bytes"
+                        )
+                    if isinstance(value, list) and any(
+                        len(item) > max_field_bytes for item in value
+                    ):
+                        raise ComparativeBundleUnavailable(
+                            f"{table_name} TSV field exceeds {max_field_bytes} bytes"
+                        )
+                yield row
+        except csv.Error as exc:
+            raise ComparativeBundleUnavailable(
+                f"invalid {table_name} TSV: {exc}"
+            ) from exc
+
+    return fieldnames, _rows()
+
+
 def _parse_ortholog_members(
     manifest: BundleManifest,
     ortholog_text: str,
     max_rows: int = MAX_INDEXED_ORTHOGROUPS,
+    max_field_bytes: int = MAX_TSV_FIELD_BYTES,
 ) -> Dict[str, Tuple[IndexedMemberGene, ...]]:
     """Parse ortholog_table.tsv using the bundle manifest's panel snapshot."""
     panel = manifest.subject.panel
@@ -318,8 +359,10 @@ def _parse_ortholog_members(
         raise ComparativeBundleUnavailable(
             f"bundle {manifest.bundle_id} has no panel subject"
         )
-    reader = csv.DictReader(io.StringIO(ortholog_text), delimiter="\t")
-    fieldnames = set(reader.fieldnames or [])
+    raw_fields, rows_iter = _open_tsv_reader(
+        ortholog_text, "ortholog table", max_field_bytes=max_field_bytes
+    )
+    fieldnames = set(raw_fields)
     if not fieldnames.intersection({"orthogroup_id", "og", "OG"}):
         raise ComparativeBundleUnavailable(
             "ortholog table is missing an orthogroup_id column"
@@ -333,7 +376,7 @@ def _parse_ortholog_members(
 
     members_by_og: Dict[str, Tuple[IndexedMemberGene, ...]] = {}
     row_count = 0
-    for row in reader:
+    for row in rows_iter:
         row_count += 1
         if row_count > max_rows:
             raise ComparativeBundleUnavailable(
@@ -384,6 +427,7 @@ def build_panel_index(
     *,
     max_rows: int = MAX_INDEXED_ORTHOGROUPS,
     max_table_uncompressed: int = MAX_TABLE_UNCOMPRESSED_BYTES,
+    max_field_bytes: int = MAX_TSV_FIELD_BYTES,
 ) -> PanelComparativeIndex:
     """Build an in-memory PanelComparativeIndex from verified table bytes."""
     panel = manifest.subject.panel
@@ -397,10 +441,14 @@ def build_panel_index(
     orth_text = _decode_table_text(
         ortholog_raw, ortholog_filename, max_table_uncompressed
     )
-    members_by_og = _parse_ortholog_members(manifest, orth_text, max_rows=max_rows)
+    members_by_og = _parse_ortholog_members(
+        manifest, orth_text, max_rows=max_rows, max_field_bytes=max_field_bytes
+    )
 
-    reader = csv.DictReader(io.StringIO(sel_text), delimiter="\t")
-    if "orthogroup_id" not in (reader.fieldnames or []):
+    sel_fields, sel_rows = _open_tsv_reader(
+        sel_text, "gene selection table", max_field_bytes=max_field_bytes
+    )
+    if "orthogroup_id" not in sel_fields:
         raise ComparativeBundleUnavailable(
             "gene selection table is missing an orthogroup_id column"
         )
@@ -409,7 +457,7 @@ def build_panel_index(
     seen_ogs: Set[str] = set()
     classes: Set[str] = set()
 
-    for row in reader:
+    for row in sel_rows:
         if len(rows) >= max_rows:
             raise ComparativeBundleUnavailable(
                 f"gene selection table exceeds {max_rows} rows"

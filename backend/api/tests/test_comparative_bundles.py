@@ -536,6 +536,67 @@ class TestGeneUidAndTableIndexing:
         assert gene_uid(PVP01, "Tb927.1.100") in index.gene_to_hits
         assert gene_uid(SALI, "LmjF.01.0010") in index.gene_to_hits
 
+    def test_csv_errors_and_oversized_fields_isolate_broken_panel_during_warm(
+        self,
+    ) -> None:
+        from app.services.comparative_tables import MAX_TSV_FIELD_BYTES
+
+        catalog, _, fetcher, _, pv_manifest, genus_manifest = _setup_two_panel_fixture()
+        pv_orth_url = next(
+            f.url for f in pv_manifest.files if f.role == ORTHOLOG_TABLE_ROLE
+        )
+        pv_sel_url = next(
+            f.url for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
+        )
+        # NUL byte inside ortholog TSV raises csv.Error in Python's csv module.
+        nul_blobs = dict(fetcher.blobs)
+        bad_nul = b"orthogroup_id\tPvP01\tSalI\nOG1\tA\x00B\tC\n"
+        nul_blobs[pv_orth_url] = bad_nul
+        broken_pv = pv_manifest.model_copy(
+            update={
+                "files": [
+                    f.model_copy(
+                        update={"size": len(bad_nul), "sha256": _sha256(bad_nul)}
+                    )
+                    if f.role == ORTHOLOG_TABLE_ROLE
+                    else f
+                    for f in pv_manifest.files
+                ]
+            }
+        )
+        bad_catalog = AssetCatalog(
+            [broken_pv, genus_manifest],
+            panels=catalog._panels,
+        )
+        isolated_store = ComparativeBundleStore(
+            bad_catalog,
+            table_fetcher=FakeTableFetcher(nul_blobs),
+            zip_reader=RemoteZipReader(transport=MemoryRangeTransport(nul_blobs)),
+        )
+        # Warming must isolate the malformed first panel and still warm genus panel.
+        isolated_store._warm_all_panels()
+        assert isolated_store.list_orthogroups("plasmodium-genus") is not None
+        client = _make_client(bad_catalog, isolated_store, FakeGeneCatalog())
+        assert (
+            client.get("/api/v1/assets/panels/p-vivax/orthogroups").status_code == 503
+        )
+
+        # Oversized field past MAX_TSV_FIELD_BYTES converts to
+        # ComparativeBundleUnavailable.
+        huge_orth = (
+            "orthogroup_id\tPvP01\tSalI\nOG000001\t"
+            + ("A" * (MAX_TSV_FIELD_BYTES + 1))
+            + "\tB\n"
+        ).encode("utf-8")
+        with pytest.raises(ComparativeBundleUnavailable, match="TSV"):
+            build_panel_index(
+                pv_manifest,
+                fetcher.blobs[pv_sel_url],
+                "gene_selection.tsv",
+                huge_orth,
+                "ortholog_table.tsv",
+            )
+
 
 class TestComparativePanelEndpoints:
     def test_list_orthogroups_filters_paginates_and_hydrates_gene_catalog(self) -> None:
