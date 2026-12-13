@@ -17,6 +17,8 @@ import zlib
 from dataclasses import dataclass
 from typing import Callable, Dict, Mapping, Optional, Protocol, Tuple
 
+import httpx
+
 from app.services.asset_galaxy import (
     DEFAULT_ANONYMOUS_FETCH_TIMEOUT,
     AnonymousAccessError,
@@ -80,14 +82,22 @@ class RangeTransport(Protocol):
         start: int,
         end: int,
         expected_total: Optional[int] = None,
+        *,
+        if_match: Optional[str] = None,
+        if_unmodified_since: Optional[str] = None,
     ) -> RangeSlice: ...
 
 
 class GalaxyRangeTransport:
     """Anonymous HTTP Range transport backed by AnonymousClient."""
 
-    def __init__(self, timeout: float = FETCH_TIMEOUT):
+    def __init__(
+        self,
+        timeout: float = FETCH_TIMEOUT,
+        transport: Optional[httpx.BaseTransport] = None,
+    ):
         self._timeout = timeout
+        self._transport = transport
 
     def read_range(
         self,
@@ -95,10 +105,22 @@ class GalaxyRangeTransport:
         start: int,
         end: int,
         expected_total: Optional[int] = None,
+        *,
+        if_match: Optional[str] = None,
+        if_unmodified_since: Optional[str] = None,
     ) -> RangeSlice:
         try:
-            with AnonymousClient(timeout=self._timeout) as client:
-                return client.read_range(url, start, end, expected_total=expected_total)
+            with AnonymousClient(
+                transport=self._transport, timeout=self._timeout
+            ) as client:
+                return client.read_range(
+                    url,
+                    start,
+                    end,
+                    expected_total=expected_total,
+                    if_match=if_match,
+                    if_unmodified_since=if_unmodified_since,
+                )
         except AnonymousAccessError as exc:
             raise RemoteZipError(str(exc)) from exc
 
@@ -198,24 +220,43 @@ def _validate_entry_name(raw_name: bytes, flags: int) -> Tuple[str, bool]:
     return trimmed, is_dir
 
 
+def _is_weak_etag(etag: Optional[str]) -> bool:
+    return etag is not None and etag.lstrip().startswith("W/")
+
+
+def _require_initial_validators(
+    etag: Optional[str], last_modified: Optional[str]
+) -> None:
+    if _is_weak_etag(etag):
+        raise RemoteZipError("remote ZIP returned weak ETag validator")
+    if etag is None and last_modified is None:
+        raise RemoteZipError("remote ZIP response missing identity validator")
+
+
 def _check_identity_match(
     index_etag: Optional[str],
     index_last_modified: Optional[str],
     other: RangeSlice,
 ) -> None:
     """Confirm a follow-up Range read came from the same underlying object."""
-    if index_etag is not None and other.etag is not None and index_etag != other.etag:
-        raise RemoteZipError(
-            f"remote ZIP ETag changed between Range reads "
-            f"({index_etag!r} -> {other.etag!r})"
-        )
-    if (
-        index_etag is None
-        and index_last_modified is not None
-        and other.last_modified is not None
-        and index_last_modified != other.last_modified
-    ):
-        raise RemoteZipError("remote ZIP Last-Modified changed between Range reads")
+    _require_initial_validators(index_etag, index_last_modified)
+    if _is_weak_etag(other.etag):
+        raise RemoteZipError("remote ZIP returned weak ETag validator")
+    if index_etag is not None:
+        if other.etag is None:
+            raise RemoteZipError("remote ZIP ETag missing on follow-up Range read")
+        if other.etag != index_etag:
+            raise RemoteZipError(
+                f"remote ZIP ETag changed between Range reads "
+                f"({index_etag!r} -> {other.etag!r})"
+            )
+    if index_last_modified is not None:
+        if other.last_modified is None:
+            raise RemoteZipError(
+                "remote ZIP Last-Modified missing on follow-up Range read"
+            )
+        if other.last_modified != index_last_modified:
+            raise RemoteZipError("remote ZIP Last-Modified changed between Range reads")
 
 
 def _find_eocd(tail: bytes) -> Tuple[int, int, int, int, int, int, int]:
@@ -520,6 +561,26 @@ class RemoteZipReader:
             ),
         )
 
+    def _read_verified_range(
+        self,
+        url: str,
+        start: int,
+        end: int,
+        expected_total: int,
+        etag: Optional[str],
+        last_modified: Optional[str],
+    ) -> RangeSlice:
+        sl = self._transport.read_range(
+            url,
+            start,
+            end,
+            expected_total=expected_total,
+            if_match=etag,
+            if_unmodified_since=last_modified if etag is None else None,
+        )
+        _check_identity_match(etag, last_modified, sl)
+        return sl
+
     def _load_index(
         self, bundle_id: str, url: str, expected_size: int
     ) -> RemoteZipIndex:
@@ -544,6 +605,7 @@ class RemoteZipReader:
             )
         etag = tail_slice.etag
         last_modified = tail_slice.last_modified
+        _require_initial_validators(etag, last_modified)
 
         (
             eocd_rel,
@@ -575,13 +637,14 @@ class RemoteZipReader:
                 if candidate[:4] == _SIG_ZIP64_LOCATOR:
                     loc_bytes = candidate
             elif needs_zip64:
-                loc_slice = self._transport.read_range(
+                loc_slice = self._read_verified_range(
                     url,
                     loc_abs,
                     eocd_abs - 1,
-                    expected_total=expected_size,
+                    expected_size,
+                    etag,
+                    last_modified,
                 )
-                _check_identity_match(etag, last_modified, loc_slice)
                 if loc_slice.content[:4] == _SIG_ZIP64_LOCATOR:
                     loc_bytes = loc_slice.content
 
@@ -597,13 +660,14 @@ class RemoteZipReader:
                 zrel = z64_eocd_offset - tail_start
                 z64_record = tail[zrel : zrel + _ZIP64_EOCD_MIN_SIZE]
             else:
-                z64_slice = self._transport.read_range(
+                z64_slice = self._read_verified_range(
                     url,
                     z64_eocd_offset,
                     z64_eocd_offset + _ZIP64_EOCD_MIN_SIZE - 1,
-                    expected_total=expected_size,
+                    expected_size,
+                    etag,
+                    last_modified,
                 )
-                _check_identity_match(etag, last_modified, z64_slice)
                 z64_record = z64_slice.content
             if z64_record[:4] != _SIG_ZIP64_EOCD:
                 raise RemoteZipError("invalid ZIP64 EOCD signature")
@@ -653,13 +717,14 @@ class RemoteZipReader:
             rel = cd_offset - tail_start
             cd_bytes = tail[rel : rel + cd_size]
         else:
-            cd_slice = self._transport.read_range(
+            cd_slice = self._read_verified_range(
                 url,
                 cd_offset,
                 cd_offset + cd_size - 1,
-                expected_total=expected_size,
+                expected_size,
+                etag,
+                last_modified,
             )
-            _check_identity_match(etag, last_modified, cd_slice)
             cd_bytes = cd_slice.content
 
         entries = _parse_central_directory(cd_bytes, total_entries, cd_offset)
@@ -720,10 +785,14 @@ class RemoteZipReader:
         fetch_end = min(index.total_size - 1, fetch_start + initial_len - 1)
         if fetch_end - fetch_start + 1 < _LOCAL_HEADER_SIZE:
             raise RemoteZipError(f"ZIP entry {entry.name!r} local header is truncated")
-        first = self._transport.read_range(
-            url, fetch_start, fetch_end, expected_total=index.total_size
+        first = self._read_verified_range(
+            url,
+            fetch_start,
+            fetch_end,
+            index.total_size,
+            index.etag,
+            index.last_modified,
         )
-        _check_identity_match(index.etag, index.last_modified, first)
         buf = first.content
         if len(buf) < _LOCAL_HEADER_SIZE or buf[:4] != _SIG_LOCAL_FILE:
             raise RemoteZipError(
@@ -743,13 +812,14 @@ class RemoteZipReader:
         elif entry.compressed_size == 0:
             compressed = b""
         else:
-            second = self._transport.read_range(
+            second = self._read_verified_range(
                 url,
                 data_abs_start,
                 data_abs_end - 1,
-                expected_total=index.total_size,
+                index.total_size,
+                index.etag,
+                index.last_modified,
             )
-            _check_identity_match(index.etag, index.last_modified, second)
             compressed = second.content
 
         return _decompress_entry(entry, compressed, uncomp_cap)

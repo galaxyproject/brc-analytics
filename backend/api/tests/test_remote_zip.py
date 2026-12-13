@@ -124,7 +124,11 @@ class MemoryRangeTransport:
         start: int,
         end: int,
         expected_total: Optional[int] = None,
+        *,
+        if_match: Optional[str] = None,
+        if_unmodified_since: Optional[str] = None,
     ) -> RangeSlice:
+        del if_match, if_unmodified_since
         self.calls.append((url, start, end))
         if self.fail_next is not None:
             msg = self.fail_next
@@ -471,6 +475,88 @@ class TestRemoteZipReader:
         transport.etag = '"etag-2"'
         with pytest.raises(RemoteZipError, match="ETag changed"):
             reader.read_entry("b-etag", url, len(archive), "genes/OG1.json")
+
+    def test_rejects_missing_weak_and_disappearing_validators(self) -> None:
+        url = "https://galaxy.example/val.zip"
+        archive = _build_zip({"genes/OG1.json": b"{}"})
+
+        # Missing both ETag and Last-Modified -> refused on multi-range read.
+        no_val = MemoryRangeTransport({url: archive}, etag=None, last_modified=None)
+        reader = RemoteZipReader(transport=no_val)
+        with pytest.raises(RemoteZipError, match="missing identity validator"):
+            reader.read_entry("b-noval", url, len(archive), "genes/OG1.json")
+
+        # Weak ETag -> refused.
+        weak = MemoryRangeTransport({url: archive}, etag='W/"weak-1"')
+        reader_weak = RemoteZipReader(transport=weak)
+        with pytest.raises(RemoteZipError, match="weak ETag"):
+            reader_weak.read_entry("b-weak", url, len(archive), "genes/OG1.json")
+
+        # ETag dropped and Last-Modified mutated after index read -> refused.
+        drop_tr = MemoryRangeTransport(
+            {url: archive},
+            etag='"etag-1"',
+            last_modified="Mon, 01 Jan 2026 00:00:00 GMT",
+        )
+        reader_drop = RemoteZipReader(transport=drop_tr)
+        reader_drop.get_index("b-drop", url, len(archive))
+        drop_tr.etag = None
+        drop_tr.last_modified = "Tue, 02 Jan 2026 00:00:00 GMT"
+        with pytest.raises(RemoteZipError, match="ETag missing"):
+            reader_drop.read_entry("b-drop", url, len(archive), "genes/OG1.json")
+
+        # Last-Modified-only archive rejects Last-Modified change or disappearance.
+        lm_tr = MemoryRangeTransport(
+            {url: archive},
+            etag=None,
+            last_modified="Mon, 01 Jan 2026 00:00:00 GMT",
+        )
+        reader_lm = RemoteZipReader(transport=lm_tr)
+        reader_lm.get_index("b-lm", url, len(archive))
+        lm_tr.last_modified = "Tue, 02 Jan 2026 00:00:00 GMT"
+        with pytest.raises(RemoteZipError, match="Last-Modified changed"):
+            reader_lm.read_entry("b-lm", url, len(archive), "genes/OG1.json")
+
+    def test_pins_strong_etag_with_if_match_on_followup_range_reads(self) -> None:
+        from app.services.remote_zip import GalaxyRangeTransport
+
+        url = "https://galaxy.example/replaced.zip"
+        archive_a = _build_zip({"genes/OG1.json": b'{"v":1}'})
+        archive_b = _build_zip({"genes/OG1.json": b'{"v":2}'})
+        assert len(archive_a) == len(archive_b)
+        state = {"payload": archive_a, "etag": '"v1"', "if_match_headers": []}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if_match = request.headers.get("if-match")
+            if if_match is not None:
+                state["if_match_headers"].append(if_match)
+                if if_match != state["etag"]:
+                    return httpx.Response(412)
+            spec = request.headers["range"].removeprefix("bytes=")
+            start_s, end_s = spec.split("-")
+            start = int(start_s)
+            payload = state["payload"]
+            end = min(int(end_s), len(payload) - 1)
+            body = payload[start : end + 1]
+            return httpx.Response(
+                206,
+                stream=_ByteStream(body),
+                headers={
+                    "Content-Range": f"bytes {start}-{end}/{len(payload)}",
+                    "Content-Length": str(len(body)),
+                    "ETag": state["etag"],
+                },
+            )
+
+        transport = GalaxyRangeTransport(transport=httpx.MockTransport(handler))
+        reader = RemoteZipReader(transport=transport)
+        reader.get_index("b-pin", url, len(archive_a))
+        # Swap underlying same-size archive + ETag before member fetch.
+        state["payload"] = archive_b
+        state["etag"] = '"v2"'
+        with pytest.raises(RemoteZipError, match="412"):
+            reader.read_entry("b-pin", url, len(archive_a), "genes/OG1.json")
+        assert state["if_match_headers"] == ['"v1"']
 
     def test_missing_entry_raises_not_found(self) -> None:
         url = "https://galaxy.example/ok.zip"
