@@ -68,6 +68,9 @@ _GZIP_MAGIC = b"\x1f\x8b"
 _CELL_SPLIT = re.compile(r"[,|]")
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.\-]")
 _LIFTOFF_COPY_RE = re.compile(r"^(.+)_(\d{1,2})$")
+# Strip a trailing 1-2 digit isoform suffix (.1, .2) without breaking 2-dot
+# kinetoplastid locus tags (e.g. Tb927.1.100, LmjF.01.0010) or non-numeric tags.
+_ISOFORM_SUFFIX_RE = re.compile(r"^([^.]+(?:\.[^.]+){2,}|[^.]+)\.(\d{1,2})$")
 
 
 class ComparativeBundleUnavailable(RuntimeError):
@@ -132,8 +135,14 @@ def normalize_gene_id(raw_id: str) -> str:
 
 
 def base_gene_id(raw_id: str) -> str:
-    """Strip a trailing isoform/version suffix (gene.1 -> gene)."""
-    return raw_id.rsplit(".", 1)[0] if "." in raw_id else raw_id
+    """Strip a trailing numeric isoform suffix (gene.1 -> gene)."""
+    match = _ISOFORM_SUFFIX_RE.match(raw_id)
+    return match.group(1) if match else raw_id
+
+
+def normalize_locus_tag(raw_id: str) -> str:
+    """Normalize an ortholog or selection table gene ID to a base locus tag."""
+    return normalize_gene_id(base_gene_id(raw_id))
 
 
 @dataclass(frozen=True)
@@ -347,7 +356,7 @@ def _parse_ortholog_members(
                 cleaned = token.strip()
                 if not cleaned or cleaned == "-":
                     continue
-                locus_tag = base_gene_id(normalize_gene_id(cleaned))
+                locus_tag = normalize_locus_tag(cleaned)
                 if not locus_tag:
                     continue
                 pair = (member.accession, locus_tag)
@@ -715,12 +724,13 @@ def build_comparative_selection_report(
     resolved_focal = focal_member
     if resolved_focal is None and panel.reference_assembly is not None:
         if og.ref_gene_id is not None:
+            normalized_ref = normalize_locus_tag(og.ref_gene_id)
             resolved_focal = next(
                 (
                     m
                     for m in og.members
                     if m.assembly == panel.reference_assembly
-                    and m.locus_tag == og.ref_gene_id
+                    and m.locus_tag in {og.ref_gene_id, normalized_ref}
                 ),
                 None,
             )

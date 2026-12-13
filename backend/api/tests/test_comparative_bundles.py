@@ -484,6 +484,58 @@ class TestGeneUidAndTableIndexing:
                 report_member_path="genes/OG000001.json.gz",
             )
 
+    def test_preserves_dotted_locus_tags_normalizes_liftoff_isoforms_and_ref_gene_id(
+        self,
+    ) -> None:
+        _, _, fetcher, _, pv_manifest, _ = _setup_two_panel_fixture()
+        sel_f = next(
+            f for f in pv_manifest.files if f.role == GENE_SELECTION_TABLE_ROLE
+        )
+
+        sel_tsv = (
+            "orthogroup_id\tlabel\tref_gene_id\n"
+            "OG1\tFAMILY\tPVP01_0200100.1\n"
+            "OG2\tCORE-1:1\tTb927.1.100\n"
+        ).encode("utf-8")
+        # PVP01_0104700 sits first so unnormalized ref_gene_id would pick it;
+        # SalI covers Liftoff+isoform (_2.1) and dotted tags (Tb927 / LmjF).
+        orth_tsv = (
+            "orthogroup_id\tPvP01\tSalI\n"
+            "OG1\tPVP01_0104700|PVP01_0200100\tPVX_002000_2.1\n"
+            "OG2\tTb927.1.100|Tb927.10.200.1\tLmjF.01.0010|gene.A\n"
+        ).encode("utf-8")
+        index = build_panel_index(
+            pv_manifest,
+            sel_tsv,
+            sel_f.filename,
+            orth_tsv,
+            "ortholog_table.tsv",
+        )
+        og1 = index.by_og_id["OG1"]
+        assert {m.locus_tag for m in og1.members} == {
+            "PVP01_0104700",
+            "PVP01_0200100",
+            "PVX_002000",
+        }
+        report = build_comparative_selection_report(
+            pv_manifest,
+            "P. vivax",
+            og1,
+            gzip.decompress(_make_drawer_payload("OG1", "PVP01_0200100.1")),
+            report_member_path="genes/OG1.json.gz",
+        )
+        assert report.locus_tag == "PVP01_0200100"
+
+        og2 = index.by_og_id["OG2"]
+        assert [m.locus_tag for m in og2.members] == [
+            "Tb927.1.100",
+            "Tb927.10.200",
+            "LmjF.01.0010",
+            "gene.A",
+        ]
+        assert gene_uid(PVP01, "Tb927.1.100") in index.gene_to_hits
+        assert gene_uid(SALI, "LmjF.01.0010") in index.gene_to_hits
+
 
 class TestComparativePanelEndpoints:
     def test_list_orthogroups_filters_paginates_and_hydrates_gene_catalog(self) -> None:
