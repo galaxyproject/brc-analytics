@@ -18,19 +18,14 @@ import { assemblyLabel, comparisonLabel, listComparisons } from "./utils";
  * comparison is published.
  * @param props - Component props.
  * @param props.accession - The assembly's accession.
- * @param props.assemblyNames - Display names of assemblies it may be compared
- * with, by accession.
  * @returns The synteny section, or nothing.
  */
-export const Synteny = ({
-  accession,
-  assemblyNames,
-}: Props): JSX.Element | null => {
+export const Synteny = ({ accession }: Props): JSX.Element | null => {
   const enabled = useFeatureFlag(FEATURE_FLAGS.DEMO);
   const assets = useAssemblyAssets(enabled ? accession : undefined);
   const comparisons = useMemo(
-    () => (assets ? listComparisons(assets, assemblyNames) : []),
-    [assemblyNames, assets]
+    () => (assets ? listComparisons(assets) : []),
+    [assets]
   );
   const [selected, setSelected] = useState<string>();
   // A new comparison remounts JBrowse, and while it loads the section would
