@@ -18,6 +18,8 @@ export const NCBI_DATASETS_URL = "https://www.ncbi.nlm.nih.gov/datasets";
  */
 export const ENTITY_DETAIL_LABEL = {
   ACCESSION: "Accession",
+  ASSEMBLY_NAME: "Assembly name",
+  COLLECTION_LOCATION: "Collection location",
   TAXONOMIC_LEVEL_ISOLATE: "Isolate",
   TAXONOMIC_LEVEL_SEROTYPE: "Serotype",
   TAXONOMIC_LEVEL_SPECIES: "Species",

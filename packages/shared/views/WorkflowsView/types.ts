@@ -1,8 +1,11 @@
 import type { AssemblyContract } from "@repo/shared/apis/types";
 import type { Workflow, WorkflowCategory } from "@repo/shared/apis/workflow";
 
-export type BaseWorkflowAssembly = Pick<
-  AssemblyContract,
+/**
+ * Taxonomic levels a workflow row shows for its assembly, other than species.
+ */
+export type WorkflowTaxonomicLevelKey = Extract<
+  keyof AssemblyContract,
   | "taxonomicLevelClass"
   | "taxonomicLevelDomain"
   | "taxonomicLevelFamily"
@@ -10,7 +13,13 @@ export type BaseWorkflowAssembly = Pick<
   | "taxonomicLevelKingdom"
   | "taxonomicLevelOrder"
   | "taxonomicLevelPhylum"
-  | "taxonomicLevelSpecies"
+  | "taxonomicLevelRealm"
+>;
+
+export type BaseWorkflowAssembly = Record<
+  | Exclude<WorkflowTaxonomicLevelKey, "taxonomicLevelRealm">
+  | "taxonomicLevelSpecies",
+  string
 >;
 
 /**

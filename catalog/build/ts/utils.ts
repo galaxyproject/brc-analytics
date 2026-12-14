@@ -5,6 +5,7 @@ import { type MDXRemoteSerializeResult } from "next-mdx-remote";
 import { serialize } from "next-mdx-remote/serialize";
 import YAML from "yaml";
 import { type Outbreak } from "../../../sites/brc-analytics/apis/outbreak";
+import { MISSING_VALUE_TERMS, PLACEHOLDER_ASSEMBLY_NAME } from "./constants";
 
 const ORGANISM_PLOIDIES = Object.values(ORGANISM_PLOIDY);
 
@@ -49,12 +50,12 @@ export function getSpeciesStrainName(
   sourceTaxonomicLevelSpecies: string,
   sourceTaxonomicLevelStrain: string,
   sourceStrain: string
-): string {
+): string | null {
   return (
     sourceTaxonomicLevelStrain ||
     (sourceStrain
       ? `${sourceTaxonomicLevelSpecies} strain ${sourceStrain}`
-      : "None")
+      : null)
   );
 }
 
@@ -193,8 +194,71 @@ export function accumulateArrayValue<T>(
   return result;
 }
 
-export function defaultStringToNone(value: string): string {
-  return value || "None";
+/**
+ * Returns the value as a list of zero or one items.
+ * @param value - Value, or null.
+ * @returns An empty list for null, else a list holding the value.
+ */
+export function listOfNonNull<T>(value: T | null): T[] {
+  return value === null ? [] : [value];
+}
+
+/**
+ * Returns an assembly name, or null when it says nothing the assembly's other
+ * names don't: an NCBI placeholder, an accession, or a repeat of another name.
+ * @param value - Assembly name as NCBI writes it.
+ * @param otherNames - Names the assembly shows anyway: species, strain, isolate.
+ * @returns assembly name, or null.
+ */
+export function parseInformativeAssemblyName(
+  value: string,
+  otherNames: (string | null)[]
+): string | null {
+  if (!value || PLACEHOLDER_ASSEMBLY_NAME.test(value)) return null;
+  const lower = value.toLowerCase();
+  return otherNames.some((name) => name?.toLowerCase() === lower)
+    ? null
+    : value;
+}
+
+/**
+ * Returns NCBI's isolate name, else the taxonomy's isolate, or null. NCBI's
+ * isolate name is left out when it repeats the strain name.
+ * @param isolate - Isolate name as NCBI writes it.
+ * @param taxonomicLevelIsolate - The taxonomy's isolate.
+ * @param strainName - NCBI's strain name, or null.
+ * @returns isolate name, or null.
+ */
+export function parseIsolateName(
+  isolate: string,
+  taxonomicLevelIsolate: string,
+  strainName: string | null
+): string | null {
+  const ncbiIsolate = parseStringOrNull(isolate);
+  const repeatsStrain =
+    ncbiIsolate !== null &&
+    ncbiIsolate.toLowerCase() === strainName?.toLowerCase();
+  return (
+    (repeatsStrain ? null : ncbiIsolate) ??
+    parseStringOrNull(taxonomicLevelIsolate)
+  );
+}
+
+/**
+ * Returns a BioSample's geo_loc_name, or null for INSDC's missing-value terms.
+ * @param value - geo_loc_name as NCBI writes it.
+ * @returns collection location, or null.
+ */
+export function parseCollectionLocation(value: string): string | null {
+  const term = value.trim().toLowerCase();
+  if (!term || MISSING_VALUE_TERMS.has(term) || term.startsWith("missing:"))
+    return null;
+  return value;
+}
+
+export function parseRequiredString(value: string, name: string): string {
+  if (!value) throw new Error(`Empty ${name}`);
+  return value;
 }
 
 export function parseJsonListOrNull(value: string): string[] | null {

@@ -16,9 +16,15 @@ class NcbiGenomeAnnotationInfo(BaseModel):
     status: str | None = None
 
 
+class NcbiGenomeBiosample(BaseModel):
+    geo_loc_name: str | None = None
+
+
 class NcbiGenomeAssemblyInfo(BaseModel):
     assembly_level: str
+    assembly_name: str | None = None
     assembly_status: str | None = None
+    biosample: NcbiGenomeBiosample | None = None
     refseq_category: str | None = None
     release_date: str
 

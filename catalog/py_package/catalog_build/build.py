@@ -204,16 +204,18 @@ def get_species_subtree(
 
 def get_genome_row(genome_info: pd.Series):
     # Some values may be None; see NcbiGenome definition in ncbi_api.py
-    infraspecific_names = genome_info["organism"]["infraspecific_names"]
     current_accession = genome_info["current_accession"]
     refseq_category = genome_info["assembly_info"]["refseq_category"]
     assembly_status = genome_info["assembly_info"]["assembly_status"]
     annotation_info = genome_info["annotation_info"]
+    biosample = genome_info["assembly_info"]["biosample"]
+    # infraspecific_names is a mapping of arbitrary strings, so no entry is assumed to exist
+    names = genome_info["organism"]["infraspecific_names"] or {}
     return {
-        "strain": None
-        if infraspecific_names is None
-        # infraspecific_names is a mapping of arbitrary strings, so the "strain" entry is not assumed to exist
-        else infraspecific_names.get("strain"),
+        "strain": names.get("strain"),
+        "isolate": names.get("isolate"),
+        "assemblyName": genome_info["assembly_info"]["assembly_name"],
+        "collectionLocation": None if biosample is None else biosample["geo_loc_name"],
         "taxonomyId": str(genome_info["organism"]["tax_id"]),
         "releaseDate": genome_info["assembly_info"]["release_date"],
         "accession": genome_info["accession"],

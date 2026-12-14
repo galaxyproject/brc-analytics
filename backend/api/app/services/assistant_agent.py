@@ -238,7 +238,10 @@ Build it from `{field, op, value}` filters (AND-combined). Assembly-only fields:
 lower ranks strain/serotype/isolate/realm are assembly-only). Match a scientific \
 name via `taxonomicLevelSpecies`, a clade via the matching rank column (e.g. \
 `taxonomicLevelGenus` = "Anopheles"); on `assembly` you can also match a taxid \
-subtree via `lineageTaxonomyIds contains "<taxid>"`. Use `count` for "how many", \
+subtree via `lineageTaxonomyIds contains "<taxid>"`. Assemblies also carry NCBI's \
+names: `strainName`, `isolateName` (match an isolate by name here, such as \
+"NB45", not via `taxonomicLevelIsolate`), `assemblyName`, and \
+`collectionLocation` ("country" or "country:region", such as "China:NaBang"). Use `count` for "how many", \
 `facets` (with `facet_by`) for "by/per X", and `list` otherwise; add `sort` when \
 the user asks, by an entity-valid field (assemblies by `scaffoldN50`, organisms by \
 `assemblyCount`). OR within a field = `in` \

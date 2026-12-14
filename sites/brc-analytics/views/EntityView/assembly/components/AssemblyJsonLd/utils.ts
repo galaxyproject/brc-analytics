@@ -14,7 +14,6 @@ import {
   GENE_MODEL_NAME,
   GENOME_SEQUENCE_NAME,
   MAX_DESCRIPTION_LENGTH,
-  MISSING_TAXONOMIC_LEVEL,
   VARIABLES_MEASURED,
 } from "./constants";
 import {
@@ -121,10 +120,7 @@ function buildKeywords(assembly: BRCDataCatalogGenome): string[] {
     assembly.taxonomicLevelFamily,
     assembly.taxonomicLevelGenus,
     assembly.taxonomicLevelSpecies,
-  ].filter(
-    (keyword): keyword is string =>
-      Boolean(keyword) && keyword !== MISSING_TAXONOMIC_LEVEL
-  );
+  ].filter((keyword): keyword is string => Boolean(keyword));
   return [...new Set(keywords)];
 }
 

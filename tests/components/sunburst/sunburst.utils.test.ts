@@ -209,22 +209,37 @@ describe("findNodeByName", () => {
 });
 
 describe("createFilterUrl", () => {
+  /**
+   * Decodes a filter URL's query.
+   * @param url - URL from createFilterUrl.
+   * @returns The filter list.
+   */
+  function filterOf(url: ReturnType<typeof createFilterUrl>): unknown {
+    if (typeof url !== "object") throw new Error("Expected a URL object");
+    return JSON.parse(decodeURIComponent(String(url.query))).filter;
+  }
+
   it("filters the assemblies table by rank", () => {
-    expect(createFilterUrl("Genus", "Plasmodium")).toEqual({
-      href: "/data/assemblies",
-      query: encodeURIComponent(
-        JSON.stringify({
-          filter: [
-            { categoryKey: "taxonomicLevelGenus", value: ["Plasmodium"] },
-          ],
-        })
-      ),
-    });
+    const url = createFilterUrl(taxon("Plasmodium", [], "Genus"));
+    expect(url).toMatchObject({ href: "/data/assemblies" });
+    expect(filterOf(url)).toEqual([
+      { categoryKey: "taxonomicLevelGenus", value: ["Plasmodium"] },
+    ]);
+  });
+
+  it("filters an isolate by its taxonomy ID, not its name", () => {
+    const isolate = {
+      ...taxon("Plasmodium falciparum 3D7", [], "isolate"),
+      ncbi_tax_id: "36329",
+    };
+    expect(filterOf(createFilterUrl(isolate))).toEqual([
+      { categoryKey: "ncbiTaxonomyId", value: ["36329"] },
+    ]);
   });
 
   it("returns an empty URL for ranks with no filter", () => {
-    expect(createFilterUrl("no rank", "root")).toBe("");
-    expect(createFilterUrl(undefined, "root")).toBe("");
+    expect(createFilterUrl(taxon("root", [], "no rank"))).toBe("");
+    expect(createFilterUrl({ ...taxon("root"), rank: undefined })).toBe("");
   });
 });
 

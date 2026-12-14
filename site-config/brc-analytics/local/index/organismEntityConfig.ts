@@ -35,6 +35,7 @@ import { organismMainColumn } from "@site-config/brc-analytics/local/entity/orga
 import { organismTop } from "@site-config/brc-analytics/local/entity/organism/organismTop";
 import { type ComponentProps } from "react";
 import { CATEGORY_GROUPS } from "./common/category/categories";
+import * as CATEGORY_CONFIGS from "./common/category/configs";
 import { COLUMN_REGISTRY } from "./common/column/columnRegistry";
 
 /**
@@ -75,38 +76,14 @@ export const organismEntityConfig: AppEntityConfig<BRCDataCatalogOrganism> = {
       },
       {
         categoryConfigs: [
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_GENUS,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_GENUS,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_FAMILY,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_FAMILY,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_ORDER,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_ORDER,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_CLASS,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_CLASS,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_PHYLUM,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_PHYLUM,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_KINGDOM,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_KINGDOM,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_REALM,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_REALM,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_DOMAIN,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_DOMAIN,
-          },
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_GENUS,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_FAMILY,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_ORDER,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_CLASS,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_PHYLUM,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_KINGDOM,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_REALM,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_DOMAIN,
         ],
         label: "Taxonomic Lineage",
       },

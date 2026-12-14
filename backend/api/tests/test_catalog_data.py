@@ -7,6 +7,7 @@ import tempfile
 
 import pytest
 
+from app.services.catalog_data import CatalogData as McpCatalogData
 from app.services.tools.catalog_data import CatalogData
 
 SAMPLE_ORGANISMS = [
@@ -137,6 +138,21 @@ SAMPLE_WORKFLOWS = [
         ],
     },
 ]
+
+
+# An assembly NCBI names by isolate only, as the catalog writes it.
+ISOLATE_ONLY_ASSEMBLY = {
+    "accession": "GCA_014843675.1",
+    "assemblyName": "ASM1484367v1",
+    "collectionLocation": "China:NaBang",
+    "isolateName": "NB45",
+    "ncbiTaxonomyId": 5855,
+    "speciesTaxonomyId": 5855,
+    "strainName": None,
+    "taxonomicLevelIsolate": None,
+    "taxonomicLevelSpecies": "Plasmodium vivax",
+    "taxonomicLevelStrain": None,
+}
 
 
 @pytest.fixture()
@@ -315,6 +331,28 @@ class TestAssemblyQueries:
 
     def test_get_assembly_details_not_found(self, catalog):
         assert catalog.get_assembly_details("GCF_BOGUS") is None
+
+    @pytest.mark.parametrize(
+        "catalog_class", [CatalogData, McpCatalogData], ids=["assistant", "mcp"]
+    )
+    def test_isolate_only_assembly_has_no_none_strain(self, tmp_path, catalog_class):
+        organism = {
+            "ncbiTaxonomyId": 5855,
+            "taxonomicLevelSpecies": "Plasmodium vivax",
+            "genomes": [ISOLATE_ONLY_ASSEMBLY],
+        }
+        (tmp_path / "organisms.json").write_text(json.dumps([organism]))
+        (tmp_path / "assemblies.json").write_text(json.dumps([ISOLATE_ONLY_ASSEMBLY]))
+        (tmp_path / "workflows.json").write_text(json.dumps([]))
+        details = catalog_class(str(tmp_path)).get_assembly_details("GCA_014843675.1")
+        # The MCP catalog condenses to camelCase, the assistant's to snake_case.
+        assert details["strain"] is None
+        assert details["isolate"] == "NB45"
+        assert (
+            details.get("assembly_name") or details["assemblyName"]
+        ) == "ASM1484367v1"
+        location = details.get("collection_location") or details["collectionLocation"]
+        assert location == "China:NaBang"
 
     def test_assembly_detail_fields(self, catalog):
         details = catalog.get_assembly_details("GCF_000002765.6")

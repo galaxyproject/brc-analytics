@@ -133,6 +133,13 @@ export const buildAssemblyDetails = (
     ENTITY_DETAIL_LABEL.ACCESSION,
     <CopyText value={assembly.accession}>{assembly.accession}</CopyText>
   );
+  if (assembly.assemblyName)
+    keyValuePairs.set(ENTITY_DETAIL_LABEL.ASSEMBLY_NAME, assembly.assemblyName);
+  if (assembly.collectionLocation)
+    keyValuePairs.set(
+      ENTITY_DETAIL_LABEL.COLLECTION_LOCATION,
+      assembly.collectionLocation
+    );
   return {
     KeyElType: KeyElType,
     KeyValuesElType: (props) => <Stack {...props} gap={4} />,
@@ -593,12 +600,7 @@ export function getGenomeIsolateText(
   genome: AssemblyContract,
   defaultValue = ""
 ): string {
-  if (
-    genome.taxonomicLevelIsolate !== undefined &&
-    genome.taxonomicLevelIsolate !== "None"
-  )
-    return genome.taxonomicLevelIsolate;
-  return defaultValue;
+  return genome.isolateName || defaultValue;
 }
 
 /**
@@ -611,12 +613,7 @@ export function getGenomeSerotypeText(
   genome: AssemblyContract,
   defaultValue = ""
 ): string {
-  if (
-    genome.taxonomicLevelSerotype !== undefined &&
-    genome.taxonomicLevelSerotype !== "None"
-  )
-    return genome.taxonomicLevelSerotype;
-  return defaultValue;
+  return genome.taxonomicLevelSerotype || defaultValue;
 }
 
 /**
@@ -629,10 +626,35 @@ export function getGenomeStrainText(
   entity: AssemblyContract,
   defaultValue = ""
 ): string {
-  if (entity.strainName) return entity.strainName;
-  if (entity.taxonomicLevelStrain !== "None")
-    return entity.taxonomicLevelStrain;
-  return defaultValue;
+  return entity.strainName || entity.taxonomicLevelStrain || defaultValue;
+}
+
+/**
+ * Get a one-line name for an assembly, for places with room for one name: the
+ * first of its strain, serotype, isolate and assembly name, labelled with its
+ * kind, such as "Isolate: NB45".
+ * @param assembly - Assembly entity.
+ * @param defaultValue - Default value if the assembly has none of these names.
+ * @returns assembly label.
+ */
+export function getAssemblyLabel(
+  assembly: AssemblyContract,
+  defaultValue: string
+): string {
+  const names: [string, string | null | undefined][] = [
+    [ENTITY_DETAIL_LABEL.TAXONOMIC_LEVEL_STRAIN, getGenomeStrainText(assembly)],
+    [
+      ENTITY_DETAIL_LABEL.TAXONOMIC_LEVEL_SEROTYPE,
+      getGenomeSerotypeText(assembly),
+    ],
+    [
+      ENTITY_DETAIL_LABEL.TAXONOMIC_LEVEL_ISOLATE,
+      getGenomeIsolateText(assembly),
+    ],
+    [ENTITY_DETAIL_LABEL.ASSEMBLY_NAME, assembly.assemblyName],
+  ];
+  const named = names.find(([, name]) => name);
+  return named ? `${named[0]}: ${named[1]}` : defaultValue;
 }
 
 /**
