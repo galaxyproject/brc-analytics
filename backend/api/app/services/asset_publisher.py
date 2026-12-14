@@ -15,21 +15,19 @@ Three steps, each usable on its own:
   back into the history, and only then makes them all public and confirms
   that anyone can fetch them (HEAD and a ranged GET, with no key) before
   writing the manifest. A failure at any point leaves no manifest behind.
+
+Preflight/request validation lives in `asset_publish_requests`, invocation
+polling and verification in `asset_invocations`, and output artifact / RO-Crate
+handling in `asset_artifacts`; this module re-exports the public surface.
 """
 
-import hashlib
-import json
 import logging
 import os
 import socket
-import tempfile
 import time
-import zipfile
-import zlib
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import (
     Any,
     Callable,
@@ -37,42 +35,86 @@ from typing import (
     Dict,
     Iterator,
     List,
+    Literal,
     Mapping,
     Optional,
+    Sequence,
     Tuple,
     TypeVar,
 )
-from urllib.parse import urlparse
 
 import yaml
-from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import (
-    RO_CRATE_DATATYPE,
-    RO_CRATE_FILENAME,
-    RO_CRATE_ROLE,
+    BUNDLE_OUTPUT_SOURCE,
+    PANEL_ASSEMBLY_FASTAS_SOURCE,
     BundleFile,
-    BundleIndexFile,
     BundleManifest,
+    CollectionElementDigest,
+    CollectionProducerInput,
+    DatasetProducerInput,
     GalaxyRun,
     InputDigest,
-    InputSource,
     ManifestProducer,
+    ParameterProducerInput,
     Producer,
     Recipe,
+    RecipeCollectionInput,
     RecipeInput,
+    RecipeParameterValue,
     Subject,
     bundle_id,
     recipe_hash,
     run_hash,
 )
-from app.models.galaxy import TERMINAL_JOB_STATES
-from app.services.asset_galaxy import AnonymousAccessError, GalaxyClient, PublishError
+from app.services.asset_artifacts import _AssetArtifactMixin
+from app.services.asset_galaxy import GalaxyClient, PublishError
+from app.services.asset_invocations import _AssetInvocationMixin
+from app.services.asset_panels import PanelRegistry
+from app.services.asset_properties import EXTRACTORS
+from app.services.asset_publish_requests import (
+    BAI_MAGIC,
+    COLLECTION_PAGE,
+    FAILED_DATASET_STATES,
+    FAILED_INVOCATION_STATES,
+    FAILED_JOB_STATES,
+    IN_PROGRESS_DATASET_STATES,
+    JOBS_PAGE,
+    OK_JOB_STATES,
+    SCHEDULED_INVOCATION_STATES,
+    STALE_LOCK_AGE,
+    TBI_MAGIC,
+    AlreadyPublished,
+    DatasetError,
+    GalaxyTimeout,
+    InputError,
+    InvocationFailed,
+    OutputMismatch,
+    PublishInProgress,
+    PublishResult,
+    RunResult,
+    UnknownAssembly,
+    UnknownPanelError,
+    _expected_parameter_value,
+    _input_source,
+    _prepare_run_request,
+    _sha256_of,
+    _source_name,
+    _tag_for,
+    _upstream_dataset_url,
+    _workflow_bytes,
+    check_run_request,
+    check_subject,
+    is_url,
+    resolve_source,
+    workflow_tag,
+)
 from app.services.asset_registry import (
     ASSETS_DIR,
     RegistryError,
     check_bundle,
-    genome_inputs,
+    expected_panel_fasta_sources,
+    matches_upstream_digest,
 )
 from app.services.asset_store import (
     BUNDLES_DIR,
@@ -87,388 +129,42 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-# Dataset states that will never become ok.
-FAILED_DATASET_STATES = {"error", "failed_metadata", "discarded", "deleted", "paused"}
-JOBS_PAGE = 500
-# What every BAI index starts with.
-BAI_MAGIC = b"BAI\x01"
-FAILED_INVOCATION_STATES = {"failed", "cancelled", "cancelling"}
-SCHEDULED_INVOCATION_STATES = {"scheduled", "completed"}
-# Where Galaxy's model-store export keeps its job and dataset records.
-JOBS_ATTRS = "jobs_attrs.txt"
-DATASETS_ATTRS = ("datasets_attrs.txt", "datasets_attrs.txt.provenance")
-# A job record's command line, output streams (job_messages quote them),
-# traceback and object stores. The crate is public, and by default Galaxy
-# shows command lines and tracebacks only to admins. Galaxy's import reads
-# each with .get, so a crate without them still imports.
-JOB_INTERNALS = frozenset(
-    {
-        "command_line",
-        "job_messages",
-        "job_stderr",
-        "job_stdout",
-        "object_store_id",
-        "object_store_id_overrides",
-        "tool_stderr",
-        "tool_stdout",
-        "traceback",
-    }
-)
-
-
-class GalaxyTimeout(PublishError):
-    """Galaxy didn't reach the expected state in time."""
-
-
-class InputError(PublishError):
-    """The inputs given don't match the producer's."""
-
-
-class UnknownAssembly(PublishError):
-    """The accession isn't an assembly in the BRC catalog."""
-
-
-class DatasetError(PublishError):
-    """A dataset failed, or never became ok."""
-
-
-class InvocationFailed(PublishError):
-    """The invocation failed, or one of its jobs or outputs isn't ok."""
-
-    def __init__(self, message: str, job_ids: Optional[List[str]] = None):
-        super().__init__(message)
-        self.job_ids = job_ids or []
-
-
-class OutputMismatch(PublishError):
-    """The invocation's outputs aren't what the producer declares."""
-
-
-class AlreadyPublished(PublishError):
-    """This run, or this recipe, is already published.
-
-    A bundle id is never published twice, so for this run (same Galaxy,
-    same invocation) nothing gets past it. For the same recipe from another
-    run, force publishes a new bundle beside the existing one.
-    """
-
-    def __init__(self, path: Path, same_run: bool):
-        if same_run:
-            message = (
-                f"{path.stem} is already published at {path}; "
-                "a bundle id is never published twice"
-            )
-        else:
-            message = (
-                f"this recipe is already published as {path.stem} at {path}; "
-                "pass --force to publish another bundle beside it"
-            )
-        super().__init__(message)
-        self.path = path
-        self.same_run = same_run
-
-
-# A recipe lock older than this is reported as most likely left by a
-# publisher that died, rather than as a publish in progress. Generous,
-# since one publish can hold it for hours: hashing, the crate's export and
-# its upload each have long timeouts of their own.
-STALE_LOCK_AGE = 24 * 3600.0
-
-
-class PublishInProgress(PublishError):
-    """Another publish of this recipe holds its lock."""
-
-    def __init__(self, path: Path, age: Optional[float]):
-        if age is None:
-            message = (
-                f"another publish of this recipe held {path} a moment ago; try again"
-            )
-        elif age < STALE_LOCK_AGE:
-            message = (
-                f"another publish of this recipe is running: it took {path} "
-                f"{age / 60:.0f} minutes ago; try again once it's done"
-            )
-        else:
-            message = (
-                f"{path} was taken {age / 3600:.0f} hours ago, so the publish "
-                "that took it most likely died; if no publish of this recipe "
-                "is running, remove it and try again"
-            )
-        super().__init__(message)
-        self.path = path
-        self.age = age
-
-
-@dataclass(frozen=True)
-class RunResult:
-    """A started run of a producer: where it runs, and the bundle it makes."""
-
-    bundle_id: str
-    history_id: str
-    invocation_id: str
-    inputs: Dict[str, RecipeInput]
-
-
-@dataclass(frozen=True)
-class PublishResult:
-    manifest: BundleManifest
-    path: Path
-
-
-def _workflow_bytes(producer: Producer, assets_dir: Path) -> bytes:
-    return (assets_dir / producer.workflow.file).read_bytes()
-
-
-def workflow_tag(producer: Producer, assets_dir: Path = ASSETS_DIR) -> str:
-    """The tag marking a Galaxy workflow imported for a producer version:
-    `brc-asset-<id>-v<version>-<sha256 of the workflow file[:12]>`.
-
-    The file's hash is in the tag so that editing the file without bumping
-    the version can't reuse a workflow imported from the old file.
-    """
-    return _tag_for(producer, _workflow_bytes(producer, assets_dir))
-
-
-def _tag_for(producer: Producer, workflow: bytes) -> str:
-    digest = hashlib.sha256(workflow).hexdigest()
-    return f"brc-asset-{producer.id}-v{producer.version}-{digest[:12]}"
-
-
-def is_url(source: str) -> bool:
-    return urlparse(source).scheme in {"http", "https", "ftp"}
-
-
-def _source_name(source: str) -> str:
-    if is_url(source):
-        return PurePosixPath(urlparse(source).path).name or "input"
-    return Path(source).name
-
-
-def _sha256_of(dataset: Mapping[str, Any]) -> Optional[str]:
-    for entry in dataset.get("hashes") or []:
-        # An entry with extra_files_path hashes one of the dataset's extra
-        # files, not the dataset.
-        if entry.get("hash_function") == "SHA-256" and not entry.get(
-            "extra_files_path"
-        ):
-            return str(entry["hash_value"]).lower()
-    return None
-
-
-def _records(content: bytes, name: str) -> List[Dict[str, Any]]:
-    try:
-        records = json.loads(content)
-    except ValueError:
-        records = None
-    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
-        raise DatasetError(f"the RO-Crate's {name} isn't a JSON list of objects")
-    return records
-
-
-def _strip_jobs(content: bytes) -> bytes:
-    """A crate's job records without JOB_INTERNALS; the bytes as they were
-    if no record has any."""
-    jobs = _records(content, JOBS_ATTRS)
-    if not any(JOB_INTERNALS & job.keys() for job in jobs):
-        return content
-    stripped = [
-        {key: value for key, value in job.items() if key not in JOB_INTERNALS}
-        for job in jobs
-    ]
-    return json.dumps(stripped).encode()
-
-
-def _blank_dataset_info(content: bytes, name: str) -> bytes:
-    """A crate's dataset records with each info blanked: Galaxy appends a
-    job's stdout and stderr to its outputs' info. Blanked rather than
-    dropped, since Galaxy's import reads it as dataset_attrs["info"]. The
-    bytes as they were if no info has anything in it."""
-    datasets = _records(content, name)
-    if not any(dataset.get("info") for dataset in datasets):
-        return content
-    blanked = [
-        {**dataset, "info": ""} if dataset.get("info") else dataset
-        for dataset in datasets
-    ]
-    return json.dumps(blanked).encode()
-
-
-def _strip_crate(exported: Path, stripped: Path) -> None:
-    """Write Galaxy's RO-Crate export without its jobs' internals or the
-    job output in its datasets' info. Every entry keeps its place, name,
-    timestamp, attributes and compression; only the job and dataset
-    records' content changes."""
-    try:
-        with (
-            zipfile.ZipFile(exported) as source,
-            zipfile.ZipFile(stripped, "w") as target,
-        ):
-            for entry in source.infolist():
-                content = source.read(entry)
-                name = PurePosixPath(entry.filename).name
-                if name == JOBS_ATTRS:
-                    content = _strip_jobs(content)
-                elif name in DATASETS_ATTRS:
-                    content = _blank_dataset_info(content, name)
-                info = zipfile.ZipInfo(entry.filename, date_time=entry.date_time)
-                info.compress_type = entry.compress_type
-                info.external_attr = entry.external_attr
-                info.create_system = entry.create_system
-                info.comment = entry.comment
-                target.writestr(info, content)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
-        raise DatasetError(
-            f"the RO-Crate Galaxy exported isn't a zip that opens: {exc}"
-        ) from exc
-
-
-def _file_digest(path: Path) -> Tuple[str, int]:
-    with path.open("rb") as file:
-        digest = hashlib.file_digest(file, "sha256")
-    return digest.hexdigest(), path.stat().st_size
-
-
-def _primary_sources(dataset: Mapping[str, Any]) -> List[str]:
-    """The URIs Galaxy fetched a dataset from, leaving out any of its extra
-    files'. Empty for a dataset uploaded as a file."""
-    return [
-        str(entry.get("source_uri"))
-        for entry in dataset.get("sources") or []
-        if not entry.get("extra_files_path")
-    ]
-
-
-_SOURCE = TypeAdapter(InputSource)
-
-
-def _recordable(source: str) -> bool:
-    """Whether a manifest can record source: a URI with no user name,
-    password, query or fragment, or a bare file name. The run's RO-Crate,
-    published with the bundle, records the same URI, so a source that can't
-    be recorded can't be published at all."""
-    try:
-        _SOURCE.validate_python(source)
-    except ValidationError:
-        return False
-    return True
-
-
-def _shown(source: str) -> str:
-    """A source as a message may show it: in full unless it carries a user
-    name, password, query or fragment."""
-    if _recordable(source):
-        return source
-    return "a URL that carries a user name, password, query or fragment"
-
-
-def _input_source(label: str, dataset: Mapping[str, Any]) -> str:
-    """Where an input dataset came from, as its manifest records it: the
-    URI Galaxy fetched it from, or for an uploaded file, the dataset's name,
-    which run sets to the file's name. Never a local path."""
-    sources = _primary_sources(dataset)
-    if len(sources) > 1:
-        raise InputError(
-            f"input {label} ({dataset.get('id')}) was fetched from "
-            f"{len(sources)} places; a manifest records one"
-        )
-    source = sources[0] if sources else str(dataset.get("name") or "")
-    # Not echoed: a URI that fails may carry a password.
-    if not _recordable(source):
-        raise InputError(
-            f"input {label} ({dataset.get('id')}): its source can't be "
-            "recorded; it must be a URI with no user name, password, query "
-            "or fragment, or a bare file name"
-        )
-    return source
-
-
-def _genome_of(subject: Subject, accession: str) -> str:
-    """Whose genome a bound input is, for messages."""
-    if accession == subject.compared_to:
-        return f"{accession}'s genome, the assembly compared with"
-    return f"{accession}'s genome"
-
-
-def check_subject(
-    producer: Producer,
-    assemblies: Collection[str],
-    accession: str,
-    compared_to: Optional[str],
-) -> Subject:
-    """The bundle's subject, refused unless the producer can have it: both
-    accessions in the BRC catalog, never the same one twice, and a compared
-    assembly exactly when the producer compares two."""
-    if accession not in assemblies:
-        raise UnknownAssembly(
-            f"{accession} isn't an assembly in the BRC catalog; "
-            "a bundle is only published for one that is"
-        )
-    if compared_to == accession:
-        raise InputError(
-            f"{producer.id} v{producer.version} can't compare {accession} with itself"
-        )
-    # A compared_to that isn't an accession fails validation here; the
-    # CLI types --compare-to as one.
-    subject = Subject(assembly=accession, compared_to=compared_to)
-    try:
-        genome_inputs(producer, subject)
-    except RegistryError as exc:
-        raise InputError(str(exc)) from None
-    if compared_to is not None and compared_to not in assemblies:
-        raise UnknownAssembly(
-            f"{compared_to} isn't an assembly in the BRC catalog; "
-            "an assembly is only compared with one that is"
-        )
-    return subject
-
-
-def check_run_request(
-    producer: Producer,
-    assemblies: Collection[str],
-    accession: str,
-    inputs: Mapping[str, str],
-    compared_to: Optional[str] = None,
-) -> Subject:
-    """Everything run checks before asking anything of Galaxy: the subject,
-    that exactly the producer's unbound inputs are given, and that each is
-    a file or a URL a manifest can record. Needs no Galaxy, so a batch can
-    check all its items before running any."""
-    subject = check_subject(producer, assemblies, accession, compared_to)
-    bound = genome_inputs(producer, subject)
-    given_bound = sorted(set(inputs) & set(bound))
-    if given_bound:
-        label = given_bound[0]
-        raise InputError(
-            f"input {label} of {producer.id} v{producer.version} is "
-            f"{_genome_of(subject, bound[label][0])}, "
-            "fetched from the assembly; don't pass it"
-        )
-    expected = {i.label for i in producer.inputs} - set(bound)
-    if set(inputs) != expected:
-        missing = sorted(expected - set(inputs))
-        extra = sorted(set(inputs) - expected)
-        raise InputError(
-            f"{producer.id} v{producer.version} takes inputs "
-            f"{', '.join(sorted(expected))}"
-            + (f"; missing {', '.join(missing)}" if missing else "")
-            + (f"; unknown {', '.join(extra)}" if extra else "")
-        )
-    for label, source in inputs.items():
-        if is_url(source):
-            # Caught here rather than once the run is done, when the
-            # manifest records it.
-            if not _recordable(source):
-                raise InputError(
-                    f"input {label}: a URL can't carry a user name or "
-                    "password, a query or a fragment, since the run's "
-                    "RO-Crate would publish it"
-                )
-        elif not Path(source).is_file():
-            raise InputError(f"input {label}: {source} is neither a file nor a URL")
-    return subject
-
-
-class AssetPublisher:
+__all__ = [
+    "ASSETS_DIR",
+    "AlreadyPublished",
+    "AssetPublisher",
+    "BAI_MAGIC",
+    "COLLECTION_PAGE",
+    "DatasetError",
+    "EXTRACTORS",
+    "FAILED_DATASET_STATES",
+    "FAILED_INVOCATION_STATES",
+    "FAILED_JOB_STATES",
+    "GalaxyTimeout",
+    "IN_PROGRESS_DATASET_STATES",
+    "InputError",
+    "InvocationFailed",
+    "JOBS_PAGE",
+    "OK_JOB_STATES",
+    "OutputMismatch",
+    "PublishInProgress",
+    "PublishResult",
+    "RunResult",
+    "SCHEDULED_INVOCATION_STATES",
+    "STALE_LOCK_AGE",
+    "TBI_MAGIC",
+    "UnknownAssembly",
+    "UnknownPanelError",
+    "check_bundle",
+    "check_run_request",
+    "check_subject",
+    "is_url",
+    "resolve_source",
+    "workflow_tag",
+]
+
+
+class AssetPublisher(_AssetInvocationMixin, _AssetArtifactMixin):
     """Runs producers in one Galaxy and publishes their bundles."""
 
     def __init__(
@@ -476,7 +172,7 @@ class AssetPublisher:
         client: GalaxyClient,
         assemblies: Collection[str],
         bundles_dir: Path = BUNDLES_DIR,
-        assets_dir: Path = ASSETS_DIR,
+        assets_dir: Optional[Path] = None,
         poll_interval: float = 5.0,
         upload_timeout: float = 3600.0,
         invocation_timeout: float = 24 * 3600.0,
@@ -484,13 +180,18 @@ class AssetPublisher:
         export_timeout: float = 1800.0,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        *,
+        gene_models: Mapping[str, str],
+        panels: Optional[PanelRegistry] = None,
     ):
         self.client = client
         # The BRC catalog's accessions: a bundle is only ever published for
         # one of them, so a mistyped accession can't land on another page.
         self.assemblies = assemblies
+        self.gene_models = gene_models
         self.bundles_dir = bundles_dir
-        self.assets_dir = assets_dir
+        self.assets_dir = ASSETS_DIR if assets_dir is None else assets_dir
+        self._panels = panels
         self.poll_interval = poll_interval
         self.upload_timeout = upload_timeout
         self.invocation_timeout = invocation_timeout
@@ -499,6 +200,12 @@ class AssetPublisher:
         self._sleep = sleep
         self._clock = clock
         self._username: Optional[str] = None
+
+    def _jobs_page_size(self) -> int:
+        return JOBS_PAGE
+
+    def _collection_page_size(self) -> int:
+        return COLLECTION_PAGE
 
     # Polling and datasets
 
@@ -605,12 +312,60 @@ class AssetPublisher:
             )
         return dataset
 
+    def _panel_registry(self) -> PanelRegistry:
+        if self._panels is None:
+            try:
+                self._panels = PanelRegistry.load(self.assets_dir)
+            except (RegistryError, OSError) as exc:
+                raise InputError(f"can't load panel registry: {exc}") from exc
+        return self._panels
+
+    def _create_list_collection(
+        self,
+        history_id: str,
+        name: str,
+        elements: Sequence[Tuple[str, str]],
+    ) -> Dict[str, Any]:
+        """Create a flat `list` HDCA in `history_id` and wait until populated."""
+        created = self.client.post(
+            f"/api/histories/{history_id}/contents/dataset_collections",
+            json={
+                "collection_type": "list",
+                "name": name,
+                "element_identifiers": [
+                    {"name": ident, "src": "hda", "id": dataset_id}
+                    for ident, dataset_id in elements
+                ],
+            },
+        )
+        hdca_id = created["id"]
+
+        def check() -> Optional[Dict[str, Any]]:
+            col: Dict[str, Any] = self.client.get(f"/api/dataset_collections/{hdca_id}")
+            populated = col.get("populated_state")
+            if populated == "failed":
+                msg = col.get("populated_state_message") or ""
+                raise DatasetError(
+                    f"collection {name} ({hdca_id}) failed to populate"
+                    + (f": {msg}" if msg else "")
+                )
+            if populated == "ok":
+                return col
+            return None
+
+        return self._poll(check, self.upload_timeout, f"collection {name} ({hdca_id})")
+
     def _published_for_recipe(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, accession: str, recipe: str, *, is_panel: bool = False
     ) -> List[Path]:
         try:
             return manifests_for_recipe(
-                self.bundles_dir, producer.id, producer.version, accession, recipe
+                self.bundles_dir,
+                producer.id,
+                producer.version,
+                accession,
+                recipe,
+                is_panel=is_panel,
             )
         except OSError as exc:
             raise PublishError(
@@ -618,21 +373,31 @@ class AssetPublisher:
             ) from exc
 
     def _refuse_published_recipe(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, accession: str, recipe: str, *, is_panel: bool = False
     ) -> None:
-        existing = self._published_for_recipe(producer, accession, recipe)
+        existing = self._published_for_recipe(
+            producer, accession, recipe, is_panel=is_panel
+        )
         if existing:
             raise AlreadyPublished(existing[-1], same_run=False)
 
     def _refuse_published_invocation(
-        self, producer: Producer, accession: str, recipe: str, invocation_id: str
+        self,
+        producer: Producer,
+        accession: str,
+        recipe: str,
+        invocation_id: str,
+        *,
+        is_panel: bool = False,
     ) -> None:
         """Refuse a run already published under another bundle id. The run
         hash covers the base URL as given, so the same Galaxy spelled
         another way (case, a default port) names the same invocation
         differently; invocation ids don't collide in practice. A manifest
         that won't load might be this run, so it refuses too."""
-        for path in self._published_for_recipe(producer, accession, recipe):
+        for path in self._published_for_recipe(
+            producer, accession, recipe, is_panel=is_panel
+        ):
             try:
                 manifest = load_manifest(path)
             except (RegistryError, OSError) as exc:
@@ -645,7 +410,7 @@ class AssetPublisher:
 
     @contextmanager
     def _recipe_lock(
-        self, producer: Producer, accession: str, recipe: str
+        self, producer: Producer, accession: str, recipe: str, *, is_panel: bool = False
     ) -> Iterator[Path]:
         """Hold the lock file for publishing this recipe: created, or
         refused if it exists, in one step, and removed once the publish
@@ -656,7 +421,12 @@ class AssetPublisher:
         there to stop.
         """
         path = recipe_lock_path(
-            self.bundles_dir, producer.id, producer.version, accession, recipe
+            self.bundles_dir,
+            producer.id,
+            producer.version,
+            accession,
+            recipe,
+            is_panel=is_panel,
         )
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -746,67 +516,187 @@ class AssetPublisher:
 
     # run
 
+    def _upload_dataset_input(
+        self,
+        history_id: str,
+        spec: DatasetProducerInput,
+        bound: Mapping[str, Tuple[str, str]],
+        upstream_resolved: Mapping[str, Tuple[BundleManifest, BundleFile]],
+        given_inputs: Mapping[str, str],
+    ) -> Optional[Tuple[str, RecipeInput]]:
+        if spec.label in bound:
+            dataset = self._upload(
+                history_id, bound[spec.label][1], spec.datatype, decompress=True
+            )
+            recorded = self._recipe_input(spec.label, dataset)
+        elif spec.source == BUNDLE_OUTPUT_SOURCE:
+            if spec.label not in upstream_resolved:
+                return None
+            upstream_bundle, upstream_file = upstream_resolved[spec.label]
+            url = _upstream_dataset_url(upstream_bundle, upstream_file)
+            dataset = self._upload(history_id, url, spec.datatype)
+            recorded = self._recipe_input(spec.label, dataset)
+            if not matches_upstream_digest(upstream_file, recorded):
+                raise InputError(
+                    f"input {spec.label}: fetched upstream file from "
+                    f"{upstream_bundle.bundle_id} has digest "
+                    f"{recorded.sha256} ({recorded.size} bytes), expected "
+                    f"{upstream_file.sha256} ({upstream_file.size} bytes)"
+                )
+            recorded = recorded.model_copy(
+                update={"upstream_bundle_id": upstream_bundle.bundle_id}
+            )
+        elif spec.label in given_inputs:
+            dataset = self._upload(history_id, given_inputs[spec.label], spec.datatype)
+            recorded = self._recipe_input(spec.label, dataset)
+        else:
+            return None
+        logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
+        return dataset["id"], recorded
+
+    def _upload_collection_input(
+        self,
+        history_id: str,
+        spec: CollectionProducerInput,
+        subject: Subject,
+        given_collections: Mapping[str, Sequence[Tuple[str, str]]],
+    ) -> Optional[Tuple[str, RecipeCollectionInput]]:
+        if spec.source == PANEL_ASSEMBLY_FASTAS_SOURCE:
+            assert subject.panel is not None
+            raw_elements = expected_panel_fasta_sources(subject.panel)
+            decompress = True
+        elif spec.label in given_collections:
+            raw_elements = list(given_collections[spec.label])
+            decompress = False
+        else:
+            return None
+
+        uploaded_elements: List[Tuple[str, str]] = []
+        element_digests: List[CollectionElementDigest] = []
+        for ident, elem_source in raw_elements:
+            dataset = self._upload(
+                history_id, elem_source, spec.datatype, decompress=decompress
+            )
+            rec = self._recipe_input(f"{spec.label}[{ident}]", dataset)
+            uploaded_elements.append((ident, dataset["id"]))
+            element_digests.append(
+                CollectionElementDigest(
+                    identifier=ident,
+                    sha256=rec.sha256,
+                    size=rec.size,
+                    source=rec.source,
+                )
+            )
+        hdca = self._create_list_collection(history_id, spec.label, uploaded_elements)
+        logger.info(
+            "Created collection %s (%d elements) as %s",
+            spec.label,
+            len(element_digests),
+            hdca["id"],
+        )
+        return hdca["id"], RecipeCollectionInput(elements=element_digests)
+
     def run(
         self,
         producer: Producer,
-        accession: str,
-        inputs: Mapping[str, str],
+        accession: Optional[str] = None,
+        inputs: Optional[Mapping[str, str]] = None,
         force: bool = False,
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
         compared_to: Optional[str] = None,
+        *,
+        panel: Optional[str] = None,
+        collections: Optional[Mapping[str, Sequence[Tuple[str, str]]]] = None,
+        upstream_bundles: Optional[Mapping[str, str]] = None,
     ) -> RunResult:
-        """Upload the inputs (by label, each a local path or URL) and invoke
-        the producer's workflow on them.
+        """Upload the inputs (datasets and/or list collections) and invoke the
+        producer's workflow on them.
 
         The recipe comes from Galaxy's hashes of the uploaded inputs, so
         nothing is decided until they're in Galaxy. If that recipe is
         already published this stops before invoking anything, unless
         force. The bundle id also names the invocation, so it's only known
         once the workflow is invoked.
-
-        Inputs bound to the assembly (source: assembly_fasta), or to the
-        compared assembly (compared_assembly_fasta, for a producer that
-        compares two), aren't given: Galaxy fetches each from the URL the
-        accession names.
         """
-        subject = check_run_request(
-            producer, self.assemblies, accession, inputs, compared_to
+        given_inputs = inputs or {}
+        panels = self._panel_registry() if producer.for_panel else None
+        prepared = _prepare_run_request(
+            producer,
+            self.assemblies,
+            accession,
+            given_inputs,
+            compared_to,
+            gene_models=self.gene_models,
+            panel=panel,
+            panels=panels,
+            collections=collections,
+            upstream_bundles=upstream_bundles,
+            bundles_dir=self.bundles_dir,
         )
-        bound = genome_inputs(producer, subject)
+        subject = prepared.subject
+        bound = prepared.bound
+        upstream_resolved = prepared.upstream_resolved
+        given_collections = collections or {}
 
-        name = f"BRC assets: {producer.id} v{producer.version} {accession}"
+        workflow_id = self.workflow(producer)
+        self._check_workflow_inputs(producer, workflow_id)
+
+        root = subject.root_key
+        name = f"BRC assets: {producer.id} v{producer.version} {root}"
         if subject.compared_to is not None:
             name += f" vs {subject.compared_to}"
         history = self.client.post("/api/histories", json={"name": name})
         history_id = history["id"]
         logger.info("Created history %s", history_id)
 
-        datasets: Dict[str, Dict[str, Any]] = {}
-        for spec in producer.inputs:
-            if spec.label in bound:
-                dataset = self._upload(
-                    history_id, bound[spec.label][1], spec.datatype, decompress=True
-                )
-            else:
-                dataset = self._upload(history_id, inputs[spec.label], spec.datatype)
-            datasets[spec.label] = dataset
-            logger.info("Uploaded %s as dataset %s", spec.label, dataset["id"])
-        digests = {
-            label: self._recipe_input(label, dataset)
-            for label, dataset in datasets.items()
-        }
-        recipe = recipe_hash(producer.id, producer.version, digests)
-        if not force:
-            self._refuse_published_recipe(producer, accession, recipe)
+        workflow_inputs: Dict[str, Any] = {}
+        digests: Dict[str, RecipeInput] = {}
+        collection_digests: Dict[str, RecipeCollectionInput] = {}
+        parameters: Dict[str, RecipeParameterValue] = {}
+        omitted_inputs: List[str] = []
 
-        workflow_id = self.workflow(producer)
+        for spec in producer.inputs:
+            if isinstance(spec, DatasetProducerInput):
+                uploaded = self._upload_dataset_input(
+                    history_id, spec, bound, upstream_resolved, given_inputs
+                )
+                if uploaded is None:
+                    omitted_inputs.append(spec.label)
+                    continue
+                dataset_id, digests[spec.label] = uploaded
+                workflow_inputs[spec.label] = {"id": dataset_id, "src": "hda"}
+            elif isinstance(spec, CollectionProducerInput):
+                uploaded_col = self._upload_collection_input(
+                    history_id, spec, subject, given_collections
+                )
+                if uploaded_col is None:
+                    omitted_inputs.append(spec.label)
+                    continue
+                hdca_id, collection_digests[spec.label] = uploaded_col
+                workflow_inputs[spec.label] = {"id": hdca_id, "src": "hdca"}
+            elif isinstance(spec, ParameterProducerInput):
+                param_val = _expected_parameter_value(spec, subject)
+                parameters[spec.label] = param_val
+                workflow_inputs[spec.label] = param_val
+
+        omitted_inputs.sort()
+        recipe = recipe_hash(
+            producer.id,
+            producer.version,
+            digests,
+            collections=collection_digests,
+            parameters=parameters,
+            omitted_inputs=omitted_inputs,
+        )
+        if not force:
+            self._refuse_published_recipe(
+                producer, root, recipe, is_panel=subject.is_panel
+            )
+
         payload: Dict[str, Any] = {
             "history_id": history_id,
-            "inputs": {
-                label: {"id": dataset["id"], "src": "hda"}
-                for label, dataset in datasets.items()
-            },
+            "inputs": workflow_inputs,
             "inputs_by": "name",
             # Galaxy's default for the API, stated so it can't change under
             # us: refuse to invoke unless every pinned tool version is there.
@@ -825,7 +715,7 @@ class AssetPublisher:
         bundle = bundle_id(
             producer.id,
             producer.version,
-            accession,
+            root,
             recipe,
             run_hash(self.client.base_url, invocation["id"]),
         )
@@ -835,331 +725,23 @@ class AssetPublisher:
             history_id=history_id,
             invocation_id=invocation["id"],
             inputs=digests,
+            collections=collection_digests,
+            parameters=parameters,
+            omitted_inputs=omitted_inputs,
         )
-
-    # wait
-
-    def _invocation_jobs(self, invocation_id: str) -> List[Dict[str, Any]]:
-        # Galaxy returns at most `limit` jobs per call. Ordered by creation
-        # time, which never changes: Galaxy's default, update_time, can move
-        # a job updated between two pages onto one already read.
-        jobs: List[Dict[str, Any]] = []
-        while True:
-            page = self.client.get(
-                "/api/jobs",
-                params={
-                    "invocation_id": invocation_id,
-                    "order_by": "create_time",
-                    "limit": JOBS_PAGE,
-                    "offset": len(jobs),
-                },
-            )
-            jobs.extend(page or [])
-            if len(page or []) < JOBS_PAGE:
-                return jobs
-
-    def _scheduled_jobs(
-        self, invocation: Mapping[str, Any], what: str
-    ) -> Optional[List[Dict[str, Any]]]:
-        """Every job of an invocation and of its subworkflows' invocations,
-        or None while any of them is still being scheduled.
-
-        Galaxy runs a subworkflow step as an invocation of its own, and
-        lists its jobs under that invocation, not the parent's, so each
-        step's subworkflow_invocation_id is followed. Raises
-        InvocationFailed if any of them failed or was cancelled.
-        """
-        state = invocation.get("state")
-        if state in FAILED_INVOCATION_STATES:
-            messages = "; ".join(
-                str(m.get("reason") or m) for m in invocation.get("messages") or []
-            )
-            raise InvocationFailed(
-                f"{what} is {state}" + (f": {messages}" if messages else "")
-            )
-        if state not in SCHEDULED_INVOCATION_STATES:
-            return None
-        jobs = self._invocation_jobs(invocation["id"])
-        for step in invocation.get("steps") or []:
-            child_id = step.get("subworkflow_invocation_id")
-            if not child_id:
-                continue
-            child = self.client.get(f"/api/invocations/{child_id}")
-            child_jobs = self._scheduled_jobs(
-                child, f"{what}'s subworkflow invocation {child_id}"
-            )
-            if child_jobs is None:
-                return None
-            jobs.extend(child_jobs)
-        return jobs
-
-    def wait(self, invocation_id: str) -> Dict[str, Any]:
-        """Wait for every job of an invocation, its subworkflows' included,
-        to finish; the invocation.
-
-        Raises InvocationFailed, naming the jobs, unless every job and every
-        output dataset is ok.
-        """
-
-        def check() -> Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
-            invocation = self.client.get(f"/api/invocations/{invocation_id}")
-            jobs = self._scheduled_jobs(invocation, f"invocation {invocation_id}")
-            if not jobs or any(j.get("state") not in TERMINAL_JOB_STATES for j in jobs):
-                return None
-            return invocation, jobs
-
-        invocation, jobs = self._poll(
-            check, self.invocation_timeout, f"invocation {invocation_id}"
-        )
-        failed = [j for j in jobs if j.get("state") != "ok"]
-        if failed:
-            raise InvocationFailed(
-                f"invocation {invocation_id} is {invocation.get('state')}, but "
-                + ", ".join(f"job {j['id']} is {j.get('state')}" for j in failed),
-                job_ids=[j["id"] for j in failed],
-            )
-        for label, ref in sorted((invocation.get("outputs") or {}).items()):
-            dataset = self._dataset(ref["id"])
-            if dataset.get("state") != "ok":
-                raise InvocationFailed(
-                    f"invocation {invocation_id}: output {label} ({ref['id']}) "
-                    f"is {dataset.get('state')}"
-                )
-        logger.info("Invocation %s finished: %d jobs ok", invocation_id, len(jobs))
-        return invocation
 
     # publish
-
-    def _invocation_digests(
-        self,
-        producer: Producer,
-        subject: Subject,
-        invocation: Mapping[str, Any],
-    ) -> Dict[str, RecipeInput]:
-        """The invocation's input digests, by the producer's input labels.
-
-        The invocation must have been given exactly the producer's inputs
-        and nothing else: an extra (optional) input, an input parameter or
-        a tool parameter set at invocation would change the outputs without
-        changing the recipe. An input bound to the assembly, or to the
-        compared assembly, must have been fetched from exactly the URL that
-        accession names.
-        """
-        entries = list((invocation.get("inputs") or {}).values())
-        refs = {entry.get("label"): entry for entry in entries}
-        expected = {i.label for i in producer.inputs}
-        if len(entries) != len(refs) or set(refs) != expected:
-            raise InputError(
-                f"invocation {invocation['id']} has inputs "
-                f"{', '.join(sorted(str(k) for k in refs))}, but "
-                f"{producer.id} v{producer.version} takes exactly "
-                f"{', '.join(sorted(expected))}"
-            )
-        parameters = invocation.get("input_step_parameters") or {}
-        if parameters:
-            labels = sorted(
-                str(p.get("label") if isinstance(p, dict) else key)
-                for key, p in parameters.items()
-            )
-            raise InputError(
-                f"invocation {invocation['id']} was given input parameters "
-                f"{', '.join(labels)}; {producer.id} v{producer.version} takes none"
-            )
-        # Tool parameters set at invocation time (Galaxy's step
-        # `parameters`) aren't on the invocation, only on its saved request.
-        request = self.client.get(f"/api/invocations/{invocation['id']}/request")
-        overridden = (request or {}).get("parameters") or {}
-        if overridden:
-            raise InputError(
-                f"invocation {invocation['id']} was given tool parameters for "
-                f"steps {', '.join(sorted(map(str, overridden)))}; "
-                f"{producer.id} v{producer.version} runs its workflow as pinned"
-            )
-        bound = genome_inputs(producer, subject)
-        digests = {}
-        for spec in producer.inputs:
-            ref = refs[spec.label]
-            if ref.get("src") != "hda":
-                raise InputError(
-                    f"input {spec.label} is a {ref.get('src')}, not a dataset"
-                )
-            dataset = self._dataset(ref["id"])
-            if spec.label in bound:
-                genome, url = bound[spec.label]
-                sources = _primary_sources(dataset)
-                if sources != [url]:
-                    raise InputError(
-                        f"input {spec.label} ({ref['id']}) of invocation "
-                        f"{invocation['id']} should have been fetched from "
-                        f"{url}, {_genome_of(subject, genome)}, but Galaxy "
-                        "has it from "
-                        f"{', '.join(map(_shown, sources)) or 'an uploaded file'}"
-                    )
-            digests[spec.label] = self._recipe_input(spec.label, dataset)
-        return digests
-
-    def _check_workflow(
-        self, producer: Producer, invocation: Mapping[str, Any]
-    ) -> None:
-        """Refuse an invocation of anything but the producer's workflow: a
-        stored workflow the publishing account owns, tagged for this
-        producer version and workflow file, never edited since it was
-        imported, so the version invoked is the one imported from the
-        file."""
-        # instance=true looks the stored workflow up by the version invoked.
-        workflow = self.client.get(
-            f"/api/workflows/{invocation['workflow_id']}", params={"instance": "true"}
-        )
-        account = self._account()
-        if workflow.get("owner") != account:
-            raise OutputMismatch(
-                f"invocation {invocation['id']} ran workflow {workflow.get('id')}, "
-                f"which isn't owned by {account}, the publishing account"
-            )
-        tag = workflow_tag(producer, self.assets_dir)
-        if tag not in (workflow.get("tags") or []):
-            raise OutputMismatch(
-                f"invocation {invocation['id']} ran workflow {workflow.get('id')}, "
-                f"which isn't tagged {tag}"
-            )
-        # Not the show's `version`: with instance=true Galaxy counts it from
-        # the newest version, so an edited workflow's newest reads as 0.
-        if not self._unedited(workflow["id"]):
-            raise OutputMismatch(
-                f"invocation {invocation['id']} ran workflow {workflow['id']}, "
-                "which has been edited in Galaxy since it was imported"
-            )
-
-    def _check_anonymous(self, url: str, size: int) -> None:
-        """Anyone can HEAD the file, at its size, and fetch a byte range."""
-        problem = self.client.anonymous.size_problem(url, size)
-        if problem is not None:
-            raise AnonymousAccessError(problem)
-        if size == 0:
-            return
-        ranged = self.client.anonymous.first_byte(url)
-        if ranged.status_code != 206:
-            raise AnonymousAccessError(
-                f"anonymous GET {url} with Range: bytes=0-0 -> {ranged.status_code}, "
-                "not 206"
-            )
-        expected_range = f"bytes 0-0/{size}"
-        if ranged.content_range != expected_range or len(ranged.content) != 1:
-            raise AnonymousAccessError(
-                f"anonymous GET {url} with Range: bytes=0-0 gives Content-Range "
-                f"{ranged.content_range} and {len(ranged.content)} bytes, "
-                f"not {expected_range} and 1 byte"
-            )
-
-    def _display_url(self, dataset_id: str, datatype: str) -> str:
-        base = self.client.base_url
-        return f"{base}/api/datasets/{dataset_id}/display?to_ext={datatype}"
-
-    def _bundle_file(
-        self,
-        dataset_id: str,
-        role: str,
-        filename: str,
-        datatype: str,
-        index: Optional[BundleIndexFile] = None,
-    ) -> BundleFile:
-        """Record a dataset by its sha256 and size, as Galaxy has them. It
-        needn't be public yet; that's checked once everything is."""
-        digest = self._digest(dataset_id)
-        return BundleFile(
-            role=role,
-            filename=filename,
-            datatype=datatype,
-            dataset_id=dataset_id,
-            url=self._display_url(dataset_id, datatype),
-            size=digest.size,
-            sha256=digest.sha256,
-            index=index,
-        )
-
-    def _index_file(
-        self, dataset_id: str, metadata_file: str, filename: str
-    ) -> BundleIndexFile:
-        # Galaxy keeps no hash of metadata files, so this one is downloaded,
-        # with the key, since the dataset may not be public yet.
-        path = f"/api/datasets/{dataset_id}/metadata_file"
-        with tempfile.TemporaryDirectory(prefix="brc-index-") as workdir:
-            local = Path(workdir) / filename
-            sha256, size = self.client.download(
-                path, local, params={"metadata_file": metadata_file}
-            )
-            with local.open("rb") as index:
-                magic = index.read(len(BAI_MAGIC))
-        # Galaxy indexes a BAM whose longest reference is over 2^29 - 1 bp
-        # as CSI, and stores that as its bam_index as well; viewers pick the
-        # parser by the .bai name and would fail on it.
-        if filename.endswith(".bai") and magic != BAI_MAGIC:
-            raise OutputMismatch(
-                f"dataset {dataset_id}'s {metadata_file} is published as "
-                f"{filename}, but {filename} isn't a BAI index (Galaxy makes a "
-                "CSI index for a reference longer than 2^29 - 1 bp)"
-            )
-        url = f"{self.client.base_url}{path}?metadata_file={metadata_file}"
-        return BundleIndexFile(filename=filename, url=url, size=size, sha256=sha256)
-
-    def _ro_crate(self, invocation: Mapping[str, Any]) -> BundleFile:
-        """Export the invocation's Workflow Run RO-Crate, strip its jobs'
-        internals, upload it back into its history, and check Galaxy has
-        the stripped bytes. Making it public is left to the caller, with
-        everything else."""
-        invocation_id = invocation["id"]
-        request = self.client.post(
-            f"/api/invocations/{invocation_id}/prepare_store_download",
-            # The files are published on their own; with them the crate
-            # repeats every dataset's bytes (54 MB for a 23 MB BAM run).
-            json={"model_store_format": "rocrate.zip", "include_files": False},
-        )
-        storage_id = request["storage_request_id"]
-        self._poll(
-            lambda: (
-                True
-                if self.client.get(f"/api/short_term_storage/{storage_id}/ready")
-                is True
-                else None
-            ),
-            self.export_timeout,
-            f"the RO-Crate of invocation {invocation_id}",
-        )
-        # Published beside the outputs, so stored where they were asked to
-        # be, not in the history's default (maybe scratch) store.
-        request = self.client.get(f"/api/invocations/{invocation_id}/request") or {}
-        with tempfile.TemporaryDirectory(prefix="brc-ro-crate-") as workdir:
-            exported = Path(workdir) / "exported.zip"
-            self.client.download(f"/api/short_term_storage/{storage_id}", exported)
-            local = Path(workdir) / RO_CRATE_FILENAME
-            _strip_crate(exported, local)
-            sha256, size = _file_digest(local)
-            dataset = self._upload(
-                invocation["history_id"],
-                str(local),
-                RO_CRATE_DATATYPE,
-                binary=True,
-                object_store_id=request.get("preferred_outputs_object_store_id")
-                or request.get("preferred_object_store_id"),
-            )
-        crate = self._bundle_file(
-            dataset["id"], RO_CRATE_ROLE, RO_CRATE_FILENAME, RO_CRATE_DATATYPE
-        )
-        if (crate.sha256, crate.size) != (sha256, size):
-            raise DatasetError(
-                f"the RO-Crate changed on upload: sent {size} bytes "
-                f"{sha256}, Galaxy has {crate.size} bytes {crate.sha256}"
-            )
-        logger.info("Uploaded the RO-Crate as dataset %s", dataset["id"])
-        return crate
 
     def publish(
         self,
         producer: Producer,
-        accession: str,
-        invocation_id: str,
+        accession: Optional[str] = None,
+        invocation_id: Optional[str] = None,
         force: bool = False,
         compared_to: Optional[str] = None,
+        *,
+        panel: Optional[str] = None,
+        upstream_bundles: Optional[Mapping[str, str]] = None,
     ) -> PublishResult:
         """Check, make public and record an invocation's outputs, and write
         the bundle's manifest.
@@ -1178,27 +760,40 @@ class AssetPublisher:
         is held from the recipe check to the manifest, and a second publish
         is refused with PublishInProgress while it's held.
         """
-        subject = check_subject(producer, self.assemblies, accession, compared_to)
+        if not invocation_id:
+            raise InputError("invocation_id is required to publish")
+        panels = self._panel_registry() if producer.for_panel else None
+        subject = check_subject(
+            producer,
+            self.assemblies,
+            accession,
+            compared_to,
+            panel=panel,
+            panels=panels,
+        )
         invocation = self.wait(invocation_id)
         self._check_workflow(producer, invocation)
-        digests = self._invocation_digests(producer, subject, invocation)
-        recipe = recipe_hash(producer.id, producer.version, digests)
+        recipe_obj = self._invocation_recipe(
+            producer, subject, invocation, upstream_bundles=upstream_bundles
+        )
+        recipe = recipe_obj.recipe_hash
         bundle = bundle_id(
             producer.id,
             producer.version,
-            accession,
+            subject.root_key,
             recipe,
             run_hash(self.client.base_url, invocation_id),
         )
         # Held from the recipe check to the manifest, so two publishers of
         # one recipe (from different runs) can't both pass the check.
-        with self._recipe_lock(producer, accession, recipe):
+        with self._recipe_lock(
+            producer, subject.root_key, recipe, is_panel=subject.is_panel
+        ):
             return self._publish(
                 producer,
                 subject,
                 invocation,
-                digests,
-                recipe,
+                recipe_obj,
                 bundle,
                 force,
             )
@@ -1206,12 +801,16 @@ class AssetPublisher:
     def run_and_publish(
         self,
         producer: Producer,
-        accession: str,
-        inputs: Mapping[str, str],
+        accession: Optional[str] = None,
+        inputs: Optional[Mapping[str, str]] = None,
         force: bool = False,
         intermediate_object_store_id: Optional[str] = None,
         outputs_object_store_id: Optional[str] = None,
         compared_to: Optional[str] = None,
+        *,
+        panel: Optional[str] = None,
+        collections: Optional[Mapping[str, Sequence[Tuple[str, str]]]] = None,
+        upstream_bundles: Optional[Mapping[str, str]] = None,
     ) -> PublishResult:
         """run, then publish the invocation it started: what the CLI's run
         does."""
@@ -1223,6 +822,9 @@ class AssetPublisher:
             intermediate_object_store_id=intermediate_object_store_id,
             outputs_object_store_id=outputs_object_store_id,
             compared_to=compared_to,
+            panel=panel,
+            collections=collections,
+            upstream_bundles=upstream_bundles,
         )
         return self.publish(
             producer,
@@ -1230,6 +832,8 @@ class AssetPublisher:
             started.invocation_id,
             force=force,
             compared_to=compared_to,
+            panel=panel,
+            upstream_bundles=upstream_bundles,
         )
 
     def _publish(
@@ -1237,22 +841,26 @@ class AssetPublisher:
         producer: Producer,
         subject: Subject,
         invocation: Mapping[str, Any],
-        digests: Dict[str, RecipeInput],
-        recipe: str,
+        recipe_obj: Recipe,
         bundle: str,
         force: bool,
     ) -> PublishResult:
         invocation_id = invocation["id"]
-        accession = subject.assembly
-        path = bundle_path(self.bundles_dir, accession, bundle)
+        accession = subject.root_key
+        recipe = recipe_obj.recipe_hash
+        path = bundle_path(
+            self.bundles_dir, accession, bundle, is_panel=subject.is_panel
+        )
         if path.exists():
             raise AlreadyPublished(path, same_run=True)
         if force:
             self._refuse_published_invocation(
-                producer, accession, recipe, invocation_id
+                producer, accession, recipe, invocation_id, is_panel=subject.is_panel
             )
         else:
-            self._refuse_published_recipe(producer, accession, recipe)
+            self._refuse_published_recipe(
+                producer, accession, recipe, is_panel=subject.is_panel
+            )
 
         outputs = invocation.get("outputs") or {}
         datasets = {}
@@ -1297,14 +905,23 @@ class AssetPublisher:
             )
             logger.info("Hashed %s (%s)", output.filename, dataset_id)
 
-        ro_crate = self._ro_crate(invocation)
+        properties = self._extract_properties(producer, files)
+        ro_crate = self._ro_crate(
+            invocation,
+            properties,
+            producer.properties,
+            recipe_inputs=recipe_obj.inputs,
+        )
+        schema_version: Literal[1, 2] = (
+            2 if (subject.is_panel or recipe_obj.uses_v2_features) else 1
+        )
         manifest = BundleManifest(
-            schema_version=1,
+            schema_version=schema_version,
             bundle_id=bundle,
             published_at=datetime.now(timezone.utc),
             producer=ManifestProducer(id=producer.id, version=producer.version),
             subject=subject,
-            recipe=Recipe(inputs=digests, recipe_hash=recipe),
+            recipe=recipe_obj,
             galaxy=GalaxyRun(
                 base_url=self.client.base_url,
                 invocation_id=invocation_id,
@@ -1313,6 +930,7 @@ class AssetPublisher:
             ),
             files=files,
             ro_crate=ro_crate,
+            properties=properties,
         )
         check_bundle(manifest, producer)
 
