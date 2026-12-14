@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.assets import (
+    AssemblyAssetsResponse,
     BundleManifest,
     Producer,
     RecipeInput,
@@ -569,3 +570,10 @@ def test_manifest_duplicates(change, message):
     change(entry)
     with pytest.raises(ValidationError, match=message):
         BundleManifest.model_validate(entry)
+
+
+def test_assembly_assets_response_requires_assembly_names():
+    # The frontend reads assembly_names without a fallback, so the API schema
+    # must not let a response go out without it.
+    with pytest.raises(ValidationError, match="assembly_names"):
+        AssemblyAssetsResponse(accession=ACCESSION, producers=[])

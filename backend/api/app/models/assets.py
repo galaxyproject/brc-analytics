@@ -651,4 +651,4 @@ class AssemblyAssetsResponse(_Record):
 
     accession: Accession
     producers: List[ProducerBundles]
-    assembly_names: Dict[str, str] = Field(default_factory=dict)
+    assembly_names: Dict[str, str]
