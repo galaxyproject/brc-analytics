@@ -30,6 +30,7 @@ from app.core.dependencies import (
     get_auth_service,
     get_cache_service,
     get_catalog_data,
+    get_comparative_bundles,
     get_ena_service,
     get_gene_catalog_service,
     get_service_galaxy,
@@ -156,6 +157,11 @@ def create_app() -> FastAPI:
             # on the first asset request.
             get_asset_catalog()
 
+            # Off the boot path: warm published comparative panel tables in the
+            # background without downloading archive ZIPs or blocking startup.
+            comparative_bundles = get_comparative_bundles()
+            comparative_bundles.start()
+
             # Own the turn-log retention sweep and the Logan watcher (held-search
             # booking and email notifications) for the app's lifetime.
             async with turn_log.lifecycle(), kmindex_notifier.lifecycle():
@@ -168,6 +174,7 @@ def create_app() -> FastAPI:
             with suppress(asyncio.CancelledError):
                 await warm_task
             await cancel_kmindex_index_refreshes()
+            comparative_bundles.close()
             gene_catalog.close()
 
             auth_service = get_auth_service()

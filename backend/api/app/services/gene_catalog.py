@@ -18,7 +18,18 @@ from contextlib import contextmanager
 from datetime import timezone
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Literal,
+    Optional,
+    Set,
+    Tuple,
+)
 from uuid import UUID
 
 import duckdb
@@ -228,6 +239,9 @@ def _records(cur: duckdb.DuckDBPyConnection) -> List[Dict[str, Any]]:
     return [dict(zip(columns, row, strict=True)) for row in cur.fetchall()]
 
 
+_EXISTING_UID_BATCH_SIZE = 500
+
+
 class GeneCatalogService:
     """Read-only access to one gene snapshot file.
 
@@ -367,6 +381,36 @@ class GeneCatalogService:
     def is_available(self) -> bool:
         return self.snapshot is not None
 
+    def existing_gene_uids(self, gene_uids: Iterable[UUID]) -> Set[UUID]:
+        """Return the subset of `gene_uids` currently present in the gene
+        snapshot, or an empty set if the snapshot is unavailable."""
+        unique = list(dict.fromkeys(gene_uids))
+        if not unique:
+            return set()
+        found: Set[UUID] = set()
+        try:
+            with self._open_lock:
+                if self._con is None:
+                    return set()
+                with self._cursor_lock:
+                    cur = self._con.cursor()
+            try:
+                for start in range(0, len(unique), _EXISTING_UID_BATCH_SIZE):
+                    batch = unique[start : start + _EXISTING_UID_BATCH_SIZE]
+                    placeholders = ", ".join("?" for _ in batch)
+                    sql = (
+                        f"SELECT DISTINCT gene_uid FROM gene "
+                        f"WHERE gene_uid IN ({placeholders}) AND present"
+                    )
+                    rows = cur.execute(sql, batch).fetchall()
+                    found.update(row[0] for row in rows if isinstance(row[0], UUID))
+            finally:
+                cur.close()
+        except Exception as exc:
+            logger.warning("Gene existence lookup failed: %s", exc)
+            return set()
+        return found
+
     def page_url(self, gene_uid: UUID) -> str:
         # The site serves gene pages at /data/genes/detail?uid= until
         # /data/genes/<gene_uid> is routed.
@@ -380,10 +424,11 @@ class GeneCatalogService:
         DuckDB connection isn't safe to share across threads. A cursor is an
         independent connection onto the open database.
         """
-        if self._con is None:
-            raise RuntimeError("Gene snapshot is unavailable")
-        with self._cursor_lock:
-            cur = self._con.cursor()
+        with self._open_lock:
+            if self._con is None:
+                raise RuntimeError("Gene snapshot is unavailable")
+            with self._cursor_lock:
+                cur = self._con.cursor()
         try:
             yield cur
         finally:
