@@ -13,11 +13,19 @@ from app.models.assets import BundleManifest
 from app.services.asset_catalog import load_bundle
 from app.services.asset_check import check_bundles
 from app.services.asset_galaxy import AnonymousClient
+from app.services.asset_panels import PanelRegistry
 from app.services.asset_registry import ProducerRegistry
 from app.services.asset_store import manifest_path, write_manifest
 from scripts import publish_assets
 from tests.test_asset_catalog import PILOT_BUNDLES_DIR, make_registry
 from tests.test_asset_models import manifest_entry
+from tests.test_asset_panels import (
+    _downstream_bundle,
+    _downstream_producer,
+    _panel_def,
+    _qc_bundle,
+    _qc_producer,
+)
 
 PILOT_BUNDLE = "read-coverage-v1-GCF_009858895.2-7de8c9abc64d-b70aae62"
 
@@ -301,3 +309,57 @@ def test_pilot_bundle_passes_against_its_recorded_sizes():
         report = check_bundles(client, PILOT_BUNDLES_DIR, bundle_id=PILOT_BUNDLE)
     assert report.ok, [str(p) for p in report.problems]
     assert report.files == 5
+
+
+def test_check_bundles_validates_panels_and_upstream_links(tmp_path):
+    panel = _panel_def()
+    qc = _qc_bundle(panel)
+    sel = _downstream_bundle(panel, qc)
+    bundles_dir = tmp_path / "bundles"
+    write_manifest(qc, manifest_path(bundles_dir, qc))
+    write_manifest(sel, manifest_path(bundles_dir, sel))
+
+    registry = ProducerRegistry([_qc_producer(), _downstream_producer()])
+    panels = PanelRegistry([panel])
+    contents = {}
+    for manifest in (qc, sel):
+        for f in manifest.published():
+            contents[str(httpx.URL(f.url))] = b"x" * f.size
+    galaxy = PublicGalaxy(contents)
+
+    # Valid --bundle downstream check preserves upstream context in bundles_dir.
+    with galaxy.client() as client:
+        ok_report = check_bundles(
+            client,
+            bundles_dir=bundles_dir,
+            registry=registry,
+            panels=panels,
+            bundle_id=sel.bundle_id,
+        )
+    assert ok_report.ok, [str(p) for p in ok_report.problems]
+    assert ok_report.bundles == 1
+
+    # Unregistered panel is rejected without hitting Galaxy.
+    galaxy.requests.clear()
+    with galaxy.client() as client:
+        no_panel = check_bundles(
+            client, bundles_dir=bundles_dir, registry=registry, panels=PanelRegistry([])
+        )
+    assert not no_panel.ok
+    assert len(no_panel.problems) == 2
+    assert all("no panel p-vivax" in p.message for p in no_panel.problems)
+    assert galaxy.requests == []
+
+    # Broken upstream link is rejected both for full dir and --bundle downstream.
+    manifest_path(bundles_dir, qc).unlink()
+    with galaxy.client() as client:
+        bad_upstream = check_bundles(
+            client,
+            bundles_dir=bundles_dir,
+            registry=registry,
+            panels=panels,
+            bundle_id=sel.bundle_id,
+        )
+    assert not bad_upstream.ok
+    assert "unknown upstream bundle" in bad_upstream.problems[0].message
+    assert galaxy.requests == []

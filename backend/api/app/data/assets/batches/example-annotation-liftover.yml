@@ -1,0 +1,18 @@
+# Priority fungal pilot batch for scripts/publish_assets.py batch:
+# same-species RefSeq -> AUGUSTUS Liftoff transfers across three priority
+# fungal species (~27-37 Mb genomes).
+producer: annotation-liftover
+version: 1
+items:
+  - assembly: GCA_001599455.1 # Aspergillus fumigatus
+    compare_to: GCF_000002655.1 # Af293 RefSeq
+  - assembly: GCA_001643655.1 # Aspergillus fumigatus
+    compare_to: GCF_000002655.1
+  - assembly: GCA_001643665.1 # Aspergillus fumigatus
+    compare_to: GCF_000002655.1
+  - assembly: GCA_002864195.1 # Aspergillus flavus
+    compare_to: GCF_014117465.1 # NRRL3357 RefSeq
+  - assembly: GCA_003711285.1 # Aspergillus flavus
+    compare_to: GCF_014117465.1
+  - assembly: GCA_000150185.1 # Coccidioides posadasii
+    compare_to: GCF_000151335.2 # C735 delta SOWgp RefSeq
