@@ -40,6 +40,7 @@ const ACCESSION = "GCF_009858895.2";
 
 const CONFIG = {
   assembly: { name: ACCESSION },
+  defaultTrackIds: ["rc-new-alignments", "rc-new-coverage"],
   tracks: [{ trackId: "rc-new-alignments" }, { trackId: "rc-new-coverage" }],
 } as unknown as JBrowseConfig;
 
@@ -110,16 +111,81 @@ describe("JBrowseView", () => {
     const shown = mockShown.at(-1) as FakeState;
     expect(shown.session.view.showTrack).toHaveBeenCalledTimes(2);
   });
+
+  it("shows only defaultTrackIds when specified, while registering every track", () => {
+    const state = fakeState();
+    mockCreateViewState.mockReturnValue(state);
+    const configWithDefaults = {
+      ...CONFIG,
+      defaultTrackIds: ["rc-new-alignments"],
+    };
+    render(<JBrowseView config={configWithDefaults} />);
+    expect(mockCreateViewState).toHaveBeenCalledWith({
+      assembly: configWithDefaults.assembly,
+      tracks: configWithDefaults.tracks,
+    });
+    expect(state.session.view.showTrack.mock.calls).toEqual([
+      ["rc-new-alignments"],
+    ]);
+  });
+
+  it("shows no tracks when defaultTrackIds is empty", () => {
+    const state = fakeState();
+    mockCreateViewState.mockReturnValue(state);
+    render(<JBrowseView config={{ ...CONFIG, defaultTrackIds: [] }} />);
+    expect(state.session.view.showTrack).not.toHaveBeenCalled();
+  });
 });
 
 describe("openFirstSequence", () => {
-  it("opens the assembly's first sequence in full", async () => {
-    const state = fakeState([{ refName: "chr1" }, { refName: "chr2" }]);
+  it("opens a short first sequence in full", async () => {
+    const state = fakeState([
+      { end: 30_000, refName: "chr1", start: 0 },
+      { end: 20_000, refName: "chr2", start: 0 },
+    ]);
     await openFirstSequence(asViewState(state), ACCESSION);
     expect(state.session.assemblyManager.waitForAssembly).toHaveBeenCalledWith(
       ACCESSION
     );
     expect(state.session.view.navToLocString).toHaveBeenCalledTimes(1);
+    expect(state.session.view.navToLocString).toHaveBeenCalledWith(
+      "chr1",
+      ACCESSION
+    );
+  });
+
+  it("caps the initial window at 250 kb on long sequences and opens exact-250 kb sequences in full", async () => {
+    const longState = fakeState([
+      { end: 2_267_781, refName: "chr1", start: 0 },
+    ]);
+    await openFirstSequence(asViewState(longState), ACCESSION);
+    expect(longState.session.view.navToLocString).toHaveBeenCalledWith(
+      "chr1:1..250000",
+      ACCESSION
+    );
+
+    const boundaryState = fakeState([
+      { end: 250_000, refName: "chr1", start: 0 },
+    ]);
+    await openFirstSequence(asViewState(boundaryState), ACCESSION);
+    expect(boundaryState.session.view.navToLocString).toHaveBeenCalledWith(
+      "chr1",
+      ACCESSION
+    );
+
+    const offsetState = fakeState([
+      { end: 500_000, refName: "chr1", start: 1_000 },
+    ]);
+    await openFirstSequence(asViewState(offsetState), ACCESSION);
+    expect(offsetState.session.view.navToLocString).toHaveBeenCalledWith(
+      "chr1:1001..251000",
+      ACCESSION
+    );
+  });
+
+  it("opens the full sequence name when the region omits coordinates", async () => {
+    const state = fakeState([{ refName: "chr1" }]);
+    await openFirstSequence(asViewState(state), ACCESSION);
     expect(state.session.view.navToLocString).toHaveBeenCalledWith(
       "chr1",
       ACCESSION

@@ -3,17 +3,24 @@ import { type AssemblyAssetsResponse } from "@repo/shared/services/assets/types"
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 
+export interface AssemblyAssetsState {
+  assets: AssemblyAssetsResponse | null;
+  isSettled: boolean;
+}
+
 /**
- * Fetch the asset bundles published for an assembly.
+ * Fetch the asset bundles published for an assembly along with whether the
+ * initial request has settled (succeeded or failed at least once, so consumers
+ * can wait for the first response without stalling behind retry backoff).
  * @param accession - The assembly's accession, or undefined to fetch nothing.
- * @returns The assembly's bundles; or null while they load, or when the API
- * can't be reached, since the assembly page shows nothing of them then.
+ * @returns The assembly's bundles (or null) and whether the first fetch settled.
  */
-export function useAssemblyAssets(
+export function useAssemblyAssetsState(
   accession: string | undefined
-): AssemblyAssetsResponse | null {
-  const { data, error } = useQuery({
-    enabled: Boolean(accession),
+): AssemblyAssetsState {
+  const enabled = Boolean(accession);
+  const { data, error, failureCount, status } = useQuery({
+    enabled,
     queryFn: ({ signal }) => fetchAssemblyAssets(accession as string, signal),
     queryKey: ["assembly-assets", accession],
     // Bundles are published rarely; a page view needn't refetch them.
@@ -25,5 +32,18 @@ export function useAssemblyAssets(
     if (error)
       console.warn(`Couldn't load published assets for ${accession}`, error);
   }, [accession, error]);
-  return data ?? null;
+  const isSettled = !enabled || status !== "pending" || failureCount > 0;
+  return { assets: data ?? null, isSettled };
+}
+
+/**
+ * Fetch the asset bundles published for an assembly.
+ * @param accession - The assembly's accession, or undefined to fetch nothing.
+ * @returns The assembly's bundles; or null while they load, or when the API
+ * can't be reached, since the assembly page shows nothing of them then.
+ */
+export function useAssemblyAssets(
+  accession: string | undefined
+): AssemblyAssetsResponse | null {
+  return useAssemblyAssetsState(accession).assets;
 }
