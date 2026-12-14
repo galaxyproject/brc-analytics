@@ -19,7 +19,12 @@ export type JBrowseAdapter =
       disableGeneHeuristic?: boolean;
       type: "BigBedAdapter";
     }
-  | { bigWigLocation: UriLocation; type: "BigWigAdapter" };
+  | { bigWigLocation: UriLocation; type: "BigWigAdapter" }
+  | {
+      gffGzLocation: UriLocation;
+      index: { indexType: "TBI"; location: UriLocation };
+      type: "Gff3TabixAdapter";
+    };
 
 export interface JBrowseTrack {
   adapter: JBrowseAdapter;
