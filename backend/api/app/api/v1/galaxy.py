@@ -812,7 +812,8 @@ async def get_kmindex_tool_request(
 
 @router.get("/kmindex/jobs/{job_id}/results", response_model=KmindexResults)
 async def get_kmindex_results(
-    job_id: str,
+    # The id is echoed back and pasted into the logan_blaster shell command.
+    job_id: str = PathParam(..., pattern=JOB_ID_PATTERN),
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     # B008 exempts a Query default under a plain or inline-literal annotation

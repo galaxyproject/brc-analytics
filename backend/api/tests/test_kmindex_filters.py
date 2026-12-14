@@ -117,7 +117,7 @@ def write_export(path, rows=_ROWS):
 
 @pytest.fixture
 def export(tmp_path):
-    return write_export(tmp_path / "job1.parquet")
+    return write_export(tmp_path / "0123456789abcdef.parquet")
 
 
 def accessions(path, filters, **kwargs):
@@ -416,10 +416,12 @@ class TestRoutes:
         return TestClient(app)
 
     def test_results_without_filters_is_the_listing(self, tmp_path, monkeypatch):
-        write_export(tmp_path / "job1.parquet")
+        write_export(tmp_path / "0123456789abcdef.parquet")
         client = self._client(monkeypatch, tmp_path, _aggregate())
 
-        body = client.get("/galaxy/kmindex/jobs/job1/results?limit=3").json()
+        body = client.get(
+            "/galaxy/kmindex/jobs/0123456789abcdef/results?limit=3"
+        ).json()
 
         assert body["filtered"] is False
         assert body["total_hits"] == len(_ROWS)
@@ -427,11 +429,11 @@ class TestRoutes:
         assert body["hits"][0]["sra"] is None
 
     def test_results_with_filters_pages_the_export(self, tmp_path, monkeypatch):
-        write_export(tmp_path / "job1.parquet")
+        write_export(tmp_path / "0123456789abcdef.parquet")
         client = self._client(monkeypatch, tmp_path, _aggregate())
 
         body = client.get(
-            "/galaxy/kmindex/jobs/job1/results"
+            "/galaxy/kmindex/jobs/0123456789abcdef/results"
             "?limit=2&f.platform=ILLUMINA&f.country_iso=KEN&f.country=USA"
         ).json()
 
@@ -448,9 +450,11 @@ class TestRoutes:
         from app.services import galaxy_service
 
         monkeypatch.setattr(galaxy_service, "KMINDEX_MAX_HITS", 2)
-        write_export(tmp_path / "job1.parquet")
+        write_export(tmp_path / "0123456789abcdef.parquet")
         client = self._client(monkeypatch, tmp_path, _aggregate())
-        url = "/galaxy/kmindex/jobs/job1/results?limit=10&f.platform=ILLUMINA"
+        url = (
+            "/galaxy/kmindex/jobs/0123456789abcdef/results?limit=10&f.platform=ILLUMINA"
+        )
 
         body = client.get(url).json()
 
@@ -463,14 +467,14 @@ class TestRoutes:
 
         # The download is the way to the rest, so it is not capped.
         export = client.get(
-            "/galaxy/kmindex/jobs/job1/export?format=tsv&f.platform=ILLUMINA"
+            "/galaxy/kmindex/jobs/0123456789abcdef/export?format=tsv&f.platform=ILLUMINA"
         )
         assert len(export.text.splitlines()) == 7
 
     def test_a_filtered_page_reads_biosample_from_the_mirror(
         self, tmp_path, monkeypatch
     ):
-        write_export(tmp_path / "job1.parquet")
+        write_export(tmp_path / "0123456789abcdef.parquet")
         mirror = MagicMock()
         mirror.is_available.return_value = True
         mirror.has_capability.return_value = True
@@ -478,7 +482,7 @@ class TestRoutes:
         client = self._client(monkeypatch, tmp_path, _aggregate(), mirror=mirror)
 
         body = client.get(
-            "/galaxy/kmindex/jobs/job1/results?limit=2&f.country_iso=KEN"
+            "/galaxy/kmindex/jobs/0123456789abcdef/results?limit=2&f.country_iso=KEN"
         ).json()
 
         assert body["hits"][0]["accession"] == "SRR01"
@@ -487,7 +491,7 @@ class TestRoutes:
         assert body["hits"][0]["sra"]["country"] == "Kenya"
 
     def test_a_failed_biosample_lookup_keeps_the_page(self, tmp_path, monkeypatch):
-        write_export(tmp_path / "job1.parquet")
+        write_export(tmp_path / "0123456789abcdef.parquet")
         mirror = MagicMock()
         mirror.is_available.return_value = True
         mirror.has_capability.return_value = True
@@ -495,7 +499,7 @@ class TestRoutes:
         client = self._client(monkeypatch, tmp_path, _aggregate(), mirror=mirror)
 
         body = client.get(
-            "/galaxy/kmindex/jobs/job1/results?limit=2&f.country_iso=KEN"
+            "/galaxy/kmindex/jobs/0123456789abcdef/results?limit=2&f.country_iso=KEN"
         ).json()
 
         assert body["filtered"] is True
@@ -504,7 +508,9 @@ class TestRoutes:
     def test_an_unknown_field_is_a_422(self, tmp_path, monkeypatch):
         client = self._client(monkeypatch, tmp_path, _aggregate())
 
-        response = client.get("/galaxy/kmindex/jobs/job1/results?f.organism=x")
+        response = client.get(
+            "/galaxy/kmindex/jobs/0123456789abcdef/results?f.organism=x"
+        )
 
         assert response.status_code == 422
         assert "organism" in response.json()["detail"]
@@ -517,7 +523,7 @@ class TestRoutes:
 
         for route in ("results", "summary"):
             response = client.get(
-                f"/galaxy/kmindex/jobs/job1/{route}?f.platform=ILLUMINA"
+                f"/galaxy/kmindex/jobs/0123456789abcdef/{route}?f.platform=ILLUMINA"
             )
             assert response.status_code == 409
             detail = response.json()["detail"]
@@ -525,10 +531,12 @@ class TestRoutes:
             assert "full match set" in detail["reason"]
 
     def test_summary(self, tmp_path, monkeypatch):
-        write_export(tmp_path / "job1.parquet")
+        write_export(tmp_path / "0123456789abcdef.parquet")
         client = self._client(monkeypatch, tmp_path, _aggregate())
 
-        body = client.get("/galaxy/kmindex/jobs/job1/summary?f.year=2020..2021").json()
+        body = client.get(
+            "/galaxy/kmindex/jobs/0123456789abcdef/summary?f.year=2020..2021"
+        ).json()
 
         assert body["matched"] == 3
         assert body["total_matches"] == len(_ROWS)
@@ -537,23 +545,26 @@ class TestRoutes:
         assert body["geography"]["in_mirror"] == 3
 
     def test_filtered_tsv_export(self, tmp_path, monkeypatch):
-        write_export(tmp_path / "job1.parquet")
+        write_export(tmp_path / "0123456789abcdef.parquet")
         client = self._client(monkeypatch, tmp_path, _aggregate())
 
         response = client.get(
-            "/galaxy/kmindex/jobs/job1/export?format=tsv&f.country_iso=PSE"
+            "/galaxy/kmindex/jobs/0123456789abcdef/export?format=tsv&f.country_iso=PSE"
         )
 
         assert response.status_code == 200
-        assert "job1-2-filtered-runs.tsv" in response.headers["content-disposition"]
+        assert (
+            "0123456789abcdef-2-filtered-runs.tsv"
+            in response.headers["content-disposition"]
+        )
         assert len(response.text.splitlines()) == 3
 
     def test_filtered_parquet_export_is_refused(self, tmp_path, monkeypatch):
-        write_export(tmp_path / "job1.parquet")
+        write_export(tmp_path / "0123456789abcdef.parquet")
         client = self._client(monkeypatch, tmp_path, _aggregate())
 
         response = client.get(
-            "/galaxy/kmindex/jobs/job1/export?format=parquet&f.platform=ILLUMINA"
+            "/galaxy/kmindex/jobs/0123456789abcdef/export?format=parquet&f.platform=ILLUMINA"
         )
 
         assert response.status_code == 422
