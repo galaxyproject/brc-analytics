@@ -5,11 +5,12 @@ from typing import List, Optional
 from fastmcp import FastMCP
 
 from app.core.errors import CallerInputError
+from app.services.asset_catalog import AssetCatalog
 from app.services.catalog_data import CatalogData
 from app.services.ena_service import ENAService
 from app.services.galaxy_service import GalaxyService
 from app.services.sra_mirror import SRAMirrorService
-from app.services.tools import logan_mcp, logan_tools
+from app.services.tools import asset_tools, logan_mcp, logan_tools
 from app.services.tools.catalog_tools import AssistantDeps
 
 logger = logging.getLogger(__name__)
@@ -22,12 +23,14 @@ def create_mcp_server(
     ena_service: ENAService,
     sra_mirror: Optional[SRAMirrorService] = None,
     galaxy: Optional[GalaxyService] = None,
+    asset_catalog: Optional[AssetCatalog] = None,
 ) -> FastMCP:
     # Opt-in: the SRA mirror tools only exist when a mirror file is configured
     # and openable. A default deploy (no SRA_MIRROR_PATH) advertises exactly
     # the tools it does today -- same discipline as the assistant prompt.
     sra_enabled = sra_mirror is not None and sra_mirror.is_available()
     logan_enabled = galaxy is not None and galaxy.is_available()
+    assets_enabled = asset_catalog is not None and asset_catalog.is_available()
 
     # Count only what the tools will actually return (assembly-scoped, each
     # workflow once even when it's in several categories), so this matches
@@ -66,6 +69,14 @@ def create_mcp_server(
             "logan_hits answer 'building' with retry_after_seconds while the "
             "merge runs, so wait that long and ask again. Send a partner key "
             "as an X-API-Key header to search on that partner's budget."
+        )
+    if assets_enabled:
+        instructions += (
+            "\n\nThis server also exposes the published Galaxy asset catalog "
+            "(list_assembly_assets, get_asset_bundle): curated workflow outputs "
+            "(genome alignments, projected gene annotations, read coverage) "
+            "published for BRC assemblies, including stable file URLs, Workflow "
+            "Run RO-Crates, and structured scalar metrics in `properties`."
         )
     mcp = FastMCP("BRC Analytics", instructions=instructions)
 
@@ -364,6 +375,31 @@ def create_mcp_server(
 
         logger.info("Logan search tools registered on MCP server")
 
+    if assets_enabled:
+
+        @mcp.tool()
+        def list_assembly_assets(
+            accession: str,
+            producer: Optional[str] = None,
+            limit: int = asset_tools.DEFAULT_ASSET_LIMIT,
+        ) -> dict:
+            """List published Galaxy-generated asset bundles for an assembly.
+            Returns each producer's latest bundle (including two-assembly
+            comparisons), stable file and RO-Crate URLs, and structured scalar
+            metrics in `properties`."""
+            return asset_tools.list_assembly_assets_dict(
+                asset_catalog, accession, producer=producer, limit=limit
+            )
+
+        @mcp.tool()
+        def get_asset_bundle(bundle_id: str) -> dict:
+            """Get full details for one published Galaxy asset bundle by
+            bundle_id, including recipe inputs, stable file and RO-Crate URLs,
+            and structured scalar `properties`."""
+            return asset_tools.get_asset_bundle_dict(asset_catalog, bundle_id)
+
+        logger.info("Asset catalog tools registered on MCP server")
+
     # -- Catalog resources (read-only context documents) --
 
     @mcp.resource("brc://catalog/summary", mime_type="application/json")
@@ -385,6 +421,12 @@ def create_mcp_server(
                 for c in categories
             ],
             "sra_mirror_available": sra_enabled,
+            "asset_catalog_available": assets_enabled,
+            "asset_bundles_count": (
+                len(asset_catalog)
+                if assets_enabled and asset_catalog is not None
+                else 0
+            ),
         }
         return json.dumps(summary, indent=2)
 

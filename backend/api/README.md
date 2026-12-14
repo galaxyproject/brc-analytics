@@ -179,6 +179,12 @@ finished job, `logan_cohort` and `logan_hits` start the merge in the background
 and answer `building` -- partner lane for key holders, native lane without
 queueing for everyone else. That native lane is the web's single merge slot,
 so an anonymous MCP merge still makes a web user's cold merge wait behind it.
+
+**Asset catalog tools** (`list_assembly_assets`, `get_asset_bundle`) -- inspect
+published Galaxy workflow outputs (genome alignments, projected gene
+annotations, read coverage), their stable file and RO-Crate URLs, recipe
+inputs, and scalar `properties` directly from the in-memory `AssetCatalog`.
+Opt-in: registered only when at least one published bundle is loaded.
 The assistant's copies of the read tools stay cache-only.
 
 Every MCP request is charged to a rate limit (`app/core/mcp_rate_limit.py`): a

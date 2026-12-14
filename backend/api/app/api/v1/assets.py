@@ -29,19 +29,18 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.core.dependencies import get_asset_catalog
 from app.models.assets import (
-    Accession,
     AssemblyAssetsResponse,
     BundleManifest,
     BundleResponse,
     Filename,
     ProducerBundles,
-    ResolvedFile,
-    ResolvedIndexFile,
     Slug,
+    is_accession,
 )
-from app.services.asset_catalog import AssetCatalog
-
-ASSETS_PREFIX = "/api/v1/assets"
+from app.services.asset_catalog import (
+    ASSETS_PREFIX as ASSETS_PREFIX,  # re-exported for app/main.py and tests
+)
+from app.services.asset_catalog import AssetCatalog, resolve_bundle
 
 # A bundle's content never changes, but where its files are served from can:
 # a day, not a year, so moving them off Galaxy later doesn't strand cached
@@ -53,7 +52,6 @@ LATEST_CACHE = "public, max-age=300"
 # Bounded so a version can't be an arbitrarily long number.
 _VERSION = re.compile(r"[1-9][0-9]{0,8}")
 
-_accession = TypeAdapter(Accession)
 _slug = TypeAdapter(Slug)
 _filename = TypeAdapter(Filename)
 
@@ -73,35 +71,8 @@ def _not_found(detail: str) -> HTTPException:
 
 
 def _check_accession(accession: str) -> None:
-    if not _valid(_accession, accession):
+    if not is_accession(accession):
         raise _not_found("Not an assembly accession")
-
-
-def stable_url(bundle_id: str, filename: str) -> str:
-    """The stable resolver URL of a file in a bundle, relative to the
-    host."""
-    return f"{ASSETS_PREFIX}/files/bundles/{bundle_id}/{filename}"
-
-
-def _resolved(manifest: BundleManifest) -> BundleResponse:
-    def resolve(file) -> ResolvedFile:
-        index = None
-        if file.index is not None:
-            index = ResolvedIndexFile(
-                **file.index.model_dump(),
-                stable_url=stable_url(manifest.bundle_id, file.index.filename),
-            )
-        return ResolvedFile(
-            **file.model_dump(exclude={"index"}),
-            index=index,
-            stable_url=stable_url(manifest.bundle_id, file.filename),
-        )
-
-    return BundleResponse(
-        **manifest.model_dump(exclude={"files", "ro_crate"}),
-        files=[resolve(f) for f in manifest.files],
-        ro_crate=resolve(manifest.ro_crate),
-    )
 
 
 @router.get("/assemblies/{accession}", response_model=AssemblyAssetsResponse)
@@ -123,7 +94,7 @@ def get_assembly_assets(
                 compared_to=group.compared_to,
                 side=group.side(accession),
                 latest=group.bundles[0].bundle_id,
-                bundles=[_resolved(m) for m in group.bundles],
+                bundles=[resolve_bundle(m) for m in group.bundles],
             )
         )
     return AssemblyAssetsResponse(accession=accession, producers=producers)
@@ -138,7 +109,7 @@ def get_bundle(
     manifest = catalog.bundle(bundle_id)
     if manifest is None:
         raise _not_found("No such bundle")
-    return _resolved(manifest)
+    return resolve_bundle(manifest)
 
 
 def _redirect(
@@ -176,9 +147,9 @@ def _producer_bundle(
     version: Optional[str],
     other: Optional[str] = None,
 ) -> Optional[BundleManifest]:
-    if not (_valid(_accession, accession) and _valid(_slug, producer)):
+    if not (is_accession(accession) and _valid(_slug, producer)):
         return None
-    if other is not None and not _valid(_accession, other):
+    if other is not None and not is_accession(other):
         return None
     if version is None:
         return catalog.latest(accession, producer, other)

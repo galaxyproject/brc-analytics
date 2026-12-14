@@ -9,7 +9,9 @@ ran, and every published file's URL, size and sha256.
 
 import hashlib
 import json
+import math
 import re
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import (
     Annotated,
@@ -35,8 +37,16 @@ from pydantic import (
 
 # [0-9], not \d, which also matches non-ASCII digits.
 ACCESSION_PATTERN = r"^GC[AF]_[0-9]{9}\.[0-9]+$"
+_ACCESSION_RE = re.compile(ACCESSION_PATTERN)
 
 Accession = Annotated[str, Field(pattern=ACCESSION_PATTERN)]
+
+
+def is_accession(value: str) -> bool:
+    """Whether value matches the NCBI assembly accession pattern."""
+    return isinstance(value, str) and bool(_ACCESSION_RE.fullmatch(value))
+
+
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # Producer ids and roles.
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]
@@ -115,16 +125,162 @@ class ProducerWorkflow(_Record):
 
 
 # Where a producer input comes from: given by whoever runs the producer, or
-# a genome fetched from the URL the site uses: the bundle's own assembly's,
-# or, for a producer that compares two assemblies, the compared one's.
+# bound to the assembly / compared assembly via the catalog's UCSC URLs.
 OPERATOR_SOURCE = "operator"
 ASSEMBLY_FASTA_SOURCE = "assembly_fasta"
 COMPARED_ASSEMBLY_FASTA_SOURCE = "compared_assembly_fasta"
-GENOME_SOURCES = frozenset({ASSEMBLY_FASTA_SOURCE, COMPARED_ASSEMBLY_FASTA_SOURCE})
-# What a genome input is stored as. The hub serves gzipped FASTA; the
-# publisher has Galaxy decompress it, since tools take plain FASTA and an
-# implicit conversion would run a job the workflow doesn't pin.
+COMPARED_GENE_MODEL_GTF_SOURCE = "compared_gene_model_gtf"
+# What a bound genome or gene-model input is stored as. The hub serves gzip;
+# the publisher has Galaxy decompress it, since tools take plain FASTA/GTF and
+# an implicit conversion would run a job the workflow doesn't pin.
 ASSEMBLY_FASTA_DATATYPE = "fasta"
+GENE_MODEL_GTF_DATATYPE = "gtf"
+
+
+@dataclass(frozen=True)
+class BoundSourceSpec:
+    """Properties of one catalog-bound producer input source."""
+
+    compares: bool
+    datatype: str
+    noun: str
+
+
+BOUND_SOURCES: Dict[str, BoundSourceSpec] = {
+    ASSEMBLY_FASTA_SOURCE: BoundSourceSpec(
+        compares=False,
+        datatype=ASSEMBLY_FASTA_DATATYPE,
+        noun="genome",
+    ),
+    COMPARED_ASSEMBLY_FASTA_SOURCE: BoundSourceSpec(
+        compares=True,
+        datatype=ASSEMBLY_FASTA_DATATYPE,
+        noun="genome, the assembly compared with",
+    ),
+    COMPARED_GENE_MODEL_GTF_SOURCE: BoundSourceSpec(
+        compares=True,
+        datatype=GENE_MODEL_GTF_DATATYPE,
+        noun="donor gene model",
+    ),
+}
+
+# Structured scalar properties carried on a bundle manifest and mirrored as
+# Schema.org PropertyValue entities in its Workflow Run RO-Crate.
+PropertyName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=64)]
+PropertyType = Literal["string", "integer", "number", "boolean", "string_list"]
+PropertyValue = Union[bool, int, float, str, List[str]]
+
+MAX_BUNDLE_PROPERTIES = 32
+MAX_BUNDLE_PROPERTIES_BYTES = 4096
+MAX_PROPERTY_LIST_ITEMS = 32
+MAX_PROPERTY_STRING_LEN = 256
+_HTML_FORBIDDEN = frozenset({"<", ">", "&"})
+
+
+def _check_clean_string(value: str, where: str) -> None:
+    if len(value) > MAX_PROPERTY_STRING_LEN:
+        raise ValueError(f"{where} exceeds {MAX_PROPERTY_STRING_LEN} characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError(f"{where} contains control characters")
+    if any(c in _HTML_FORBIDDEN for c in value):
+        raise ValueError(f"{where} may not contain HTML characters (<, >, &)")
+
+
+def validate_property_value(
+    name: str, value: PropertyValue, spec: Optional["ProducerProperty"] = None
+) -> None:
+    """Validate one bundle property value against general bounds and, when
+    given, its producer's property spec."""
+    where = f"property {name}"
+    if isinstance(value, bool):
+        actual_type = "boolean"
+    elif isinstance(value, int):
+        actual_type = "integer"
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{where} must be a finite number")
+        actual_type = "number"
+    elif isinstance(value, str):
+        _check_clean_string(value, where)
+        actual_type = "string"
+    elif isinstance(value, list):
+        if len(value) > MAX_PROPERTY_LIST_ITEMS:
+            raise ValueError(f"{where} has more than {MAX_PROPERTY_LIST_ITEMS} items")
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError(f"{where} must contain only strings")
+            _check_clean_string(item, where)
+        _require_unique(f"values in {where}", value)
+        actual_type = "string_list"
+    else:
+        raise ValueError(f"{where} has an unsupported value type")
+
+    if spec is None:
+        return
+    if spec.type == "number":
+        if actual_type not in {"integer", "number"}:
+            raise ValueError(f"{where} must be a number, not {actual_type}")
+    elif actual_type != spec.type:
+        raise ValueError(f"{where} must be {spec.type}, not {actual_type}")
+
+    if spec.enum is not None:
+        allowed = set(spec.enum)
+        if isinstance(value, str) and value not in allowed:
+            raise ValueError(f"{where} value {value!r} isn't in {spec.enum}")
+        if isinstance(value, list):
+            invalid = [v for v in value if v not in allowed]
+            if invalid:
+                raise ValueError(f"{where} values {invalid!r} aren't in {spec.enum}")
+
+
+def check_properties(
+    properties: Optional[Mapping[str, PropertyValue]],
+    producer: "Producer",
+) -> None:
+    """Check a bundle's properties match its producer's declared schema."""
+    if not producer.properties:
+        if properties is not None:
+            raise ValueError("has properties, but the producer declares none")
+        return
+    if properties is None:
+        raise ValueError("is missing properties declared by the producer")
+    specs = {p.name: p for p in producer.properties}
+    if set(properties) != set(specs):
+        raise ValueError(
+            f"its properties are {sorted(properties)}, "
+            f"but the producer's are {sorted(specs)}"
+        )
+    for name, spec in specs.items():
+        validate_property_value(name, properties[name], spec)
+
+
+class ProducerProperty(_Record):
+    """One scalar metric a producer records on its bundles and RO-Crates."""
+
+    name: PropertyName
+    type: PropertyType
+    description: Annotated[str, Field(min_length=1, max_length=256)]
+    unit: Optional[Annotated[str, Field(min_length=1, max_length=64)]] = None
+    enum: Optional[
+        Annotated[
+            List[Annotated[str, Field(min_length=1, max_length=64)]],
+            Field(min_length=1, max_length=64),
+        ]
+    ] = None
+    # Optional ontology IRI (e.g. EDAM / STATO / SIO), written as propertyID
+    # on the Schema.org PropertyValue entity in ro-crate-metadata.json.
+    property_id: Optional[Url] = None
+
+    @model_validator(mode="after")
+    def _valid_enum(self) -> "ProducerProperty":
+        if self.enum is not None:
+            if self.type not in {"string", "string_list"}:
+                raise ValueError(
+                    f"property {self.name}: enum is only valid for string "
+                    "or string_list"
+                )
+            _require_unique(f"enum values on {self.name}", self.enum)
+        return self
 
 
 class ProducerInput(_Record):
@@ -132,17 +288,21 @@ class ProducerInput(_Record):
 
     label: Label
     datatype: Datatype
-    source: Literal["operator", "assembly_fasta", "compared_assembly_fasta"] = (
-        OPERATOR_SOURCE
-    )
+    source: Literal[
+        "operator",
+        "assembly_fasta",
+        "compared_assembly_fasta",
+        "compared_gene_model_gtf",
+    ] = OPERATOR_SOURCE
 
     @model_validator(mode="after")
-    def _genome_is_fasta(self) -> "ProducerInput":
-        if self.source in GENOME_SOURCES and self.datatype != ASSEMBLY_FASTA_DATATYPE:
-            article = "an" if self.source == ASSEMBLY_FASTA_SOURCE else "a"
+    def _bound_datatype(self) -> "ProducerInput":
+        spec = BOUND_SOURCES.get(self.source)
+        if spec is not None and self.datatype != spec.datatype:
+            article = "an" if self.source[0] in "aeiou" else "a"
             raise ValueError(
                 f"input {self.label}: {article} {self.source} input is "
-                f"{ASSEMBLY_FASTA_DATATYPE}, not {self.datatype}"
+                f"{spec.datatype}, not {self.datatype}"
             )
         return self
 
@@ -174,6 +334,8 @@ class Producer(_Record):
     workflow: ProducerWorkflow
     inputs: Annotated[List[ProducerInput], Field(min_length=1)]
     outputs: Annotated[List[ProducerOutput], Field(min_length=1)]
+    properties: List[ProducerProperty] = Field(default_factory=list)
+    property_extractor: Optional[Slug] = None
 
     @model_validator(mode="after")
     def _unique(self) -> "Producer":
@@ -181,6 +343,17 @@ class Producer(_Record):
         _require_unique("output labels", (o.label for o in self.outputs))
         _require_unique("roles", (o.role for o in self.outputs))
         _require_unique("filenames", _output_filenames(self.outputs))
+        _require_unique("property names", (p.name for p in self.properties))
+        if len(self.properties) > MAX_BUNDLE_PROPERTIES:
+            raise ValueError(
+                f"a producer may declare at most {MAX_BUNDLE_PROPERTIES} properties"
+            )
+        if self.property_extractor is not None and not self.properties:
+            raise ValueError(
+                "property_extractor requires at least one declared property"
+            )
+        if self.properties and self.property_extractor is None:
+            raise ValueError("declared properties require a property_extractor")
         # Caught here rather than an hour into a publish, when the manifest
         # adds the crate and finds the clash.
         if any(o.role == RO_CRATE_ROLE for o in self.outputs):
@@ -193,9 +366,13 @@ class Producer(_Record):
 
     @property
     def compares(self) -> bool:
-        """Whether the producer compares its assembly with another: it has
-        an input that is the compared assembly's genome."""
-        return any(i.source == COMPARED_ASSEMBLY_FASTA_SOURCE for i in self.inputs)
+        """Whether the producer compares or pairs its assembly with another:
+        it has an input bound to the compared assembly."""
+        return any(
+            spec.compares
+            for i in self.inputs
+            if (spec := BOUND_SOURCES.get(i.source)) is not None
+        )
 
 
 def _output_filenames(outputs: Iterable[ProducerOutput]) -> Iterable[str]:
@@ -379,6 +556,9 @@ class BundleManifest(_Record):
     files: Annotated[List[BundleFile], Field(min_length=1)]
     # The Workflow Run RO-Crate, kept in the history as a public dataset.
     ro_crate: BundleFile
+    # Optional scalar metrics mirrored as Schema.org PropertyValue nodes in the
+    # RO-Crate so the API, MCP and assistant can read them with no Galaxy fetch.
+    properties: Optional[Dict[PropertyName, PropertyValue]] = None
 
     @model_validator(mode="after")
     def _consistent(self) -> "BundleManifest":
@@ -403,6 +583,23 @@ class BundleManifest(_Record):
             )
         _require_unique("roles", (f.role for f in [*self.files, self.ro_crate]))
         _require_unique("filenames", (f.filename for f in self.published()))
+        if self.properties is not None:
+            if len(self.properties) > MAX_BUNDLE_PROPERTIES:
+                raise ValueError(
+                    f"properties has more than {MAX_BUNDLE_PROPERTIES} entries"
+                )
+            for name, value in self.properties.items():
+                validate_property_value(name, value)
+            encoded = json.dumps(
+                self.properties,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("utf-8")
+            if len(encoded) > MAX_BUNDLE_PROPERTIES_BYTES:
+                raise ValueError(
+                    f"properties exceeds {MAX_BUNDLE_PROPERTIES_BYTES} bytes"
+                )
         return self
 
     def published(self) -> Iterator[Union[BundleFile, BundleIndexFile]]:
