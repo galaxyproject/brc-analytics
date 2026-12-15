@@ -521,13 +521,15 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     transcript_exons: Dict[str, Set[Span]] = {}
     gene_parts: Dict[str, Dict[str, List[Location]]] = {}
     problems = _ProblemLog()
+    # The gene each CDS row with an ID belongs to, since rows can be under one.
+    cds_genes: Dict[str, str] = {}
     # The IDs of rows that failed, or are under one that did, and the parents
     # of those rows: the genes they lead to aren't checked further. So aren't
-    # the genes whose locus tag a failed sequence_feature has, which that
-    # feature may have been the reason for.
+    # the genes a failed sequence_feature may have explained: same locus tag,
+    # sequence, start and end.
     failed: Set[str] = set()
     failed_parents: Set[str] = set()
-    failed_feature_tags: Set[str] = set()
+    failed_features: Set[Tuple[str, str, str, str]] = set()
 
     for raw in lines:
         line = raw.rstrip("\n")
@@ -561,6 +563,11 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 )
             if row_id:
                 row_types[row_id] = row_type
+            if not (start.isdigit() and end.isdigit()):
+                raise GffProblem(
+                    "A row whose start or end isn't a whole number",
+                    f"A row whose start or end isn't a whole number: {line}",
+                )
             location = Location(seq_name, int(start), int(end), strand)
 
             if row_type in GENE_TYPES:
@@ -643,6 +650,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                             pair
                         )
                         gene_cds_locations.setdefault(parent, []).append(location)
+                        cds_genes[row_id] = parent
                         continue
                     if row_id in transcripts:
                         raise GffProblem(
@@ -669,6 +677,8 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 elif row_type == "CDS":
                     pair = _cds_pair(attributes)
                     cds.setdefault(parent, set()).add(pair)
+                    if row_id:
+                        cds_genes[row_id] = transcript_genes[parent]
                 elif row_type == "exon":
                     transcript_exons.setdefault(transcript_genes[parent], set()).add(
                         span(location)
@@ -684,7 +694,10 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 failed.add(row_id)
             failed_parents.update(parents)
             if row_type == "sequence_feature":
-                failed_feature_tags.update(attributes.get("locus_tag", []))
+                failed_features.update(
+                    (tag, seq_name, start, end)
+                    for tag in attributes.get("locus_tag", [])
+                )
 
     if not genes and not problems:
         raise ValueError("The GFF3 has no genes")
@@ -693,7 +706,18 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     marked |= {
         transcript_genes[row_id] for row_id in leads if row_id in transcript_genes
     }
-    marked |= {g.row_id for g in genes.values() if g.locus_tag in failed_feature_tags}
+    marked |= {cds_genes[row_id] for row_id in leads if row_id in cds_genes}
+    marked |= {
+        g.row_id
+        for g in genes.values()
+        if (
+            g.locus_tag,
+            g.location.seq_name,
+            str(g.location.start),
+            str(g.location.end),
+        )
+        in failed_features
+    }
     for gene in genes.values():
         if gene.row_id in marked:
             continue

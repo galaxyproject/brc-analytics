@@ -821,3 +821,44 @@ def test_a_row_under_a_failed_parent_hides_its_other_parents_gene():
     assert [p.kind for p in problems_of(rows)] == [
         "An attribute given twice in one row"
     ]
+
+
+def test_a_row_whose_start_isnt_a_whole_number_is_listed_and_reading_goes_on():
+    # Made up: A's mRNA has a start that isn't a number; a later parentless
+    # tRNA is still read and listed.
+    bad_mrna = "NC_1.1\tRefSeq\tmRNA\tx\t90\t.\t+\t.\tID=rna-A;Parent=gene-A"
+    trna = "NC_1.1\tRefSeq\ttRNA\t100\t170\t.\t+\t.\tID=rna-T"
+    kinds = [p.kind for p in problems_of([GENE_A, bad_mrna, trna])]
+    assert kinds[0] == "A row whose start or end isn't a whole number"
+    assert kinds[1].startswith("A tRNA row has no gene parent")
+    assert len(kinds) == 2
+
+
+def test_a_failed_row_under_a_cds_hides_the_cds_genes_later_checks():
+    # Made up, after Vesivirus's rows under a CDS: the CDS is also outside its
+    # gene, which isn't listed, since a row of the gene failed.
+    cds = (
+        "NC_1.1\tRefSeq\tCDS\t1\t120\t.\t+\t0\tID=cds-P1;Parent=gene-A;"
+        "protein_id=P1;product=a protein"
+    )
+    region = (
+        "NC_1.1\tRefSeq\tmature_protein_region_of_CDS\t1\t60\t.\t+\t.\t"
+        "ID=id-P1:1..20;Parent=cds-P1"
+    )
+    kinds = [p.kind for p in problems_of([GENE_A, cds, region])]
+    assert kinds == [
+        "A mature_protein_region_of_CDS row is under a CDS, not a gene or transcript"
+    ]
+
+
+def test_a_failed_feature_elsewhere_doesnt_hide_a_gene_with_its_locus_tag():
+    # Made up: a feature tagged A on another stretch fails; empty gene A,
+    # which that feature can't explain, is still listed.
+    feature = (
+        "NC_1.1\tRefSeq\tsequence_feature\t200\t290\t.\t+\t.\t"
+        "ID=id-A;locus_tag=A;x=1;x=2"
+    )
+    assert [p.kind for p in problems_of([feature, EMPTY_A])] == [
+        "An attribute given twice in one row",
+        "A gene has no transcript or CDS rows",
+    ]
