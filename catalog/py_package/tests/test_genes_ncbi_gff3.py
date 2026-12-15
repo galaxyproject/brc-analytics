@@ -228,6 +228,76 @@ def test_a_trna_with_no_gene_fails():
         read_case("ecuniculi_trna_without_a_gene")
 
 
+def test_exon_rows_beside_an_mrna_are_not_read():
+    # E. intestinalis's Eint_020720 repeats its mRNA's two exons as numbered
+    # exon rows straight under the gene; NCBI's GTF has only the mRNA's.
+    genes = {g.label: g for g in read_case("eintestinalis_exons_beside_an_mrna").genes}
+    [mrna] = genes["Eint_020720"].transcripts
+    assert (mrna.transcript_id, mrna.biotype) == ("XM_003072385.1", "mRNA")
+
+
+def test_a_pseudogenes_exon_rows_are_not_read():
+    # Cyclospora's LOC113147065 is a pseudogene with 15 exon rows straight
+    # under it and no transcript; NCBI's GTF has only its gene row.
+    [gene] = read_case("ccayetanensis_pseudogene_exons").genes
+    assert (gene.label, gene.biotype) == ("LOC113147065", "pseudogene")
+    assert gene.transcripts == [] and gene.coding_sequences == []
+
+
+def test_intron_rows_under_a_gene_are_not_read():
+    # Yarrowia's mitochondrial YalifMp02 has exon and intron rows beside its
+    # mRNA, and the pseudogene YalifMp04 has them with no transcript.
+    genes = {g.label: g for g in read_case("ylipolytica_introns_under_a_gene").genes}
+    assert [t.biotype for t in genes["YalifMp02"].transcripts] == ["mRNA"]
+    assert genes["YalifMp04"].transcripts == []
+
+
+TRANSCRIPT_TYPE_ROWS = Path(__file__).parent / "data" / "ncbi_transcript_types.gff3"
+
+# The transcript types read before #2131, which 3D7's fixtures cover.
+FIRST_TRANSCRIPT_TYPES = {
+    "mRNA",
+    "transcript",
+    "ncRNA",
+    "tRNA",
+    "rRNA",
+    "snRNA",
+    "snoRNA",
+}
+
+
+def _transcript_type_genes():
+    # One block of rows per NCBI file comment line; each block is one gene,
+    # keyed by its transcript's type.
+    blocks, rows = [], []
+    for line in TRANSCRIPT_TYPE_ROWS.read_text(encoding="utf-8").splitlines():
+        if line.startswith("# GC"):
+            rows = []
+            blocks.append(rows)
+        elif not line.startswith("#"):
+            rows.append(line)
+    return {block[1].split("\t")[2]: block for block in blocks}
+
+
+TRANSCRIPT_TYPE_GENES = _transcript_type_genes()
+
+
+def test_each_newer_transcript_type_has_a_real_gene():
+    assert set(TRANSCRIPT_TYPE_GENES) == TRANSCRIPT_TYPES - FIRST_TRANSCRIPT_TYPES
+
+
+def test_the_transcript_types_are_the_specs():
+    [step] = re.findall(r"^4\. .*$", SPEC.read_text(encoding="utf-8"), re.MULTILINE)
+    listed = step[step.index("one of") : step.index(": the types")]
+    assert set(re.findall(r"`(\w+)`", listed)) == TRANSCRIPT_TYPES
+
+
+@pytest.mark.parametrize("row_type", sorted(TRANSCRIPT_TYPE_GENES))
+def test_each_newer_type_is_read_as_a_transcript(row_type):
+    [gene] = read_ncbi_gff3(TRANSCRIPT_TYPE_GENES[row_type]).genes
+    assert [t.biotype for t in gene.transcripts] == [row_type]
+
+
 @pytest.mark.parametrize(
     "name, label, biotype",
     [
@@ -335,6 +405,10 @@ GENE_A = "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-A;locus_tag=A"
 MRNA_A = "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-A;Parent=gene-A"
 CDS_A = "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-A;Parent=rna-A"
 GENE_CDS_A = CDS_A.replace("Parent=rna-A", "Parent=gene-A")
+PSEUDOGENE_A = (
+    "NC_1.1\tRefSeq\tpseudogene\t1\t90\t.\t+\t.\t"
+    "ID=gene-A;gene_biotype=pseudogene;locus_tag=A"
+)
 
 
 # One verbatim row of each type that is skipped when it has no parent.
@@ -406,7 +480,8 @@ def test_the_skipped_types_are_the_specs_and_have_a_real_row():
     assert set(ROWS_OUTSIDE_GENES) == skipped
     [step] = re.findall(r"^8\. .*$", SPEC.read_text(encoding="utf-8"), re.MULTILINE)
     listed = step[step.index("skipped:") : step.index(". Any other")]
-    assert set(re.findall(r"`(\w+)`", listed)) == skipped
+    # `[\w%]`: T. vaginalis writes a type as `terminal%2Cinverted`.
+    assert set(re.findall(r"`([\w%]+)`", listed)) == skipped
 
 
 @pytest.mark.parametrize(
@@ -418,7 +493,11 @@ def test_the_skipped_types_are_the_specs_and_have_a_real_row():
 )
 def test_any_other_type_outside_a_gene_fails(row_type):
     row = f"NC_1.1\tRefSeq\t{row_type}\t1\t90\t.\t+\t.\tID=x"
-    with pytest.raises(ValueError, match=f"A {row_type} row has no gene parent"):
+    message = (
+        f"A {row_type} row has no gene parent, and {row_type} isn't a top-level"
+        " type the reader skips (spec section 2, step 8): "
+    )
+    with pytest.raises(ValueError, match=re.escape(message + row)):
         read_ncbi_gff3([GENE_A, MRNA_A, row])
 
 
@@ -433,6 +512,49 @@ def test_any_other_type_outside_a_gene_fails(row_type):
         (
             [GENE_A, "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=e;Parent=gene-A"],
             "exon row straight under it",
+        ),
+        (
+            [
+                GENE_A,
+                MRNA_A,
+                "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=e1;Parent=rna-A",
+                "NC_1.1\tRefSeq\texon\t1\t80\t.\t+\t.\tID=e2;Parent=gene-A",
+            ],
+            "exon row straight under it that is none of its transcripts' exons",
+        ),
+        (
+            [
+                PSEUDOGENE_A,
+                GENE_CDS_A,
+                "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=e;Parent=gene-A",
+            ],
+            "isn't a pseudogene without CDS rows",
+        ),
+        (
+            [
+                PSEUDOGENE_A,
+                "NC_1.1\tRefSeq\texon\t50\t120\t.\t+\t.\tID=e;Parent=gene-A",
+            ],
+            "A exon row is outside its gene gene-A",
+        ),
+        (
+            [GENE_A, MRNA_A, "NC_1.1\tRefSeq\tintron\t50\t120\t.\t+\t.\tParent=gene-A"],
+            "A intron row is outside its gene gene-A",
+        ),
+        (
+            [
+                GENE_A,
+                "NC_1.1\tRefSeq\tprimary_transcript\t1\t90\t.\t+\t.\tID=p;Parent=gene-A",
+            ],
+            "Gene gene-A has a primary_transcript row straight under it",
+        ),
+        (
+            [
+                GENE_A,
+                MRNA_A,
+                "NC_1.1\tRefSeq\tfive_prime_UTR\t1\t9\t.\t+\t.\tID=u;Parent=gene-A",
+            ],
+            "Gene gene-A has a five_prime_UTR row straight under it",
         ),
         (
             [GENE_A, MRNA_A, "NC_1.1\tRefSeq\tintron\t1\t90\t.\t+\t.\tParent=rna-A"],

@@ -1,0 +1,17 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build C. deuterogattii_R265_chr
+#!genome-build-accession NCBI_Assembly:GCF_002954075.1
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_002954075.1_C._deuterogattii_R265_chr_genomic.gff.gz
+NC_086139.1	RefSeq	gene	236085	237604	.	-	.	ID=gene-CNBG_3012;Dbxref=GeneID:88179324;Name=CNBG_3012;gbkey=Gene;gene_biotype=lncRNA;locus_tag=CNBG_3012
+NC_086139.1	RefSeq	lnc_RNA	236085	237604	.	-	.	ID=rna-XR_010015775.1;Parent=gene-CNBG_3012;Dbxref=GeneID:88179324,GenBank:XR_010015775.1;Name=XR_010015775.1;gbkey=ncRNA;locus_tag=CNBG_3012;orig_transcript_id=gnl|WGS:|mrna.CNBG_3012-RA;product=hypothetical RNA;transcript_id=XR_010015775.1
+NC_086139.1	RefSeq	exon	237501	237604	.	-	.	ID=exon-XR_010015775.1-1;Parent=rna-XR_010015775.1;Dbxref=GeneID:88179324,GenBank:XR_010015775.1;gbkey=ncRNA;locus_tag=CNBG_3012;orig_transcript_id=gnl|WGS:|mrna.CNBG_3012-RA;product=hypothetical RNA;transcript_id=XR_010015775.1
+NC_086139.1	RefSeq	exon	236722	237436	.	-	.	ID=exon-XR_010015775.1-2;Parent=rna-XR_010015775.1;Dbxref=GeneID:88179324,GenBank:XR_010015775.1;gbkey=ncRNA;locus_tag=CNBG_3012;orig_transcript_id=gnl|WGS:|mrna.CNBG_3012-RA;product=hypothetical RNA;transcript_id=XR_010015775.1
+NC_086139.1	RefSeq	exon	236467	236633	.	-	.	ID=exon-XR_010015775.1-3;Parent=rna-XR_010015775.1;Dbxref=GeneID:88179324,GenBank:XR_010015775.1;gbkey=ncRNA;locus_tag=CNBG_3012;orig_transcript_id=gnl|WGS:|mrna.CNBG_3012-RA;product=hypothetical RNA;transcript_id=XR_010015775.1
+NC_086139.1	RefSeq	exon	236085	236409	.	-	.	ID=exon-XR_010015775.1-4;Parent=rna-XR_010015775.1;Dbxref=GeneID:88179324,GenBank:XR_010015775.1;gbkey=ncRNA;locus_tag=CNBG_3012;orig_transcript_id=gnl|WGS:|mrna.CNBG_3012-RA;product=hypothetical RNA;transcript_id=XR_010015775.1
+NC_086139.1	RefSeq	pseudogene	782456	782567	.	+	.	ID=gene-CNBG_9339;Dbxref=GeneID:88182597;Name=CNBG_9339;gbkey=Gene;gene_biotype=tRNA_pseudogene;locus_tag=CNBG_9339;pseudo=true
+NC_086139.1	RefSeq	pseudogenic_tRNA	782456	782567	.	+	.	ID=rna-CNBG_9339;Parent=gene-CNBG_9339;Dbxref=GeneID:88182597;Note=tRNA-Gly CNBG_9339;gbkey=tRNA;locus_tag=CNBG_9339;product=tRNA-Gly;pseudo=true
+NC_086139.1	RefSeq	exon	782456	782491	.	+	.	ID=exon-CNBG_9339-1;Parent=rna-CNBG_9339;Dbxref=GeneID:88182597;Note=tRNA-Gly CNBG_9339;gbkey=tRNA;locus_tag=CNBG_9339;product=tRNA-Gly;pseudo=true
+NC_086139.1	RefSeq	exon	782533	782567	.	+	.	ID=exon-CNBG_9339-2;Parent=rna-CNBG_9339;Dbxref=GeneID:88182597;Note=tRNA-Gly CNBG_9339;gbkey=tRNA;locus_tag=CNBG_9339;product=tRNA-Gly;pseudo=true

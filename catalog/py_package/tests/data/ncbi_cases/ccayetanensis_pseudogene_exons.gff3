@@ -1,0 +1,23 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build CcayRef3
+#!genome-build-accession NCBI_Assembly:GCF_002999335.1
+#!annotation-source NCBI Cyclospora cayetanensis Annotation Release 100
+# Rows copied verbatim from GCF_002999335.1_CcayRef3_genomic.gff.gz
+NW_020312036.1	Gnomon	pseudogene	186439	188769	.	-	.	ID=gene-LOC113147065;Dbxref=GeneID:113147065;Name=LOC113147065;gbkey=Gene;gene=LOC113147065;gene_biotype=pseudogene;pseudo=true
+NW_020312036.1	Gnomon	exon	186439	186482	.	-	.	ID=id-LOC113147065;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	186554	186626	.	-	.	ID=id-LOC113147065-2;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	186697	186738	.	-	.	ID=id-LOC113147065-3;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	186797	186860	.	-	.	ID=id-LOC113147065-4;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	186917	186980	.	-	.	ID=id-LOC113147065-5;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	187140	187375	.	-	.	ID=id-LOC113147065-6;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	187431	187485	.	-	.	ID=id-LOC113147065-7;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	187543	187581	.	-	.	ID=id-LOC113147065-8;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	187631	187675	.	-	.	ID=id-LOC113147065-9;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	187737	187908	.	-	.	ID=id-LOC113147065-10;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	187962	188092	.	-	.	ID=id-LOC113147065-11;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	188152	188232	.	-	.	ID=id-LOC113147065-12;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	188290	188352	.	-	.	ID=id-LOC113147065-13;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	188417	188525	.	-	.	ID=id-LOC113147065-14;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
+NW_020312036.1	Gnomon	exon	188696	188769	.	-	.	ID=id-LOC113147065-15;Parent=gene-LOC113147065;Dbxref=GeneID:113147065;gbkey=exon;gene=LOC113147065;model_evidence=Supporting evidence includes similarity to: 7 Proteins;pseudo=true
