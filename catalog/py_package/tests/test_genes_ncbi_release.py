@@ -113,6 +113,16 @@ def test_an_annotation_named_otherwise_fails(source):
         report_release(AEDES, ncbi_report(AEDES), source, genes_of(**AEDES_COUNTS))
 
 
+def test_refseq_is_dropped_only_after_a_leading_ncbi():
+    # Made up: "NCBI RefSeq" inside the line, and the report's name without
+    # that "RefSeq".
+    report = ncbi_report(AEDES)
+    report["annotation_info"]["name"] = "X NCBI Aedes aegypti Annotation Release 101"
+    source = "X NCBI RefSeq Aedes aegypti Annotation Release 101"
+    with pytest.raises(ValueError, match="neither by its provider"):
+        report_release(AEDES, report, source, genes_of(**AEDES_COUNTS))
+
+
 def test_a_name_that_is_the_whole_refseq_line_is_also_that_label():
     # Made up: A. funestus's report, naming it with the line's "RefSeq".
     source = "NCBI RefSeq Anopheles funestus Annotation Release 100"
