@@ -31,6 +31,7 @@ READABLE_CASES = [
     "cdeuterogattii_rnas",
     "eintestinalis_exons_beside_an_mrna",
     "metapneumovirus_two_proteins",
+    "pargentipes_coding_dna_by_gene_id",
     "paeruginosa_empty_pseudogene",
     "povale_gene_in_several_rows",
     "pvivax_p01_cds_under_a_gene",

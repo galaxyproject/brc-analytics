@@ -1,0 +1,16 @@
+{
+  "accession": "GCF_002204515.2",
+  "annotation_info": {
+    "name": "NCBI Aedes aegypti Annotation Release 101",
+    "provider": "NCBI RefSeq",
+    "release_date": "2017-07-12",
+    "stats": {
+      "gene_counts": {
+        "total": 19623,
+        "protein_coding": 14626,
+        "non_coding": 4615,
+        "pseudogene": 382
+      }
+    }
+  }
+}

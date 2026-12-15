@@ -1,0 +1,16 @@
+{
+  "accession": "GCF_000146045.2",
+  "annotation_info": {
+    "name": "SGD R64-5-1",
+    "provider": "SGD",
+    "release_date": "2026-07-10",
+    "stats": {
+      "gene_counts": {
+        "total": 6477,
+        "protein_coding": 6021,
+        "non_coding": 438,
+        "pseudogene": 18
+      }
+    }
+  }
+}

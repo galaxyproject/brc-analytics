@@ -101,7 +101,8 @@ _ANNOTATION_SOURCE = re.compile(
 
 @dataclass
 class Header:
-    # Every `#!` line, key to value as written, for the GTF check.
+    # Every `#!` line, key to value as written, for the GTF check and the
+    # release (ncbi_release.py).
     lines: Dict[str, str] = field(default_factory=dict)
     genome_build_accession: Optional[str] = None
     provider: Optional[str] = None

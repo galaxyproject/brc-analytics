@@ -2,7 +2,10 @@ from pathlib import Path
 
 import pytest
 from catalog_build.genes.ncbi_cds import (
+    LOCUS_TAG,
+    NCBI_GENE_ID,
     CdsRecord,
+    GeneKey,
     cds_next_to,
     longest_coding_dna,
     read_ncbi_cds,
@@ -10,6 +13,10 @@ from catalog_build.genes.ncbi_cds import (
 from catalog_build.genes.ncbi_gff3 import read_ncbi_gff3
 
 CASES = Path(__file__).parent / "data" / "ncbi_cases"
+
+
+def tag(locus_tag):
+    return GeneKey(LOCUS_TAG, locus_tag)
 
 
 def read_case(name):
@@ -41,7 +48,7 @@ def test_cds_next_to_needs_a_gff3_name():
 
 def test_records_are_read_as_written():
     _, records = read_case("pvivax_p01_cds_under_a_gene")
-    [pvs230] = [r for r in records if r.locus_tag == "PVP01_0415800"]
+    [pvs230] = [r for r in records if r.gene_key == tag("PVP01_0415800")]
     assert pvs230.protein_accession == "VUZ93809.1"
     assert len(pvs230.dna) == 8178
     assert pvs230.dna.startswith("ATGGGGAAGCTCGCTAAGTTG")
@@ -51,10 +58,22 @@ def test_records_are_read_as_written():
 def test_coding_dna_that_names_no_protein_is_kept():
     genes, records = read_case("pvivax_p01_cds_under_a_gene")
     pseudogenes = {
-        f"gene-{r.locus_tag}": r.dna for r in records if r.protein_accession is None
+        f"gene-{r.gene_key.value}": r.dna
+        for r in records
+        if r.protein_accession is None
     }
     assert set(pseudogenes) == {"gene-PVP01_1201100", "gene-PVP01_0005470"}
     assert pseudogenes.items() <= longest_coding_dna(genes, records).items()
+
+
+def test_ncbis_own_annotation_is_matched_by_ncbi_gene_id():
+    # P. argentipes (GCF_947086385.1): no locus tags; two proteins, 732 and
+    # 759 bases.
+    genes, records = read_case("pargentipes_coding_dna_by_gene_id")
+    assert {r.gene_key for r in records} == {GeneKey(NCBI_GENE_ID, "132259030")}
+    [longer] = [r.dna for r in records if r.protein_accession == "XP_059612551.1"]
+    assert len(longer) == 759
+    assert longest_coding_dna(genes, records) == {"gene-LOC132259030": longer}
 
 
 def test_a_gene_without_coding_dna_is_left_out():
@@ -70,7 +89,11 @@ def test_a_gene_without_coding_dna_is_left_out():
     "lines, reason",
     [
         (["<html>"], "doesn't start with a FASTA record"),
-        ([">lcl|A [protein_id=P.1]", "ATG"], "lcl.A has no locus tag"),
+        ([">lcl|A [protein_id=P.1]", "ATG"], "lcl.A has no NCBI Gene ID or locus tag"),
+        (
+            [">lcl|A [db_xref=GeneID:1,GeneID:2]", "ATG"],
+            "lcl.A has 2 NCBI Gene IDs",
+        ),
         ([">lcl|A [locus_tag=A]", ">lcl|B [locus_tag=B]", "ATG"], "lcl.A has no bases"),
         ([">lcl|A [locus_tag=A]"], "lcl.A has no bases"),
     ],
@@ -81,6 +104,7 @@ def test_rejected_files(lines, reason):
 
 
 GENE = "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-{0};locus_tag={1}"
+GENE_WITH_ID = GENE + ";Dbxref=GeneID:{2}"
 CDS = "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-{1};Parent=gene-{0};protein_id={1}"
 
 
@@ -104,12 +128,15 @@ TWO_PROTEINS = genes_with(
     ],
 )
 def test_the_longest_is_used(first, second, used):
-    records = [CdsRecord("A", "P1.1", first), CdsRecord("A", "P2.1", second)]
+    records = [
+        CdsRecord(tag("A"), "A", "P1.1", first),
+        CdsRecord(tag("A"), "A", "P2.1", second),
+    ]
     assert longest_coding_dna(TWO_PROTEINS, records) == {"gene-A": used}
 
 
 def test_coding_dna_for_an_unknown_gene_is_rejected():
-    records = [CdsRecord("B", "P1.1", "ATG")]
+    records = [CdsRecord(tag("B"), "B", "P1.1", "ATG")]
     with pytest.raises(ValueError, match="for B, the locus tag of 0 genes"):
         longest_coding_dna(TWO_PROTEINS, records)
 
@@ -121,7 +148,10 @@ def test_coding_dna_for_a_locus_tag_two_genes_share_is_rejected():
         GENE.format("A-2", "A"),
         CDS.format("A-2", "P2.1"),
     )
-    records = [CdsRecord("A", "P1.1", "ATG"), CdsRecord("A", "P2.1", "ATG")]
+    records = [
+        CdsRecord(tag("A"), "A", "P1.1", "ATG"),
+        CdsRecord(tag("A"), "A", "P2.1", "ATG"),
+    ]
     with pytest.raises(ValueError, match="for A, the locus tag of 2 genes"):
         longest_coding_dna(genes, records)
 
@@ -130,6 +160,57 @@ def test_coding_dna_for_a_locus_tag_two_genes_share_is_rejected():
     "proteins", [["P1.1"], ["P1.1", "P2.2"], ["P1.1", "P2.1", "P3.1"], []]
 )
 def test_coding_dna_for_other_proteins_is_rejected(proteins):
-    records = [CdsRecord("A", protein, "ATG") for protein in proteins]
+    records = [CdsRecord(tag("A"), "A", protein, "ATG") for protein in proteins]
     with pytest.raises(ValueError, match="A's coding DNA isn't for the proteins"):
         longest_coding_dna(TWO_PROTEINS, records)
+
+
+def test_the_ncbi_gene_id_is_found_among_other_references():
+    [record] = read_ncbi_cds([">lcl|A [db_xref=CCDS:CCDS1.1,GeneID:79501]", "ATG"])
+    assert record.gene_key == GeneKey(NCBI_GENE_ID, "79501")
+
+
+def test_a_record_with_both_ids_is_matched_by_its_ncbi_gene_id():
+    # As 3D7's are: `[locus_tag=PF3D7_0100100] [db_xref=GeneID:813139]`.
+    [record] = read_ncbi_cds([">lcl|A [locus_tag=A] [db_xref=GeneID:1]", "ATG"])
+    assert record.gene_key == GeneKey(NCBI_GENE_ID, "1")
+    assert record.locus_tag == "A"
+
+
+def test_a_record_whose_ids_name_two_genes_is_rejected():
+    # Made up: NCBI Gene ID 1 is gene A's, and the header gives locus tag B.
+    genes = genes_with(
+        GENE_WITH_ID.format("A", "A", "1"),
+        CDS.format("A", "P1.1"),
+        GENE_WITH_ID.format("B", "B", "2"),
+        CDS.format("B", "P2.1"),
+    )
+    records = [CdsRecord(GeneKey(NCBI_GENE_ID, "1"), "B", "P1.1", "ATG")]
+    with pytest.raises(
+        ValueError, match="for 1, the NCBI Gene ID of A, gives the locus tag B"
+    ):
+        longest_coding_dna(genes, records)
+
+
+@pytest.mark.parametrize(
+    "rows, reason",
+    [
+        (
+            [GENE_WITH_ID.format("A", "A", "2"), CDS.format("A", "P1.1")],
+            "for 1, the NCBI Gene ID of 0 genes",
+        ),
+        (
+            [
+                GENE_WITH_ID.format("A", "A", "1"),
+                CDS.format("A", "P1.1"),
+                GENE_WITH_ID.format("B", "B", "1"),
+                CDS.format("B", "P2.1"),
+            ],
+            "for 1, the NCBI Gene ID of 2 genes",
+        ),
+    ],
+)
+def test_coding_dna_for_an_ncbi_gene_id_not_one_genes_is_rejected(rows, reason):
+    records = [CdsRecord(GeneKey(NCBI_GENE_ID, "1"), None, "P1.1", "ATG")]
+    with pytest.raises(ValueError, match=reason):
+        longest_coding_dna(genes_with(*rows), records)
