@@ -523,6 +523,29 @@ def test_any_other_type_outside_a_gene_fails(row_type):
             "exon row straight under it that is none of its transcripts' exons",
         ),
         (
+            # Another gene's transcript has the exon; this gene's doesn't.
+            [
+                GENE_A,
+                MRNA_A,
+                "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=e1;Parent=rna-A",
+                "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-B;locus_tag=B",
+                "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=gene-B",
+                "NC_1.1\tRefSeq\texon\t1\t80\t.\t+\t.\tID=e2;Parent=rna-B",
+                "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=e3;Parent=gene-B",
+            ],
+            "Gene gene-B has an exon row straight under it that is none of its",
+        ),
+        (
+            # The transcript's exon has the same start and end, on another sequence.
+            [
+                GENE_A,
+                MRNA_A,
+                "NC_2.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=e1;Parent=rna-A",
+                "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=e2;Parent=gene-A",
+            ],
+            "exon row straight under it that is none of its transcripts' exons",
+        ),
+        (
             [
                 PSEUDOGENE_A,
                 GENE_CDS_A,
