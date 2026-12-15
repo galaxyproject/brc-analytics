@@ -8,6 +8,7 @@ beside this file.
 import datetime
 import re
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import unquote
@@ -182,20 +183,80 @@ class Annotation:
     genes: List[Gene]
 
 
-def _parse_attributes(text: str) -> Dict[str, List[str]]:
+class GffProblem(ValueError):
+    """One problem in a GFF3: its kind, without the row's specifics, and its message."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass(frozen=True)
+class ProblemKind:
+    kind: str
+    count: int
+    # The message of the first problem of this kind.
+    example: str
+
+
+class GffProblems(ValueError):
+    """Every problem a GFF3 has, by kind, in order of first appearance."""
+
+    def __init__(self, problems: List[ProblemKind]) -> None:
+        kinds = "kind" if len(problems) == 1 else "kinds"
+        lines = [f"The GFF3 has {len(problems)} {kinds} of problem:"]
+        lines += [f"- {p.kind}: {p.count} (e.g. {p.example})" for p in problems]
+        super().__init__("\n".join(lines))
+        self.problems = problems
+
+
+class _ProblemLog:
+    def __init__(self) -> None:
+        self._counts: Counter[str] = Counter()
+        self._first: Dict[str, str] = {}
+
+    def add(self, problem: GffProblem) -> None:
+        self._counts[problem.kind] += 1
+        if problem.kind not in self._first:
+            self._first[problem.kind] = str(problem)
+
+    def __bool__(self) -> bool:
+        return bool(self._counts)
+
+    def kinds(self) -> List[ProblemKind]:
+        return [
+            ProblemKind(kind, count, self._first[kind])
+            for kind, count in self._counts.items()
+        ]
+
+
+def _parse_attributes(
+    text: str,
+) -> Tuple[Dict[str, List[str]], Optional[GffProblem]]:
+    # The attributes that can be read, and the first problem, if any: a pair
+    # without a value is left out, and so is a key given again. The rest is still
+    # read, so the rows under a row with a problem can be told apart.
     # Split on the separators before decoding, so an encoded comma (%2C) in a
     # product stays part of its value.
     attributes: Dict[str, List[str]] = {}
+    problem: Optional[GffProblem] = None
     for pair in text.strip().split(";"):
         if not pair:
             continue
         if "=" not in pair:
-            raise ValueError(f"An attribute without a value: {pair}")
+            problem = problem or GffProblem(
+                "An attribute without a value", f"An attribute without a value: {pair}"
+            )
+            continue
         key, value = pair.split("=", 1)
         if key in attributes:
-            raise ValueError(f"An attribute given twice in one row: {key}")
+            problem = problem or GffProblem(
+                "An attribute given twice in one row",
+                f"An attribute given twice in one row: {key}",
+            )
+            continue
         attributes[key] = [unquote(v) for v in value.split(",")]
-    return attributes
+    return attributes, problem
 
 
 def one_value(attributes: Dict[str, List[str]], key: str) -> Optional[str]:
@@ -207,7 +268,10 @@ def one_value(attributes: Dict[str, List[str]], key: str) -> Optional[str]:
     if not values:
         return None
     if len(values) > 1:
-        raise ValueError(f"An attribute with more than one value: {key}={values}")
+        raise GffProblem(
+            "An attribute with more than one value",
+            f"An attribute with more than one value: {key}={values}",
+        )
     return values[0]
 
 
@@ -226,9 +290,15 @@ def one_cds_pair(owner: str, pairs: Set[CdsPair]) -> CdsPair:
         ValueError: The rows don't all name the same protein, or the same product.
     """
     if len({protein for protein, _ in pairs}) > 1:
-        raise ValueError(f"{owner}'s CDS rows don't all name the same protein")
+        raise GffProblem(
+            "CDS rows that don't all name the same protein",
+            f"{owner}'s CDS rows don't all name the same protein",
+        )
     if len(pairs) > 1:
-        raise ValueError(f"{owner}'s CDS rows don't all name the same product")
+        raise GffProblem(
+            "CDS rows that don't all name the same product",
+            f"{owner}'s CDS rows don't all name the same product",
+        )
     return next(iter(pairs))
 
 
@@ -264,20 +334,27 @@ def _check_gene_parts(
     """
     for row_type, locations in parts.items():
         if not all(_is_inside(location, gene) for location in locations):
-            raise ValueError(f"A {row_type} row is outside its gene {gene.row_id}")
+            raise GffProblem(
+                f"A {row_type} row is outside its gene",
+                f"A {row_type} row is outside its gene {gene.row_id}",
+            )
     exons = parts.get("exon", [])
     if not exons:
         return
     if gene.transcripts:
         if any(span(exon) not in exon_spans for exon in exons):
-            raise ValueError(
+            raise GffProblem(
+                "A gene has an exon row straight under it that is none of its"
+                " transcripts' exons",
                 f"Gene {gene.row_id} has an exon row straight under it that is"
-                " none of its transcripts' exons"
+                " none of its transcripts' exons",
             )
     elif gene.biotype != "pseudogene" or gene.coding_sequences:
-        raise ValueError(
+        raise GffProblem(
+            "A gene has an exon row straight under it, no transcript, and isn't a"
+            " pseudogene without CDS rows",
             f"Gene {gene.row_id} has an exon row straight under it, no transcript,"
-            " and isn't a pseudogene without CDS rows"
+            " and isn't a pseudogene without CDS rows",
         )
 
 
@@ -307,7 +384,10 @@ def _new_gene(row_id: str, attributes: Dict[str, List[str]], location: Location)
     locus_tag = one_value(attributes, "locus_tag")
     name = one_value(attributes, "Name")
     if locus_tag is None and name is None:
-        raise ValueError(f"Gene row {row_id} has no locus_tag or Name")
+        raise GffProblem(
+            "A gene row has no locus_tag or Name",
+            f"Gene row {row_id} has no locus_tag or Name",
+        )
     ncbi_gene_id = next(
         (
             xref.partition(":")[2]
@@ -334,11 +414,87 @@ def _new_gene(row_id: str, attributes: Dict[str, List[str]], location: Location)
     )
 
 
+def _finish_gene(
+    gene: Gene,
+    cds: Dict[str, Set[CdsPair]],
+    by_cds: Dict[str, Set[CdsPair]],
+    cds_locations: List[Location],
+    parts: Dict[str, List[Location]],
+    exon_spans: Set[Span],
+) -> None:
+    # Name each transcript's protein, make the gene's coding sequences from the
+    # CDS rows straight under it, and check its exon and intron rows, raising
+    # at the first problem, since the later steps depend on the earlier ones.
+    for transcript in gene.transcripts:
+        pairs = cds.get(transcript.row_id)
+        if pairs:
+            transcript.protein_accession, transcript.protein_product = one_cds_pair(
+                f"Transcript {transcript.row_id}", pairs
+            )
+    if by_cds:
+        if gene.transcripts:
+            raise GffProblem(
+                "A gene has CDS rows straight under it beside a transcript",
+                f"Gene {gene.row_id} has CDS rows straight under it beside a"
+                " transcript",
+            )
+        if not all(_is_inside(location, gene) for location in cds_locations):
+            raise GffProblem(
+                "A CDS row is outside its gene",
+                f"A CDS row is outside its gene {gene.row_id}",
+            )
+        gene.coding_sequences = [
+            CodingSequence(row_id, *one_cds_pair(f"CDS {row_id}", pairs))
+            for row_id, pairs in by_cds.items()
+        ]
+    if parts:
+        _check_gene_parts(gene, parts, exon_spans)
+
+
+def _gene_problems(
+    gene: Gene, features: List[Tuple[str, Location]]
+) -> List[GffProblem]:
+    problems = []
+    if not (
+        gene.transcripts
+        or gene.coding_sequences
+        or gene.biotype == "pseudogene"
+        or (gene.biotype == "other" and (gene.locus_tag, gene.location) in features)
+    ):
+        problems.append(
+            GffProblem(
+                "A gene has no transcript or CDS rows",
+                f"Gene {gene.row_id} has no transcript or CDS rows",
+            )
+        )
+    for transcript in gene.transcripts:
+        if not _is_inside(transcript.location, gene):
+            problems.append(
+                GffProblem(
+                    "A transcript is outside its gene",
+                    f"Transcript {transcript.row_id} is outside its gene {gene.row_id}",
+                )
+            )
+    # NCBI's convention: the Name is the symbol, else the locus tag.
+    expected = "symbol" if gene.symbol else "locus tag"
+    if gene.name is not None and gene.name != (gene.symbol or gene.locus_tag):
+        problems.append(
+            GffProblem(
+                f"A gene's Name isn't its {expected}",
+                f"Gene {gene.row_id}'s Name {gene.name} isn't its {expected}",
+            )
+        )
+    return problems
+
+
 def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     """Read an NCBI GFF3's lines into its genes, in file order.
 
     Raises:
-        ValueError: The file breaks a rule in gene-reading-spec.md.
+        GffProblems: The file breaks rules in gene-reading-spec.md; it lists
+            every kind of problem, leaving out rows under a row that failed.
+        ValueError: An unreadable #!annotation-date, a row without 9 columns,
+            or no genes at all, any of which stops the reading.
     """
     header = Header()
     # Keyed by GFF3 row ID.
@@ -364,6 +520,14 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     # those are checked against.
     transcript_exons: Dict[str, Set[Span]] = {}
     gene_parts: Dict[str, Dict[str, List[Location]]] = {}
+    problems = _ProblemLog()
+    # The IDs of rows that failed, or are under one that did, and the parents
+    # of those rows: the genes they lead to aren't checked further. So aren't
+    # the genes whose locus tag a failed sequence_feature has, which that
+    # feature may have been the reason for.
+    failed: Set[str] = set()
+    failed_parents: Set[str] = set()
+    failed_feature_tags: Set[str] = set()
 
     for raw in lines:
         line = raw.rstrip("\n")
@@ -378,144 +542,175 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         seq_name, _, row_type, start, end, _, strand, _, attribute_text = columns
         # One string per sequence name, not one per row, as spans keep them.
         seq_name = sys.intern(seq_name)
-        if strand not in ("+", "-"):
-            raise ValueError(f"A row whose strand isn't + or -: {line}")
-        attributes = _parse_attributes(attribute_text)
-        row_id = one_value(attributes, "ID")
-        if row_id:
-            row_types[row_id] = row_type
-        location = Location(seq_name, int(start), int(end), strand)
-
-        if row_type in GENE_TYPES:
-            if row_id is None:
-                raise ValueError(f"A {row_type} row has no ID: {line}")
-            gene = genes.get(row_id)
-            if gene is None:
-                genes[row_id] = _new_gene(row_id, attributes, location)
-                gene_attribute_text[row_id] = attribute_text
-            elif (gene.location.seq_name, gene.location.strand) != (
-                location.seq_name,
-                location.strand,
-            ):
-                raise ValueError(
-                    f"Gene {row_id} has rows on more than one sequence or strand"
-                )
-            elif attribute_text != gene_attribute_text[row_id]:
-                raise ValueError(f"Gene {row_id}'s rows give different attributes")
-            else:
-                # One gene written as several rows, one per piece (NCBI marks
-                # it is_ordered): its location runs from the first piece to
-                # the last.
-                gene.location.start = min(gene.location.start, location.start)
-                gene.location.end = max(gene.location.end, location.end)
-            continue
-
+        attributes, unparsed = _parse_attributes(attribute_text)
         parents = attributes.get("Parent", [])
-        if not parents:
-            if row_type not in OTHER_TOP_LEVEL_TYPES:
-                raise ValueError(
-                    f"A {row_type} row has no gene parent, and {row_type} isn't a"
-                    f" top-level type the reader skips (spec section 2, step 8): {line}"
-                )
-            if row_type == "sequence_feature":
-                locus_tag = one_value(attributes, "locus_tag")
-                if locus_tag is not None:
-                    features.append((locus_tag, location))
+        row_id = next(iter(attributes.get("ID", [])), None)
+        if failed and not failed.isdisjoint(parents):
+            if row_id:
+                failed.add(row_id)
+            failed_parents.update(parents)
             continue
-        for parent in parents:
-            if parent not in row_types:
-                raise ValueError(f"A {row_type} row comes before its parent {parent}")
-        if len(parents) > 1 and any(parent in genes for parent in parents):
-            raise ValueError(f"A {row_type} row has more than one gene parent: {line}")
-        for parent in parents:
-            if parent in genes:
-                gene = genes[parent]
-                if row_type in GENE_PART_TYPES:
-                    gene_parts.setdefault(parent, {}).setdefault(row_type, []).append(
-                        location
-                    )
-                    continue
-                if row_type != "CDS" and row_type not in TRANSCRIPT_TYPES:
-                    raise ValueError(
-                        f"Gene {parent} has a {row_type} row straight under it"
-                    )
+        try:
+            if unparsed:
+                raise unparsed
+            row_id = one_value(attributes, "ID")
+            if strand not in ("+", "-"):
+                raise GffProblem(
+                    "A row whose strand isn't + or -",
+                    f"A row whose strand isn't + or -: {line}",
+                )
+            if row_id:
+                row_types[row_id] = row_type
+            location = Location(seq_name, int(start), int(end), strand)
+
+            if row_type in GENE_TYPES:
                 if row_id is None:
-                    raise ValueError(f"A {row_type} row of {parent} has no ID")
-                if row_type == "CDS":
-                    gene_cds.setdefault(parent, {}).setdefault(row_id, set()).add(
-                        _cds_pair(attributes)
+                    raise GffProblem(
+                        f"A {row_type} row has no ID",
+                        f"A {row_type} row has no ID: {line}",
                     )
-                    gene_cds_locations.setdefault(parent, []).append(location)
-                    continue
-                if row_id in transcripts:
-                    raise ValueError(f"Transcript {row_id} is written as several rows")
-                transcripts[row_id] = Transcript(
-                    row_id=row_id,
-                    transcript_id=one_value(attributes, "transcript_id"),
-                    biotype=row_type,
-                    location=location,
-                    transcript_product=one_value(attributes, "product"),
-                    orig_transcript_id=one_value(attributes, "orig_transcript_id"),
-                )
-                gene.transcripts.append(transcripts[row_id])
-                transcript_genes[row_id] = parent
-            elif parent not in transcripts:
-                raise ValueError(
-                    f"A {row_type} row is under {row_types[parent]} {parent},"
-                    " not a gene or transcript"
-                )
-            elif row_type == "CDS":
-                cds.setdefault(parent, set()).add(_cds_pair(attributes))
-            elif row_type == "exon":
-                transcript_exons.setdefault(transcript_genes[parent], set()).add(
-                    span(location)
-                )
-            else:
-                raise ValueError(
-                    f"Transcript {parent} has a row of type {row_type} under it"
-                )
+                gene = genes.get(row_id)
+                if gene is None:
+                    genes[row_id] = _new_gene(row_id, attributes, location)
+                    gene_attribute_text[row_id] = attribute_text
+                elif (gene.location.seq_name, gene.location.strand) != (
+                    location.seq_name,
+                    location.strand,
+                ):
+                    raise GffProblem(
+                        "A gene has rows on more than one sequence or strand",
+                        f"Gene {row_id} has rows on more than one sequence or strand",
+                    )
+                elif attribute_text != gene_attribute_text[row_id]:
+                    raise GffProblem(
+                        "A gene's rows give different attributes",
+                        f"Gene {row_id}'s rows give different attributes",
+                    )
+                else:
+                    # One gene written as several rows, one per piece (NCBI marks
+                    # it is_ordered): its location runs from the first piece to
+                    # the last.
+                    gene.location.start = min(gene.location.start, location.start)
+                    gene.location.end = max(gene.location.end, location.end)
+                continue
 
-    if not genes:
+            if not parents:
+                if row_type not in OTHER_TOP_LEVEL_TYPES:
+                    raise GffProblem(
+                        f"A {row_type} row has no gene parent, and {row_type} isn't"
+                        " a top-level type the reader skips (spec section 2, step 8)",
+                        f"A {row_type} row has no gene parent, and {row_type} isn't a"
+                        " top-level type the reader skips (spec section 2, step 8):"
+                        f" {line}",
+                    )
+                if row_type == "sequence_feature":
+                    locus_tag = one_value(attributes, "locus_tag")
+                    if locus_tag is not None:
+                        features.append((locus_tag, location))
+                continue
+            for parent in parents:
+                if parent not in row_types:
+                    raise GffProblem(
+                        f"A {row_type} row comes before its parent",
+                        f"A {row_type} row comes before its parent {parent}",
+                    )
+            if len(parents) > 1 and any(parent in genes for parent in parents):
+                raise GffProblem(
+                    f"A {row_type} row has more than one gene parent",
+                    f"A {row_type} row has more than one gene parent: {line}",
+                )
+            for parent in parents:
+                if parent in genes:
+                    gene = genes[parent]
+                    if row_type in GENE_PART_TYPES:
+                        gene_parts.setdefault(parent, {}).setdefault(
+                            row_type, []
+                        ).append(location)
+                        continue
+                    if row_type != "CDS" and row_type not in TRANSCRIPT_TYPES:
+                        raise GffProblem(
+                            f"A gene has a {row_type} row straight under it",
+                            f"Gene {parent} has a {row_type} row straight under it",
+                        )
+                    if row_id is None:
+                        raise GffProblem(
+                            f"A {row_type} row under a gene has no ID",
+                            f"A {row_type} row of {parent} has no ID",
+                        )
+                    if row_type == "CDS":
+                        pair = _cds_pair(attributes)
+                        gene_cds.setdefault(parent, {}).setdefault(row_id, set()).add(
+                            pair
+                        )
+                        gene_cds_locations.setdefault(parent, []).append(location)
+                        continue
+                    if row_id in transcripts:
+                        raise GffProblem(
+                            "A transcript is written as several rows",
+                            f"Transcript {row_id} is written as several rows",
+                        )
+                    transcripts[row_id] = Transcript(
+                        row_id=row_id,
+                        transcript_id=one_value(attributes, "transcript_id"),
+                        biotype=row_type,
+                        location=location,
+                        transcript_product=one_value(attributes, "product"),
+                        orig_transcript_id=one_value(attributes, "orig_transcript_id"),
+                    )
+                    gene.transcripts.append(transcripts[row_id])
+                    transcript_genes[row_id] = parent
+                elif parent not in transcripts:
+                    raise GffProblem(
+                        f"A {row_type} row is under a {row_types[parent]}, not a gene"
+                        " or transcript",
+                        f"A {row_type} row is under {row_types[parent]} {parent},"
+                        " not a gene or transcript",
+                    )
+                elif row_type == "CDS":
+                    pair = _cds_pair(attributes)
+                    cds.setdefault(parent, set()).add(pair)
+                elif row_type == "exon":
+                    transcript_exons.setdefault(transcript_genes[parent], set()).add(
+                        span(location)
+                    )
+                else:
+                    raise GffProblem(
+                        f"A transcript has a row of type {row_type} under it",
+                        f"Transcript {parent} has a row of type {row_type} under it",
+                    )
+        except GffProblem as problem:
+            problems.add(problem)
+            if row_id:
+                failed.add(row_id)
+            failed_parents.update(parents)
+            if row_type == "sequence_feature":
+                failed_feature_tags.update(attributes.get("locus_tag", []))
+
+    if not genes and not problems:
         raise ValueError("The GFF3 has no genes")
-    for row_id, pairs in cds.items():
-        transcript = transcripts[row_id]
-        transcript.protein_accession, transcript.protein_product = one_cds_pair(
-            f"Transcript {row_id}", pairs
-        )
-    for gene_row_id, by_cds in gene_cds.items():
-        gene = genes[gene_row_id]
-        if gene.transcripts:
-            raise ValueError(
-                f"Gene {gene_row_id} has CDS rows straight under it beside a transcript"
-            )
-        if not all(_is_inside(loc, gene) for loc in gene_cds_locations[gene_row_id]):
-            raise ValueError(f"A CDS row is outside its gene {gene_row_id}")
-        gene.coding_sequences = [
-            CodingSequence(row_id, *one_cds_pair(f"CDS {row_id}", pairs))
-            for row_id, pairs in by_cds.items()
-        ]
-    for gene_row_id, parts in gene_parts.items():
-        _check_gene_parts(
-            genes[gene_row_id], parts, transcript_exons.get(gene_row_id, set())
-        )
+    leads = failed | failed_parents
+    marked = {row_id for row_id in leads if row_id in genes}
+    marked |= {
+        transcript_genes[row_id] for row_id in leads if row_id in transcript_genes
+    }
+    marked |= {g.row_id for g in genes.values() if g.locus_tag in failed_feature_tags}
     for gene in genes.values():
-        if not (
-            gene.transcripts
-            or gene.coding_sequences
-            or gene.biotype == "pseudogene"
-            or (gene.biotype == "other" and (gene.locus_tag, gene.location) in features)
-        ):
-            raise ValueError(f"Gene {gene.row_id} has no transcript or CDS rows")
-        for transcript in gene.transcripts:
-            if not _is_inside(transcript.location, gene):
-                raise ValueError(
-                    f"Transcript {transcript.row_id} is outside its gene {gene.row_id}"
-                )
-        # NCBI's convention: the Name is the symbol, else the locus tag.
-        expected = "symbol" if gene.symbol else "locus tag"
-        if gene.name is not None and gene.name != (gene.symbol or gene.locus_tag):
-            raise ValueError(
-                f"Gene {gene.row_id}'s Name {gene.name} isn't its {expected}"
+        if gene.row_id in marked:
+            continue
+        try:
+            _finish_gene(
+                gene,
+                cds,
+                gene_cds.get(gene.row_id, {}),
+                gene_cds_locations.get(gene.row_id, []),
+                gene_parts.get(gene.row_id, {}),
+                transcript_exons.get(gene.row_id, set()),
             )
-
+        except GffProblem as problem:
+            problems.add(problem)
+            continue
+        for gene_problem in _gene_problems(gene, features):
+            problems.add(gene_problem)
+    if problems:
+        raise GffProblems(problems.kinds())
     return Annotation(header=header, genes=list(genes.values()))
