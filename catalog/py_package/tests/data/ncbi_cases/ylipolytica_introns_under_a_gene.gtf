@@ -1,0 +1,14 @@
+#gtf-version 2.2
+#!genome-build ASM252v1
+#!genome-build-accession NCBI_Assembly:GCF_000002525.2
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_000002525.2_ASM252v1_genomic.gtf.gz
+NC_002659.1	RefSeq	gene	6408	8465	.	+	.	gene_id "YalifMp02"; transcript_id ""; db_xref "GeneID:802607"; gbkey "Gene"; gene "nd1"; gene_biotype "protein_coding"; locus_tag "YalifMp02"; 
+NC_002659.1	RefSeq	transcript	6408	8465	.	+	.	gene_id "YalifMp02"; transcript_id "unassigned_transcript_527"; gbkey "mRNA"; gene "nd1"; locus_tag "YalifMp02"; transcript_biotype "mRNA"; 
+NC_002659.1	RefSeq	exon	6408	6536	.	+	.	gene_id "YalifMp02"; transcript_id "unassigned_transcript_527"; gene "nd1"; locus_tag "YalifMp02"; transcript_biotype "mRNA"; exon_number "1"; 
+NC_002659.1	RefSeq	exon	7569	8465	.	+	.	gene_id "YalifMp02"; transcript_id "unassigned_transcript_527"; gene "nd1"; locus_tag "YalifMp02"; transcript_biotype "mRNA"; exon_number "2"; 
+NC_002659.1	RefSeq	CDS	6408	6536	.	+	0	gene_id "YalifMp02"; transcript_id "unassigned_transcript_527"; gbkey "CDS"; gene "nd1"; locus_tag "YalifMp02"; note "subunit ND1 of proton translocating NADH:ubiquinone oxidoreductase"; product "ND1 protein"; protein_id "NP_075424.2"; transl_table "4"; exon_number "1"; 
+NC_002659.1	RefSeq	CDS	7569	8462	.	+	0	gene_id "YalifMp02"; transcript_id "unassigned_transcript_527"; gbkey "CDS"; gene "nd1"; locus_tag "YalifMp02"; note "subunit ND1 of proton translocating NADH:ubiquinone oxidoreductase"; product "ND1 protein"; protein_id "NP_075424.2"; transl_table "4"; exon_number "2"; 
+NC_002659.1	RefSeq	start_codon	6408	6410	.	+	0	gene_id "YalifMp02"; transcript_id "unassigned_transcript_527"; gbkey "CDS"; gene "nd1"; locus_tag "YalifMp02"; note "subunit ND1 of proton translocating NADH:ubiquinone oxidoreductase"; product "ND1 protein"; protein_id "NP_075424.2"; transl_table "4"; exon_number "1"; 
+NC_002659.1	RefSeq	stop_codon	8463	8465	.	+	0	gene_id "YalifMp02"; transcript_id "unassigned_transcript_527"; gbkey "CDS"; gene "nd1"; locus_tag "YalifMp02"; note "subunit ND1 of proton translocating NADH:ubiquinone oxidoreductase"; product "ND1 protein"; protein_id "NP_075424.2"; transl_table "4"; exon_number "2"; 
+NC_002659.1	RefSeq	gene	13151	25182	.	+	.	gene_id "YalifMp04"; transcript_id ""; db_xref "GeneID:1498570"; gbkey "Gene"; gene "cox1-i9"; gene_biotype "pseudogene"; gene_synonym "cox1"; gene_synonym "cox1-i5"; gene_synonym "cox1-i7"; locus_tag "YalifMp04"; pseudo "true"; 

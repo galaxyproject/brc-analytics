@@ -1,0 +1,15 @@
+#gtf-version 2.2
+#!genome-build C. deuterogattii_R265_chr
+#!genome-build-accession NCBI_Assembly:GCF_002954075.1
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_002954075.1_C._deuterogattii_R265_chr_genomic.gtf.gz
+NC_086139.1	RefSeq	gene	236085	237604	.	-	.	gene_id "CNBG_3012"; transcript_id ""; db_xref "GeneID:88179324"; gbkey "Gene"; gene_biotype "lncRNA"; locus_tag "CNBG_3012"; 
+NC_086139.1	RefSeq	transcript	236085	237604	.	-	.	gene_id "CNBG_3012"; transcript_id "XR_010015775.1"; db_xref "GeneID:88179324"; gbkey "ncRNA"; locus_tag "CNBG_3012"; orig_transcript_id "gnl|WGS:|mrna.CNBG_3012-RA"; product "hypothetical RNA"; transcript_biotype "lnc_RNA"; 
+NC_086139.1	RefSeq	exon	237501	237604	.	-	.	gene_id "CNBG_3012"; transcript_id "XR_010015775.1"; db_xref "GeneID:88179324"; locus_tag "CNBG_3012"; orig_transcript_id "gnl|WGS:|mrna.CNBG_3012-RA"; product "hypothetical RNA"; transcript_biotype "lnc_RNA"; exon_number "1"; 
+NC_086139.1	RefSeq	exon	236722	237436	.	-	.	gene_id "CNBG_3012"; transcript_id "XR_010015775.1"; db_xref "GeneID:88179324"; locus_tag "CNBG_3012"; orig_transcript_id "gnl|WGS:|mrna.CNBG_3012-RA"; product "hypothetical RNA"; transcript_biotype "lnc_RNA"; exon_number "2"; 
+NC_086139.1	RefSeq	exon	236467	236633	.	-	.	gene_id "CNBG_3012"; transcript_id "XR_010015775.1"; db_xref "GeneID:88179324"; locus_tag "CNBG_3012"; orig_transcript_id "gnl|WGS:|mrna.CNBG_3012-RA"; product "hypothetical RNA"; transcript_biotype "lnc_RNA"; exon_number "3"; 
+NC_086139.1	RefSeq	exon	236085	236409	.	-	.	gene_id "CNBG_3012"; transcript_id "XR_010015775.1"; db_xref "GeneID:88179324"; locus_tag "CNBG_3012"; orig_transcript_id "gnl|WGS:|mrna.CNBG_3012-RA"; product "hypothetical RNA"; transcript_biotype "lnc_RNA"; exon_number "4"; 
+NC_086139.1	RefSeq	gene	782456	782567	.	+	.	gene_id "CNBG_9339"; transcript_id ""; db_xref "GeneID:88182597"; gbkey "Gene"; gene_biotype "tRNA_pseudogene"; locus_tag "CNBG_9339"; pseudo "true"; 
+NC_086139.1	RefSeq	transcript	782456	782567	.	+	.	gene_id "CNBG_9339"; transcript_id "unassigned_transcript_3"; db_xref "GeneID:88182597"; gbkey "tRNA"; locus_tag "CNBG_9339"; note "tRNA-Gly CNBG_9339"; product "tRNA-Gly"; pseudo "true"; transcript_biotype "pseudogenic_tRNA"; 
+NC_086139.1	RefSeq	exon	782456	782491	.	+	.	gene_id "CNBG_9339"; transcript_id "unassigned_transcript_3"; db_xref "GeneID:88182597"; locus_tag "CNBG_9339"; note "tRNA-Gly CNBG_9339"; product "tRNA-Gly"; pseudo "true"; transcript_biotype "pseudogenic_tRNA"; exon_number "1"; 
+NC_086139.1	RefSeq	exon	782533	782567	.	+	.	gene_id "CNBG_9339"; transcript_id "unassigned_transcript_3"; db_xref "GeneID:88182597"; locus_tag "CNBG_9339"; note "tRNA-Gly CNBG_9339"; product "tRNA-Gly"; pseudo "true"; transcript_biotype "pseudogenic_tRNA"; exon_number "2"; 

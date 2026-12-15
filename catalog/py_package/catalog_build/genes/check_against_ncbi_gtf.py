@@ -35,11 +35,13 @@ from .ncbi_gff3 import (
     Gene,
     Header,
     Location,
+    Span,
     Transcript,
     one_cds_pair,
     one_value,
     read_header_line,
     read_ncbi_gff3,
+    span,
 )
 
 # `gene_id "PF3D7_1133400"; db_xref "GeneID:810891";`
@@ -177,22 +179,18 @@ def _gtf_facts(gene: GtfGene) -> Dict[str, object]:
     }
 
 
-def _key(location: Location) -> Tuple[str, int, int, str]:
-    return (location.seq_name, location.start, location.end, location.strand)
-
-
 # NCBI's GTF numbers the transcripts that have neither a transcript_id nor an
 # orig_transcript_id in the GFF3.
 _UNASSIGNED = re.compile(r"^unassigned_transcript_\d+$")
 
-TranscriptRecord = Tuple[str, Optional[Tuple[str, int, int, str]], str, str, str]
+TranscriptRecord = Tuple[str, Optional[Span], str, str, str]
 
 
 def _record(t: Union[Transcript, GtfTranscript]) -> TranscriptRecord:
     """A transcript's biotype, location, protein and products, as one unit."""
     return (
         t.biotype or "",
-        _key(t.location) if t.location else None,
+        span(t.location) if t.location else None,
         t.protein_accession or "",
         t.transcript_product or "",
         t.protein_product or "",
@@ -256,11 +254,11 @@ def compare(genes: List[Gene], gtf_genes: List[GtfGene]) -> Dict[str, List[str]]
     """Each kind of difference, with the genes that have it."""
     differences: Dict[str, List[str]] = defaultdict(list)
     # Genes are paired by location; genes at the same location pair in order.
-    by_location: Dict[Tuple[str, int, int, str], List[GtfGene]] = defaultdict(list)
+    by_location: Dict[Span, List[GtfGene]] = defaultdict(list)
     for gtf_gene in gtf_genes:
-        by_location[_key(gtf_gene.location)].append(gtf_gene)
+        by_location[span(gtf_gene.location)].append(gtf_gene)
     for gene in genes:
-        candidates = by_location.get(_key(gene.location))
+        candidates = by_location.get(span(gene.location))
         if not candidates:
             differences["only in the GFF3"].append(gene.label)
             continue

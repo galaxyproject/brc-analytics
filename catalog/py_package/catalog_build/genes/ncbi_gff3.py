@@ -7,6 +7,7 @@ beside this file.
 
 import datetime
 import re
+import sys
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import unquote
@@ -15,35 +16,82 @@ GENE_TYPES = {"gene", "pseudogene"}
 
 # Rows skipped when they have no parent: the types seen in catalog files that
 # aren't gene, transcript, exon or CDS records. Any other top-level row rejects
-# the file, so a transcript or CDS outside a gene can't be dropped.
+# the file, so a transcript or CDS outside a gene can't be dropped. The type is
+# compared as written: T. vaginalis's file has `terminal%2Cinverted`.
 OTHER_TOP_LEVEL_TYPES = {
     "binding_site",
+    "biological_region",
+    "cDNA_match",
+    "centromere",
+    "D_loop",
     "direct_repeat",
+    "enhancer",
     "five_prime_UTR",
     "gap",
     "intron",
+    "inverted_repeat",
+    "long_terminal_repeat",
+    "match",
+    "microsatellite",
     "minus_10_signal",
     "minus_35_signal",
+    "mobile_genetic_element",
     "operon",
+    "origin_of_replication",
     "polyA_signal_sequence",
     "polyA_site",
+    "promoter",
     "protein_binding_site",
     "region",
+    "regulatory_region",
     "repeat_region",
     "ribosome_entry_site",
     "riboswitch",
     "sequence_alteration",
     "sequence_difference",
     "sequence_feature",
+    "sequence_secondary_structure",
     "sequence_uncertainty",
     "stem_loop",
+    "STS",
+    "tandem_repeat",
+    "telomere",
+    "terminal%2Cinverted",
     "terminator",
     "three_prime_UTR",
 }
 
-# Rows read as a gene's transcripts: the types 3D7's genes have. Any other row
-# straight under a gene, but a CDS, rejects the file (spec: "Cases we reject").
-TRANSCRIPT_TYPES = {"mRNA", "transcript", "ncRNA", "tRNA", "rRNA", "snRNA", "snoRNA"}
+# Rows read as a gene's transcripts: the types seen under genes in catalog
+# files. Any other row straight under a gene, but a CDS or one of
+# GENE_PART_TYPES, rejects the file (spec: "Cases we reject").
+TRANSCRIPT_TYPES = {
+    "RNase_MRP_RNA",
+    "RNase_P_RNA",
+    "SRP_RNA",
+    "Y_RNA",
+    "antisense_RNA",
+    "guide_RNA",
+    "lnc_RNA",
+    "lncRNA",
+    "mRNA",
+    "miRNA",
+    "ncRNA",
+    "piRNA",
+    "pseudogenic_rRNA",
+    "pseudogenic_tRNA",
+    "rRNA",
+    "scRNA",
+    "scaRNA",
+    "snRNA",
+    "snoRNA",
+    "telomerase_RNA",
+    "tRNA",
+    "transcript",
+}
+
+# Rows straight under a gene that aren't read, as NCBI's GTF has none of them;
+# _check_gene_parts checks them.
+GENE_PART_TYPES = {"exon", "intron"}
 
 # `#!annotation-source Community Annotation GCF_000002765.6-RS_2026_09`
 _ANNOTATION_SOURCE = re.compile(
@@ -192,6 +240,46 @@ def _is_inside(location: Location, gene: Gene) -> bool:
     )
 
 
+# A row's sequence, start, end and strand, to compare two rows' places.
+Span = Tuple[str, int, int, str]
+
+
+def span(location: Location) -> Span:
+    """Where a row is, as a key: its sequence, start, end and strand."""
+    return (location.seq_name, location.start, location.end, location.strand)
+
+
+def _check_gene_parts(
+    gene: Gene,
+    parts: Dict[str, List[Location]],
+    exon_spans: Set[Span],
+) -> None:
+    """Check the exon and intron rows straight under a gene (GENE_PART_TYPES).
+
+    Raises:
+        ValueError: A row lies outside the gene; or an exon row is no exon of
+            the gene's transcripts; or the gene has exon rows, no transcript,
+            and isn't a pseudogene with no CDS rows.
+    """
+    for row_type, locations in parts.items():
+        if not all(_is_inside(location, gene) for location in locations):
+            raise ValueError(f"A {row_type} row is outside its gene {gene.row_id}")
+    exons = parts.get("exon", [])
+    if not exons:
+        return
+    if gene.transcripts:
+        if any(span(exon) not in exon_spans for exon in exons):
+            raise ValueError(
+                f"Gene {gene.row_id} has an exon row straight under it that is"
+                " none of its transcripts' exons"
+            )
+    elif gene.biotype != "pseudogene" or gene.coding_sequences:
+        raise ValueError(
+            f"Gene {gene.row_id} has an exon row straight under it, no transcript,"
+            " and isn't a pseudogene without CDS rows"
+        )
+
+
 def read_header_line(line: str, header: Header) -> None:
     """Read one `#!` line, as NCBI's GFF3 and GTF both write them, into header."""
     key, _, value = line[2:].partition(" ")
@@ -255,6 +343,8 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     # Keyed by GFF3 row ID.
     genes: Dict[str, Gene] = {}
     transcripts: Dict[str, Transcript] = {}
+    # Each transcript's gene, by row ID.
+    transcript_genes: Dict[str, str] = {}
     # The type of every row ID read so far, so a row (besides a gene) before its
     # parent, or under one that isn't a gene or transcript, is caught.
     row_types: Dict[str, str] = {}
@@ -268,6 +358,11 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     gene_cds_locations: Dict[str, List[Location]] = {}
     # The locus tag and location of each skipped sequence_feature with a locus tag.
     features: List[Tuple[str, Location]] = []
+    # Where the exon rows of each gene's transcripts are, by gene row ID, and
+    # the rows of GENE_PART_TYPES straight under each gene, by type, which
+    # those are checked against.
+    transcript_exons: Dict[str, Set[Span]] = {}
+    gene_parts: Dict[str, Dict[str, List[Location]]] = {}
 
     for raw in lines:
         line = raw.rstrip("\n")
@@ -280,6 +375,8 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         if len(columns) != 9:
             raise ValueError(f"A row without 9 columns: {line}")
         seq_name, _, row_type, start, end, _, strand, _, attribute_text = columns
+        # One string per sequence name, not one per row, as spans keep them.
+        seq_name = sys.intern(seq_name)
         if strand not in ("+", "-"):
             raise ValueError(f"A row whose strand isn't + or -: {line}")
         attributes = _parse_attributes(attribute_text)
@@ -315,7 +412,10 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         parents = attributes.get("Parent", [])
         if not parents:
             if row_type not in OTHER_TOP_LEVEL_TYPES:
-                raise ValueError(f"A {row_type} row has no gene parent: {line}")
+                raise ValueError(
+                    f"A {row_type} row has no gene parent, and {row_type} isn't a"
+                    f" top-level type the reader skips (spec section 2, step 8): {line}"
+                )
             if row_type == "sequence_feature":
                 locus_tag = one_value(attributes, "locus_tag")
                 if locus_tag is not None:
@@ -329,6 +429,11 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         for parent in parents:
             if parent in genes:
                 gene = genes[parent]
+                if row_type in GENE_PART_TYPES:
+                    gene_parts.setdefault(parent, {}).setdefault(row_type, []).append(
+                        location
+                    )
+                    continue
                 if row_type != "CDS" and row_type not in TRANSCRIPT_TYPES:
                     raise ValueError(
                         f"Gene {parent} has a {row_type} row straight under it"
@@ -352,6 +457,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                     orig_transcript_id=one_value(attributes, "orig_transcript_id"),
                 )
                 gene.transcripts.append(transcripts[row_id])
+                transcript_genes[row_id] = parent
             elif parent not in transcripts:
                 raise ValueError(
                     f"A {row_type} row is under {row_types[parent]} {parent},"
@@ -359,7 +465,11 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 )
             elif row_type == "CDS":
                 cds.setdefault(parent, set()).add(_cds_pair(attributes))
-            elif row_type != "exon":
+            elif row_type == "exon":
+                transcript_exons.setdefault(transcript_genes[parent], set()).add(
+                    span(location)
+                )
+            else:
                 raise ValueError(
                     f"Transcript {parent} has a row of type {row_type} under it"
                 )
@@ -383,6 +493,10 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
             CodingSequence(row_id, *one_cds_pair(f"CDS {row_id}", pairs))
             for row_id, pairs in by_cds.items()
         ]
+    for gene_row_id, parts in gene_parts.items():
+        _check_gene_parts(
+            genes[gene_row_id], parts, transcript_exons.get(gene_row_id, set())
+        )
     for gene in genes.values():
         if not (
             gene.transcripts

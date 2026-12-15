@@ -1,0 +1,21 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM14646v1
+#!genome-build-accession NCBI_Assembly:GCF_000146465.1
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_000146465.1_ASM14646v1_genomic.gff.gz
+NC_014416.1	RefSeq	gene	81136	81521	.	-	.	ID=gene-Eint_020720;Dbxref=GeneID:9698707;Name=Eint_020720;end_range=81521,.;gbkey=Gene;gene_biotype=protein_coding;locus_tag=Eint_020720;partial=true;start_range=.,81136
+NC_014416.1	RefSeq	mRNA	81136	81521	.	-	.	ID=rna-XM_003072385.1;Parent=gene-Eint_020720;Dbxref=GeneID:9698707,Genbank:XM_003072385.1;Name=XM_003072385.1;end_range=81521,.;gbkey=mRNA;locus_tag=Eint_020720;orig_protein_id=gb|ADM11071||gnl|ubcbot|Eint_020720;orig_transcript_id=gnl|ubcbot|Eint_mrna020720;partial=true;product=40S ribosomal protein S17;start_range=.,81136;transcript_id=XM_003072385.1
+NC_014416.1	RefSeq	exon	81519	81521	.	-	.	ID=exon-XM_003072385.1-1;Parent=rna-XM_003072385.1;Dbxref=GeneID:9698707,Genbank:XM_003072385.1;end_range=81521,.;gbkey=mRNA;locus_tag=Eint_020720;orig_protein_id=gb|ADM11071||gnl|ubcbot|Eint_020720;orig_transcript_id=gnl|ubcbot|Eint_mrna020720;partial=true;product=40S ribosomal protein S17;transcript_id=XM_003072385.1
+NC_014416.1	RefSeq	exon	81136	81495	.	-	.	ID=exon-XM_003072385.1-2;Parent=rna-XM_003072385.1;Dbxref=GeneID:9698707,Genbank:XM_003072385.1;gbkey=mRNA;locus_tag=Eint_020720;orig_protein_id=gb|ADM11071||gnl|ubcbot|Eint_020720;orig_transcript_id=gnl|ubcbot|Eint_mrna020720;partial=true;product=40S ribosomal protein S17;start_range=.,81136;transcript_id=XM_003072385.1
+NC_014416.1	RefSeq	CDS	81519	81521	.	-	0	ID=cds-XP_003072431.1;Parent=rna-XM_003072385.1;Dbxref=GeneID:9698707,Genbank:XP_003072431.1;Name=XP_003072431.1;Note=similar to ECU02_0770;gbkey=CDS;locus_tag=Eint_020720;orig_transcript_id=gnl|ubcbot|Eint_mrna020720;product=40S ribosomal protein S17;protein_id=XP_003072431.1
+NC_014416.1	RefSeq	CDS	81136	81495	.	-	0	ID=cds-XP_003072431.1;Parent=rna-XM_003072385.1;Dbxref=GeneID:9698707,Genbank:XP_003072431.1;Name=XP_003072431.1;Note=similar to ECU02_0770;gbkey=CDS;locus_tag=Eint_020720;orig_transcript_id=gnl|ubcbot|Eint_mrna020720;product=40S ribosomal protein S17;protein_id=XP_003072431.1
+NC_014416.1	RefSeq	exon	81136	81495	.	-	.	ID=id-Eint_020720-2;Parent=gene-Eint_020720;Dbxref=GeneID:9698707;exon_number=2;gbkey=exon;locus_tag=Eint_020720;number=2;partial=true;start_range=.,81136
+NC_014416.1	RefSeq	exon	81519	81521	.	-	.	ID=id-Eint_020720-1;Parent=gene-Eint_020720;Dbxref=GeneID:9698707;end_range=81521,.;exon_number=1;gbkey=exon;locus_tag=Eint_020720;number=1;partial=true
+NC_014421.1	RefSeq	gene	77908	78148	.	-	.	ID=gene-Eint_070615;Dbxref=GeneID:20314059;Name=Eint_070615;gbkey=Gene;gene_biotype=RNase_P_RNA;locus_tag=Eint_070615
+NC_014421.1	RefSeq	RNase_P_RNA	77908	78148	.	-	.	ID=rna-XR_002670145.1;Parent=gene-Eint_070615;Dbxref=GeneID:20314059,Genbank:XR_002670145.1;Name=XR_002670145.1;Note=expressed;gbkey=ncRNA;locus_tag=Eint_070615;orig_transcript_id=gnl|WGS:|mrna.Eint_070615-RA;product=RNA component of RNase P;transcript_id=XR_002670145.1
+NC_014421.1	RefSeq	exon	77908	78148	.	-	.	ID=exon-XR_002670145.1-1;Parent=rna-XR_002670145.1;Dbxref=GeneID:20314059,Genbank:XR_002670145.1;Note=expressed;gbkey=ncRNA;locus_tag=Eint_070615;orig_transcript_id=gnl|WGS:|mrna.Eint_070615-RA;product=RNA component of RNase P;transcript_id=XR_002670145.1
+NC_014425.1	RefSeq	gene	89850	90010	.	-	.	ID=gene-Eint_110745;Dbxref=GeneID:20314109;Name=Eint_110745;gbkey=Gene;gene_biotype=RNase_MRP_RNA;locus_tag=Eint_110745
+NC_014425.1	RefSeq	RNase_MRP_RNA	89850	90010	.	-	.	ID=rna-XR_002670155.1;Parent=gene-Eint_110745;Dbxref=GeneID:20314109,Genbank:XR_002670155.1;Name=XR_002670155.1;Note=expressed;gbkey=ncRNA;locus_tag=Eint_110745;orig_transcript_id=gnl|WGS:|mrna.Eint_110745-RA;product=RNA component of of RNase MRP;transcript_id=XR_002670155.1
+NC_014425.1	RefSeq	exon	89850	90010	.	-	.	ID=exon-XR_002670155.1-1;Parent=rna-XR_002670155.1;Dbxref=GeneID:20314109,Genbank:XR_002670155.1;Note=expressed;gbkey=ncRNA;locus_tag=Eint_110745;orig_transcript_id=gnl|WGS:|mrna.Eint_110745-RA;product=RNA component of of RNase MRP;transcript_id=XR_002670155.1

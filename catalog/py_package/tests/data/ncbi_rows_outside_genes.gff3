@@ -32,3 +32,33 @@ AL590451.2	EMBL	gap	132591	133390	.	+	.	ID=id-AL590451.2:132591..133390;estimate
 AL590443.1	EMBL	sequence_uncertainty	92471	92818	.	-	.	ID=id-AL590443.1:92471..92818;Note=No homology%2C frame of 03_0700%2C gene found by Glimmer [Shorter 74 223 99]%2C rejected by annotation;gbkey=unsure
 # GCF_000007045.1_ASM704v1_genomic.gff.gz
 NC_003098.1	cmsearch	binding_site	960404	960621	.	+	.	ID=id-NC_003098.1:960404..960621;Dbxref=RFAM:RF00230;Note=T-box leader;bound_moiety=tRNA;gbkey=misc_binding;inference=COORDINATES: profile:INFERNAL:1.1.5
+# GCF_016699485.2_bGalGal1.mat.broiler.GRCg7b_genomic.gff.gz
+NC_053523.1	RefSeq	D_loop	15554	16784	.	+	.	ID=id-NC_053523.1:15554..16784;gbkey=D-loop
+NC_052532.1	RefSeq	match	22312420	22324229	11810	+	.	ID=bde2d4e9-d757-4ddf-8fdb-e27b82a4e929;Target=NG_042127.4 1 11810 -;assembly_bases_aln=11810;assembly_bases_seq=11810;bit_score=21980.3;blast_aligner=1;blast_score=11810;common_component=0;e_value=0;filter_score=0;for_remapping=2;gap_count=0;hsp_percent_coverage=100;matchable_bases=11810;matched_bases=11810;num_ident=11810;num_mismatch=0;pct_coverage=100;pct_coverage_hiqual=100;pct_identity_gap=100;pct_identity_gapopen_only=100;pct_identity_ungap=100;rank=1;weighted_identity=1
+# GCF_000226545.1_ASM22654v1_genomic.gff.gz
+NW_001914857.1	RefSeq	STS	249812	249841	.	+	.	ID=id-PODANS_6_4250;Dbxref=GeneID:6194326;Note=microsatellite IPH12;gbkey=STS;locus_tag=PODANS_6_4250
+# GCF_000499545.2_ETH001_genomic.gff.gz
+NC_004823.1	RefSeq	biological_region	34722	34750	.	+	.	ID=id-NC_004823.1:34722..34750;Name=loop sequence;Note=tip of inverted repeats;gbkey=Region
+# GCF_002999335.1_CcayRef3_genomic.gff.gz
+NW_020312036.1	RefSeq	cDNA_match	968531	970290	.	+	.	ID=45e97ffc-e407-43d7-b3db-8eae46ba10d4;Target=XM_026336969.1 1 1760 +;for_remapping=2;gap_count=1;num_ident=4803;num_mismatch=0;pct_coverage=100;pct_coverage_hiqual=100;pct_identity_gap=99.9792;pct_identity_ungap=100;rank=1
+# GCF_000146045.2_R64_genomic.gff.gz
+NC_001133.9	RefSeq	centromere	151465	151582	.	+	.	ID=id-NC_001133.9:151465..151582;Dbxref=SGD:S000006463;Note=CEN1%3B Chromosome I centromere;gbkey=centromere
+NC_001133.9	RefSeq	regulatory_region	67825	67836	.	-	.	ID=id-NC_001133.9:67825..67836;Note=Upstream open reading frame (uORF) in 5' untranslated region of CLN3 gene%2C regulate translation;gbkey=regulatory;regulatory_class=other
+# GCF_000001635.27_GRCm39_genomic.gff.gz
+NC_000079.7	Curated Genomic	enhancer	19484671	19484978	.	-	.	ID=id-NC_000079.7:19484671..19484978;Note=gamma 2 enhancer;gbkey=regulatory;regulatory_class=enhancer
+# GCF_003054445.1_ASM305444v1_genomic.gff.gz
+NC_042506.1	RefSeq	inverted_repeat	1472869	1482405	.	+	.	ID=id-NC_042506.1:1472869..1482405;Note=IRL1;gbkey=repeat_region;rpt_type=inverted
+NC_042507.1	RefSeq	tandem_repeat	2609418	2609477	.	+	.	ID=id-NC_042507.1:2609418..2609477;Note=tandem repeat;gbkey=repeat_region;rpt_type=tandem
+NC_042507.1	RefSeq	telomere	1	269	.	+	.	ID=id-NC_042507.1:1..269;gbkey=telomere
+# GCF_000002515.2_ASM251v1_genomic.gff.gz
+NC_006037.1	RefSeq	long_terminal_repeat	8591	8991	.	+	.	ID=id-NC_006037.1:8591..8991;gbkey=repeat_region;rpt_type=long_terminal_repeat
+NC_006037.1	RefSeq	mobile_genetic_element	9115	9552	.	+	.	ID=id-NC_006037.1:9115..9552;gbkey=mobile_element;mobile_element_type=retrotransposon
+NC_006077.1	RefSeq	promoter	2060	2069	.	+	.	ID=id-NC_006077.1:2060..2069;Note=consensus promoter;gbkey=regulatory;regulatory_class=promoter
+# GCF_000006515.1_JCVI_cmg_v1.0_genomic.gff.gz
+NW_002196589.1	RefSeq	microsatellite	3402	3493	.	+	.	ID=id-NW_002196589.1:3402..3493;gbkey=repeat_region;rpt_type=tandem;rpt_unit_seq=tataa;satellite=microsatellite
+# GCF_002079055.1_ASM207905v1_genomic.gff.gz
+NC_018044.1	RefSeq	origin_of_replication	19666	19933	.	-	.	ID=id-NC_018044.1:19666..19933;Note=ori3%3B replication origin-like;gbkey=rep_origin
+# GCF_000004695.1_dicty_2.7_genomic.gff.gz
+NC_000895.1	RefSeq	sequence_secondary_structure	22262	22323	.	+	.	ID=id-NC_000895.1:22262..22323;Note=tRNA like structure sequence;gbkey=misc_structure
+# GCF_026262505.1_NYU_TvagG3_2_genomic.gff.gz
+NC_067203.1	RefSeq	terminal%2Cinverted	478584	478611	.	-	.	ID=id-NC_067203.1:478584..478611;Note=terminal inverted repeat of Mariner transposon ID:TVAGG3_0902110;gbkey=repeat_region;rpt_type=terminal%2Cinverted

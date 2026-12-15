@@ -27,13 +27,18 @@ READABLE_CASES = [
     "pfalciparum_3d7_three_transcripts",
     "pfalciparum_3d7_transcripts_differ",
     "aedes_genes_sharing_a_name",
+    "ccayetanensis_pseudogene_exons",
+    "cdeuterogattii_rnas",
+    "eintestinalis_exons_beside_an_mrna",
     "metapneumovirus_two_proteins",
     "paeruginosa_empty_pseudogene",
     "povale_gene_in_several_rows",
     "pvivax_p01_cds_under_a_gene",
     "pvivax_p01_centromere",
+    "scerevisiae_small_rnas",
     "streptobacillus_rows_outside_genes",
     "vitrella_genes_sharing_a_locus_tag",
+    "ylipolytica_introns_under_a_gene",
 ]
 
 
