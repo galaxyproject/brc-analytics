@@ -85,6 +85,16 @@ describe("parseInformativeAssemblyName", () => {
     ["NCBI's viral placeholder with a version", "ViralProj14675.1"],
     ["an accession without its version", "GCA_900093545"],
     ["an accession with its version", "GCF_000006355.2"],
+    ["a version alone", "version 1"],
+    ["a version alone with no space", "version1"],
+    ["a short version", "v1"],
+    ["a short version with a point", "v2.0"],
+    ["an upper-case short version", "V1.0"],
+    ["a short version with a minor number", "v1.1"],
+    ["a version spelled ver", "ver 2"],
+    ["a short version with an underscore", "v_1"],
+    ["a version with a hyphen", "version-1"],
+    ["a BioProject accession", "PRJEB22701"],
     ["the species name", "plasmodium vivax"],
     ["the strain", "SAL-1"],
     ["the isolate", "nb45"],
@@ -95,6 +105,15 @@ describe("parseInformativeAssemblyName", () => {
 
   test("keeps a name the lab gave", () => {
     expect(parseInformativeAssemblyName("PvT01", OTHER_NAMES)).toBe("PvT01");
+  });
+
+  test.each([
+    "Sal-1 v2",
+    "PvT01 v1.1",
+    "v1 assembly of strain X",
+    "PRJEB22701 assembly",
+  ])("keeps %j, a name with a version or a BioProject in it", (value) => {
+    expect(parseInformativeAssemblyName(value, OTHER_NAMES)).toBe(value);
   });
 });
 

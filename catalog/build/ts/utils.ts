@@ -5,7 +5,7 @@ import { type MDXRemoteSerializeResult } from "next-mdx-remote";
 import { serialize } from "next-mdx-remote/serialize";
 import YAML from "yaml";
 import { type Outbreak } from "../../../sites/brc-analytics/apis/outbreak";
-import { MISSING_VALUE_TERMS, PLACEHOLDER_ASSEMBLY_NAME } from "./constants";
+import { MISSING_VALUE_TERMS, PLACEHOLDER_ASSEMBLY_NAMES } from "./constants";
 
 const ORGANISM_PLOIDIES = Object.values(ORGANISM_PLOIDY);
 
@@ -205,7 +205,8 @@ export function listOfNonNull<T>(value: T | null): T[] {
 
 /**
  * Returns an assembly name, or null when it says nothing the assembly's other
- * names don't: an NCBI placeholder, an accession, or a repeat of another name.
+ * names don't: a placeholder (`PLACEHOLDER_ASSEMBLY_NAMES`) or a repeat of
+ * another name.
  * @param value - Assembly name as NCBI writes it.
  * @param otherNames - Names the assembly shows anyway: species, strain, isolate.
  * @returns assembly name, or null.
@@ -214,7 +215,11 @@ export function parseInformativeAssemblyName(
   value: string,
   otherNames: (string | null)[]
 ): string | null {
-  if (!value || PLACEHOLDER_ASSEMBLY_NAME.test(value)) return null;
+  if (
+    !value ||
+    PLACEHOLDER_ASSEMBLY_NAMES.some((pattern) => pattern.test(value))
+  )
+    return null;
   const lower = value.toLowerCase();
   return otherNames.some((name) => name?.toLowerCase() === lower)
     ? null

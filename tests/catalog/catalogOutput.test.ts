@@ -67,15 +67,23 @@ describe("built catalog", () => {
     expect(assembly("GCA_014843675.1").collectionLocation).toBe("China:NaBang");
   });
 
-  test("no assembly name is an NCBI placeholder or an accession", () => {
+  test("no assembly name is a placeholder, an accession, a version or a BioProject accession", () => {
+    // A copy of `PLACEHOLDER_ASSEMBLY_NAMES`, so this test checks the data
+    // independently of the rule; add any new pattern here too.
+    const patterns = [
+      /^(ASM\d+v\d+|Viral(MultiSeg)?Proj\d+|GC[AF]_\d+)(\.\d+)?$/,
+      /^v(er(sion)?)?[ ._-]?\d+([._]\d+)*$/i,
+      /^PRJ[A-Z]{2}\d+$/,
+    ];
     const placeholders = BRC_ASSEMBLIES.filter(({ assemblyName }) =>
-      /^(ASM\d+v\d+|Viral(MultiSeg)?Proj\d+|GC[AF]_\d+)(\.\d+)?$/.test(
-        assemblyName ?? ""
-      )
+      patterns.some((pattern) => pattern.test(assemblyName ?? ""))
     );
     expect(placeholders).toEqual([]);
-    // NCBI names this assembly "ViralProj14675.1".
+    // NCBI names these assemblies "ViralProj14675.1", "version 1" and
+    // "PRJEB22701".
     expect(assembly("GCF_000847565.3").assemblyName).toBeNull();
+    expect(assembly("GCA_900096505.1").assemblyName).toBeNull();
+    expect(assembly("GCA_900231805.1").assemblyName).toBeNull();
   });
 
   test("no collection location is a missing-value term", () => {
