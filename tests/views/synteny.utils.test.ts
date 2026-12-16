@@ -6,6 +6,7 @@ import {
 import {
   buildLinearSyntenyInit,
   buildSyntenyConfig,
+  loadLinearSyntenyView,
   showPair,
 } from "@brc/views/EntityView/assembly/components/Synteny/components/SyntenyView/utils";
 import {
@@ -610,6 +611,21 @@ describe("buildSyntenyConfig", () => {
     expect(init.views.map(({ tracks }) => tracks)).toEqual(
       config.assemblies.map(({ sequence }) => [sequence.trackId])
     );
+  });
+});
+
+describe("loadLinearSyntenyView", () => {
+  it("loads the linear synteny view's type before handing the app back", async () => {
+    let loaded = false;
+    const preloadSessionTypes = jest.fn(async () => {
+      loaded = true;
+    });
+    const app = { pluginManager: { preloadSessionTypes } };
+    await expect(loadLinearSyntenyView(app)).resolves.toBe(app);
+    expect(loaded).toBe(true);
+    expect(preloadSessionTypes).toHaveBeenCalledWith({
+      views: [{ type: "LinearSyntenyView" }],
+    });
   });
 });
 

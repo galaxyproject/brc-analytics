@@ -57,6 +57,15 @@ export interface JBrowseSyntenyConfig {
 }
 
 /**
+ * The slice of a newly built JBrowse app that loading a view type needs.
+ */
+export interface SyntenyApp {
+  pluginManager: {
+    preloadSessionTypes: (sessionSnapshot: unknown) => Promise<void>;
+  };
+}
+
+/**
  * The slice of a JBrowse app session that showing a pair needs.
  */
 export interface SyntenySession {

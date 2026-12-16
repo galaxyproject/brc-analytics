@@ -26,14 +26,16 @@ export type JBrowseAdapter =
       type: "Gff3TabixAdapter";
     };
 
-export interface JBrowseTrack {
+// A type, not an interface: JBrowse types its tracks as
+// Record<string, unknown>, which an interface isn't assignable to.
+export type JBrowseTrack = {
   adapter: JBrowseAdapter;
   assemblyNames: string[];
   category?: string[];
   name: string;
   trackId: string;
   type: "AlignmentsTrack" | "FeatureTrack" | "QuantitativeTrack";
-}
+};
 
 export interface JBrowseConfig {
   assembly: JBrowseAssembly;

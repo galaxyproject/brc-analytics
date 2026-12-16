@@ -6,7 +6,8 @@ import {
 import { render } from "@testing-library/react";
 import { type JSX, StrictMode } from "react";
 
-const mockCreateViewState = jest.fn();
+const mockCreateViewStateAsync = jest.fn();
+const mockUseCreateViewState = jest.fn();
 
 // JBrowse exports only ESM, which Jest can't resolve, so the mock is
 // virtual; the wrapper's own calls are what's under test.
@@ -14,8 +15,10 @@ jest.mock(
   "@jbrowse/react-app2",
   () => ({
     JBrowseApp: (): JSX.Element => <div data-testid="synteny-app" />,
-    createViewState: (...args: unknown[]): unknown =>
-      mockCreateViewState(...args),
+    createViewStateAsync: (...args: unknown[]): unknown =>
+      mockCreateViewStateAsync(...args),
+    useCreateViewState: (...args: unknown[]): unknown =>
+      mockUseCreateViewState(...args),
   }),
   { virtual: true }
 );
@@ -63,16 +66,28 @@ let session: ReturnType<typeof fakeSession>;
 
 beforeEach(() => {
   session = fakeSession();
-  mockCreateViewState.mockReset();
-  mockCreateViewState.mockImplementation(() => ({ session }));
+  // The same app on every render, as the hook keeps it for the mount.
+  const viewState = { session };
+  mockCreateViewStateAsync.mockReset();
+  mockUseCreateViewState.mockReset();
+  mockUseCreateViewState.mockImplementation(() => viewState);
 });
 
 describe("SyntenyView", () => {
-  it("builds the app from the comparison's config, reading the given PAF", () => {
+  it("builds the app from the comparison's config, reading the given PAF", async () => {
+    const preloadSessionTypes = jest.fn().mockResolvedValue(undefined);
+    mockCreateViewStateAsync.mockResolvedValue({
+      pluginManager: { preloadSessionTypes },
+    });
     renderView(undefined);
-    const [{ config }] = mockCreateViewState.mock.calls[0];
+    const [create] = mockUseCreateViewState.mock.calls[0];
+    await create();
+    const [{ config }] = mockCreateViewStateAsync.mock.calls[0];
     expect(config.tracks[0].adapter.pafLocation.uri).toBe("blob:x");
     expect(config.defaultSession.views[0].type).toBe("DotplotView");
+    expect(preloadSessionTypes).toHaveBeenCalledWith({
+      views: [{ type: "LinearSyntenyView" }],
+    });
   });
 
   it("keeps to the dotplot until there's a pair", () => {

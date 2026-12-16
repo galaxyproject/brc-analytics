@@ -11,6 +11,7 @@ import {
   type JBrowseSyntenyConfig,
   type JBrowseSyntenyTrack,
   type LinearSyntenyInit,
+  type SyntenyApp,
   type SyntenySession,
 } from "./types";
 
@@ -81,6 +82,23 @@ export function buildLinearSyntenyInit(
       tracks: [buildAssembly(accession).sequence.trackId],
     })),
   };
+}
+
+/**
+ * Load the linear synteny view's type into a newly built app. JBrowse loads
+ * view types lazily and won't add a view whose type hasn't loaded, so this
+ * lets showPair add the view at once: a pair chosen while it was still
+ * loading would otherwise open a second one.
+ * @param app - The app, as built.
+ * @returns The same app, once the type has loaded.
+ */
+export async function loadLinearSyntenyView<T extends SyntenyApp>(
+  app: T
+): Promise<T> {
+  await app.pluginManager.preloadSessionTypes({
+    views: [{ type: "LinearSyntenyView" }],
+  });
+  return app;
 }
 
 /**

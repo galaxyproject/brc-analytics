@@ -1,9 +1,18 @@
 import { type SequencePair } from "@brc/views/EntityView/assembly/components/Synteny/types";
-import { createViewState, JBrowseApp } from "@jbrowse/react-app2";
-import { type JSX, useEffect, useRef, useState } from "react";
+import {
+  createViewStateAsync,
+  JBrowseApp,
+  useCreateViewState,
+} from "@jbrowse/react-app2";
+import { type JSX, useEffect, useRef } from "react";
 import { ViewerBox } from "./syntenyView.styles";
 import { type Props, type SyntenySession } from "./types";
-import { buildLinearSyntenyInit, buildSyntenyConfig, showPair } from "./utils";
+import {
+  buildLinearSyntenyInit,
+  buildSyntenyConfig,
+  loadLinearSyntenyView,
+  showPair,
+} from "./utils";
 
 /**
  * JBrowse 2 showing one comparison of two assemblies in one app: a
@@ -14,22 +23,27 @@ import { buildLinearSyntenyInit, buildSyntenyConfig, showPair } from "./utils";
  * @param props.comparison - The comparison.
  * @param props.pafLocation - Where JBrowse reads the PAF.
  * @param props.pair - The sequence pair for the linear synteny view, if any.
- * @returns The JBrowse app.
+ * @returns The JBrowse app, or an empty box while it's built.
  */
 export const SyntenyView = ({
   comparison,
   pafLocation,
   pair,
 }: Props): JSX.Element => {
-  // Built once: a new comparison remounts this with a new key.
-  const [viewState] = useState(() =>
-    createViewState({ config: buildSyntenyConfig(comparison, pafLocation) })
+  // Built once, and asynchronously: JBrowse loads the dotplot's and the
+  // linear synteny view's types lazily, and both are loaded before the app
+  // shows. A new comparison remounts this with a new key, so the config is
+  // built only then.
+  const viewState = useCreateViewState(() =>
+    createViewStateAsync({
+      config: buildSyntenyConfig(comparison, pafLocation),
+    }).then(loadLinearSyntenyView)
   );
   // The pair last shown, so StrictMode's second effect doesn't set the same
   // pair again while JBrowse is still opening it.
   const shown = useRef<SequencePair>(undefined);
   useEffect(() => {
-    if (!pair || pair === shown.current) return;
+    if (!viewState || !pair || pair === shown.current) return;
     shown.current = pair;
     // JBrowse's session type is derived from its state tree; this is the
     // slice of it that showPair uses.
@@ -37,8 +51,6 @@ export const SyntenyView = ({
     showPair(session, buildLinearSyntenyInit(comparison, pair));
   }, [comparison, pair, viewState]);
   return (
-    <ViewerBox>
-      <JBrowseApp viewState={viewState} />
-    </ViewerBox>
+    <ViewerBox>{viewState && <JBrowseApp viewState={viewState} />}</ViewerBox>
   );
 };
