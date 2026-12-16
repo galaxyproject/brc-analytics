@@ -1,8 +1,7 @@
+import { KeyElType } from "@databiosphere/findable-ui/lib/components/common/KeyValuePairs/components/KeyElType/keyElType";
+import { ValueElType } from "@databiosphere/findable-ui/lib/components/common/KeyValuePairs/components/ValueElType/valueElType";
 import { KeyValuePairs } from "@databiosphere/findable-ui/lib/components/common/KeyValuePairs/keyValuePairs";
-import { KeyElType } from "@repo/shared/views/EntityView/ui/KeyElType/keyElType";
-import { KeyValueElType } from "@repo/shared/views/EntityView/ui/KeyValueElType/keyValueElType";
 import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sectionTitle";
-import { ValueElType } from "@repo/shared/views/EntityView/ui/ValueElType/valueElType";
 import { Fragment, type JSX } from "react";
 import { StyledSection } from "./keyValueSection.styles";
 import type { Props } from "./types";
@@ -19,7 +18,6 @@ export const KeyValueSection = ({ title, ...props }: Props): JSX.Element => {
       <SectionTitle>{title}</SectionTitle>
       <KeyValuePairs
         KeyElType={KeyElType}
-        KeyValueElType={KeyValueElType}
         KeyValuesElType={Fragment}
         ValueElType={ValueElType}
         {...props}

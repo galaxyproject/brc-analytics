@@ -12,7 +12,7 @@ export const CARD_PROPS: CardProps = {
 };
 
 export const STACK_PROPS: StackProps = {
-  gap: 1,
+  spacing: 1,
   useFlexGap: true,
 };
 

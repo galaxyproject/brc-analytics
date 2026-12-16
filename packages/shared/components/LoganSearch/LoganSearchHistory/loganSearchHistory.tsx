@@ -7,6 +7,7 @@ import {
   Typography,
 } from "@mui/material";
 import { type JSX } from "react";
+import { StyledStack } from "./loganSearchHistory.styles";
 import { type RecentSearch } from "./recentSearches";
 
 interface LoganSearchHistoryProps {
@@ -66,20 +67,14 @@ export const LoganSearchHistory = ({
   return (
     <Card component="section" sx={{ mt: 2 }}>
       <CardContent>
-        <Stack
-          alignItems="baseline"
-          direction="row"
-          flexWrap="wrap"
-          gap={2}
-          justifyContent="space-between"
-        >
+        <StyledStack direction="row" spacing={2} useFlexGap>
           <Typography component="h2" variant="h6">
             Recent searches
           </Typography>
           <Button onClick={onClear} size="small" variant="text">
             Clear
           </Button>
-        </Stack>
+        </StyledStack>
         <Typography color="textSecondary" gutterBottom variant="body2">
           Kept in this browser only. A job&apos;s results stay reachable for as
           long as Galaxy keeps the job.

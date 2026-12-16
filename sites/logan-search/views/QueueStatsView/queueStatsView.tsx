@@ -6,7 +6,6 @@ import {
 import {
   Card,
   CardContent,
-  Stack,
   Table,
   TableBody,
   TableCell,
@@ -32,7 +31,7 @@ import {
   type QueueRange,
   timeBuckets,
 } from "./queueStats";
-import { ChartBox, StatGrid } from "./queueStatsView.styles";
+import { ChartBox, StatGrid, StyledStack } from "./queueStatsView.styles";
 
 // The backend keeps the history for five minutes; asking more often would
 // read the same answer.
@@ -278,14 +277,7 @@ export const QueueStatsView = (): JSX.Element => {
           </Card>
           <Card>
             <CardContent>
-              <Stack
-                alignItems="center"
-                direction="row"
-                flexWrap="wrap"
-                gap={1}
-                justifyContent="space-between"
-                mb={1}
-              >
+              <StyledStack direction="row" spacing={1} useFlexGap>
                 <Typography variant="subtitle1">
                   {range === null ? "Recent hours" : `Last ${range} hours`}
                 </Typography>
@@ -304,7 +296,7 @@ export const QueueStatsView = (): JSX.Element => {
                     </ToggleButton>
                   ))}
                 </ToggleButtonGroup>
-              </Stack>
+              </StyledStack>
               {!history ? (
                 <Typography color="textSecondary" role="status" variant="body2">
                   {failure ? HISTORY_FAILURE_TEXT[failure] : "Loading…"}

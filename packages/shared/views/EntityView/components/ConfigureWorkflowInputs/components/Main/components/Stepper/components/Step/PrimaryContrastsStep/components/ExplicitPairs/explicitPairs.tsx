@@ -21,7 +21,7 @@ export const ExplicitPairs = ({
   if (mode !== CONTRAST_MODE.EXPLICIT) return null;
   if (factorValues.length < 2) return null;
   return (
-    <StyledStack gap={4} useFlexGap>
+    <StyledStack spacing={4} useFlexGap>
       <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_500}>
         Explicit Pair(s)
       </Typography>

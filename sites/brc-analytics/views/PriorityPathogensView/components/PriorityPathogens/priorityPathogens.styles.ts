@@ -5,6 +5,7 @@ import { Grid, Typography } from "@mui/material";
 
 export const StyledGrid = styled(Grid)`
   display: grid;
+  gap: 16px;
   grid-template-columns: 1fr;
 
   .MuiPaper-root {

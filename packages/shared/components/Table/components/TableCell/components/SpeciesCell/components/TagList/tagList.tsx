@@ -1,11 +1,12 @@
 import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import { Stack, Typography } from "@mui/material";
+import { Typography } from "@mui/material";
 import { PRIORITY_CHIP_COLOR } from "@repo/shared/components/PriorityChip/constants";
 import { PriorityChip } from "@repo/shared/components/PriorityChip/priorityChip";
 import type { Props } from "@repo/shared/components/Table/components/TableCell/components/SpeciesCell/types";
 import { Tooltip } from "@repo/shared/components/Tooltip/tooltip";
 import { Fragment, type JSX } from "react";
+import { StyledStack } from "./tagList.styles";
 
 /**
  * Renders the species cell's minor taxonomy fields as a wrapping row of chips —
@@ -21,12 +22,7 @@ export const TagList = ({
 }: Pick<Props, "tags">): JSX.Element | null => {
   if (tags.length === 0) return null;
   return (
-    <Stack
-      direction={STACK_PROPS.DIRECTION.ROW}
-      flexWrap="wrap"
-      spacing={2}
-      useFlexGap
-    >
+    <StyledStack direction={STACK_PROPS.DIRECTION.ROW} spacing={2} useFlexGap>
       {tags.map((tag) => (
         <Tooltip arrow key={tag.label} title={tag.tooltip}>
           <PriorityChip
@@ -52,6 +48,6 @@ export const TagList = ({
           />
         </Tooltip>
       ))}
-    </Stack>
+    </StyledStack>
   );
 };

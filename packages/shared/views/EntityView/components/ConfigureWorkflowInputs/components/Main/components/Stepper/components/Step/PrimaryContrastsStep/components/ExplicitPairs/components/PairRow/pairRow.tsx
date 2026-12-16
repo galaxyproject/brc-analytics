@@ -19,8 +19,8 @@ export const PairRow = ({
   const disabledA = getDisabledValues(factorValues, pairs, pairId, valueB);
   const disabledB = getDisabledValues(factorValues, pairs, pairId, valueA);
   return (
-    <Stack direction="row" gap={5} useFlexGap>
-      <StyledStack direction="row" gap={4} useFlexGap>
+    <Stack direction="row" spacing={5} useFlexGap>
+      <StyledStack direction="row" spacing={4} useFlexGap>
         <StyledSelect
           {...SELECT_PROPS}
           name="select-first-value"

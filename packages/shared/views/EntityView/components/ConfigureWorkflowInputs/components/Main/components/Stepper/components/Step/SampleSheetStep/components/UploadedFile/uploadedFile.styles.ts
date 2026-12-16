@@ -2,6 +2,7 @@ import { RoundedPaper } from "@databiosphere/findable-ui/lib/components/common/P
 import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
 import { css } from "@emotion/react";
 import styled from "@emotion/styled";
+import { Stack } from "@mui/material";
 
 export const StyledRoundedPaper = styled(RoundedPaper)<{ error?: boolean }>`
   align-items: center;
@@ -44,4 +45,13 @@ export const StyledRoundedPaper = styled(RoundedPaper)<{ error?: boolean }>`
         }
       }
     `}
+`;
+
+export const StyledRow = styled(Stack)`
+  align-items: center;
+`;
+
+export const StyledStack = styled(Stack)`
+  flex: 1;
+  min-width: 0;
 `;

@@ -51,7 +51,7 @@ export function AnalysesSection({ resource }: Props): JSX.Element {
     <AccountSection
       count={items.length}
       emptyState={
-        <Typography color="text.secondary" variant="body2">
+        <Typography color="textSecondary" variant="body2">
           Conversations with the assistant are saved here automatically while
           you are signed in.
         </Typography>

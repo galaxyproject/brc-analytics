@@ -48,7 +48,7 @@
     "validate-ga2-catalog": "./catalog/ga2/schema/scripts/validate-catalog.sh"
   },
   "dependencies": {
-    "@databiosphere/findable-ui": "^64.0.0",
+    "@databiosphere/findable-ui": "^65.0.0",
     "@emotion/react": "^11.14.0",
     "@emotion/server": "^11",
     "@emotion/styled": "^11.14.1",
@@ -56,10 +56,10 @@
     "@jbrowse/react-linear-genome-view2": "4.3.0",
     "@mdx-js/loader": "^3.0.1",
     "@mdx-js/react": "^3.0.1",
-    "@mui/icons-material": "^7.3.6",
-    "@mui/material": "^7.3.6",
+    "@mui/icons-material": "^9.6.0",
+    "@mui/material": "^9.6.0",
     "@mui/material-nextjs": "^9",
-    "@mui/utils": "^7.3.7",
+    "@mui/utils": "^9.6.0",
     "@next/mdx": "^16.4.5",
     "@observablehq/plot": "^0.6.17",
     "@sentry/nextjs": "^10.75.2",

@@ -1,7 +1,8 @@
 import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import { CircularProgress, Stack, Typography } from "@mui/material";
+import { CircularProgress, Typography } from "@mui/material";
 import { type JSX } from "react";
+import { StyledStack } from "./status.styles";
 import type { StatusProps } from "./types";
 
 /**
@@ -13,11 +14,7 @@ import type { StatusProps } from "./types";
  */
 export const Status = ({ label }: StatusProps): JSX.Element => {
   return (
-    <Stack
-      alignItems={STACK_PROPS.ALIGN_ITEMS.CENTER}
-      direction={STACK_PROPS.DIRECTION.ROW}
-      gap={2}
-    >
+    <StyledStack direction={STACK_PROPS.DIRECTION.ROW} spacing={2} useFlexGap>
       <CircularProgress aria-hidden size={20} />
       <Typography
         color={TYPOGRAPHY_PROPS.COLOR.INK_LIGHT}
@@ -25,6 +22,6 @@ export const Status = ({ label }: StatusProps): JSX.Element => {
       >
         {label}
       </Typography>
-    </Stack>
+    </StyledStack>
   );
 };

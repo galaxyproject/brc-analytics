@@ -45,7 +45,7 @@ export function FavoritesSection({ entityType }: Props): JSX.Element {
         // A failed load is not evidence the user has nothing saved -- render
         // nothing here rather than the "nothing saved" copy.
         error ? undefined : (
-          <Typography color="text.secondary" variant="body2">
+          <Typography color="textSecondary" variant="body2">
             {emptyState}
           </Typography>
         )

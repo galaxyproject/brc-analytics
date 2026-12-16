@@ -2,7 +2,7 @@ import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/st
 import { Stack } from "@mui/material";
 import { type JSX } from "react";
 import { BAR_COUNT } from "./constants";
-import { StyledBox } from "./levelCell.styles";
+import { StyledBox, StyledStack } from "./levelCell.styles";
 import type { Props } from "./types";
 
 /*
@@ -12,18 +12,13 @@ import type { Props } from "./types";
  */
 export const LevelCell = ({ filledCount, label }: Props): JSX.Element => {
   return (
-    <Stack
-      alignItems={STACK_PROPS.ALIGN_ITEMS.CENTER}
-      direction={STACK_PROPS.DIRECTION.ROW}
-      gap={1}
-      useFlexGap
-    >
-      <Stack direction={STACK_PROPS.DIRECTION.ROW} gap={0.25} useFlexGap>
+    <StyledStack direction={STACK_PROPS.DIRECTION.ROW} spacing={1} useFlexGap>
+      <Stack direction={STACK_PROPS.DIRECTION.ROW} spacing={0.25} useFlexGap>
         {Array.from({ length: BAR_COUNT }, (_, i) => (
           <StyledBox filled={i < filledCount} key={i} />
         ))}
       </Stack>
       <span>{label}</span>
-    </Stack>
+    </StyledStack>
   );
 };

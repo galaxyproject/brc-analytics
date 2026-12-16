@@ -58,7 +58,7 @@ export const DESeq2FormulaStep = ({
           onToggleCovariate={onToggleCovariate}
           selection={selection}
         />
-        <StyledStack gap={6} useFlexGap>
+        <StyledStack spacing={6} useFlexGap>
           <Alert formula={formula} />
           <Button
             {...BUTTON_PRESETS.PRIMARY_CONTAINED}
