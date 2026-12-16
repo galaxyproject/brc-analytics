@@ -1,0 +1,8 @@
+#gtf-version 2.2
+#!genome-build CC3
+#!genome-build-accession NCBI_Assembly:GCF_000182895.1
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_000182895.1_CC3_genomic.gtf.gz
+NW_003307477.1	RefSeq	gene	29645	32147	.	-	.	gene_id "CC1G_23001"; transcript_id ""; db_xref "GeneID:9378174"; gbkey "Gene"; gene_biotype "rRNA"; locus_tag "CC1G_23001"; 
+NW_003307477.1	RefSeq	transcript	29645	32147	.	-	.	gene_id "CC1G_23001"; transcript_id "gnl|WGS:AACS|mrna.CC1G_23001-RA"; db_xref "GeneID:9378174"; gbkey "rRNA"; locus_tag "CC1G_23001"; orig_transcript_id "gnl|WGS:AACS|mrna.CC1G_23001-RA"; product "rrl large subunit ribosomal RNA"; transcript_biotype "rRNA"; 
+NW_003307477.1	RefSeq	exon	29645	32147	.	-	.	gene_id "CC1G_23001"; transcript_id "gnl|WGS:AACS|mrna.CC1G_23001-RA"; db_xref "GeneID:9378174"; locus_tag "CC1G_23001"; orig_transcript_id "gnl|WGS:AACS|mrna.CC1G_23001-RA"; product "rrl large subunit ribosomal RNA"; transcript_biotype "rRNA"; exon_number "1"; 

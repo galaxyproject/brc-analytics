@@ -217,31 +217,33 @@ def _record(t: Union[Transcript, GtfTranscript]) -> TranscriptRecord:
     )
 
 
-def _gtf_name(transcript: Transcript) -> Optional[str]:
-    """The ID NCBI's GTF gives a transcript, where the GFF3 implies one.
+def _gtf_names(transcript: Transcript) -> Tuple[str, ...]:
+    """The IDs NCBI's GTF can give a transcript, where the GFF3 implies one.
 
-    Its transcript_id, else its orig_transcript_id, with a `gnl|…|` prefix
-    dropped (`gnl|ASM:GCA_000002765|mrna.PF3D7_0100500-RA` →
-    `mrna.PF3D7_0100500-RA`); else none: the GTF numbers it as
-    unassigned_transcript_N. As NCBI's GTF writer does (gene-reading-spec.md,
-    "What NCBI's writers do").
+    Its transcript_id, else its orig_transcript_id; for an ID starting `gnl|…|`,
+    both as written and without the prefix (`gnl|ASM:GCA_000002765|mrna.X-RA`,
+    `mrna.X-RA`); else none: the GTF numbers it as unassigned_transcript_N
+    (gene-reading-spec.md, section 5).
     """
     name = transcript.transcript_id or transcript.orig_transcript_id
-    if name and name.startswith("gnl|"):
-        return name.rpartition("|")[2]
-    return name
+    if not name:
+        return ()
+    if name.startswith("gnl|"):
+        return (name, name.rpartition("|")[2])
+    return (name,)
 
 
 def _transcripts_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
     """Whether each transcript has the same biotype, location, protein and
     products, and each coding sequence the same protein and product.
 
-    A transcript is matched to the GTF transcript of the ID the GFF3 implies
-    for it (_gtf_name). The ones with none are matched as a whole against the
-    GTF's unassigned_transcript_N, and so are coding sequences: the GTF writes
-    a CDS with no transcript or transcript ID as one with CDS rows and no
-    transcript row, so with no biotype, location or transcript product. Any GTF transcript left
-    over is a difference, so a transcript ID the reader drops can't pass.
+    A transcript is matched to the GTF transcript under the first of its IDs
+    (_gtf_names) the GTF has. The ones with none are matched as a whole against
+    the GTF's unassigned_transcript_N, and so are coding sequences: the GTF
+    writes a CDS with no transcript or transcript ID as one with CDS rows and no
+    transcript row, so with no biotype, location or transcript product. Any GTF
+    transcript left over is a difference, so a transcript ID the reader drops
+    can't pass, nor can a GTF with a `gnl|` ID both with and without its prefix.
     """
     named: Dict[str, Transcript] = {}
     unnamed: List[TranscriptRecord] = [
@@ -249,16 +251,16 @@ def _transcripts_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
         for c in gene.coding_sequences
     ]
     for transcript in gene.transcripts:
-        name = _gtf_name(transcript)
-        if name is None:
+        names = _gtf_names(transcript)
+        if not names:
             unnamed.append(_record(transcript))
-        elif name in named:
+            continue
+        name = next((n for n in names if n in gtf_gene.transcripts), None)
+        if name is None or name in named:
             return False
-        else:
-            named[name] = transcript
+        named[name] = transcript
     for name, transcript in named.items():
-        gtf_transcript = gtf_gene.transcripts.get(name)
-        if gtf_transcript is None or _record(gtf_transcript) != _record(transcript):
+        if _record(gtf_gene.transcripts[name]) != _record(transcript):
             return False
     rest = [i for i in gtf_gene.transcripts if i not in named]
     if not all(_UNASSIGNED.match(i) for i in rest):

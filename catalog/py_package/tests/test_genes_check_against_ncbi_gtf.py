@@ -29,6 +29,7 @@ READABLE_CASES = [
     "aedes_genes_sharing_a_name",
     "ccayetanensis_pseudogene_exons",
     "cdeuterogattii_rnas",
+    "coprinopsis_gnl_transcript_id",
     "culex_mitochondrion_rnas",
     "ecuniculi_trnas_without_genes",
     "eintestinalis_exons_beside_an_mrna",
@@ -129,17 +130,24 @@ def test_products_swapped_between_transcripts_without_ids_are_a_difference():
 
 
 @pytest.mark.parametrize(
-    "transcript_id, orig_transcript_id, gtf_name",
+    "transcript_id, orig_transcript_id, gtf_names",
     [
-        ("XM_001347979.2", None, "XM_001347979.2"),
-        (None, "gnl|ASM:GCA_000002765|mrna.PF3D7_0100500-RA", "mrna.PF3D7_0100500-RA"),
-        ("gnl|WGS:ABCD|mrna.X-RA", None, "mrna.X-RA"),
-        (None, "mrna|X-RA", "mrna|X-RA"),
-        (None, None, None),
+        ("XM_001347979.2", None, ("XM_001347979.2",)),
+        (
+            None,
+            "gnl|ASM:GCA_000002765|mrna.PF3D7_0100500-RA",
+            ("gnl|ASM:GCA_000002765|mrna.PF3D7_0100500-RA", "mrna.PF3D7_0100500-RA"),
+        ),
+        ("gnl|WGS:ABCD|mrna.X-RA", None, ("gnl|WGS:ABCD|mrna.X-RA", "mrna.X-RA")),
+        (None, "mrna|X-RA", ("mrna|X-RA",)),
+        (None, None, ()),
     ],
 )
-def test_gtf_name_drops_only_a_gnl_prefix(transcript_id, orig_transcript_id, gtf_name):
-    # As NCBI's GTF writer names transcripts (gtf_write_data.cpp).
+def test_gtf_names_give_a_gnl_id_with_and_without_its_prefix(
+    transcript_id, orig_transcript_id, gtf_names
+):
+    # NCBI's GTF writer drops the prefix (gtf_write_data.cpp), but some of
+    # NCBI's GTFs keep it (Coprinopsis cinerea GCF_000182895.1).
     transcript = Transcript(
         row_id="rna-1",
         transcript_id=transcript_id,
@@ -147,7 +155,34 @@ def test_gtf_name_drops_only_a_gnl_prefix(transcript_id, orig_transcript_id, gtf
         location=Location("NC_004325.2", 1, 2, "+"),
         orig_transcript_id=orig_transcript_id,
     )
-    assert check._gtf_name(transcript) == gtf_name
+    assert check._gtf_names(transcript) == gtf_names
+
+
+# 3D7's GTF drops the gnl| prefix of this pseudogene's transcript ID.
+DROPPED = 'transcript_id "mrna.PF3D7_0100500-RA"'
+KEPT = 'transcript_id "gnl|ASM:GCA_000002765|mrna.PF3D7_0100500-RA"'
+
+
+def _3d7_gtf_lines():
+    return (CASES / "pfalciparum_3d7.gtf").read_text(encoding="utf-8").splitlines(True)
+
+
+def _3d7_differences(gtf_lines):
+    with open(CASES / "pfalciparum_3d7.gff3", encoding="utf-8") as fh:
+        annotation = read_ncbi_gff3(fh)
+    return compare_files(annotation, read_ncbi_gtf(gtf_lines))
+
+
+def test_a_gtf_with_a_gnl_id_both_with_and_without_its_prefix_is_a_difference():
+    lines = _3d7_gtf_lines()
+    lines += [line.replace(DROPPED, KEPT) for line in lines if DROPPED in line]
+    assert _3d7_differences(lines) == {"transcripts": ["PF3D7_0100500"]}
+
+
+def test_a_gnl_id_under_neither_form_is_a_difference():
+    other = 'transcript_id "mrna.OTHER-RA"'
+    lines = [line.replace(DROPPED, other) for line in _3d7_gtf_lines()]
+    assert _3d7_differences(lines) == {"transcripts": ["PF3D7_0100500"]}
 
 
 def test_headers_naming_another_release_are_a_difference():
