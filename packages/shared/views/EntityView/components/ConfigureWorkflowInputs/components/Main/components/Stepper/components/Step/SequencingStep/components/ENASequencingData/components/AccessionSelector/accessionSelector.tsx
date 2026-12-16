@@ -68,7 +68,11 @@ export const AccessionSelector = ({
               spaces.
             </Typography>
             {status.errors?.accession && (
-              <Grid alignItems="center" columnGap={1} container direction="row">
+              <Grid
+                container
+                direction="row"
+                sx={{ alignItems: "center", columnGap: 1 }}
+              >
                 <ErrorIcon fontSize="xxsmall" />
                 {status.errors?.accession}
               </Grid>

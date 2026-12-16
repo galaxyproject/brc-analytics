@@ -1,8 +1,6 @@
-import { type GridProps } from "@mui/material";
+import { type StackProps } from "@mui/material";
 
-export const GRID_PROPS: GridProps = {
-  container: true,
-  direction: "column",
+export const STACK_PROPS: StackProps = {
   spacing: 4,
-  wrap: "nowrap",
+  useFlexGap: true,
 };

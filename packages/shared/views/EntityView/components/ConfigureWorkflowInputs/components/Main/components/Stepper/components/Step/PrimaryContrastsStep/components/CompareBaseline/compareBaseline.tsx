@@ -30,7 +30,7 @@ export const CompareBaseline = ({
   if (mode !== CONTRAST_MODE.BASELINE) return null;
   if (factorValues.length < 2) return null;
   return (
-    <StyledStack gap={5} useFlexGap>
+    <StyledStack spacing={5} useFlexGap>
       <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_500}>
         Compare Against Baseline
       </Typography>

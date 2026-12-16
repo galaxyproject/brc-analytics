@@ -5,7 +5,6 @@ import type {
   Value,
 } from "@databiosphere/findable-ui/lib/components/common/KeyValuePairs/keyValuePairs";
 import { type KeyValuePairs } from "@databiosphere/findable-ui/lib/components/common/KeyValuePairs/keyValuePairs";
-import { Stack } from "@databiosphere/findable-ui/lib/components/common/Stack/stack";
 import { Link } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
 import { type BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
 import { type NTagCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/NTagCell/nTagCell";
@@ -30,6 +29,7 @@ import { type Tooltip } from "@repo/shared/components/Tooltip/tooltip";
 import { ROUTES } from "@repo/shared/routes/constants";
 import { formatDate } from "@repo/shared/utils/date-fns/utils";
 import { type AnalysisPortals } from "@repo/shared/views/EntityView/assembly/components/Side/AnalysisPortals/analysisPortals";
+import { KeyValuesElType } from "@repo/shared/views/EntityView/ui/KeyValuesElType/keyValuesElType";
 import { type CellContext } from "@tanstack/react-table";
 import { parseISO } from "date-fns";
 import { type ComponentProps, type ReactNode } from "react";
@@ -142,7 +142,7 @@ export const buildAssemblyDetails = (
     );
   return {
     KeyElType: KeyElType,
-    KeyValuesElType: (props) => <Stack {...props} gap={4} />,
+    KeyValuesElType,
     ValueElType: ValueElType,
     keyValuePairs,
   };
@@ -379,7 +379,7 @@ export const buildOrganismDetails = (
 
   return {
     KeyElType: KeyElType,
-    KeyValuesElType: (props) => <Stack {...props} gap={4} />,
+    KeyValuesElType,
     ValueElType: ValueElType,
     keyValuePairs,
   };

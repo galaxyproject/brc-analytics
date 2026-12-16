@@ -2,15 +2,15 @@ import { REL_ATTRIBUTE } from "@databiosphere/findable-ui/lib/components/Links/c
 import { Link as DXLink } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
 import { BUTTON_PRESETS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/presets";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import { Button, Grid, Typography } from "@mui/material";
+import { Button, Grid, Stack, Typography } from "@mui/material";
 import { TYPOGRAPHY_PROPS as COMPONENT_TYPOGRAPHY_PROPS } from "@repo/shared/components/workflow/WorkflowCategory/constants";
 import { ROUTES } from "@repo/shared/routes/constants";
 import { buildConfigureWorkflowUrl } from "@repo/shared/routes/utils";
 import Link from "next/link";
 import { Fragment, type JSX } from "react";
-import { GRID_PROPS } from "./constants";
+import { STACK_PROPS } from "./constants";
 import { type Props } from "./types";
-import { StyledGrid } from "./workflow.styles";
+import { StyledStack } from "./workflow.styles";
 
 /**
  * Workflow component that displays a compatible workflow and a link to configure the workflow inputs.
@@ -27,8 +27,8 @@ export const Workflow = ({
 }: Props): JSX.Element => {
   const { iwcId, workflowDescription, workflowName } = workflow;
   return (
-    <StyledGrid {...GRID_PROPS}>
-      <Grid container direction="column" spacing={1}>
+    <StyledStack {...STACK_PROPS}>
+      <Stack spacing={1} useFlexGap>
         <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_500}>
           {workflowName}
         </Typography>
@@ -45,7 +45,7 @@ export const Workflow = ({
             </Fragment>
           )}
         </Typography>
-      </Grid>
+      </Stack>
       <Grid container spacing={1}>
         <Grid>
           <Button
@@ -63,6 +63,6 @@ export const Workflow = ({
           </Button>
         </Grid>
       </Grid>
-    </StyledGrid>
+    </StyledStack>
   );
 };

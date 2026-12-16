@@ -3,12 +3,16 @@ import { SVG_ICON_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { formatFileSize } from "@databiosphere/findable-ui/lib/utils/formatFileSize";
 import { FolderZipRounded } from "@mui/icons-material";
-import { IconButton, Stack, Typography } from "@mui/material";
+import { IconButton, Typography } from "@mui/material";
 import { DeleteIcon } from "@repo/shared/components/CustomIcon/components/DeleteIcon/deleteIcon";
 import { ScanDeleteIcon } from "@repo/shared/components/CustomIcon/components/ScanDeleteIcon/scanDeleteIcon";
 import { type JSX, type ReactNode } from "react";
 import { type Props } from "./types";
-import { StyledRoundedPaper } from "./uploadedFile.styles";
+import {
+  StyledRoundedPaper,
+  StyledRow,
+  StyledStack,
+} from "./uploadedFile.styles";
 
 export const UploadedFile = ({
   errors = [],
@@ -19,8 +23,8 @@ export const UploadedFile = ({
   return (
     <StyledRoundedPaper elevation={0} error={errors.length > 0}>
       {renderIcon(errors)}
-      <Stack flex={1} gap={1} useFlexGap sx={{ minWidth: 0 }}>
-        <Stack direction="row" gap={2} alignItems="center">
+      <StyledStack spacing={1} useFlexGap>
+        <StyledRow direction="row" spacing={2} useFlexGap>
           <Typography noWrap variant={TYPOGRAPHY_PROPS.VARIANT.BODY_500}>
             {file.name}
           </Typography>
@@ -31,14 +35,14 @@ export const UploadedFile = ({
           >
             {formatFileSize(file.size)}
           </Typography>
-        </Stack>
+        </StyledRow>
         <Typography
           color={TYPOGRAPHY_PROPS.COLOR.INK_LIGHT}
           variant={TYPOGRAPHY_PROPS.VARIANT.BODY_SMALL_400}
         >
           {renderText(errors)}
         </Typography>
-      </Stack>
+      </StyledStack>
       <IconButton
         aria-label="Remove uploaded file"
         onClick={onClear}

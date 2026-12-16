@@ -18,6 +18,7 @@ import type {
   WorkflowRunResponse,
 } from "@repo/shared/services/api-client/types";
 import { type JSX, useCallback, useEffect, useState } from "react";
+import { StyledLoadingStack } from "./accountView.styles";
 import { AnalysesSection } from "./components/AnalysesSection/analysesSection";
 import { EmptyWorkspace } from "./components/EmptyWorkspace/emptyWorkspace";
 import { FavoritesSection } from "./components/FavoritesSection/favoritesSection";
@@ -116,9 +117,9 @@ export function AccountView(): JSX.Element {
   function renderContent(): JSX.Element {
     if (!hasResolvedOnce) {
       return (
-        <Stack alignItems="center" py={4}>
+        <StyledLoadingStack>
           <CircularProgress aria-label="Loading your workspace" size={32} />
-        </Stack>
+        </StyledLoadingStack>
       );
     }
     if (isEmpty) return <EmptyWorkspace />;
@@ -176,7 +177,7 @@ export function AccountView(): JSX.Element {
               {user.name || user.preferred_username || "Your workspace"}
             </Typography>
             {user.email && (
-              <Typography color="text.secondary" variant="body2">
+              <Typography color="textSecondary" variant="body2">
                 {user.email}
               </Typography>
             )}

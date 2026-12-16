@@ -18,9 +18,9 @@ export const ClassificationValidation = ({
       <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_LARGE_500}>
         Validation Status
       </Typography>
-      <Stack gap={3} useFlexGap>
+      <Stack spacing={3} useFlexGap>
         {mapValidation(classifications).map(([isValid, label]) => (
-          <Stack key={label} direction="row" gap={1} useFlexGap>
+          <Stack key={label} direction="row" spacing={1} useFlexGap>
             {isValid ? (
               <CheckCircleRounded
                 color={SVG_ICON_PROPS.COLOR.SUCCESS}

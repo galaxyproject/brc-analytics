@@ -2,8 +2,7 @@ import { TYPOGRAPHY_PROPS as MUI_TYPOGRAPHY_PROPS } from "@databiosphere/findabl
 import { type StackProps, type TypographyProps } from "@mui/material";
 
 export const STACK_PROPS: StackProps = {
-  alignItems: "center",
-  gap: 2,
+  spacing: 2,
   useFlexGap: true,
 };
 

@@ -1,6 +1,6 @@
 import { Stack, Typography } from "@mui/material";
 import { type JSX } from "react";
-import { StyledCard } from "./accountCard.styles";
+import { StyledActions, StyledCard } from "./accountCard.styles";
 import type { Props } from "./types";
 
 /**
@@ -25,15 +25,15 @@ export function AccountCard({
           {title}
         </Typography>
         {subtitle && (
-          <Typography color="text.secondary" variant="body2">
+          <Typography color="textSecondary" variant="body2">
             {subtitle}
           </Typography>
         )}
         {children}
         {actions && (
-          <Stack direction="row" pt={1} spacing={1}>
+          <StyledActions direction="row" spacing={1}>
             {actions}
-          </Stack>
+          </StyledActions>
         )}
       </Stack>
     </StyledCard>

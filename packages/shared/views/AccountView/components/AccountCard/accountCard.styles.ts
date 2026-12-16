@@ -1,5 +1,9 @@
 import styled from "@emotion/styled";
-import { Box } from "@mui/material";
+import { Box, Stack } from "@mui/material";
+
+export const StyledActions = styled(Stack)`
+  padding-top: 4px;
+`;
 
 export const StyledCard = styled(Box)`
   border: 1px solid ${({ theme }) => theme.palette.divider};

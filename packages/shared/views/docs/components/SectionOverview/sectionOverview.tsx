@@ -31,7 +31,7 @@ export const SectionOverview = ({ overview }: Props): JSX.Element | null => {
                 </StyledTitlePanel>
               )}
               {imageSrc && (
-                <Stack gap={3} useFlexGap>
+                <Stack spacing={3} useFlexGap>
                   <CardTitle>{title}</CardTitle>
                   <Typography
                     color={TYPOGRAPHY_PROPS.COLOR.INK_LIGHT}

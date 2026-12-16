@@ -25,7 +25,7 @@ export const RadioGroup = ({
           }
           disabled={disabled}
           label={
-            <Stack gap={1} useFlexGap>
+            <Stack spacing={1} useFlexGap>
               <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_500}>
                 {option.label}
               </Typography>

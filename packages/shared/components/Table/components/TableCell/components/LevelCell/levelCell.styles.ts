@@ -1,6 +1,6 @@
 import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
 import styled from "@emotion/styled";
-import { Box } from "@mui/material";
+import { Box, Stack } from "@mui/material";
 
 export const StyledBox = styled(Box, {
   shouldForwardProp: (prop) => prop !== "filled",
@@ -10,4 +10,8 @@ export const StyledBox = styled(Box, {
   border-radius: 1px;
   height: 12px;
   width: 5px;
+`;
+
+export const StyledStack = styled(Stack)`
+  align-items: center;
 `;

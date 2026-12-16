@@ -24,7 +24,7 @@ export const PriorityPathogens = ({
 }: Props): JSX.Element => {
   const { push } = useRouter();
   return (
-    <StyledGrid container gap={4}>
+    <StyledGrid container>
       {priorityPathogens.map((priorityPathogen) => {
         const entityId = slugify(priorityPathogen.name, SLUGIFY_OPTIONS);
         return (

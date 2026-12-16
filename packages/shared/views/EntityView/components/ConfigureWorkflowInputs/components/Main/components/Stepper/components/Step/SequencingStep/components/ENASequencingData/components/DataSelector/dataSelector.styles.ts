@@ -1,7 +1,7 @@
 import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
 import { bpDown820 } from "@databiosphere/findable-ui/lib/styles/common/mixins/breakpoints";
 import styled from "@emotion/styled";
-import { Grid, Paper } from "@mui/material";
+import { Grid, Paper, Stack } from "@mui/material";
 
 export const StyledPaper = styled(Paper)`
   background-color: ${PALETTE.SMOKE_LIGHT};
@@ -18,6 +18,8 @@ export const StyledPaper = styled(Paper)`
 `;
 
 export const StyledGrid = styled(Grid)`
+  align-items: center;
+  gap: 24px;
   justify-content: center;
 
   ${bpDown820} {
@@ -35,4 +37,8 @@ export const StyledGrid = styled(Grid)`
       padding: 4px 0;
     }
   }
+`;
+
+export const StyledStack = styled(Stack)`
+  align-items: center;
 `;

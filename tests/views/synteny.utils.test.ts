@@ -6,6 +6,7 @@ import {
 import {
   buildLinearSyntenyInit,
   buildSyntenyConfig,
+  loadLinearSyntenyView,
   showPair,
 } from "@brc/views/EntityView/assembly/components/Synteny/components/SyntenyView/utils";
 import {
@@ -610,6 +611,33 @@ describe("buildSyntenyConfig", () => {
     expect(init.views.map(({ tracks }) => tracks)).toEqual(
       config.assemblies.map(({ sequence }) => [sequence.trackId])
     );
+  });
+});
+
+describe("loadLinearSyntenyView", () => {
+  it("loads the linear synteny view's type before handing the app back", async () => {
+    let finishLoading = (): void => undefined;
+    const preloadSessionTypes = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishLoading = resolve;
+        })
+    );
+    const app = { pluginManager: { preloadSessionTypes } };
+    let handedBack = false;
+    const result = loadLinearSyntenyView(app).then((loadedApp) => {
+      handedBack = true;
+      return loadedApp;
+    });
+    // Let any pending callbacks run: the app must not come back while its
+    // view type is still loading.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(handedBack).toBe(false);
+    finishLoading();
+    await expect(result).resolves.toBe(app);
+    expect(preloadSessionTypes).toHaveBeenCalledWith({
+      views: [{ type: "LinearSyntenyView" }],
+    });
   });
 });
 

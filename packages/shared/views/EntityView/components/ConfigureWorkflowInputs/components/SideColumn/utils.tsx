@@ -5,10 +5,10 @@ import {
   type KeyValuePairs,
   type Value,
 } from "@databiosphere/findable-ui/lib/components/common/KeyValuePairs/keyValuePairs";
-import { Stack } from "@databiosphere/findable-ui/lib/components/common/Stack/stack";
 import { TypographyWordBreak } from "@databiosphere/findable-ui/lib/components/common/Typography/TypographyWordBreak/TypographyWordBreak";
 import type { Workflow } from "@repo/shared/apis/workflow";
 import { type StepConfig } from "@repo/shared/views/EntityView/components/ConfigureWorkflowInputs/components/Main/components/Stepper/components/Step/types";
+import { KeyValuesElType } from "@repo/shared/views/EntityView/ui/KeyValuesElType/keyValuesElType";
 import { type ConfiguredInput } from "@repo/shared/views/WorkflowInputsView/hooks/UseConfigureInputs/types";
 import { type ComponentProps } from "react";
 
@@ -38,7 +38,7 @@ export const buildWorkflowConfiguration = (
   }
   return {
     KeyElType: KeyElType,
-    KeyValuesElType: (props) => <Stack {...props} gap={4} />,
+    KeyValuesElType,
     ValueElType: TypographyWordBreak,
     keyValuePairs,
   };
@@ -57,7 +57,7 @@ export const buildWorkflowDetails = (
   keyValuePairs.set("Description", workflow.workflowDescription);
   return {
     KeyElType: KeyElType,
-    KeyValuesElType: (props) => <Stack {...props} gap={4} />,
+    KeyValuesElType,
     ValueElType: ValueElType,
     keyValuePairs,
   };
