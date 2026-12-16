@@ -1,0 +1,16 @@
+{
+  "accession": "GCF_943734845.2",
+  "annotation_info": {
+    "name": "NCBI Anopheles funestus Annotation Release 100",
+    "provider": "NCBI RefSeq",
+    "release_date": "2022-07-14",
+    "stats": {
+      "gene_counts": {
+        "total": 14819,
+        "protein_coding": 12092,
+        "non_coding": 2280,
+        "pseudogene": 447
+      }
+    }
+  }
+}

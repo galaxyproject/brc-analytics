@@ -5,9 +5,10 @@ from NCBI's Datasets API, checked against the GFF3 (gene-reading-spec.md).
 """
 
 import datetime
+import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import requests
 
@@ -35,14 +36,37 @@ def _gene_kind(gene: Gene) -> str:
     return "pseudogene" if "pseudogene" in biotype else "non_coding"
 
 
-def submitted_annotation(
-    accession: str, report: Dict[str, Any], genes: List[Gene]
-) -> Tuple[str, datetime.date]:
-    """The provider and release date in an assembly's Datasets report.
+def _label(
+    accession: str, name: Optional[str], provider: str, annotation_source: Optional[str]
+) -> Optional[str]:
+    if name == f"Annotation submitted by {provider}":
+        return None
+    if annotation_source is not None and name in (
+        annotation_source,
+        re.sub(r"^NCBI RefSeq ", "NCBI ", annotation_source),
+    ):
+        return annotation_source
+    raise ValueError(
+        f"NCBI names {accession}'s annotation {name!r}, neither by its provider"
+        f" nor as the GFF3's #!annotation-source {annotation_source!r}"
+    )
+
+
+def report_release(
+    accession: str,
+    report: Dict[str, Any],
+    annotation_source: Optional[str],
+    genes: List[Gene],
+) -> Release:
+    """The release in an assembly's Datasets report, for a GFF3 that doesn't give it.
+
+    The report's name is "Annotation submitted by <provider>", which gives no
+    label, or the GFF3's `#!annotation-source` line, which is the label; NCBI's
+    name can leave out the line's "RefSeq" after "NCBI".
 
     Raises:
-        ValueError: The report doesn't give them, names the annotation some other
-            way than by its provider, or counts other genes than these.
+        ValueError: The report doesn't give a provider and release date, names the
+            annotation some other way, or counts other genes than these.
     """
     info = report.get("annotation_info", {})
     name, provider = info.get("name"), info.get("provider")
@@ -51,10 +75,7 @@ def submitted_annotation(
         raise ValueError(
             f"NCBI doesn't give a provider and release date for {accession}'s annotation"
         )
-    if name != f"Annotation submitted by {provider}":
-        raise ValueError(
-            f"NCBI names {accession}'s annotation {name!r}, not by its provider"
-        )
+    label = _label(accession, name, provider, annotation_source)
     counts = info.get("stats", {}).get("gene_counts", {})
     stated = Counter({kind: n for kind, n in counts.items() if kind != "total"})
     read = Counter(_gene_kind(gene) for gene in genes)
@@ -63,7 +84,7 @@ def submitted_annotation(
             f"NCBI's gene counts for {accession} aren't the GFF3's:"
             f" {dict(stated)}, not {dict(read)}"
         )
-    return provider, datetime.date.fromisoformat(date)
+    return Release(provider, label, datetime.date.fromisoformat(date))
 
 
 def check_md5(md5checksums: str, name: str, md5: str) -> None:
@@ -114,10 +135,13 @@ def find_release(
             "The GFF3 gives only part of its release"
             " (#!annotation-source, #!annotation-date)"
         )
-    provider, date = submitted_annotation(
-        accession, fetch_dataset_report(accession), annotation.genes
+    release = report_release(
+        accession,
+        fetch_dataset_report(accession),
+        header.lines.get("annotation-source"),
+        annotation.genes,
     )
     folder, slash, name = gff3.rpartition("/")
     with open_source(f"{folder}{slash}md5checksums.txt") as fh:
         check_md5(fh.read().decode("utf-8"), name, gff3_md5)
-    return Release(provider, None, date)
+    return release

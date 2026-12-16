@@ -12,7 +12,7 @@ from catalog_build.genes.ncbi_release import (
     Release,
     check_md5,
     find_release,
-    submitted_annotation,
+    report_release,
 )
 
 DATA = Path(__file__).parent / "data"
@@ -53,10 +53,97 @@ P01_COUNTS = {
 
 
 def test_p01s_provider_and_date_are_its_reports():
-    assert submitted_annotation(P01, ncbi_report(P01), genes_of(**P01_COUNTS)) == (
-        "WTSI",
-        datetime.date(2019, 8, 1),
+    genes = genes_of(**P01_COUNTS)
+    assert report_release(P01, ncbi_report(P01), None, genes) == Release(
+        "WTSI", None, datetime.date(2019, 8, 1)
     )
+
+
+AEDES = "GCF_002204515.2"
+AEDES_SOURCE = "NCBI Aedes aegypti Annotation Release 101"
+AEDES_COUNTS = {"protein_coding": 14626, "ncRNA": 4615, "pseudogene": 382}
+
+
+# Assemblies whose Datasets report names the annotation as its GFF3's
+# #!annotation-source line does, each with that line and its genes' counts.
+@pytest.mark.parametrize(
+    "accession, source, counts, provider, date",
+    [
+        # NCBI's own.
+        (AEDES, AEDES_SOURCE, AEDES_COUNTS, "NCBI RefSeq", datetime.date(2017, 7, 12)),
+        # NCBI's own; the report leaves out the line's "RefSeq".
+        (
+            "GCF_943734845.2",
+            "NCBI RefSeq Anopheles funestus Annotation Release 100",
+            {"protein_coding": 12092, "ncRNA": 2280, "pseudogene": 447},
+            "NCBI RefSeq",
+            datetime.date(2022, 7, 14),
+        ),
+        # S. cerevisiae's, submitted by SGD.
+        (
+            "GCF_000146045.2",
+            "SGD R64-5-1",
+            {"protein_coding": 6021, "ncRNA": 438, "pseudogene": 18},
+            "SGD",
+            datetime.date(2026, 7, 10),
+        ),
+    ],
+)
+def test_an_annotation_named_as_its_gff3_has_that_label(
+    accession, source, counts, provider, date
+):
+    release = report_release(
+        accession, ncbi_report(accession), source, genes_of(**counts)
+    )
+    assert release == Release(provider, source, date)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "NCBI Aedes aegypti Annotation Release 102",
+        None,
+        # "RefSeq" anywhere but after the leading "NCBI".
+        "NCBI Aedes aegypti RefSeq Annotation Release 101",
+        "RefSeq NCBI Aedes aegypti Annotation Release 101",
+    ],
+)
+def test_an_annotation_named_otherwise_fails(source):
+    with pytest.raises(ValueError, match=f"'{AEDES_SOURCE}', neither by its provider"):
+        report_release(AEDES, ncbi_report(AEDES), source, genes_of(**AEDES_COUNTS))
+
+
+def test_refseq_is_dropped_only_after_a_leading_ncbi():
+    # Made up: "NCBI RefSeq" inside the line, and the report's name without
+    # that "RefSeq".
+    report = ncbi_report(AEDES)
+    report["annotation_info"]["name"] = "X NCBI Aedes aegypti Annotation Release 101"
+    source = "X NCBI RefSeq Aedes aegypti Annotation Release 101"
+    with pytest.raises(ValueError, match="neither by its provider"):
+        report_release(AEDES, report, source, genes_of(**AEDES_COUNTS))
+
+
+def test_a_name_that_is_the_whole_refseq_line_is_also_that_label():
+    # Made up: A. funestus's report, naming it with the line's "RefSeq".
+    source = "NCBI RefSeq Anopheles funestus Annotation Release 100"
+    report = ncbi_report("GCF_943734845.2")
+    report["annotation_info"]["name"] = source
+    counts = {"protein_coding": 12092, "ncRNA": 2280, "pseudogene": 447}
+    release = report_release("GCF_943734845.2", report, source, genes_of(**counts))
+    assert release.label == source
+
+
+def test_an_ncbi_named_annotation_with_other_gene_counts_fails():
+    genes = genes_of(**{**AEDES_COUNTS, "pseudogene": 381})
+    with pytest.raises(ValueError, match=f"gene counts for {AEDES} aren't"):
+        report_release(AEDES, ncbi_report(AEDES), AEDES_SOURCE, genes)
+
+
+def test_an_ncbi_named_annotation_without_a_date_fails():
+    report = ncbi_report(AEDES)
+    del report["annotation_info"]["release_date"]
+    with pytest.raises(ValueError, match="doesn't give a provider and release date"):
+        report_release(AEDES, report, AEDES_SOURCE, genes_of(**AEDES_COUNTS))
 
 
 @pytest.mark.parametrize(
@@ -73,19 +160,19 @@ def test_p01s_provider_and_date_are_its_reports():
 def test_other_gene_counts_fail(changes):
     genes = genes_of(**{**P01_COUNTS, **changes})
     with pytest.raises(ValueError, match="gene counts for GCA_900093555.2 aren't"):
-        submitted_annotation(P01, ncbi_report(P01), genes)
+        report_release(P01, ncbi_report(P01), None, genes)
 
 
 def test_every_kind_of_pseudogene_is_counted_as_one():
     genes = genes_of(**{**P01_COUNTS, "pseudogene": 160, "transcribed_pseudogene": 4})
-    assert submitted_annotation(P01, ncbi_report(P01), genes)[0] == "WTSI"
+    assert report_release(P01, ncbi_report(P01), None, genes).provider == "WTSI"
 
 
 def test_a_count_the_report_leaves_out_is_0():
     report = ncbi_report(P01)
     del report["annotation_info"]["stats"]["gene_counts"]["other"]
     genes = genes_of(**{**P01_COUNTS, "other": 0})
-    assert submitted_annotation(P01, report, genes)[0] == "WTSI"
+    assert report_release(P01, report, None, genes).provider == "WTSI"
 
 
 @pytest.mark.parametrize(
@@ -98,15 +185,7 @@ def test_a_count_the_report_leaves_out_is_0():
 )
 def test_a_report_without_the_provider_or_date_fails(report):
     with pytest.raises(ValueError, match="doesn't give a provider and release date"):
-        submitted_annotation(P01, report, [])
-
-
-def test_an_annotation_not_named_by_its_provider_fails():
-    # Aedes aegypti's (GCF_002204515.2) has a release number in its name.
-    name = "NCBI Aedes aegypti Annotation Release 101"
-    info = {"name": name, "provider": "NCBI RefSeq", "release_date": "2017-07-12"}
-    with pytest.raises(ValueError, match=f"'{name}', not by its provider"):
-        submitted_annotation("GCF_002204515.2", {"annotation_info": info}, [])
+        report_release(P01, report, None, [])
 
 
 def test_md5s_are_checked_against_ncbis():
@@ -118,36 +197,45 @@ def test_md5s_are_checked_against_ncbis():
         check_md5(checksums, "other.gff.gz", "669800b06cbf5ea177ed65d35cb6f8bd")
 
 
-@pytest.fixture
-def p01(tmp_path, monkeypatch):
-    """A folder like NCBI's for four of P01's genes, and NCBI's report on them."""
-    gff3 = tmp_path / P01_GFF3
-    shutil.copy(DATA / "ncbi_cases" / "pvivax_p01_cds_under_a_gene.gff3", gff3)
+def ncbi_folder(tmp_path, monkeypatch, accession, gff3_name, case, counts):
+    """A folder like NCBI's for a fixture's genes, and NCBI's report on them."""
+    gff3 = tmp_path / gff3_name
+    shutil.copy(DATA / "ncbi_cases" / f"{case}.gff3", gff3)
     md5 = hashlib.md5(gff3.read_bytes()).hexdigest()
-    (tmp_path / "md5checksums.txt").write_text(f"{md5}  ./{P01_GFF3}\n")
-    report = ncbi_report(P01)
-    counts = {"total": 4, "protein_coding": 2, "pseudogene": 2}
+    (tmp_path / "md5checksums.txt").write_text(f"{md5}  ./{gff3_name}\n")
+    report = ncbi_report(accession)
     report["annotation_info"]["stats"]["gene_counts"] = counts
     answer = {"reports": [report]}
 
     def post(url, json, timeout):
         assert url == "https://api.ncbi.nlm.nih.gov/datasets/v2/genome/dataset_report"
-        assert json["accessions"] == [P01]
+        assert json["accessions"] == [accession]
         assert json["filters"] == {"assembly_version": "all_assemblies"}
         return SimpleNamespace(
             status_code=200, raise_for_status=lambda: None, json=lambda: answer
         )
 
     monkeypatch.setattr(ncbi_release.requests, "post", post)
-    return SimpleNamespace(gff3=gff3, md5=md5, answer=answer)
+    return SimpleNamespace(accession=accession, gff3=gff3, md5=md5, answer=answer)
+
+
+@pytest.fixture
+def p01(tmp_path, monkeypatch):
+    counts = {"total": 4, "protein_coding": 2, "pseudogene": 2}
+    return ncbi_folder(
+        tmp_path, monkeypatch, P01, P01_GFF3, "pvivax_p01_cds_under_a_gene", counts
+    )
 
 
 P01_RELEASE = Release("WTSI", None, datetime.date(2019, 8, 1))
 
 
-def release_of(p01, header=(), md5=None):
-    lines = [*header, *p01.gff3.read_text(encoding="utf-8").splitlines()]
-    return find_release(P01, str(p01.gff3), md5 or p01.md5, read_ncbi_gff3(lines))
+def release_of(folder, header=(), md5=None):
+    lines = [*header, *folder.gff3.read_text(encoding="utf-8").splitlines()]
+    annotation = read_ncbi_gff3(lines)
+    return find_release(
+        folder.accession, str(folder.gff3), md5 or folder.md5, annotation
+    )
 
 
 def test_a_gff3_without_its_release_gets_ncbis(p01):
@@ -181,3 +269,18 @@ def test_an_accession_ncbi_has_no_report_for_fails(p01):
 def test_a_gff3_that_is_not_ncbis_fails(p01):
     with pytest.raises(ValueError, match=f"{P01_GFF3} isn't the file"):
         release_of(p01, md5="0" * 32)
+
+
+def test_an_ncbi_named_gff3_gets_its_release_from_ncbi(tmp_path, monkeypatch):
+    # Two of Aedes' genes, with its header, which gives no #!annotation-date.
+    aedes = ncbi_folder(
+        tmp_path,
+        monkeypatch,
+        AEDES,
+        "GCF_002204515.2_AaegL5.0_genomic.gff.gz",
+        "aedes_genes_sharing_a_name",
+        {"total": 2, "non_coding": 2},
+    )
+    assert release_of(aedes) == Release(
+        "NCBI RefSeq", AEDES_SOURCE, datetime.date(2017, 7, 12)
+    )
