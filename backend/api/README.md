@@ -57,8 +57,8 @@ curl http://localhost:8080/api/v1/health
 # View logs
 docker compose logs -f backend
 
-# Rebuild after code changes
-docker compose up -d --build
+# Rebuild after code changes (the script sets the Node version from .nvmrc)
+./docker-build.sh
 
 # Stop all services
 docker compose down
