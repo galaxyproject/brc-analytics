@@ -10,8 +10,9 @@ tag, symbol, NCBI Gene ID, biotype and old locus tags, each of its transcripts'
 ID, biotype, location, protein and products, and each of its coding sequences'
 protein and product; and both files' headers should name the same assembly and
 release. The GTF's gene IDs aren't compared: it makes repeated gene names unique
-(`Trnaa-ggc_1`), and names a transcript the GFF3 gives no gene
-`unassigned_gene_N`, with no gene row; such a gene spans its rows.
+(`Trnaa-ggc_1`), and names `unassigned_gene_N` both a gene row with no locus
+tag or name and a transcript the GFF3 gives no gene; the latter has no gene
+row, so its gene spans its rows.
 
 The GTF defaults to the GFF3's address with `.gff.gz` replaced by `.gtf.gz`.
 Prints each kind of difference with a count and examples, and exits 1 if there
@@ -45,8 +46,8 @@ from .ncbi_gff3 import (
     span,
 )
 
-# NCBI's GTF names a transcript the GFF3 gives no gene `unassigned_gene_N`,
-# with no gene row.
+# NCBI's GTF names a gene row with no locus tag or name `unassigned_gene_N`,
+# and a transcript the GFF3 gives no gene, which has no gene row.
 _UNASSIGNED_GENE = re.compile(r"^unassigned_gene_\d+$")
 
 # `gene_id "PF3D7_1133400"; db_xref "GeneID:810891";`
