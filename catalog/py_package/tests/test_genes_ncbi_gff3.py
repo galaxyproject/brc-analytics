@@ -6,7 +6,9 @@ import pytest
 from catalog_build.genes.ncbi_gff3 import (
     OTHER_TOP_LEVEL_TYPES,
     TRANSCRIPT_TYPES,
+    GffProblems,
     Location,
+    ProblemKind,
     read_ncbi_gff3,
 )
 
@@ -709,3 +711,208 @@ def test_rna_row_without_a_product_has_none():
     ]
     (gene,) = read_ncbi_gff3(rows).genes
     assert gene.transcripts[0].transcript_product is None
+
+
+def rejection(rows):
+    with pytest.raises(GffProblems) as raised:
+        read_ncbi_gff3(rows)
+    return raised.value
+
+
+def problems_of(rows):
+    return rejection(rows).problems
+
+
+SEVERAL_PROBLEMS = Path(__file__).parent / "data" / "ncbi_several_problems.gff3"
+
+
+def test_every_kind_of_problem_is_listed_once_with_a_count():
+    # Three E. cuniculi tRNAs with no gene, and macaque's MIR7180, whose
+    # primary_transcript has two miRNAs under it. The tRNAs' exons, the miRNAs
+    # and their exons add nothing, nor does MIR7180's having no transcript left.
+    lines = SEVERAL_PROBLEMS.read_text(encoding="utf-8").splitlines()
+    [trna] = [line for line in lines if "\ttRNA\t62675\t" in line]
+    no_parent = (
+        "A tRNA row has no gene parent, and tRNA isn't a top-level type the"
+        " reader skips (spec section 2, step 8)"
+    )
+    assert problems_of(lines) == [
+        ProblemKind(no_parent, 3, f"{no_parent}: {trna}"),
+        ProblemKind(
+            "A gene has a primary_transcript row straight under it",
+            1,
+            "Gene gene-MIR7180 has a primary_transcript row straight under it",
+        ),
+    ]
+
+
+def test_the_message_lists_each_kind():
+    lines = SEVERAL_PROBLEMS.read_text(encoding="utf-8").splitlines()
+    message = str(rejection(lines)).splitlines()
+    assert message[0] == "The GFF3 has 2 kinds of problem:"
+    assert message[2] == (
+        "- A gene has a primary_transcript row straight under it: 1 (e.g. Gene"
+        " gene-MIR7180 has a primary_transcript row straight under it)"
+    )
+
+
+def test_a_failed_gene_row_hides_the_rows_under_its_gene():
+    # Giardia's second gene row is on the other strand, and its mRNA's strand is
+    # ?; the mRNA, exons and CDS rows add nothing.
+    with pytest.raises(GffProblems) as raised:
+        read_case("giardia_gene_on_two_strands")
+    problems = raised.value.problems
+    assert [(p.kind, p.count) for p in problems] == [
+        ("A gene has rows on more than one sequence or strand", 1)
+    ]
+
+
+def test_a_failed_check_after_reading_hides_the_genes_later_checks():
+    # Made up: a CDS straight under gene A, outside it; A isn't also empty.
+    cds = "NC_1.1\tRefSeq\tCDS\t50\t120\t.\t+\t0\tID=cds-A;Parent=gene-A"
+    assert [p.kind for p in problems_of([GENE_A, cds])] == [
+        "A CDS row is outside its gene"
+    ]
+
+
+def test_a_row_whose_attributes_cant_be_read_hides_the_rows_under_it():
+    # Made up: an mRNA with an attribute given twice, and its exon.
+    mrna = MRNA_A + ";product=x;product=y"
+    exon = "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-A;Parent=rna-A"
+    assert [(p.kind, p.count) for p in problems_of([GENE_A, mrna, exon])] == [
+        ("An attribute given twice in one row", 1)
+    ]
+
+
+def test_a_file_whose_genes_all_fail_lists_them():
+    # Made up: the only gene row has neither a locus_tag nor a Name.
+    row = "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-1;gbkey=Gene"
+    assert [p.kind for p in problems_of([row])] == [
+        "A gene row has no locus_tag or Name"
+    ]
+
+
+def test_a_row_without_9_columns_stops_the_reading():
+    # Made up: the later strandless row isn't reached.
+    strandless = GENE_A.replace("\t+\t", "\t?\t")
+    with pytest.raises(ValueError, match="A row without 9 columns") as raised:
+        read_ncbi_gff3(["NC_1.1\tRefSeq\tgene", strandless])
+    assert not isinstance(raised.value, GffProblems)
+
+
+def test_a_failed_feature_row_hides_the_gene_it_explains():
+    # Made up: the sequence_feature that explains empty gene A has an attribute
+    # given twice; A isn't also reported as having no transcript or CDS rows.
+    rows = [FEATURE_A + ";x=1;x=2", EMPTY_A]
+    assert [p.kind for p in problems_of(rows)] == [
+        "An attribute given twice in one row"
+    ]
+
+
+def test_a_row_under_a_failed_parent_hides_its_other_parents_gene():
+    # Made up: an exon under transcripts of genes A and B, where A's transcript
+    # fails. B's gene-level exon, which matches that exon, isn't reported.
+    gene_b = "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-B;locus_tag=B"
+    bad_mrna = "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-X;Parent=gene-A;x=1;x=2"
+    mrna_b = "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=gene-B"
+    exon = "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-1;Parent=rna-B,rna-X"
+    gene_exon = "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-B;Parent=gene-B"
+    rows = [GENE_A, gene_b, bad_mrna, mrna_b, exon, gene_exon]
+    assert [p.kind for p in problems_of(rows)] == [
+        "An attribute given twice in one row"
+    ]
+
+
+def test_a_row_whose_start_isnt_a_whole_number_is_listed_and_reading_goes_on():
+    # Made up: A's mRNA has a start that isn't a number; a later parentless
+    # tRNA is still read and listed.
+    bad_mrna = "NC_1.1\tRefSeq\tmRNA\tx\t90\t.\t+\t.\tID=rna-A;Parent=gene-A"
+    trna = "NC_1.1\tRefSeq\ttRNA\t100\t170\t.\t+\t.\tID=rna-T"
+    kinds = [p.kind for p in problems_of([GENE_A, bad_mrna, trna])]
+    assert kinds[0] == "A row whose start or end isn't a whole number"
+    assert kinds[1].startswith("A tRNA row has no gene parent")
+    assert len(kinds) == 2
+
+
+def test_a_failed_row_under_a_cds_hides_the_cds_genes_later_checks():
+    # Made up, after Vesivirus's rows under a CDS: the CDS is also outside its
+    # gene, which isn't listed, since a row of the gene failed.
+    cds = (
+        "NC_1.1\tRefSeq\tCDS\t1\t120\t.\t+\t0\tID=cds-P1;Parent=gene-A;"
+        "protein_id=P1;product=a protein"
+    )
+    region = (
+        "NC_1.1\tRefSeq\tmature_protein_region_of_CDS\t1\t60\t.\t+\t.\t"
+        "ID=id-P1:1..20;Parent=cds-P1"
+    )
+    kinds = [p.kind for p in problems_of([GENE_A, cds, region])]
+    assert kinds == [
+        "A mature_protein_region_of_CDS row is under a CDS, not a gene or transcript"
+    ]
+
+
+def test_a_failed_feature_elsewhere_doesnt_hide_a_gene_with_its_locus_tag():
+    # Made up: a feature tagged A on another stretch fails; empty gene A,
+    # which that feature can't explain, is still listed.
+    feature = (
+        "NC_1.1\tRefSeq\tsequence_feature\t200\t290\t.\t+\t.\t"
+        "ID=id-A;locus_tag=A;x=1;x=2"
+    )
+    assert [p.kind for p in problems_of([feature, EMPTY_A])] == [
+        "An attribute given twice in one row",
+        "A gene has no transcript or CDS rows",
+    ]
+
+
+def test_a_gene_can_list_more_than_one_of_the_final_checks():
+    # Made up: gene A is empty and its Name isn't its locus tag; both are listed.
+    assert [p.kind for p in problems_of([EMPTY_A + ";Name=B"])] == [
+        "A gene has no transcript or CDS rows",
+        "A gene's Name isn't its locus tag",
+    ]
+
+
+def test_a_failed_row_under_a_cds_of_two_genes_hides_both_genes():
+    # Made up: one CDS under transcripts of genes A and B, both with a wrong
+    # Name; a failed row under the CDS hides both Name problems.
+    rows = [
+        GENE_A + ";Name=X",
+        "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-B;locus_tag=B;Name=Y",
+        MRNA_A,
+        "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=gene-B",
+        "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-P1;Parent=rna-A,rna-B;"
+        "protein_id=P1;product=a protein",
+        "NC_1.1\tRefSeq\tsignal_peptide_region_of_CDS\t1\t30\t.\t+\t.\t"
+        "ID=id-P1:1..10;Parent=cds-P1",
+    ]
+    assert [p.kind for p in problems_of(rows)] == [
+        "A signal_peptide_region_of_CDS row is under a CDS, not a gene or transcript"
+    ]
+
+
+def test_a_row_with_two_ids_that_fails_hides_rows_under_either():
+    # Made up: a transcript with two IDs fails; an exon under its second ID
+    # isn't also listed as coming before its parent.
+    rows = [
+        GENE_A,
+        "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-A,rna-A2;Parent=gene-A",
+        "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-1;Parent=rna-A2",
+    ]
+    assert len(problems_of(rows)) == 1
+
+
+def test_a_start_with_spaces_is_read_as_before():
+    # int() reads " 1" as 1, as the reader always has.
+    rows = [GENE_A, MRNA_A.replace("\t1\t90\t", "\t 1\t90\t")]
+    assert len(read_ncbi_gff3(rows).genes) == 1
+
+
+def test_a_row_under_a_transcript_of_a_gene_that_failed_later_is_skipped():
+    # Made up, after Giardia's gene written on two strands: A's second gene
+    # row fails after its mRNA was read; the strandless exon under that mRNA
+    # isn't also listed.
+    second_piece = GENE_A.replace("\t+\t", "\t-\t")
+    exon = "NC_1.1\tRefSeq\texon\t1\t90\t.\t.\t.\tID=exon-1;Parent=rna-A"
+    assert [p.kind for p in problems_of([GENE_A, MRNA_A, second_piece, exon])] == [
+        "A gene has rows on more than one sequence or strand"
+    ]
