@@ -905,3 +905,14 @@ def test_a_start_with_spaces_is_read_as_before():
     # int() reads " 1" as 1, as the reader always has.
     rows = [GENE_A, MRNA_A.replace("\t1\t90\t", "\t 1\t90\t")]
     assert len(read_ncbi_gff3(rows).genes) == 1
+
+
+def test_a_row_under_a_transcript_of_a_gene_that_failed_later_is_skipped():
+    # Made up, after Giardia's gene written on two strands: A's second gene
+    # row fails after its mRNA was read; the strandless exon under that mRNA
+    # isn't also listed.
+    second_piece = GENE_A.replace("\t+\t", "\t-\t")
+    exon = "NC_1.1\tRefSeq\texon\t1\t90\t.\t.\t.\tID=exon-1;Parent=rna-A"
+    assert [p.kind for p in problems_of([GENE_A, MRNA_A, second_piece, exon])] == [
+        "A gene has rows on more than one sequence or strand"
+    ]

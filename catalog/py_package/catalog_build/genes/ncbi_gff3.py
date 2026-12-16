@@ -414,6 +414,21 @@ def _new_gene(row_id: str, attributes: Dict[str, List[str]], location: Location)
     )
 
 
+def _with_their_genes(
+    parents: List[str],
+    transcript_genes: Dict[str, str],
+    cds_genes: Dict[str, Set[str]],
+) -> Set[str]:
+    # The parents, and the genes of those that are transcripts or CDS rows, so
+    # a row is skipped when a row of its gene failed after its parent was read.
+    found = set(parents)
+    for parent in parents:
+        if parent in transcript_genes:
+            found.add(transcript_genes[parent])
+        found.update(cds_genes.get(parent, ()))
+    return found
+
+
 def _coordinate(text: str, line: str) -> int:
     try:
         return int(text)
@@ -559,7 +574,9 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         parents = attributes.get("Parent", [])
         ids = attributes.get("ID", [])
         row_id = next(iter(ids), None)
-        if failed and not failed.isdisjoint(parents):
+        if failed and not failed.isdisjoint(
+            _with_their_genes(parents, transcript_genes, cds_genes)
+        ):
             failed.update(ids)
             failed_parents.update(parents)
             continue
