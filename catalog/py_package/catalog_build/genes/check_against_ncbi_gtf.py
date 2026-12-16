@@ -25,7 +25,7 @@ import re
 import sys
 from collections import defaultdict
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union, cast
 
 import requests
@@ -134,8 +134,11 @@ def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
             if not _UNASSIGNED_GENE.match(gene_id):
                 raise ValueError(f"GTF row for {gene_id} comes before its gene row")
             # A transcript the GFF3 gives no gene: no gene row, so its rows
-            # make the gene, spanning them all.
-            gene = genes[gene_id] = GtfGene(gene_id, {}, location, has_gene_row=False)
+            # make the gene, spanning them all. A copy: widening the gene
+            # mustn't widen the row's transcript.
+            gene = genes[gene_id] = GtfGene(
+                gene_id, {}, replace(location), has_gene_row=False
+            )
         elif not gene.has_gene_row:
             _widen(gene.location, location)
         transcript_id = one_value(attributes, "transcript_id")

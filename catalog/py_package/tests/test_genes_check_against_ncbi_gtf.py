@@ -192,6 +192,19 @@ def test_an_unassigned_gene_spans_all_its_rows():
     assert (gene.location.start, gene.location.end) == (1, 30)
 
 
+def test_widening_an_unassigned_gene_leaves_its_transcript_as_written():
+    # Made up: a row wider than the transcript row before it.
+    ids = 'gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_1";'
+    rows = [
+        f"NC_1.1\tRefSeq\ttranscript\t10\t50\t.\t+\t.\t{ids}\n",
+        f"NC_1.1\tRefSeq\texon\t1\t60\t.\t+\t.\t{ids}\n",
+    ]
+    [gene] = read_ncbi_gtf(rows).genes
+    transcript = gene.transcripts["unassigned_transcript_1"].location
+    assert (gene.location.start, gene.location.end) == (1, 60)
+    assert (transcript.start, transcript.end) == (10, 50)
+
+
 def test_main_reports_a_gff3_the_reader_refuses(capsys):
     name = CASES / "giardia_gene_on_two_strands"
     assert main([f"{name}.gff3", "--gtf", f"{name}.gtf"]) == 2

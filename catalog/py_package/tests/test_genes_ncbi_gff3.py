@@ -996,3 +996,10 @@ def test_a_gene_row_and_a_transcript_with_no_gene_sharing_an_id_fail(gene_first)
     assert [p.kind for p in problems_of(rows)] == [
         "A gene row and a transcript with no gene parent share an ID"
     ]
+
+
+def test_a_transcript_with_no_gene_written_twice_fails():
+    trna = "NC_1.1\tRefSeq\ttRNA\t1\t90\t.\t+\t.\tID=X;product=tRNA-Ser"
+    assert [p.kind for p in problems_of([trna, trna])] == [
+        "A transcript is written as several rows"
+    ]

@@ -686,7 +686,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                             f"A {row_type} row with no gene parent has no ID",
                             f"A {row_type} row with no gene parent has no ID: {line}",
                         )
-                    if row_id in genes:
+                    if row_id in genes and genes[row_id].has_gene_row:
                         raise _shared_id(row_id)
                     transcript = _add_transcript(
                         transcripts, row_id, row_type, attributes, location
