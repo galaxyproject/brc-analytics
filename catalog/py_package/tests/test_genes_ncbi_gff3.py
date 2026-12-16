@@ -815,7 +815,7 @@ def test_a_row_under_a_failed_parent_hides_its_other_parents_gene():
     gene_b = "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-B;locus_tag=B"
     bad_mrna = "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-X;Parent=gene-A;x=1;x=2"
     mrna_b = "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=gene-B"
-    exon = "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-1;Parent=rna-X,rna-B"
+    exon = "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-1;Parent=rna-B,rna-X"
     gene_exon = "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-B;Parent=gene-B"
     rows = [GENE_A, gene_b, bad_mrna, mrna_b, exon, gene_exon]
     assert [p.kind for p in problems_of(rows)] == [
@@ -862,3 +862,46 @@ def test_a_failed_feature_elsewhere_doesnt_hide_a_gene_with_its_locus_tag():
         "An attribute given twice in one row",
         "A gene has no transcript or CDS rows",
     ]
+
+
+def test_a_gene_can_list_more_than_one_of_the_final_checks():
+    # Made up: gene A is empty and its Name isn't its locus tag; both are listed.
+    assert [p.kind for p in problems_of([EMPTY_A + ";Name=B"])] == [
+        "A gene has no transcript or CDS rows",
+        "A gene's Name isn't its locus tag",
+    ]
+
+
+def test_a_failed_row_under_a_cds_of_two_genes_hides_both_genes():
+    # Made up: one CDS under transcripts of genes A and B, both with a wrong
+    # Name; a failed row under the CDS hides both Name problems.
+    rows = [
+        GENE_A + ";Name=X",
+        "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-B;locus_tag=B;Name=Y",
+        MRNA_A,
+        "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=gene-B",
+        "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-P1;Parent=rna-A,rna-B;"
+        "protein_id=P1;product=a protein",
+        "NC_1.1\tRefSeq\tsignal_peptide_region_of_CDS\t1\t30\t.\t+\t.\t"
+        "ID=id-P1:1..10;Parent=cds-P1",
+    ]
+    assert [p.kind for p in problems_of(rows)] == [
+        "A signal_peptide_region_of_CDS row is under a CDS, not a gene or transcript"
+    ]
+
+
+def test_a_row_with_two_ids_that_fails_hides_rows_under_either():
+    # Made up: a transcript with two IDs fails; an exon under its second ID
+    # isn't also listed as coming before its parent.
+    rows = [
+        GENE_A,
+        "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-A,rna-A2;Parent=gene-A",
+        "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-1;Parent=rna-A2",
+    ]
+    assert len(problems_of(rows)) == 1
+
+
+def test_a_start_with_spaces_is_read_as_before():
+    # int() reads " 1" as 1, as the reader always has.
+    rows = [GENE_A, MRNA_A.replace("\t1\t90\t", "\t 1\t90\t")]
+    assert len(read_ncbi_gff3(rows).genes) == 1

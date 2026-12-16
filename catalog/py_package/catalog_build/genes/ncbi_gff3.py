@@ -200,7 +200,7 @@ class ProblemKind:
 
 
 class GffProblems(ValueError):
-    """Every problem a GFF3 has, by kind, in order of first appearance."""
+    """The problems a GFF3 reading listed, by kind, in order of first appearance."""
 
     def __init__(self, problems: List[ProblemKind]) -> None:
         kinds = "kind" if len(problems) == 1 else "kinds"
@@ -414,6 +414,16 @@ def _new_gene(row_id: str, attributes: Dict[str, List[str]], location: Location)
     )
 
 
+def _coordinate(text: str, line: str) -> int:
+    try:
+        return int(text)
+    except ValueError:
+        raise GffProblem(
+            "A row whose start or end isn't a whole number",
+            f"A row whose start or end isn't a whole number: {line}",
+        ) from None
+
+
 def _finish_gene(
     gene: Gene,
     cds: Dict[str, Set[CdsPair]],
@@ -424,7 +434,8 @@ def _finish_gene(
 ) -> None:
     # Name each transcript's protein, make the gene's coding sequences from the
     # CDS rows straight under it, and check its exon and intron rows, raising
-    # at the first problem, since the later steps depend on the earlier ones.
+    # at the first problem: the gene's later checks are then skipped, so one
+    # problem isn't listed twice.
     for transcript in gene.transcripts:
         pairs = cds.get(transcript.row_id)
         if pairs:
@@ -493,8 +504,8 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     Raises:
         GffProblems: The file breaks rules in gene-reading-spec.md; it lists
             every kind of problem, leaving out rows under a row that failed.
-        ValueError: An unreadable #!annotation-date, a row without 9 columns,
-            or no genes at all, any of which stops the reading.
+        ValueError: An unreadable #!annotation-date or a row without 9 columns,
+            either of which stops the reading, or no genes and no other problem.
     """
     header = Header()
     # Keyed by GFF3 row ID.
@@ -522,7 +533,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     gene_parts: Dict[str, Dict[str, List[Location]]] = {}
     problems = _ProblemLog()
     # The gene each CDS row with an ID belongs to, since rows can be under one.
-    cds_genes: Dict[str, str] = {}
+    cds_genes: Dict[str, Set[str]] = {}
     # The IDs of rows that failed, or are under one that did, and the parents
     # of those rows: the genes they lead to aren't checked further. So aren't
     # the genes a failed sequence_feature may have explained: same locus tag,
@@ -546,10 +557,10 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
         seq_name = sys.intern(seq_name)
         attributes, unparsed = _parse_attributes(attribute_text)
         parents = attributes.get("Parent", [])
-        row_id = next(iter(attributes.get("ID", [])), None)
+        ids = attributes.get("ID", [])
+        row_id = next(iter(ids), None)
         if failed and not failed.isdisjoint(parents):
-            if row_id:
-                failed.add(row_id)
+            failed.update(ids)
             failed_parents.update(parents)
             continue
         try:
@@ -563,12 +574,9 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 )
             if row_id:
                 row_types[row_id] = row_type
-            if not (start.isdigit() and end.isdigit()):
-                raise GffProblem(
-                    "A row whose start or end isn't a whole number",
-                    f"A row whose start or end isn't a whole number: {line}",
-                )
-            location = Location(seq_name, int(start), int(end), strand)
+            location = Location(
+                seq_name, _coordinate(start, line), _coordinate(end, line), strand
+            )
 
             if row_type in GENE_TYPES:
                 if row_id is None:
@@ -650,7 +658,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                             pair
                         )
                         gene_cds_locations.setdefault(parent, []).append(location)
-                        cds_genes[row_id] = parent
+                        cds_genes.setdefault(row_id, set()).add(parent)
                         continue
                     if row_id in transcripts:
                         raise GffProblem(
@@ -678,7 +686,9 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                     pair = _cds_pair(attributes)
                     cds.setdefault(parent, set()).add(pair)
                     if row_id:
-                        cds_genes[row_id] = transcript_genes[parent]
+                        cds_genes.setdefault(row_id, set()).add(
+                            transcript_genes[parent]
+                        )
                 elif row_type == "exon":
                     transcript_exons.setdefault(transcript_genes[parent], set()).add(
                         span(location)
@@ -690,8 +700,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                     )
         except GffProblem as problem:
             problems.add(problem)
-            if row_id:
-                failed.add(row_id)
+            failed.update(ids)
             failed_parents.update(parents)
             if row_type == "sequence_feature":
                 failed_features.update(
@@ -706,7 +715,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     marked |= {
         transcript_genes[row_id] for row_id in leads if row_id in transcript_genes
     }
-    marked |= {cds_genes[row_id] for row_id in leads if row_id in cds_genes}
+    marked.update(*(cds_genes[row_id] for row_id in leads if row_id in cds_genes))
     marked |= {
         g.row_id
         for g in genes.values()
