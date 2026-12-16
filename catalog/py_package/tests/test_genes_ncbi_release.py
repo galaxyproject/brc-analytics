@@ -6,7 +6,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from catalog_build.genes import ncbi_release
 from catalog_build.genes.ncbi_gff3 import read_ncbi_gff3
 from catalog_build.genes.ncbi_release import (
     Release,
@@ -14,6 +13,7 @@ from catalog_build.genes.ncbi_release import (
     find_release,
     report_release,
 )
+from catalog_build.load import ncbi_api
 
 DATA = Path(__file__).parent / "data"
 # Copied from NCBI: files of an assembly's folder, and the accession and
@@ -215,7 +215,7 @@ def ncbi_folder(tmp_path, monkeypatch, accession, gff3_name, case, counts):
             status_code=200, raise_for_status=lambda: None, json=lambda: answer
         )
 
-    monkeypatch.setattr(ncbi_release.requests, "post", post)
+    monkeypatch.setattr(ncbi_api.session, "post", post)
     return SimpleNamespace(accession=accession, gff3=gff3, md5=md5, answer=answer)
 
 

@@ -10,13 +10,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-import requests
-
-from ..load.ncbi_api import (
-    DATASET_REPORT_FILTERS,
-    DATASET_REPORT_URL,
-    rate_limit_handler,
-)
+from ..load.ncbi_api import DATASET_REPORT_FILTERS, post_dataset_report
 from .check_against_ncbi_gtf import open_source
 from .ncbi_gff3 import Annotation, Gene
 
@@ -105,10 +99,7 @@ def fetch_dataset_report(accession: str) -> Dict[str, Any]:
         requests.RequestException: The request failed.
     """
     body = {"accessions": [accession], "filters": DATASET_REPORT_FILTERS}
-    response = rate_limit_handler(
-        lambda: requests.post(DATASET_REPORT_URL, json=body, timeout=120)
-    )
-    reports: List[Dict[str, Any]] = response.json().get("reports", [])
+    reports: List[Dict[str, Any]] = post_dataset_report(body).get("reports", [])
     if not reports:
         raise ValueError(f"NCBI has no report for {accession}")
     return reports[0]
