@@ -1,0 +1,10 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM1446616v1
+#!genome-build-accession NCBI_Assembly:GCF_014466165.1
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_014466165.1_ASM1446616v1_genomic.gff.gz
+NC_009905.1	RefSeq	mRNA	154	3768	.	+	.	ID=rna-NC_009905.1:154..3768;gbkey=mRNA
+NC_009905.1	RefSeq	exon	154	3768	.	+	.	ID=exon-NC_009905.1:154..3768-1;Parent=rna-NC_009905.1:154..3768;gbkey=mRNA
+NC_009905.1	RefSeq	CDS	154	3768	.	+	0	ID=cds-YP_001504342.1;Parent=rna-NC_009905.1:154..3768;Dbxref=GenBank:YP_001504342.1;Name=YP_001504342.1;gbkey=CDS;product=DNA-directed RNA polymerase;protein_id=YP_001504342.1;transl_table=4

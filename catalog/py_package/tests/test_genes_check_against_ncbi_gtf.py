@@ -29,10 +29,13 @@ READABLE_CASES = [
     "aedes_genes_sharing_a_name",
     "ccayetanensis_pseudogene_exons",
     "cdeuterogattii_rnas",
+    "culex_mitochondrion_rnas",
+    "ecuniculi_trnas_without_genes",
     "eintestinalis_exons_beside_an_mrna",
     "metapneumovirus_two_proteins",
     "pargentipes_coding_dna_by_gene_id",
     "paeruginosa_empty_pseudogene",
+    "pleurotus_mrna_without_gene",
     "povale_gene_in_several_rows",
     "pvivax_p01_cds_under_a_gene",
     "pvivax_p01_centromere",
@@ -170,6 +173,23 @@ def test_gtf_attribute_given_twice_fails():
     changed = first_cds + ' protein_id "XP_WRONG.1";'
     with pytest.raises(ValueError, match="more than one value: protein_id"):
         read_ncbi_gtf([*gtf.splitlines(keepends=True), changed + "\n"])
+
+
+def test_a_gtf_row_before_its_gene_row_fails():
+    row = 'NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tgene_id "A"; transcript_id "T.1";\n'
+    with pytest.raises(ValueError, match="GTF row for A comes before its gene row"):
+        read_ncbi_gtf([row])
+
+
+def test_an_unassigned_gene_spans_all_its_rows():
+    # Made up, as in a GTF with no transcript rows: no row spans the gene.
+    ids = 'gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_1";'
+    rows = [
+        f"NC_1.1\tRefSeq\texon\t20\t30\t.\t+\t.\t{ids}\n",
+        f"NC_1.1\tRefSeq\texon\t1\t10\t.\t+\t.\t{ids}\n",
+    ]
+    [gene] = read_ncbi_gtf(rows).genes
+    assert (gene.location.start, gene.location.end) == (1, 30)
 
 
 def test_main_reports_a_gff3_the_reader_refuses(capsys):
@@ -357,6 +377,10 @@ PLANTED_BUGS = {**GENE_BUGS, **TRANSCRIPT_BUGS, **CODING_SEQUENCE_BUGS}
 
 def _plant(bug, gene):
     if bug in TRANSCRIPT_BUGS and not gene.transcripts:
+        return False
+    # A gene the GFF3 gives no gene row is its one transcript; the reader never
+    # makes one without it.
+    if bug == "transcript dropped" and not gene.has_gene_row:
         return False
     if bug in CODING_SEQUENCE_BUGS and not gene.coding_sequences:
         return False

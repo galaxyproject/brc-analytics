@@ -1,0 +1,15 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build VPISU_Cqui_1.0_pri_paternal
+#!genome-build-accession NCBI_Assembly:GCF_015732765.1
+#!annotation-source NCBI Culex quinquefasciatus Annotation Release 100
+# Rows copied verbatim from GCF_015732765.1_VPISU_Cqui_1.0_pri_paternal_genomic.gff.gz
+NC_014574.1	RefSeq	tRNA	12606	12671	.	-	.	ID=rna-NC_014574.1:12606..12671;codons=16%2C17%2C18%2C19;gbkey=tRNA;product=tRNA-Leu
+NC_014574.1	RefSeq	exon	12606	12671	.	-	.	ID=exon-NC_014574.1:12606..12671-1;Parent=rna-NC_014574.1:12606..12671;codons=16%2C17%2C18%2C19;gbkey=tRNA;product=tRNA-Leu
+NC_014574.1	RefSeq	rRNA	12675	14007	.	-	.	ID=rna-NC_014574.1:12675..14007;Note=16S ribosomal RNA;gbkey=rRNA;product=l-rRNA
+NC_014574.1	RefSeq	exon	12675	14007	.	-	.	ID=exon-NC_014574.1:12675..14007-1;Parent=rna-NC_014574.1:12675..14007;Note=16S ribosomal RNA;gbkey=rRNA;product=l-rRNA
+NC_014574.1	RefSeq	tRNA	14008	14079	.	-	.	ID=rna-NC_014574.1:14008..14079;gbkey=tRNA;product=tRNA-Val
+NC_014574.1	RefSeq	exon	14008	14079	.	-	.	ID=exon-NC_014574.1:14008..14079-1;Parent=rna-NC_014574.1:14008..14079;gbkey=tRNA;product=tRNA-Val
+NC_014574.1	RefSeq	rRNA	14080	14883	.	-	.	ID=rna-NC_014574.1:14080..14883;Note=12S ribosomal RNA;gbkey=rRNA;product=s-rRNA
+NC_014574.1	RefSeq	exon	14080	14883	.	-	.	ID=exon-NC_014574.1:14080..14883-1;Parent=rna-NC_014574.1:14080..14883;Note=12S ribosomal RNA;gbkey=rRNA;product=s-rRNA

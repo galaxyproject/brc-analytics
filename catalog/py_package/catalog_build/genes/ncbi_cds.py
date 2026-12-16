@@ -14,12 +14,14 @@ from .ncbi_gff3 import Gene
 
 NCBI_GENE_ID = "NCBI Gene ID"
 LOCUS_TAG = "locus tag"
+PROTEIN_ACCESSION = "protein accession"
 
 
 class GeneKey(NamedTuple):
-    """What matches a coding sequence to its gene: its NCBI Gene ID, else its locus tag."""
+    """What matches a coding sequence to its gene: its NCBI Gene ID, else its
+    locus tag, else its protein accession (for a transcript with no gene)."""
 
-    kind: str  # NCBI_GENE_ID or LOCUS_TAG
+    kind: str  # NCBI_GENE_ID, LOCUS_TAG or PROTEIN_ACCESSION
     value: str
 
 
@@ -73,7 +75,12 @@ def _gene_key(name: str, header: str) -> GeneKey:
     locus_tag = _header_value(header, "locus_tag")
     if locus_tag is not None:
         return GeneKey(LOCUS_TAG, locus_tag)
-    raise ValueError(f"The coding DNA {name} has no NCBI Gene ID or locus tag")
+    protein_accession = _header_value(header, "protein_id")
+    if protein_accession is not None:
+        return GeneKey(PROTEIN_ACCESSION, protein_accession)
+    raise ValueError(
+        f"The coding DNA {name} has no NCBI Gene ID, locus tag or protein accession"
+    )
 
 
 def _record(header: str, sequence: List[str]) -> CdsRecord:
@@ -93,9 +100,9 @@ def read_ncbi_cds(lines: Iterable[str]) -> List[CdsRecord]:
     """The records of an NCBI coding DNA file, in file order.
 
     Raises:
-        ValueError: The file doesn't start with a record, or a record has
-            neither an NCBI Gene ID nor a locus tag, several NCBI Gene IDs, or no
-            bases.
+        ValueError: The file doesn't start with a record, or a record has no
+            NCBI Gene ID, locus tag or protein accession, several NCBI Gene IDs,
+            or no bases.
     """
     records: List[CdsRecord] = []
     header: Optional[str] = None
@@ -130,12 +137,16 @@ def longest_coding_dna(genes: List[Gene], records: List[CdsRecord]) -> Dict[str,
             isn't that gene's, or a gene doesn't have the same proteins in the
             records as in the GFF3.
     """
+    proteins = {gene.row_id: _proteins(gene) for gene in genes}
     by_key: Dict[GeneKey, List[Gene]] = defaultdict(list)
     for gene in genes:
         if gene.ncbi_gene_id is not None:
             by_key[GeneKey(NCBI_GENE_ID, gene.ncbi_gene_id)].append(gene)
         if gene.locus_tag is not None:
             by_key[GeneKey(LOCUS_TAG, gene.locus_tag)].append(gene)
+        if not gene.has_gene_row:
+            for accession in proteins[gene.row_id]:
+                by_key[GeneKey(PROTEIN_ACCESSION, accession)].append(gene)
     of_gene: Dict[str, List[CdsRecord]] = defaultdict(list)
     for record in records:
         kind, value = record.gene_key
@@ -152,7 +163,7 @@ def longest_coding_dna(genes: List[Gene], records: List[CdsRecord]) -> Dict[str,
         of_gene[owners[0].row_id].append(record)
     for gene in genes:
         stated = {r.protein_accession for r in of_gene.get(gene.row_id, [])} - {None}
-        if stated != _proteins(gene):
+        if stated != proteins[gene.row_id]:
             raise ValueError(
                 f"{gene.label}'s coding DNA isn't for the proteins in the GFF3"
             )

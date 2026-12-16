@@ -1,0 +1,10 @@
+#gtf-version 2.2
+#!genome-build ASM1446616v1
+#!genome-build-accession NCBI_Assembly:GCF_014466165.1
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_014466165.1_ASM1446616v1_genomic.gtf.gz
+NC_009905.1	RefSeq	transcript	154	3768	.	+	.	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_156"; gbkey "mRNA"; transcript_biotype "mRNA"; 
+NC_009905.1	RefSeq	exon	154	3768	.	+	.	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_156"; transcript_biotype "mRNA"; exon_number "1"; 
+NC_009905.1	RefSeq	CDS	154	3765	.	+	0	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_156"; gbkey "CDS"; product "DNA-directed RNA polymerase"; protein_id "YP_001504342.1"; transl_table "4"; exon_number "1"; 
+NC_009905.1	RefSeq	start_codon	154	156	.	+	0	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_156"; gbkey "CDS"; product "DNA-directed RNA polymerase"; protein_id "YP_001504342.1"; transl_table "4"; exon_number "1"; 
+NC_009905.1	RefSeq	stop_codon	3766	3768	.	+	0	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_156"; gbkey "CDS"; product "DNA-directed RNA polymerase"; protein_id "YP_001504342.1"; transl_table "4"; exon_number "1"; 

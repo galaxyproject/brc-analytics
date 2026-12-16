@@ -16,8 +16,9 @@ from urllib.parse import unquote
 GENE_TYPES = {"gene", "pseudogene"}
 
 # Rows skipped when they have no parent: the types seen in catalog files that
-# aren't gene, transcript, exon or CDS records. Any other top-level row rejects
-# the file, so a transcript or CDS outside a gene can't be dropped. The type is
+# aren't gene, transcript, exon or CDS records. A transcript with no parent is
+# read as a gene of its own; any other top-level row rejects the file, so an
+# exon or CDS outside a gene can't be dropped. The type is
 # compared as written: T. vaginalis's file has `terminal%2Cinverted`.
 OTHER_TOP_LEVEL_TYPES = {
     "binding_site",
@@ -168,12 +169,16 @@ class Gene:
     # A gene has transcripts, coding sequences or neither, never both.
     transcripts: List[Transcript] = field(default_factory=list)
     coding_sequences: List[CodingSequence] = field(default_factory=list)
+    # False for a transcript the file gives no gene: it is read as a gene of
+    # its own, with no locus tag or name, and NCBI doesn't count it as a gene.
+    has_gene_row: bool = True
 
     @property
     def label(self) -> str:
-        """What the gene is called: its locus tag, else its name."""
-        label = self.locus_tag or self.name
-        assert label is not None  # _new_gene requires one of them
+        """What the gene is called: its locus tag, else its name, else its
+        product (for a transcript the file gives no gene)."""
+        label = self.locus_tag or self.name or _product(self)
+        assert label is not None
         return label
 
 
@@ -380,6 +385,43 @@ def read_header_line(line: str, header: Header) -> None:
             ) from exc
 
 
+def _product(gene: Gene) -> Optional[str]:
+    # For a gene with no gene row, which has one transcript; an mRNA's product
+    # is often only on its CDS rows.
+    transcript = gene.transcripts[0]
+    return transcript.transcript_product or transcript.protein_product
+
+
+def _shared_id(row_id: str) -> GffProblem:
+    return GffProblem(
+        "A gene row and a transcript with no gene parent share an ID",
+        f"A gene row and a transcript with no gene parent share the ID {row_id}",
+    )
+
+
+def _add_transcript(
+    transcripts: Dict[str, Transcript],
+    row_id: str,
+    row_type: str,
+    attributes: Dict[str, List[str]],
+    location: Location,
+) -> Transcript:
+    if row_id in transcripts:
+        raise GffProblem(
+            "A transcript is written as several rows",
+            f"Transcript {row_id} is written as several rows",
+        )
+    transcripts[row_id] = Transcript(
+        row_id=row_id,
+        transcript_id=one_value(attributes, "transcript_id"),
+        biotype=row_type,
+        location=location,
+        transcript_product=one_value(attributes, "product"),
+        orig_transcript_id=one_value(attributes, "orig_transcript_id"),
+    )
+    return transcripts[row_id]
+
+
 def _new_gene(row_id: str, attributes: Dict[str, List[str]], location: Location):
     locus_tag = one_value(attributes, "locus_tag")
     name = one_value(attributes, "Name")
@@ -481,6 +523,13 @@ def _gene_problems(
     gene: Gene, features: List[Tuple[str, Location]]
 ) -> List[GffProblem]:
     problems = []
+    if not gene.has_gene_row and _product(gene) is None:
+        problems.append(
+            GffProblem(
+                "A transcript with no gene parent has no product",
+                f"Transcript {gene.row_id} has no gene parent and no product",
+            )
+        )
     if not (
         gene.transcripts
         or gene.coding_sequences
@@ -605,6 +654,8 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 if gene is None:
                     genes[row_id] = _new_gene(row_id, attributes, location)
                     gene_attribute_text[row_id] = attribute_text
+                elif not gene.has_gene_row:
+                    raise _shared_id(row_id)
                 elif (gene.location.seq_name, gene.location.strand) != (
                     location.seq_name,
                     location.strand,
@@ -627,6 +678,33 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 continue
 
             if not parents:
+                if row_type in TRANSCRIPT_TYPES:
+                    # Read as a gene of its own, as NCBI's GTF does (spec
+                    # section 2, step 8).
+                    if row_id is None:
+                        raise GffProblem(
+                            f"A {row_type} row with no gene parent has no ID",
+                            f"A {row_type} row with no gene parent has no ID: {line}",
+                        )
+                    if row_id in genes:
+                        raise _shared_id(row_id)
+                    transcript = _add_transcript(
+                        transcripts, row_id, row_type, attributes, location
+                    )
+                    genes[row_id] = Gene(
+                        row_id=row_id,
+                        locus_tag=None,
+                        name=None,
+                        symbol=None,
+                        biotype=None,
+                        location=location,
+                        ncbi_gene_id=None,
+                        old_locus_tags=[],
+                        transcripts=[transcript],
+                        has_gene_row=False,
+                    )
+                    transcript_genes[row_id] = row_id
+                    continue
                 if row_type not in OTHER_TOP_LEVEL_TYPES:
                     raise GffProblem(
                         f"A {row_type} row has no gene parent, and {row_type} isn't"
@@ -646,13 +724,34 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                         f"A {row_type} row comes before its parent",
                         f"A {row_type} row comes before its parent {parent}",
                     )
-            if len(parents) > 1 and any(parent in genes for parent in parents):
+            if len(parents) > 1 and any(
+                parent in genes and parent not in transcripts for parent in parents
+            ):
                 raise GffProblem(
                     f"A {row_type} row has more than one gene parent",
                     f"A {row_type} row has more than one gene parent: {line}",
                 )
             for parent in parents:
-                if parent in genes:
+                # A transcript the file gives no gene is also a gene (step 8),
+                # so a parent that is a transcript is read as one first.
+                if parent in transcripts:
+                    if row_type == "CDS":
+                        pair = _cds_pair(attributes)
+                        cds.setdefault(parent, set()).add(pair)
+                        if row_id:
+                            cds_genes.setdefault(row_id, set()).add(
+                                transcript_genes[parent]
+                            )
+                    elif row_type == "exon":
+                        transcript_exons.setdefault(
+                            transcript_genes[parent], set()
+                        ).add(span(location))
+                    else:
+                        raise GffProblem(
+                            f"A transcript has a row of type {row_type} under it",
+                            f"Transcript {parent} has a row of type {row_type} under it",
+                        )
+                elif parent in genes:
                     gene = genes[parent]
                     if row_type in GENE_PART_TYPES:
                         gene_parts.setdefault(parent, {}).setdefault(
@@ -677,43 +776,18 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                         gene_cds_locations.setdefault(parent, []).append(location)
                         cds_genes.setdefault(row_id, set()).add(parent)
                         continue
-                    if row_id in transcripts:
-                        raise GffProblem(
-                            "A transcript is written as several rows",
-                            f"Transcript {row_id} is written as several rows",
+                    gene.transcripts.append(
+                        _add_transcript(
+                            transcripts, row_id, row_type, attributes, location
                         )
-                    transcripts[row_id] = Transcript(
-                        row_id=row_id,
-                        transcript_id=one_value(attributes, "transcript_id"),
-                        biotype=row_type,
-                        location=location,
-                        transcript_product=one_value(attributes, "product"),
-                        orig_transcript_id=one_value(attributes, "orig_transcript_id"),
                     )
-                    gene.transcripts.append(transcripts[row_id])
                     transcript_genes[row_id] = parent
-                elif parent not in transcripts:
+                else:
                     raise GffProblem(
                         f"A {row_type} row is under a {row_types[parent]}, not a gene"
                         " or transcript",
                         f"A {row_type} row is under {row_types[parent]} {parent},"
                         " not a gene or transcript",
-                    )
-                elif row_type == "CDS":
-                    pair = _cds_pair(attributes)
-                    cds.setdefault(parent, set()).add(pair)
-                    if row_id:
-                        cds_genes.setdefault(row_id, set()).add(
-                            transcript_genes[parent]
-                        )
-                elif row_type == "exon":
-                    transcript_exons.setdefault(transcript_genes[parent], set()).add(
-                        span(location)
-                    )
-                else:
-                    raise GffProblem(
-                        f"A transcript has a row of type {row_type} under it",
-                        f"Transcript {parent} has a row of type {row_type} under it",
                     )
         except GffProblem as problem:
             problems.add(problem)

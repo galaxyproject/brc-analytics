@@ -10,7 +10,8 @@ tag, symbol, NCBI Gene ID, biotype and old locus tags, each of its transcripts'
 ID, biotype, location, protein and products, and each of its coding sequences'
 protein and product; and both files' headers should name the same assembly and
 release. The GTF's gene IDs aren't compared: it makes repeated gene names unique
-(`Trnaa-ggc_1`).
+(`Trnaa-ggc_1`), and names a transcript the GFF3 gives no gene
+`unassigned_gene_N`, with no gene row; such a gene spans its rows.
 
 The GTF defaults to the GFF3's address with `.gff.gz` replaced by `.gtf.gz`.
 Prints each kind of difference with a count and examples, and exits 1 if there
@@ -44,6 +45,10 @@ from .ncbi_gff3 import (
     span,
 )
 
+# NCBI's GTF names a transcript the GFF3 gives no gene `unassigned_gene_N`,
+# with no gene row.
+_UNASSIGNED_GENE = re.compile(r"^unassigned_gene_\d+$")
+
 # `gene_id "PF3D7_1133400"; db_xref "GeneID:810891";`
 _GTF_ATTRIBUTE = re.compile(r'(\S+) "([^"]*)";')
 
@@ -76,6 +81,7 @@ class GtfGene:
     attributes: Dict[str, List[str]]
     location: Location
     transcripts: Dict[str, GtfTranscript] = field(default_factory=dict)
+    has_gene_row: bool = True
 
 
 @dataclass
@@ -89,6 +95,11 @@ def _gtf_attributes(text: str) -> Dict[str, List[str]]:
     for key, value in _GTF_ATTRIBUTE.findall(text):
         attributes[key].append(value)
     return attributes
+
+
+def _widen(location: Location, other: Location) -> None:
+    location.start = min(location.start, other.start)
+    location.end = max(location.end, other.end)
 
 
 def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
@@ -117,11 +128,16 @@ def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
             if gene is None:
                 genes[gene_id] = GtfGene(gene_id, attributes, location)
             else:
-                gene.location.start = min(gene.location.start, location.start)
-                gene.location.end = max(gene.location.end, location.end)
+                _widen(gene.location, location)
             continue
         if gene is None:
-            raise ValueError(f"GTF row for {gene_id} comes before its gene row")
+            if not _UNASSIGNED_GENE.match(gene_id):
+                raise ValueError(f"GTF row for {gene_id} comes before its gene row")
+            # A transcript the GFF3 gives no gene: no gene row, so its rows
+            # make the gene, spanning them all.
+            gene = genes[gene_id] = GtfGene(gene_id, {}, location, has_gene_row=False)
+        elif not gene.has_gene_row:
+            _widen(gene.location, location)
         transcript_id = one_value(attributes, "transcript_id")
         if transcript_id is None:
             raise ValueError(f"A GTF row without a transcript_id: {raw.rstrip()}")

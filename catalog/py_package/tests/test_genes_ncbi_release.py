@@ -33,7 +33,7 @@ def ncbi_report(accession):
 
 def genes_of(**counts):
     return [
-        SimpleNamespace(biotype=biotype)
+        SimpleNamespace(biotype=biotype, has_gene_row=True)
         for biotype, count in counts.items()
         for _ in range(count)
     ]
@@ -165,6 +165,12 @@ def test_other_gene_counts_fail(changes):
 
 def test_every_kind_of_pseudogene_is_counted_as_one():
     genes = genes_of(**{**P01_COUNTS, "pseudogene": 160, "transcribed_pseudogene": 4})
+    assert report_release(P01, ncbi_report(P01), None, genes).provider == "WTSI"
+
+
+def test_a_transcript_with_no_gene_row_isnt_counted():
+    transcript = SimpleNamespace(biotype=None, has_gene_row=False)
+    genes = [*genes_of(**P01_COUNTS), transcript]
     assert report_release(P01, ncbi_report(P01), None, genes).provider == "WTSI"
 
 
