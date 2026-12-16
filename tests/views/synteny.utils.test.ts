@@ -616,13 +616,25 @@ describe("buildSyntenyConfig", () => {
 
 describe("loadLinearSyntenyView", () => {
   it("loads the linear synteny view's type before handing the app back", async () => {
-    let loaded = false;
-    const preloadSessionTypes = jest.fn(async () => {
-      loaded = true;
-    });
+    let finishLoading = (): void => undefined;
+    const preloadSessionTypes = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishLoading = resolve;
+        })
+    );
     const app = { pluginManager: { preloadSessionTypes } };
-    await expect(loadLinearSyntenyView(app)).resolves.toBe(app);
-    expect(loaded).toBe(true);
+    let handedBack = false;
+    const result = loadLinearSyntenyView(app).then((loadedApp) => {
+      handedBack = true;
+      return loadedApp;
+    });
+    // Let any pending callbacks run: the app must not come back while its
+    // view type is still loading.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(handedBack).toBe(false);
+    finishLoading();
+    await expect(result).resolves.toBe(app);
     expect(preloadSessionTypes).toHaveBeenCalledWith({
       views: [{ type: "LinearSyntenyView" }],
     });
