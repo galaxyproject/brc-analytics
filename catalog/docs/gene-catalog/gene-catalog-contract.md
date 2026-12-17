@@ -52,6 +52,8 @@ Two bets drive the rest of the design. Most of what is heavier than a plain gene
 
 **R1's evidence.** NCBI changed P01's genes on 2020-06-17 and still dates the annotation 2019-08-01. None of the catalog's 2,031 UCSC `ncbiGene` tracks has a release label. 321 of the catalog's 2,419 UCSC GTFs copied from NCBI (13%) were built before NCBI last changed the genes' locations, a median of 179 days before; 306 of them are bacteria (#1874, GenArk GTFs behind NCBI's annotation). When BRC launches a workflow, it sends Galaxy the GTF's `md5` from UCSC's `md5sum.txt` where UCSC lists one, as it does for P01.
 
+**R12's one exception: a publisher's own files that disagree.** Where they do, a reading rule can say which one to trust, but only when evidence from the publisher's other files supports it. Otherwise the assembly is rejected. For example, NCBI's coding DNA file labels the sequence of human parainfluenza virus 1's C gene with the locus tag and NCBI Gene ID of the P gene, which the C gene lies inside. The label's protein accession is the C gene's in both NCBI's GFF3 and its GTF, so the sequence is matched by its protein (#2150, read 563 more assemblies by fixing five mismatches with NCBI's gene files). Each such rule is in the gene reading spec with its evidence.
+
 ### If a bet is wrong
 
 v0 stands either way. Without bet 1, v1 isn't built: R1 goes, and sections 2–4 stay as v0 has them. Without bet 2, R5, R6 and section 7 go, and R4 shrinks to keeping a page's address when a different publisher's description becomes the one shown.
