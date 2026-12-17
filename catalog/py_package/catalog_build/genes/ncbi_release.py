@@ -66,7 +66,8 @@ def report_release(
 
     Raises:
         ValueError: The report doesn't give a provider and release date, names the
-            annotation some other way, or counts other genes than these.
+            annotation some other way, or counts other genes than these, leaving
+            out transcripts that have no gene row.
     """
     info = report.get("annotation_info", {})
     name, provider = info.get("name"), info.get("provider")
@@ -78,7 +79,7 @@ def report_release(
     label = _label(accession, name, provider, annotation_source)
     counts = info.get("stats", {}).get("gene_counts", {})
     stated = Counter({kind: n for kind, n in counts.items() if kind != "total"})
-    read = Counter(_gene_kind(gene) for gene in genes)
+    read = Counter(_gene_kind(gene) for gene in genes if gene.has_gene_row)
     if stated != read:
         raise ValueError(
             f"NCBI's gene counts for {accession} aren't the GFF3's:"

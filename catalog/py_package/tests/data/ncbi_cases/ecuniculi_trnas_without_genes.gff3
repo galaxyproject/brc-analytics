@@ -1,0 +1,15 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM9122v2
+#!genome-build-accession NCBI_Assembly:GCF_000091225.2
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_000091225.2_ASM9122v2_genomic.gff.gz
+NC_003229.1	RefSeq	tRNA	62675	62756	.	-	.	ID=rna-NC_003229.1:62675..62756;Note=tRNA found by tRNAscan-SE%2C tRNA Type: Ser%2C Anticodon : CGA%2C Score : 57.41;gbkey=tRNA;product=tRNA-Ser
+NC_003229.1	RefSeq	exon	62675	62756	.	-	.	ID=exon-NC_003229.1:62675..62756-1;Parent=rna-NC_003229.1:62675..62756;Note=tRNA found by tRNAscan-SE%2C tRNA Type: Ser%2C Anticodon : CGA%2C Score : 57.41;gbkey=tRNA;product=tRNA-Ser
+NC_003229.1	RefSeq	gene	62808	63089	.	-	.	ID=gene-ECU02_0530;Dbxref=GeneID:858570;Name=ECU02_0530;end_range=63089,.;gbkey=Gene;gene_biotype=protein_coding;locus_tag=ECU02_0530;partial=true;start_range=.,62808
+NC_003229.1	RefSeq	mRNA	62808	63089	.	-	.	ID=rna-NM_001040769.1;Parent=gene-ECU02_0530;Dbxref=GeneID:858570,Genbank:NM_001040769.1;Name=NM_001040769.1;end_range=63089,.;gbkey=mRNA;locus_tag=ECU02_0530;partial=true;product=uncharacterized protein;start_range=.,62808;transcript_id=NM_001040769.1
+NC_003229.1	RefSeq	exon	62808	63089	.	-	.	ID=exon-NM_001040769.1-1;Parent=rna-NM_001040769.1;Dbxref=GeneID:858570,Genbank:NM_001040769.1;end_range=63089,.;gbkey=mRNA;locus_tag=ECU02_0530;partial=true;product=uncharacterized protein;start_range=.,62808;transcript_id=NM_001040769.1
+NC_003229.1	RefSeq	CDS	62808	63089	.	-	0	ID=cds-NP_584580.1;Parent=rna-NM_001040769.1;Dbxref=EnsemblGenomes-Gn:CAD25084,EnsemblGenomes-Tr:CAD25084,GOA:Q8SWE3,InterPro:IPR000504,InterPro:IPR012677,InterPro:IPR034150,UniProtKB/TrEMBL:Q8SWE3,GeneID:858570,Genbank:NP_584580.1;Name=NP_584580.1;Note=02_0530%2C similarity to HYPOTHETICAL PROTEIN CGB0_HUMAN;gbkey=CDS;locus_tag=ECU02_0530;product=uncharacterized protein;protein_id=NP_584580.1
+NC_003229.1	RefSeq	tRNA	63209	63279	.	+	.	ID=rna-NC_003229.1:63209..63279;Note=tRNA found by tRNAscan-SE%2C tRNA type: Thr%2C Anticodon : CGT%2C Score : 71.30;gbkey=tRNA;product=tRNA-Thr
+NC_003229.1	RefSeq	exon	63209	63279	.	+	.	ID=exon-NC_003229.1:63209..63279-1;Parent=rna-NC_003229.1:63209..63279;Note=tRNA found by tRNAscan-SE%2C tRNA type: Thr%2C Anticodon : CGT%2C Score : 71.30;gbkey=tRNA;product=tRNA-Thr

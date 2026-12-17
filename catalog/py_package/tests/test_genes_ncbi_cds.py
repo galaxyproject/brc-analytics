@@ -4,6 +4,7 @@ import pytest
 from catalog_build.genes.ncbi_cds import (
     LOCUS_TAG,
     NCBI_GENE_ID,
+    PROTEIN_ACCESSION,
     CdsRecord,
     GeneKey,
     cds_next_to,
@@ -89,7 +90,10 @@ def test_a_gene_without_coding_dna_is_left_out():
     "lines, reason",
     [
         (["<html>"], "doesn't start with a FASTA record"),
-        ([">lcl|A [protein_id=P.1]", "ATG"], "lcl.A has no NCBI Gene ID or locus tag"),
+        (
+            [">lcl|A [protein=a protein]", "ATG"],
+            "lcl.A has no NCBI Gene ID, locus tag or protein accession",
+        ),
         (
             [">lcl|A [db_xref=GeneID:1,GeneID:2]", "ATG"],
             "lcl.A has 2 NCBI Gene IDs",
@@ -212,5 +216,53 @@ def test_a_record_whose_ids_name_two_genes_is_rejected():
 )
 def test_coding_dna_for_an_ncbi_gene_id_not_one_genes_is_rejected(rows, reason):
     records = [CdsRecord(GeneKey(NCBI_GENE_ID, "1"), None, "P1.1", "ATG")]
+    with pytest.raises(ValueError, match=reason):
+        longest_coding_dna(genes_with(*rows), records)
+
+
+def test_a_transcript_with_no_gene_is_matched_by_its_protein():
+    # P. ostreatus (GCF_014466165.1): a mitochondrial mRNA with no gene; its
+    # coding DNA gives only `[protein_id=YP_001504342.1]`.
+    genes, records = read_case("pleurotus_mrna_without_gene")
+    assert [r.gene_key for r in records] == [
+        GeneKey(PROTEIN_ACCESSION, "YP_001504342.1")
+    ]
+    assert longest_coding_dna(genes, records) == {
+        "rna-NC_009905.1:154..3768": records[0].dna
+    }
+
+
+PARENTLESS_MRNA = "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-{0}"
+PARENTLESS_CDS = (
+    "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-{1};Parent=rna-{0};"
+    "protein_id={1};product=a protein"
+)
+
+
+@pytest.mark.parametrize(
+    "rows, reason",
+    [
+        (
+            [PARENTLESS_MRNA.format("X"), PARENTLESS_CDS.format("X", "P2.1")],
+            "for P1.1, the protein accession of 0 genes",
+        ),
+        (
+            [
+                PARENTLESS_MRNA.format("X"),
+                PARENTLESS_CDS.format("X", "P1.1"),
+                PARENTLESS_MRNA.format("Y"),
+                PARENTLESS_CDS.format("Y", "P1.1"),
+            ],
+            "for P1.1, the protein accession of 2 genes",
+        ),
+        # A gene with a gene row is matched only by its Gene ID or locus tag.
+        (
+            [GENE.format("A", "LT_A"), CDS.format("A", "P1.1")],
+            "for P1.1, the protein accession of 0 genes",
+        ),
+    ],
+)
+def test_coding_dna_by_protein_must_name_one_genes_protein(rows, reason):
+    records = [CdsRecord(GeneKey(PROTEIN_ACCESSION, "P1.1"), None, "P1.1", "ATG")]
     with pytest.raises(ValueError, match=reason):
         longest_coding_dna(genes_with(*rows), records)

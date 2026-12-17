@@ -224,10 +224,33 @@ def test_rows_outside_genes_are_skipped():
     assert [g.label for g in genes] == ["SMON_RS02415", "SMON_RS02420", "SMON_RS02425"]
 
 
-def test_a_trna_with_no_gene_fails():
-    # Encephalitozoon cuniculi has no gene row for some of its tRNAs.
-    with pytest.raises(ValueError, match="A tRNA row has no gene parent"):
-        read_case("ecuniculi_trna_without_a_gene")
+def test_a_transcript_with_no_gene_is_a_gene_of_its_own():
+    # E. cuniculi (GCF_000091225.2) has no gene row for some of its tRNAs.
+    genes = {g.row_id: g for g in read_case("ecuniculi_trnas_without_genes").genes}
+    trna = genes["rna-NC_003229.1:62675..62756"]
+    assert (trna.locus_tag, trna.name, trna.symbol, trna.ncbi_gene_id) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    assert (trna.biotype, trna.old_locus_tags, trna.coding_sequences) == (None, [], [])
+    assert trna.label == "tRNA-Ser"
+    [transcript] = trna.transcripts
+    assert (transcript.row_id, transcript.biotype) == (trna.row_id, "tRNA")
+    assert transcript.location == trna.location
+    assert genes["gene-ECU02_0530"].label == "ECU02_0530"
+
+
+def test_an_mrna_with_no_gene_is_labelled_by_its_protein():
+    # P. ostreatus (GCF_014466165.1): a mitochondrial mRNA with no gene and no
+    # product; its CDS rows name the protein.
+    [gene] = read_case("pleurotus_mrna_without_gene").genes
+    [transcript] = gene.transcripts
+    assert transcript.transcript_product is None
+    assert transcript.protein_accession == "YP_001504342.1"
+    assert gene.coding_sequences == []
+    assert gene.label == "DNA-directed RNA polymerase"
 
 
 def test_exon_rows_beside_an_mrna_are_not_read():
@@ -488,10 +511,7 @@ def test_the_skipped_types_are_the_specs_and_have_a_real_row():
 
 @pytest.mark.parametrize(
     "row_type",
-    sorted(
-        TRANSCRIPT_TYPES
-        | {"CDS", "exon", "SRP_RNA", "RNase_MRP_RNA", "ribozyme", "some_new_type"}
-    ),
+    ["CDS", "exon", "ribozyme", "some_new_type"],
 )
 def test_any_other_type_outside_a_gene_fails(row_type):
     row = f"NC_1.1\tRefSeq\t{row_type}\t1\t90\t.\t+\t.\tID=x"
@@ -727,21 +747,20 @@ SEVERAL_PROBLEMS = Path(__file__).parent / "data" / "ncbi_several_problems.gff3"
 
 
 def test_every_kind_of_problem_is_listed_once_with_a_count():
-    # Three E. cuniculi tRNAs with no gene, and macaque's MIR7180, whose
-    # primary_transcript has two miRNAs under it. The tRNAs' exons, the miRNAs
-    # and their exons add nothing, nor does MIR7180's having no transcript left.
+    # Three T. annulata tRNAs with no gene and no product, and macaque's
+    # MIR7180, whose primary_transcript has two miRNAs under it. The miRNAs and
+    # their exons add nothing, nor does MIR7180's having no transcript left.
     lines = SEVERAL_PROBLEMS.read_text(encoding="utf-8").splitlines()
-    [trna] = [line for line in lines if "\ttRNA\t62675\t" in line]
-    no_parent = (
-        "A tRNA row has no gene parent, and tRNA isn't a top-level type the"
-        " reader skips (spec section 2, step 8)"
-    )
     assert problems_of(lines) == [
-        ProblemKind(no_parent, 3, f"{no_parent}: {trna}"),
         ProblemKind(
             "A gene has a primary_transcript row straight under it",
             1,
             "Gene gene-MIR7180 has a primary_transcript row straight under it",
+        ),
+        ProblemKind(
+            "A transcript with no gene parent has no product",
+            3,
+            "Transcript rna-NC_011129.2:18353..18424 has no gene parent and no product",
         ),
     ]
 
@@ -750,7 +769,7 @@ def test_the_message_lists_each_kind():
     lines = SEVERAL_PROBLEMS.read_text(encoding="utf-8").splitlines()
     message = str(rejection(lines)).splitlines()
     assert message[0] == "The GFF3 has 2 kinds of problem:"
-    assert message[2] == (
+    assert message[1] == (
         "- A gene has a primary_transcript row straight under it: 1 (e.g. Gene"
         " gene-MIR7180 has a primary_transcript row straight under it)"
     )
@@ -824,13 +843,13 @@ def test_a_row_under_a_failed_parent_hides_its_other_parents_gene():
 
 
 def test_a_row_whose_start_isnt_a_whole_number_is_listed_and_reading_goes_on():
-    # Made up: A's mRNA has a start that isn't a number; a later parentless
-    # tRNA is still read and listed.
+    # Made up: A's mRNA has a start that isn't a number; a later exon with no
+    # parent is still read and listed.
     bad_mrna = "NC_1.1\tRefSeq\tmRNA\tx\t90\t.\t+\t.\tID=rna-A;Parent=gene-A"
-    trna = "NC_1.1\tRefSeq\ttRNA\t100\t170\t.\t+\t.\tID=rna-T"
-    kinds = [p.kind for p in problems_of([GENE_A, bad_mrna, trna])]
+    exon = "NC_1.1\tRefSeq\texon\t100\t170\t.\t+\t.\tID=exon-T"
+    kinds = [p.kind for p in problems_of([GENE_A, bad_mrna, exon])]
     assert kinds[0] == "A row whose start or end isn't a whole number"
-    assert kinds[1].startswith("A tRNA row has no gene parent")
+    assert kinds[1].startswith("A exon row has no gene parent")
     assert len(kinds) == 2
 
 
@@ -915,4 +934,72 @@ def test_a_row_under_a_transcript_of_a_gene_that_failed_later_is_skipped():
     exon = "NC_1.1\tRefSeq\texon\t1\t90\t.\t.\t.\tID=exon-1;Parent=rna-A"
     assert [p.kind for p in problems_of([GENE_A, MRNA_A, second_piece, exon])] == [
         "A gene has rows on more than one sequence or strand"
+    ]
+
+
+@pytest.mark.parametrize("row_type", sorted(TRANSCRIPT_TYPES))
+def test_a_transcript_with_no_gene_and_no_product_fails(row_type):
+    row = f"NC_1.1\tRefSeq\t{row_type}\t1\t90\t.\t+\t.\tID=x"
+    assert [p.kind for p in problems_of([GENE_A, MRNA_A, row])] == [
+        "A transcript with no gene parent has no product"
+    ]
+
+
+def test_a_transcript_with_no_gene_and_no_id_fails():
+    row = "NC_1.1\tRefSeq\ttRNA\t1\t90\t.\t+\t.\tproduct=tRNA-Ser"
+    assert [p.kind for p in problems_of([row])] == [
+        "A tRNA row with no gene parent has no ID"
+    ]
+
+
+def test_a_row_under_a_missing_parent_fails():
+    row = "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-1;Parent=rna-missing"
+    assert [p.kind for p in problems_of([GENE_A, MRNA_A, row])] == [
+        "A exon row comes before its parent"
+    ]
+
+
+def test_a_transcript_with_no_gene_reads_its_exons_and_cds_as_its_own():
+    # Made up: were they read as the gene's own rows, the exon would be a
+    # gene-level exon and the CDS one beside a transcript, each a problem.
+    rows = [
+        "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-X",
+        "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-X;Parent=rna-X",
+        "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-P;Parent=rna-X;"
+        "protein_id=P.1;product=a protein",
+    ]
+    [gene] = read_ncbi_gff3(rows).genes
+    assert gene.transcripts[0].protein_accession == "P.1"
+    assert gene.coding_sequences == []
+    assert gene.label == "a protein"
+
+
+def test_a_row_under_two_transcripts_with_no_gene_is_read_under_both():
+    # Made up: each transcript is also a gene (spec section 2, step 8), but
+    # the exon has transcript parents, not two gene parents.
+    rows = [
+        "NC_1.1\tRefSeq\ttRNA\t1\t90\t.\t+\t.\tID=rna-X;product=tRNA-Ser",
+        "NC_1.1\tRefSeq\ttRNA\t1\t90\t.\t+\t.\tID=rna-Y;product=tRNA-Leu",
+        "NC_1.1\tRefSeq\texon\t1\t90\t.\t+\t.\tID=exon-1;Parent=rna-X,rna-Y",
+    ]
+    assert [gene.label for gene in read_ncbi_gff3(rows).genes] == [
+        "tRNA-Ser",
+        "tRNA-Leu",
+    ]
+
+
+@pytest.mark.parametrize("gene_first", [True, False])
+def test_a_gene_row_and_a_transcript_with_no_gene_sharing_an_id_fail(gene_first):
+    gene = "NC_1.1\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=X;locus_tag=A"
+    trna = "NC_1.1\tRefSeq\ttRNA\t1\t90\t.\t+\t.\tID=X;product=tRNA-Ser"
+    rows = [gene, trna] if gene_first else [trna, gene]
+    assert [p.kind for p in problems_of(rows)] == [
+        "A gene row and a transcript with no gene parent share an ID"
+    ]
+
+
+def test_a_transcript_with_no_gene_written_twice_fails():
+    trna = "NC_1.1\tRefSeq\ttRNA\t1\t90\t.\t+\t.\tID=X;product=tRNA-Ser"
+    assert [p.kind for p in problems_of([trna, trna])] == [
+        "A transcript is written as several rows"
     ]

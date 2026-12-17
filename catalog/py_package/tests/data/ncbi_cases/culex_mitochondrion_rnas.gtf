@@ -1,0 +1,13 @@
+#gtf-version 2.2
+#!genome-build VPISU_Cqui_1.0_pri_paternal
+#!genome-build-accession NCBI_Assembly:GCF_015732765.1
+#!annotation-source NCBI Culex quinquefasciatus Annotation Release 100
+# Rows copied verbatim from GCF_015732765.1_VPISU_Cqui_1.0_pri_paternal_genomic.gtf.gz
+NC_014574.1	RefSeq	transcript	12606	12671	.	-	.	gene_id "unassigned_gene_21"; transcript_id "unassigned_transcript_711"; codons "16,17,18,19"; gbkey "tRNA"; product "tRNA-Leu"; transcript_biotype "tRNA"; 
+NC_014574.1	RefSeq	exon	12606	12671	.	-	.	gene_id "unassigned_gene_21"; transcript_id "unassigned_transcript_711"; codons "16,17,18,19"; product "tRNA-Leu"; transcript_biotype "tRNA"; exon_number "1"; 
+NC_014574.1	RefSeq	transcript	12675	14007	.	-	.	gene_id "unassigned_gene_22"; transcript_id "unassigned_transcript_712"; gbkey "rRNA"; note "16S ribosomal RNA"; product "l-rRNA"; transcript_biotype "rRNA"; 
+NC_014574.1	RefSeq	exon	12675	14007	.	-	.	gene_id "unassigned_gene_22"; transcript_id "unassigned_transcript_712"; note "16S ribosomal RNA"; product "l-rRNA"; transcript_biotype "rRNA"; exon_number "1"; 
+NC_014574.1	RefSeq	transcript	14008	14079	.	-	.	gene_id "unassigned_gene_23"; transcript_id "unassigned_transcript_713"; gbkey "tRNA"; product "tRNA-Val"; transcript_biotype "tRNA"; 
+NC_014574.1	RefSeq	exon	14008	14079	.	-	.	gene_id "unassigned_gene_23"; transcript_id "unassigned_transcript_713"; product "tRNA-Val"; transcript_biotype "tRNA"; exon_number "1"; 
+NC_014574.1	RefSeq	transcript	14080	14883	.	-	.	gene_id "unassigned_gene_24"; transcript_id "unassigned_transcript_714"; gbkey "rRNA"; note "12S ribosomal RNA"; product "s-rRNA"; transcript_biotype "rRNA"; 
+NC_014574.1	RefSeq	exon	14080	14883	.	-	.	gene_id "unassigned_gene_24"; transcript_id "unassigned_transcript_714"; note "12S ribosomal RNA"; product "s-rRNA"; transcript_biotype "rRNA"; exon_number "1"; 

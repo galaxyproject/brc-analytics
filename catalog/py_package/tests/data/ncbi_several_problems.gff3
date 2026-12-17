@@ -1,11 +1,11 @@
 # Two kinds of problem, for the reader's list of problems.
-# Rows copied verbatim from GCF_000091225.2_ASM9122v2_genomic.gff.gz (Encephalitozoon cuniculi): tRNAs with no gene.
-NC_003229.1	RefSeq	tRNA	62675	62756	.	-	.	ID=rna-NC_003229.1:62675..62756;Note=tRNA found by tRNAscan-SE%2C tRNA Type: Ser%2C Anticodon : CGA%2C Score : 57.41;gbkey=tRNA;product=tRNA-Ser
-NC_003229.1	RefSeq	exon	62675	62756	.	-	.	ID=exon-NC_003229.1:62675..62756-1;Parent=rna-NC_003229.1:62675..62756;Note=tRNA found by tRNAscan-SE%2C tRNA Type: Ser%2C Anticodon : CGA%2C Score : 57.41;gbkey=tRNA;product=tRNA-Ser
-NC_003229.1	RefSeq	tRNA	63209	63279	.	+	.	ID=rna-NC_003229.1:63209..63279;Note=tRNA found by tRNAscan-SE%2C tRNA type: Thr%2C Anticodon : CGT%2C Score : 71.30;gbkey=tRNA;product=tRNA-Thr
-NC_003229.1	RefSeq	exon	63209	63279	.	+	.	ID=exon-NC_003229.1:63209..63279-1;Parent=rna-NC_003229.1:63209..63279;Note=tRNA found by tRNAscan-SE%2C tRNA type: Thr%2C Anticodon : CGT%2C Score : 71.30;gbkey=tRNA;product=tRNA-Thr
-NC_003229.1	RefSeq	tRNA	104134	104205	.	+	.	ID=rna-NC_003229.1:104134..104205;Note=tRNA found by tRNAscan-SE%2C tRNA type: Pro%2C Anticodon: AGG%2C Score: 60.16;gbkey=tRNA;product=tRNA-Pro
-NC_003229.1	RefSeq	exon	104134	104205	.	+	.	ID=exon-NC_003229.1:104134..104205-1;Parent=rna-NC_003229.1:104134..104205;Note=tRNA found by tRNAscan-SE%2C tRNA type: Pro%2C Anticodon: AGG%2C Score: 60.16;gbkey=tRNA;product=tRNA-Pro
+# Rows copied verbatim from GCF_000003225.4_ASM322v1_genomic.gff.gz (Theileria annulata): tRNAs with no gene and no product.
+NC_011129.2	RefSeq	tRNA	18353	18424	.	-	.	ID=rna-NC_011129.2:18353..18424;gbkey=tRNA
+NC_011129.2	RefSeq	exon	18353	18424	.	-	.	ID=exon-NC_011129.2:18353..18424-1;Parent=rna-NC_011129.2:18353..18424;gbkey=tRNA
+NC_011129.2	RefSeq	tRNA	18688	18759	.	-	.	ID=rna-NC_011129.2:18688..18759;gbkey=tRNA
+NC_011129.2	RefSeq	exon	18688	18759	.	-	.	ID=exon-NC_011129.2:18688..18759-1;Parent=rna-NC_011129.2:18688..18759;gbkey=tRNA
+NC_011129.2	RefSeq	tRNA	19541	19612	.	-	.	ID=rna-NC_011129.2:19541..19612;gbkey=tRNA
+NC_011129.2	RefSeq	exon	19541	19612	.	-	.	ID=exon-NC_011129.2:19541..19612-1;Parent=rna-NC_011129.2:19541..19612;gbkey=tRNA
 # Rows copied verbatim from GCF_003339765.1_Mmul_10_genomic.gff.gz (Macaca mulatta): a primary_transcript under a gene.
 NC_041754.1	BestRefSeq	gene	4061811	4061868	.	-	.	ID=gene-MIR7180;Dbxref=GeneID:104794482,miRBase:MI0023661;Name=MIR7180;description=microRNA 7180;gbkey=Gene;gene=MIR7180;gene_biotype=miRNA;gene_synonym=mml-mir-7180
 NC_041754.1	BestRefSeq	primary_transcript	4061811	4061868	.	-	.	ID=rna-NR_128360.1;Parent=gene-MIR7180;Dbxref=GeneID:104794482,Genbank:NR_128360.1,miRBase:MI0023661;Name=NR_128360.1;gbkey=precursor_RNA;gene=MIR7180;product=microRNA 7180;transcript_id=NR_128360.1
