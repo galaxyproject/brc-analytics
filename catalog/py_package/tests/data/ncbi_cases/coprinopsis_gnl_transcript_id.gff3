@@ -1,0 +1,10 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build CC3
+#!genome-build-accession NCBI_Assembly:GCF_000182895.1
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_000182895.1_CC3_genomic.gff.gz
+NW_003307477.1	RefSeq	gene	29645	32147	.	-	.	ID=gene-CC1G_23001;Dbxref=GeneID:9378174;Name=CC1G_23001;gbkey=Gene;gene_biotype=rRNA;locus_tag=CC1G_23001
+NW_003307477.1	RefSeq	rRNA	29645	32147	.	-	.	ID=rna-gnl|WGS:AACS|mrna.CC1G_23001-RA;Parent=gene-CC1G_23001;Dbxref=GeneID:9378174;gbkey=rRNA;locus_tag=CC1G_23001;orig_transcript_id=gnl|WGS:AACS|mrna.CC1G_23001-RA;product=rrl large subunit ribosomal RNA
+NW_003307477.1	RefSeq	exon	29645	32147	.	-	.	ID=exon-gnl|WGS:AACS|mrna.CC1G_23001-RA-1;Parent=rna-gnl|WGS:AACS|mrna.CC1G_23001-RA;Dbxref=GeneID:9378174;gbkey=rRNA;locus_tag=CC1G_23001;orig_transcript_id=gnl|WGS:AACS|mrna.CC1G_23001-RA;product=rrl large subunit ribosomal RNA
