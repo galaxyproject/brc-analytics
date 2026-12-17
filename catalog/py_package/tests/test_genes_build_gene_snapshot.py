@@ -45,6 +45,16 @@ CATALOG = [
         "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCA_900093555.2",
     },
     {
+        "accession": "GCF_001865355.1",
+        "isRef": "Yes",
+        "ncbiTaxonomyId": "117008",
+        "speciesTaxonomyId": "117008",
+        "taxonomicLevelIsolate": None,
+        "taxonomicLevelSpecies": "Cryptosporidium andersoni",
+        "taxonomicLevelStrain": None,
+        "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCF_001865355.1",
+    },
+    {
         "accession": "GCF_002815375.1",
         "isRef": "Yes",
         "ncbiTaxonomyId": "162145",
@@ -117,6 +127,8 @@ def test_gene_uids_are_stable():
     assert AMA1_UID == uuid.UUID("d9049485-ed74-5455-98c2-5dc13eef544a")
     pvs230 = bgs.gene_uid("GCA_900093555.2", "gene-PVP01_0415800")
     assert pvs230 == uuid.UUID("aa81e668-721e-5480-89ab-ee319c445b75")
+    frameshift = bgs.gene_uid("GCF_001865355.1", "gene-cand_004980")
+    assert frameshift == uuid.UUID("b46fcf9b-f9f1-50f1-ab2e-b59f912b098b")
 
 
 def test_build_id_is_the_time_and_one_a_pin_can_name():
@@ -245,11 +257,20 @@ def test_old_locus_tags_keep_their_versions(snapshot):
     ).fetchall() == [("pf3d7_0105400.1",), ("pf3d7_0105400.2",)]
 
 
+def test_a_frameshift_note_is_stored(tmp_path, catalog):
+    with written_case(
+        tmp_path, catalog, "candersoni_frameshift_gene", "GCF_001865355.1"
+    ) as con:
+        assert con.execute(
+            "SELECT locus_tag, frameshift_note FROM gene"
+        ).fetchall() == [("cand_004980", "nonfunctional due to frameshift")]
+
+
 def test_gene_and_transcript_rows_are_stored_as_read(snapshot):
     con, _ = snapshot
     assert con.execute(
         'SELECT locus_tag, name, symbol, biotype, seq_name, start, "end", strand,'
-        " present, latest FROM gene WHERE gene_uid = ?",
+        " present, latest, frameshift_note FROM gene WHERE gene_uid = ?",
         [AMA1_UID],
     ).fetchone() == (
         "PF3D7_1133400",
@@ -262,6 +283,7 @@ def test_gene_and_transcript_rows_are_stored_as_read(snapshot):
         "+",
         True,
         True,
+        None,
     )
     # A gene with no symbol: its Name is its locus tag.
     assert con.execute(

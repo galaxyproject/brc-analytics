@@ -95,6 +95,9 @@ TRANSCRIPT_TYPES = {
 # _check_gene_parts checks them.
 GENE_PART_TYPES = {"exon", "intron"}
 
+# The `Note`s that say why a gene has no transcript or CDS rows, as written.
+FRAMESHIFT_NOTES = {"nonfunctional due to frameshift", "frameshift"}
+
 # `#!annotation-source Community Annotation GCF_000002765.6-RS_2026_09`
 _ANNOTATION_SOURCE = re.compile(
     r"^(?P<provider>.*\S)\s+GC[AF]_\d+\.\d+-(?P<release_label>\S+)$"
@@ -172,6 +175,8 @@ class Gene:
     # False for a transcript the file gives no gene: it is read as a gene of
     # its own, with no locus tag or name, and NCBI doesn't count it as a gene.
     has_gene_row: bool = True
+    # The gene row's `Note`s, as written.
+    notes: List[str] = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -180,6 +185,15 @@ class Gene:
         label = self.locus_tag or self.name or _product(self)
         assert label is not None
         return label
+
+    @property
+    def frameshift_note(self) -> Optional[str]:
+        """The gene's only note, if it is one of FRAMESHIFT_NOTES and the gene
+        has no transcripts or coding sequences."""
+        if self.transcripts or self.coding_sequences or len(self.notes) != 1:
+            return None
+        [note] = self.notes
+        return note if note in FRAMESHIFT_NOTES else None
 
 
 @dataclass
@@ -267,7 +281,7 @@ def _parse_attributes(
 def one_value(attributes: Dict[str, List[str]], key: str) -> Optional[str]:
     """An attribute read as one value: None if absent, an error if it has several.
 
-    Parent, Dbxref and old_locus_tag are lists, and are read as lists.
+    Parent, Dbxref, old_locus_tag and Note are lists, and are read as lists.
     """
     values = attributes.get(key)
     if not values:
@@ -453,6 +467,7 @@ def _new_gene(row_id: str, attributes: Dict[str, List[str]], location: Location)
             for value in attributes.get("old_locus_tag", [])
             for tag in value.split(",")
         ],
+        notes=attributes.get("Note", []),
     )
 
 
@@ -533,6 +548,7 @@ def _gene_problems(
     if not (
         gene.transcripts
         or gene.coding_sequences
+        or gene.frameshift_note
         or gene.biotype == "pseudogene"
         or (gene.biotype == "other" and (gene.locus_tag, gene.location) in features)
     ):

@@ -5,7 +5,7 @@ import {
 } from "@repo/shared/services/genes/types";
 
 export interface ProteinsAndTranscriptsProps {
-  gene: Pick<Gene, "codingSequences" | "transcripts">;
+  gene: Pick<Gene, "codingSequences" | "frameshiftNote" | "transcripts">;
 }
 
 /**

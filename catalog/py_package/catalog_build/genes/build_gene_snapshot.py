@@ -59,7 +59,7 @@ from .ncbi_cds import cds_next_to, longest_coding_dna, read_ncbi_cds
 from .ncbi_gff3 import Annotation, read_ncbi_gff3
 from .ncbi_release import Release, find_release
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # DuckDB's zstd compression needs the storage format of 1.2 or later. In an older
 # one, the default, it stores the column uncompressed, without an error.
@@ -163,6 +163,9 @@ CREATE TABLE gene (
     name VARCHAR,
     symbol VARCHAR,
     biotype VARCHAR,
+    -- NCBI's note, 'nonfunctional due to frameshift' or 'frameshift', when it
+    -- is the only one on a gene with no transcript or coding sequence; else null.
+    frameshift_note VARCHAR,
     seq_name VARCHAR NOT NULL,
     start BIGINT NOT NULL,
     "end" BIGINT NOT NULL,
@@ -507,6 +510,7 @@ def annotation_rows(
                 "name": gene.name,
                 "symbol": gene.symbol,
                 "biotype": gene.biotype,
+                "frameshift_note": gene.frameshift_note,
                 "seq_name": gene.location.seq_name,
                 "start": gene.location.start,
                 "end": gene.location.end,

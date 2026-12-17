@@ -55,6 +55,7 @@ def test_gene(gene_client, gene_uid):
         "name": "AMA1",
         "symbol": "AMA1",
         "biotype": "protein_coding",
+        "frameshiftNote": None,
         "assemblyAccession": "GCF_000002765.6",
         "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCF_000002765.6",
         "organism": {
@@ -144,6 +145,23 @@ def test_assembly_without_a_ucsc_browser(tmp_path, gene_snapshot_path, gene_uid)
         service.close()
     assert response.status_code == 200
     assert response.json()["gene"]["ucscBrowserUrl"] is None
+
+
+def test_a_frameshift_note(tmp_path, gene_snapshot_path, gene_uid):
+    note = "nonfunctional due to frameshift"
+    service = altered_snapshot(
+        tmp_path,
+        gene_snapshot_path,
+        f"UPDATE gene SET frameshift_note = '{note}' WHERE locus_tag = 'PF3D7_0203500'",
+    )
+    try:
+        response = make_client(service).get(
+            f"/api/v1/genes/{gene_uid('PF3D7_0203500')}"
+        )
+    finally:
+        service.close()
+    assert response.status_code == 200
+    assert response.json()["gene"]["frameshiftNote"] == note
 
 
 def test_unknown_gene_is_404(gene_client):

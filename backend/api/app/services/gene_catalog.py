@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 # The snapshot schema this service reads (build_gene_snapshot's
 # SCHEMA_VERSION); a file of another version is reported unavailable.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # The order aliases are listed in on a gene.
 _ALIAS_TYPE_ORDER = (
@@ -94,7 +94,8 @@ _LOCAL_HINT = (
 _LOCATION = 'struct_pack(seq_name, start, "end", strand) AS location'
 
 _GENE_SQL = """
-SELECT g.locus_tag, g.name, g.symbol, g.biotype, g.assembly_accession,
+SELECT g.locus_tag, g.name, g.symbol, g.biotype, g.frameshift_note,
+       g.assembly_accession,
        a.ucsc_browser_url,
        struct_pack(
            name := a.organism_name,

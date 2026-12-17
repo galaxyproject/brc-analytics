@@ -324,17 +324,26 @@ def test_each_newer_type_is_read_as_a_transcript(row_type):
 
 
 @pytest.mark.parametrize(
-    "name, label, biotype",
+    "name, label, biotype, frameshift_note",
     [
         # A centromere of P. vivax P01, which also has a sequence_feature row.
-        ("pvivax_p01_centromere", "PVP01_CEN02", "other"),
+        ("pvivax_p01_centromere", "PVP01_CEN02", "other", None),
         # A Pseudomonas aeruginosa pseudogene, with no other row.
-        ("paeruginosa_empty_pseudogene", "PA3503", "pseudogene"),
+        ("paeruginosa_empty_pseudogene", "PA3503", "pseudogene", None),
+        # Genes whose Note says they have a frameshift.
+        (
+            "candersoni_frameshift_gene",
+            "cand_004980",
+            "other",
+            "nonfunctional due to frameshift",
+        ),
+        ("lelongisporus_frameshift_gene", "LELG_04204", "other", "frameshift"),
     ],
 )
-def test_an_empty_gene_the_file_explains_is_read(name, label, biotype):
+def test_an_empty_gene_the_file_explains_is_read(name, label, biotype, frameshift_note):
     [gene] = read_case(name).genes
     assert (gene.label, gene.biotype) == (label, biotype)
+    assert gene.frameshift_note == frameshift_note
     assert (gene.transcripts, gene.coding_sequences) == ([], [])
 
 
@@ -482,6 +491,39 @@ def test_a_skipped_row_that_differs_does_not_explain_an_empty_gene(old, new):
 def test_an_empty_gene_of_another_type_fails(biotype):
     with pytest.raises(ValueError, match="gene-A has no transcript or CDS rows"):
         read_ncbi_gff3([GENE_A + biotype, FEATURE_A])
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        # Theileria equi's BEWA_029600 (GCF_000342415.1).
+        "similar to 18S ribosomal RNA",
+        # Spraguea lophii's SLOPH_428 (GCA_000430065.1).
+        "nonfunctional due to potential frameshift",
+        # Fusarium oxysporum's FOC1_h10017697 (GCA_000350345.1).
+        "hypothetical protein%3B contains frameshift",
+        # Made up: the wording beside a second note.
+        "nonfunctional due to frameshift,a second note",
+    ],
+)
+def test_another_note_does_not_explain_an_empty_gene(note):
+    with pytest.raises(ValueError, match="gene-A has no transcript or CDS rows"):
+        read_ncbi_gff3([f"{EMPTY_A};Note={note}"])
+
+
+@pytest.mark.parametrize("child", [MRNA_A, GENE_CDS_A])
+@pytest.mark.parametrize("note", ["frameshift", "frameshift,a second note"])
+def test_a_gene_with_rows_under_it_has_no_frameshift_note(child, note):
+    # Made up: the note isn't why the gene is accepted, and two are no error.
+    [gene] = read_ncbi_gff3([f"{GENE_A};Note={note}", child]).genes
+    assert gene.frameshift_note is None
+
+
+def test_an_empty_pseudogene_keeps_its_frameshift_note():
+    # As 300 pseudogenes of Cyclospora cayetanensis (GCF_000769155.1) have it.
+    note = "nonfunctional due to frameshift"
+    [gene] = read_ncbi_gff3([f"{PSEUDOGENE_A};Note={note}"]).genes
+    assert gene.frameshift_note == note
 
 
 def test_two_missing_locus_tags_do_not_match():
