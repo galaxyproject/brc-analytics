@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from catalog_build.genes.ncbi_gff3 import (
+    GENE_PART_TYPES,
     OTHER_TOP_LEVEL_TYPES,
     TRANSCRIPT_TYPES,
     GffProblems,
@@ -277,7 +278,74 @@ def test_intron_rows_under_a_gene_are_not_read():
     assert genes["YalifMp04"].transcripts == []
 
 
-TRANSCRIPT_TYPE_ROWS = Path(__file__).parent / "data" / "ncbi_transcript_types.gff3"
+def blocks_of(file_name):
+    # The rows under each comment line that names an NCBI file: `# GCF_…`, or
+    # `# <type>: GCF_…`. Each block is one gene.
+    blocks = []
+    text = (CASES.parent / file_name).read_text(encoding="utf-8")
+    for line in text.splitlines():
+        heading = re.match(r"# (?:(\w+): )?GC", line)
+        if heading:
+            blocks.append((heading[1], []))
+        elif not line.startswith("#"):
+            blocks[-1][1].append(line)
+    return blocks
+
+
+def types_in_spec(step, after, before):
+    # The row types that a step of the spec's section 2 lists between two phrases.
+    [text] = re.findall(rf"^{step}\. .*$", SPEC.read_text(encoding="utf-8"), re.M)
+    listed = text[text.index(after) :]
+    # `[\w%]`: T. vaginalis writes a type as `terminal%2Cinverted`.
+    return set(re.findall(r"`([\w%]+)`", listed[: listed.index(before)]))
+
+
+# Keyed by the type of row it has straight under its gene.
+ROWS_UNDER_GENES = dict(blocks_of("ncbi_rows_under_genes.gff3"))
+
+
+def test_the_types_skipped_under_genes_are_the_specs_and_have_a_real_row():
+    assert set(ROWS_UNDER_GENES) == GENE_PART_TYPES - {"exon", "intron"}
+    listed = types_in_spec(7, "straight under a gene**, of type", ", aren't read")
+    assert listed == GENE_PART_TYPES
+
+
+@pytest.mark.parametrize("row_type", sorted(ROWS_UNDER_GENES))
+def test_each_type_under_a_gene_is_skipped(row_type):
+    rows = ROWS_UNDER_GENES[row_type]
+    without = [row for row in rows if row.split("\t")[2] != row_type]
+    assert len(without) < len(rows)
+    assert read_ncbi_gff3(rows) == read_ncbi_gff3(without)
+
+
+@pytest.mark.parametrize("row_type", sorted(ROWS_UNDER_GENES))
+def test_each_type_under_a_gene_must_lie_inside_it(row_type):
+    rows = [row.split("\t") for row in ROWS_UNDER_GENES[row_type]]
+    past_the_gene = str(int(rows[0][4]) + 1)
+    for row in rows:
+        if row[2] == row_type:
+            row[4] = past_the_gene
+    with pytest.raises(ValueError, match=f"A {row_type} row is outside its gene"):
+        read_ncbi_gff3(["\t".join(row) for row in rows])
+
+
+def test_a_gene_with_only_a_utr_under_it_has_no_transcript():
+    utr = "NC_1.1\tRefSeq\tfive_prime_UTR\t1\t9\t.\t+\t.\tID=u;Parent=gene-A"
+    with pytest.raises(ValueError, match="gene-A has no transcript or CDS rows"):
+        read_ncbi_gff3([GENE_A, utr])
+
+
+def test_the_lengths_of_circular_sequences_are_read():
+    # C. tetani's plasmid, with a gene over its origin, which is read as written.
+    annotation = read_case("ctetani_gene_over_the_origin")
+    assert annotation.circular_lengths == {"NC_004565.1": 74082}
+    assert annotation.genes[0].location == Location("NC_004565.1", 73941, 74222, "+")
+
+
+def test_a_sequence_not_marked_circular_has_no_length():
+    region = "NC_1.1\tRefSeq\tregion\t1\t90\t.\t+\t.\tID=NC_1.1:1..90"
+    assert read_ncbi_gff3([region, GENE_A, MRNA_A]).circular_lengths == {}
+
 
 # The transcript types read before #2131, which 3D7's fixtures cover.
 FIRST_TRANSCRIPT_TYPES = {
@@ -291,20 +359,10 @@ FIRST_TRANSCRIPT_TYPES = {
 }
 
 
-def _transcript_type_genes():
-    # One block of rows per NCBI file comment line; each block is one gene,
-    # keyed by its transcript's type.
-    blocks, rows = [], []
-    for line in TRANSCRIPT_TYPE_ROWS.read_text(encoding="utf-8").splitlines():
-        if line.startswith("# GC"):
-            rows = []
-            blocks.append(rows)
-        elif not line.startswith("#"):
-            rows.append(line)
-    return {block[1].split("\t")[2]: block for block in blocks}
-
-
-TRANSCRIPT_TYPE_GENES = _transcript_type_genes()
+# Each gene's rows, keyed by its transcript's type.
+TRANSCRIPT_TYPE_GENES = {
+    rows[1].split("\t")[2]: rows for _, rows in blocks_of("ncbi_transcript_types.gff3")
+}
 
 
 def test_each_newer_transcript_type_has_a_real_gene():
@@ -312,9 +370,7 @@ def test_each_newer_transcript_type_has_a_real_gene():
 
 
 def test_the_transcript_types_are_the_specs():
-    [step] = re.findall(r"^4\. .*$", SPEC.read_text(encoding="utf-8"), re.MULTILINE)
-    listed = step[step.index("one of") : step.index(": the types")]
-    assert set(re.findall(r"`(\w+)`", listed)) == TRANSCRIPT_TYPES
+    assert types_in_spec(4, "one of", ": the types") == TRANSCRIPT_TYPES
 
 
 @pytest.mark.parametrize("row_type", sorted(TRANSCRIPT_TYPE_GENES))
@@ -545,10 +601,7 @@ def test_each_type_outside_genes_is_skipped(row_type):
 def test_the_skipped_types_are_the_specs_and_have_a_real_row():
     skipped = OTHER_TOP_LEVEL_TYPES - {"region"}
     assert set(ROWS_OUTSIDE_GENES) == skipped
-    [step] = re.findall(r"^8\. .*$", SPEC.read_text(encoding="utf-8"), re.MULTILINE)
-    listed = step[step.index("skipped:") : step.index(". Any other")]
-    # `[\w%]`: T. vaginalis writes a type as `terminal%2Cinverted`.
-    assert set(re.findall(r"`([\w%]+)`", listed)) == skipped
+    assert types_in_spec(8, "skipped:", ". Any other") == skipped
 
 
 @pytest.mark.parametrize(
@@ -634,14 +687,6 @@ def test_any_other_type_outside_a_gene_fails(row_type):
                 "NC_1.1\tRefSeq\tprimary_transcript\t1\t90\t.\t+\t.\tID=p;Parent=gene-A",
             ],
             "Gene gene-A has a primary_transcript row straight under it",
-        ),
-        (
-            [
-                GENE_A,
-                MRNA_A,
-                "NC_1.1\tRefSeq\tfive_prime_UTR\t1\t9\t.\t+\t.\tID=u;Parent=gene-A",
-            ],
-            "Gene gene-A has a five_prime_UTR row straight under it",
         ),
         (
             [GENE_A, MRNA_A, "NC_1.1\tRefSeq\tintron\t1\t90\t.\t+\t.\tParent=rna-A"],

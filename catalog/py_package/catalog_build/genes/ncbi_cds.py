@@ -8,7 +8,7 @@ gene-reading-spec.md.
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, NamedTuple, Optional, Set
+from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from .ncbi_gff3 import Gene
 
@@ -18,8 +18,7 @@ PROTEIN_ACCESSION = "protein accession"
 
 
 class GeneKey(NamedTuple):
-    """What matches a coding sequence to its gene: its NCBI Gene ID, else its
-    locus tag, else its protein accession (for a transcript with no gene)."""
+    """An ID that can match a coding sequence to its gene."""
 
     kind: str  # NCBI_GENE_ID, LOCUS_TAG or PROTEIN_ACCESSION
     value: str
@@ -27,6 +26,7 @@ class GeneKey(NamedTuple):
 
 @dataclass(frozen=True)
 class CdsRecord:
+    # The header's NCBI Gene ID, else its locus tag, else its protein accession.
     gene_key: GeneKey
     # The header's, checked against the gene's when it is matched by NCBI Gene ID.
     locus_tag: Optional[str]
@@ -127,15 +127,64 @@ def _proteins(gene: Gene) -> Set[str]:
     return {accession for accession in accessions if accession}
 
 
+def _owner(record: CdsRecord, by_key: Dict[GeneKey, List[Gene]]) -> Gene:
+    """The gene a record is for: the one gene with its protein accession, else the
+    one with its gene key.
+
+    Raises:
+        ValueError: For a record matched by its gene key, the key isn't exactly one
+            gene's, or the locus tag isn't that gene's.
+    """
+    if record.protein_accession is not None:
+        by_protein = GeneKey(PROTEIN_ACCESSION, record.protein_accession)
+        with_protein = by_key.get(by_protein, [])
+        # Some headers give another gene's locus tag and NCBI Gene ID, so neither
+        # is checked.
+        if len(with_protein) == 1:
+            return with_protein[0]
+    kind, value = record.gene_key
+    owners = by_key.get(record.gene_key, [])
+    if len(owners) != 1:
+        raise ValueError(
+            f"Coding DNA is for {value}, the {kind} of {len(owners)} genes"
+        )
+    if record.locus_tag is not None and record.locus_tag != owners[0].locus_tag:
+        raise ValueError(
+            f"Coding DNA for {value}, the {kind} of {owners[0].label}, gives"
+            f" the locus tag {record.locus_tag}"
+        )
+    return owners[0]
+
+
+def _check_records(gene: Gene, proteins: Set[str], records: List[CdsRecord]) -> None:
+    if {r.protein_accession for r in records} - {None} != proteins:
+        raise ValueError(
+            f"{gene.label}'s coding DNA isn't for the proteins in the GFF3"
+        )
+    # One protein's records with different Gene IDs or locus tags could be two
+    # genes' DNA. Each kind of ID is compared only where a header gives it.
+    ids: Dict[Tuple[Optional[str], str], Set[str]] = defaultdict(set)
+    for record in records:
+        accession = record.protein_accession
+        ids[accession, record.gene_key.kind].add(record.gene_key.value)
+        if record.locus_tag is not None:
+            ids[accession, LOCUS_TAG].add(record.locus_tag)
+    for (accession, kind), values in ids.items():
+        if len(values) > 1:
+            raise ValueError(
+                f"{gene.label}'s coding DNA for {accession} gives more than one {kind}"
+            )
+
+
 def longest_coding_dna(genes: List[Gene], records: List[CdsRecord]) -> Dict[str, str]:
     """Each gene's longest coding DNA, by the gene's GFF3 row ID.
 
     The first in the file, if several are as long. A gene with none is left out.
 
     Raises:
-        ValueError: A record's gene key isn't exactly one gene's, its locus tag
-            isn't that gene's, or a gene doesn't have the same proteins in the
-            records as in the GFF3.
+        ValueError: A record isn't for exactly one gene, a gene doesn't have the
+            same proteins in the records as in the GFF3, or its records for one
+            protein give different NCBI Gene IDs or locus tags.
     """
     proteins = {gene.row_id: _proteins(gene) for gene in genes}
     by_key: Dict[GeneKey, List[Gene]] = defaultdict(list)
@@ -144,29 +193,13 @@ def longest_coding_dna(genes: List[Gene], records: List[CdsRecord]) -> Dict[str,
             by_key[GeneKey(NCBI_GENE_ID, gene.ncbi_gene_id)].append(gene)
         if gene.locus_tag is not None:
             by_key[GeneKey(LOCUS_TAG, gene.locus_tag)].append(gene)
-        if not gene.has_gene_row:
-            for accession in proteins[gene.row_id]:
-                by_key[GeneKey(PROTEIN_ACCESSION, accession)].append(gene)
+        for accession in proteins[gene.row_id]:
+            by_key[GeneKey(PROTEIN_ACCESSION, accession)].append(gene)
     of_gene: Dict[str, List[CdsRecord]] = defaultdict(list)
     for record in records:
-        kind, value = record.gene_key
-        owners = by_key.get(record.gene_key, [])
-        if len(owners) != 1:
-            raise ValueError(
-                f"Coding DNA is for {value}, the {kind} of {len(owners)} genes"
-            )
-        if record.locus_tag is not None and record.locus_tag != owners[0].locus_tag:
-            raise ValueError(
-                f"Coding DNA for {value}, the {kind} of {owners[0].label}, gives"
-                f" the locus tag {record.locus_tag}"
-            )
-        of_gene[owners[0].row_id].append(record)
+        of_gene[_owner(record, by_key).row_id].append(record)
     for gene in genes:
-        stated = {r.protein_accession for r in of_gene.get(gene.row_id, [])} - {None}
-        if stated != proteins[gene.row_id]:
-            raise ValueError(
-                f"{gene.label}'s coding DNA isn't for the proteins in the GFF3"
-            )
+        _check_records(gene, proteins[gene.row_id], of_gene.get(gene.row_id, []))
     return {
         row_id: max(gene_records, key=lambda record: len(record.dna)).dna
         for row_id, gene_records in of_gene.items()

@@ -23,6 +23,7 @@ GENE_TYPES = {"gene", "pseudogene"}
 OTHER_TOP_LEVEL_TYPES = {
     "binding_site",
     "biological_region",
+    "CAAT_signal",
     "cDNA_match",
     "centromere",
     "D_loop",
@@ -42,6 +43,7 @@ OTHER_TOP_LEVEL_TYPES = {
     "origin_of_replication",
     "polyA_signal_sequence",
     "polyA_site",
+    "primer_binding_site",
     "promoter",
     "protein_binding_site",
     "region",
@@ -57,6 +59,7 @@ OTHER_TOP_LEVEL_TYPES = {
     "stem_loop",
     "STS",
     "tandem_repeat",
+    "TATA_box",
     "telomere",
     "terminal%2Cinverted",
     "terminator",
@@ -88,12 +91,24 @@ TRANSCRIPT_TYPES = {
     "snoRNA",
     "telomerase_RNA",
     "tRNA",
+    "tmRNA",
     "transcript",
 }
 
 # Rows straight under a gene that aren't read, as NCBI's GTF has none of them;
 # _check_gene_parts checks them.
-GENE_PART_TYPES = {"exon", "intron"}
+GENE_PART_TYPES = {
+    "exon",
+    "five_prime_UTR",
+    "intron",
+    "polyA_signal_sequence",
+    "polyA_site",
+    "regulatory_region",
+    "ribosome_entry_site",
+    "TATA_box",
+    "terminator",
+    "three_prime_UTR",
+}
 
 # The `Note`s that say why a gene has no transcript or CDS rows, as written.
 FRAMESHIFT_NOTES = {"nonfunctional due to frameshift", "frameshift"}
@@ -200,6 +215,9 @@ class Gene:
 class Annotation:
     header: Header
     genes: List[Gene]
+    # The length of each sequence the file marks as circular. A gene over its
+    # origin ends past that length.
+    circular_lengths: Dict[str, int]
 
 
 class GffProblem(ValueError):
@@ -344,7 +362,7 @@ def _check_gene_parts(
     parts: Dict[str, List[Location]],
     exon_spans: Set[Span],
 ) -> None:
-    """Check the exon and intron rows straight under a gene (GENE_PART_TYPES).
+    """Check the rows straight under a gene that aren't read (GENE_PART_TYPES).
 
     Raises:
         ValueError: A row lies outside the gene; or an exon row is no exon of
@@ -505,7 +523,7 @@ def _finish_gene(
     exon_spans: Set[Span],
 ) -> None:
     # Name each transcript's protein, make the gene's coding sequences from the
-    # CDS rows straight under it, and check its exon and intron rows, raising
+    # CDS rows straight under it, and check its GENE_PART_TYPES rows, raising
     # at the first problem: the gene's later checks are then skipped, so one
     # problem isn't listed twice.
     for transcript in gene.transcripts:
@@ -588,6 +606,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
             either of which stops the reading, or no genes and no other problem.
     """
     header = Header()
+    circular_lengths: Dict[str, int] = {}
     # Keyed by GFF3 row ID.
     genes: Dict[str, Gene] = {}
     transcripts: Dict[str, Transcript] = {}
@@ -729,6 +748,11 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                         " top-level type the reader skips (spec section 2, step 8):"
                         f" {line}",
                     )
+                if (
+                    row_type == "region"
+                    and one_value(attributes, "Is_circular") == "true"
+                ):
+                    circular_lengths[seq_name] = location.end
                 if row_type == "sequence_feature":
                     locus_tag = one_value(attributes, "locus_tag")
                     if locus_tag is not None:
@@ -853,4 +877,4 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
             problems.add(gene_problem)
     if problems:
         raise GffProblems(problems.kinds())
-    return Annotation(header=header, genes=list(genes.values()))
+    return Annotation(header, list(genes.values()), circular_lengths)

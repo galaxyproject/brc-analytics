@@ -27,21 +27,29 @@ READABLE_CASES = [
     "pfalciparum_3d7_three_transcripts",
     "pfalciparum_3d7_transcripts_differ",
     "aedes_genes_sharing_a_name",
+    "calbicans_wrong_locus_tag",
     "candersoni_frameshift_gene",
     "ccayetanensis_pseudogene_exons",
     "cdeuterogattii_rnas",
     "coprinopsis_gnl_transcript_id",
+    "ctetani_gene_over_the_origin",
     "culex_mitochondrion_rnas",
     "ecuniculi_trnas_without_genes",
     "eintestinalis_exons_beside_an_mrna",
+    "fgraminearum_utrs_under_a_gene",
     "lelongisporus_frameshift_gene",
+    "marburg_coding_dna_by_protein",
     "metapneumovirus_two_proteins",
+    "mtuberculosis_shared_protein_accession",
+    "papillomavirus_signals_under_a_gene",
+    "parainfluenza_wrong_ncbi_gene_id",
     "pargentipes_coding_dna_by_gene_id",
     "paeruginosa_empty_pseudogene",
     "pleurotus_mrna_without_gene",
     "povale_gene_in_several_rows",
     "pvivax_p01_cds_under_a_gene",
     "pvivax_p01_centromere",
+    "raustralis_gene_over_the_origin",
     "scerevisiae_small_rnas",
     "streptobacillus_rows_outside_genes",
     "vitrella_genes_sharing_a_locus_tag",
@@ -63,9 +71,69 @@ def read_pair(name):
 
 @pytest.mark.parametrize("name", READABLE_CASES)
 def test_reader_agrees_with_ncbi_gtf(name):
-    genes, gtf_genes = read_pair(name)
-    assert len(genes) == len(gtf_genes)
-    assert compare(genes, gtf_genes) == {}
+    annotation, gtf = read_files(name)
+    assert len(annotation.genes) == len(gtf.genes)
+    assert compare_files(annotation, gtf) == {}
+
+
+# C. tetani's CTC_RS14370 runs from 73941, over the origin of a plasmid of 74082
+# bases, to 140. The GFF3 ends it at 74222; the GTF gives it two rows.
+OVER_THE_ORIGIN = CASES / "ctetani_gene_over_the_origin.gff3"
+
+
+def _over_the_origin_differences(gff3_change=("", ""), gtf_change=("", "")):
+    gff3 = OVER_THE_ORIGIN.read_text(encoding="utf-8")
+    gtf = OVER_THE_ORIGIN.with_suffix(".gtf").read_text(encoding="utf-8")
+    assert gff3_change[0] in gff3 and gtf_change[0] in gtf
+    return compare_files(
+        read_ncbi_gff3(gff3.replace(*gff3_change).splitlines()),
+        read_ncbi_gtf(gtf.replace(*gtf_change).splitlines()),
+    )
+
+
+NOT_PAIRED = {
+    "only in the GFF3": ["CTC_RS14370"],
+    "only in the GTF": ["CTC_RS14370"],
+}
+
+
+def test_a_gene_past_the_end_of_a_sequence_not_marked_circular_is_a_difference():
+    assert _over_the_origin_differences() == {}
+    change = ("Is_circular=true;", "")
+    assert _over_the_origin_differences(gff3_change=change) == NOT_PAIRED
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        # The first row stops a base before the end of the sequence.
+        ("gene\t73941\t74082", "gene\t73941\t74081"),
+        # The second starts a base after the origin.
+        ("gene\t1\t140", "gene\t2\t140"),
+    ],
+)
+def test_gtf_rows_that_do_not_meet_at_the_origin_are_a_difference(change):
+    assert _over_the_origin_differences(gtf_change=change) == NOT_PAIRED
+
+
+def test_a_gene_both_files_write_in_two_pieces_agrees_on_a_circular_sequence():
+    # Made up: the pieces are at the sequence's two ends, and the GFF3's gene
+    # runs from the first to the last, not over the origin.
+    gff3 = [
+        "NC_1.1\tRefSeq\tregion\t1\t90\t.\t+\t.\tID=NC_1.1:1..90;Is_circular=true",
+        "NC_1.1\tRefSeq\tgene\t1\t20\t.\t+\t.\tID=gene-A;locus_tag=A",
+        "NC_1.1\tRefSeq\tgene\t61\t90\t.\t+\t.\tID=gene-A;locus_tag=A",
+        "NC_1.1\tRefSeq\tCDS\t1\t20\t.\t+\t0\tID=cds-P;Parent=gene-A;protein_id=P.1",
+    ]
+    gtf = [
+        'NC_1.1\tRefSeq\tgene\t1\t20\t.\t+\t.\tgene_id "A"; locus_tag "A";',
+        'NC_1.1\tRefSeq\tgene\t61\t90\t.\t+\t.\tgene_id "A"; locus_tag "A";',
+        'NC_1.1\tRefSeq\tCDS\t1\t20\t.\t+\t0\tgene_id "A";'
+        ' transcript_id "unassigned_transcript_1"; protein_id "P.1";',
+    ]
+    annotation = read_ncbi_gff3(gff3)
+    assert annotation.circular_lengths == {"NC_1.1": 90}
+    assert compare_files(annotation, read_ncbi_gtf(gtf)) == {}
 
 
 def test_differences_are_reported():
@@ -442,13 +510,14 @@ def test_check_catches_each_planted_bug_in_every_gene(bug):
     # Every gene of every readable fixture, where the bug can apply.
     planted, missed = 0, []
     for name in READABLE_CASES:
-        count = len(read_pair(name)[0])
+        count = len(read_files(name)[0].genes)
         for i in range(count):
-            genes, gtf_genes = read_pair(name)
-            if not _plant(bug, genes[i]):
+            annotation, gtf = read_files(name)
+            gene = annotation.genes[i]
+            if not _plant(bug, gene):
                 continue
             planted += 1
-            if not compare(genes, gtf_genes):
-                missed.append(f"{name}: {genes[i].label}")
+            if not compare_files(annotation, gtf):
+                missed.append(f"{name}: {gene.label}")
     assert planted > 0
     assert missed == []

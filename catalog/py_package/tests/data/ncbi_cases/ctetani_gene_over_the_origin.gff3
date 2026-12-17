@@ -1,0 +1,11 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM762v1
+#!genome-build-accession NCBI_Assembly:GCF_000007625.1
+#!annotation-date 04/01/2025 08:39:51
+#!annotation-source NCBI RefSeq GCF_000007625.1-RS_2025_04_01
+# Rows copied verbatim from GCF_000007625.1_ASM762v1_genomic.gff.gz
+NC_004565.1	RefSeq	region	1	74082	.	+	.	ID=NC_004565.1:1..74082;Dbxref=taxon:212717;Is_circular=true;Name=pE88;gbkey=Src;genome=plasmid;mol_type=genomic DNA;note=toxin plasmid;plasmid-name=pE88;strain=Massachusetts;substrain=E88
+NC_004565.1	RefSeq	gene	73941	74222	.	+	.	ID=gene-CTC_RS14370;Dbxref=GeneID:25393099;Name=CTC_RS14370;gbkey=Gene;gene_biotype=protein_coding;locus_tag=CTC_RS14370
+NC_004565.1	GeneMarkS-2+	CDS	73941	74222	.	+	0	ID=cds-WP_052042391.1;Parent=gene-CTC_RS14370;Dbxref=GenBank:WP_052042391.1,GeneID:25393099;Name=WP_052042391.1;Ontology_term=GO:0009307,GO:0003677,GO:0009036;gbkey=CDS;go_function=DNA binding|0003677||IEA,type II site-specific deoxyribonuclease activity|0009036||IEA;go_process=DNA restriction-modification system|0009307||IEA;inference=COORDINATES: ab initio prediction:GeneMarkS-2+;locus_tag=CTC_RS14370;product=TdeIII family type II restriction endonuclease;protein_id=WP_052042391.1;transl_table=11

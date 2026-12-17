@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,88 @@ def test_ncbis_own_annotation_is_matched_by_ncbi_gene_id():
     assert longest_coding_dna(genes, records) == {"gene-LOC132259030": longer}
 
 
+def test_a_header_with_another_genes_locus_tag_is_matched_by_its_protein():
+    # C. albicans (GCA_000784495.1): KHC30673.1's header gives MGQ_05265, and
+    # the GFF3 has the protein in the gene that overlaps it, MGQ_05266.
+    genes, records = read_case("calbicans_wrong_locus_tag")
+    assert [(r.protein_accession, r.locus_tag) for r in records] == [
+        ("KHC30672.1", "MGQ_05265"),
+        ("KHC30673.1", "MGQ_05265"),
+    ]
+    assert longest_coding_dna(genes, records) == {
+        "gene-MGQ_05265": records[0].dna,
+        "gene-MGQ_05266": records[1].dna,
+    }
+
+
+def test_a_header_with_only_a_protein_is_matched_by_it():
+    # Marburg virus (GCA_031121995.1): its genes have no locus tag.
+    genes, records = read_case("marburg_coding_dna_by_protein")
+    assert [r.gene_key for r in records] == [GeneKey(PROTEIN_ACCESSION, "ABS17557.1")]
+    assert longest_coding_dna(genes, records) == {"gene-VP40": records[0].dna}
+
+
+def test_a_header_with_another_genes_ncbi_gene_id_is_matched_by_its_protein():
+    # Human parainfluenza virus 1 (GCF_000848705.1): the C gene lies inside the P
+    # gene, and its protein NP_604436.1's header gives P's Gene ID and locus tag.
+    genes, records = read_case("parainfluenza_wrong_ncbi_gene_id")
+    p_gene_id = GeneKey(NCBI_GENE_ID, "935260")
+    assert [(r.gene_key, r.protein_accession) for r in records] == [
+        (p_gene_id, "NP_604435.1"),
+        (p_gene_id, "NP_604436.1"),
+    ]
+    assert longest_coding_dna(genes, records) == {
+        "gene-Hpv1gp02": records[0].dna,
+        "gene-Hpv1gp04": records[1].dna,
+    }
+
+
+def test_one_proteins_coding_dna_with_two_locus_tags_is_rejected():
+    # Made up: the GFF3 has P1.1 in gene A only, so B's could be stored as A's.
+    genes = genes_with(GENE.format("A", "A"), CDS.format("A", "P1.1"))
+    records = [
+        CdsRecord(tag("A"), "A", "P1.1", "ATG"),
+        CdsRecord(tag("B"), "B", "P1.1", "ATGTAA"),
+    ]
+    with pytest.raises(
+        ValueError, match="A's coding DNA for P1.1 gives more than one locus tag"
+    ):
+        longest_coding_dna(genes, records)
+    # A header that gives no locus tag doesn't disagree with one that does.
+    by_protein = GeneKey(PROTEIN_ACCESSION, "P1.1")
+    records[0] = CdsRecord(by_protein, None, "P1.1", "ATG")
+    assert longest_coding_dna(genes, records) == {"gene-A": "ATGTAA"}
+
+
+@pytest.mark.parametrize(
+    "second_id, second_tag, kind",
+    [("2", "A", "NCBI Gene ID"), ("1", "B", "locus tag")],
+)
+def test_one_proteins_coding_dna_with_two_of_either_id_is_rejected(
+    second_id, second_tag, kind
+):
+    # Made up, as above, for headers that give both IDs.
+    genes = genes_with(GENE_WITH_ID.format("A", "A", "1"), CDS.format("A", "P1.1"))
+    records = [
+        CdsRecord(GeneKey(NCBI_GENE_ID, "1"), "A", "P1.1", "ATG"),
+        CdsRecord(GeneKey(NCBI_GENE_ID, second_id), second_tag, "P1.1", "ATGTAA"),
+    ]
+    with pytest.raises(ValueError, match=f"for P1.1 gives more than one {kind}"):
+        longest_coding_dna(genes, records)
+
+
+def test_coding_dna_for_a_protein_two_genes_share_is_matched_by_locus_tag():
+    # M. tuberculosis (GCF_963525475.1): two genes make WP_003404278.1, from the
+    # same DNA, so one record's is changed here to tell them apart.
+    genes, [first, second] = read_case("mtuberculosis_shared_protein_accession")
+    assert first.protein_accession == second.protein_accession == "WP_003404278.1"
+    records = [first, replace(second, dna="ATGTAA")]
+    assert longest_coding_dna(genes, records) == {
+        "gene-R2K14_RS04325": first.dna,
+        "gene-R2K14_RS16700": "ATGTAA",
+    }
+
+
 def test_a_gene_without_coding_dna_is_left_out():
     genes, records = read_case("pfalciparum_3d7")
     dna = longest_coding_dna(genes, records)
@@ -140,7 +223,7 @@ def test_the_longest_is_used(first, second, used):
 
 
 def test_coding_dna_for_an_unknown_gene_is_rejected():
-    records = [CdsRecord(tag("B"), "B", "P1.1", "ATG")]
+    records = [CdsRecord(tag("B"), "B", None, "ATG")]
     with pytest.raises(ValueError, match="for B, the locus tag of 0 genes"):
         longest_coding_dna(TWO_PROTEINS, records)
 
@@ -152,10 +235,7 @@ def test_coding_dna_for_a_locus_tag_two_genes_share_is_rejected():
         GENE.format("A-2", "A"),
         CDS.format("A-2", "P2.1"),
     )
-    records = [
-        CdsRecord(tag("A"), "A", "P1.1", "ATG"),
-        CdsRecord(tag("A"), "A", "P2.1", "ATG"),
-    ]
+    records = [CdsRecord(tag("A"), "A", None, "ATG")]
     with pytest.raises(ValueError, match="for A, the locus tag of 2 genes"):
         longest_coding_dna(genes, records)
 
@@ -189,7 +269,7 @@ def test_a_record_whose_ids_name_two_genes_is_rejected():
         GENE_WITH_ID.format("B", "B", "2"),
         CDS.format("B", "P2.1"),
     )
-    records = [CdsRecord(GeneKey(NCBI_GENE_ID, "1"), "B", "P1.1", "ATG")]
+    records = [CdsRecord(GeneKey(NCBI_GENE_ID, "1"), "B", None, "ATG")]
     with pytest.raises(
         ValueError, match="for 1, the NCBI Gene ID of A, gives the locus tag B"
     ):
@@ -215,7 +295,7 @@ def test_a_record_whose_ids_name_two_genes_is_rejected():
     ],
 )
 def test_coding_dna_for_an_ncbi_gene_id_not_one_genes_is_rejected(rows, reason):
-    records = [CdsRecord(GeneKey(NCBI_GENE_ID, "1"), None, "P1.1", "ATG")]
+    records = [CdsRecord(GeneKey(NCBI_GENE_ID, "1"), None, None, "ATG")]
     with pytest.raises(ValueError, match=reason):
         longest_coding_dna(genes_with(*rows), records)
 
@@ -254,11 +334,6 @@ PARENTLESS_CDS = (
                 PARENTLESS_CDS.format("Y", "P1.1"),
             ],
             "for P1.1, the protein accession of 2 genes",
-        ),
-        # A gene with a gene row is matched only by its Gene ID or locus tag.
-        (
-            [GENE.format("A", "LT_A"), CDS.format("A", "P1.1")],
-            "for P1.1, the protein accession of 0 genes",
         ),
     ],
 )

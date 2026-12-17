@@ -27,7 +27,18 @@ import sys
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union, cast
+from typing import (
+    Dict,
+    FrozenSet,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+    cast,
+)
 
 import requests
 
@@ -80,9 +91,12 @@ class GtfTranscript:
 class GtfGene:
     gene_id: str
     attributes: Dict[str, List[str]]
+    # From the first of its rows to the last.
     location: Location
     transcripts: Dict[str, GtfTranscript] = field(default_factory=dict)
     has_gene_row: bool = True
+    # Where each of its `gene` rows is.
+    rows: List[Location] = field(default_factory=list)
 
 
 @dataclass
@@ -127,9 +141,10 @@ def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
         gene = genes.get(gene_id)
         if row_type == "gene":
             if gene is None:
-                genes[gene_id] = GtfGene(gene_id, attributes, location)
+                gene = genes[gene_id] = GtfGene(gene_id, attributes, replace(location))
             else:
                 _widen(gene.location, location)
+            gene.rows.append(location)
             continue
         if gene is None:
             if not _UNASSIGNED_GENE.match(gene_id):
@@ -299,9 +314,30 @@ def compare(genes: List[Gene], gtf_genes: List[GtfGene]) -> Dict[str, List[str]]
     return dict(differences)
 
 
+def _by_rows_over_the_origin(annotation: Annotation) -> Dict[FrozenSet[Span], Location]:
+    """The GFF3's location of each gene over a circular sequence's origin, by the two
+    rows the GTF gives it: to the sequence's last base, and from its first."""
+    by_rows = {}
+    for gene in annotation.genes:
+        seq_name, start, end, strand = span(gene.location)
+        length = annotation.circular_lengths.get(seq_name)
+        if length is not None and end > length:
+            before = (seq_name, start, length, strand)
+            after = (seq_name, 1, end - length, strand)
+            by_rows[frozenset((before, after))] = gene.location
+    return by_rows
+
+
 def compare_files(annotation: Annotation, gtf: GtfAnnotation) -> Dict[str, List[str]]:
     """compare()'s differences, and any header line naming the release that differs."""
-    differences = compare(annotation.genes, gtf.genes)
+    over_the_origin = _by_rows_over_the_origin(annotation)
+    gtf_genes = [
+        replace(
+            g, location=over_the_origin.get(frozenset(map(span, g.rows)), g.location)
+        )
+        for g in gtf.genes
+    ]
+    differences = compare(annotation.genes, gtf_genes)
     header = [
         key
         for key in RELEASE_HEADER_KEYS

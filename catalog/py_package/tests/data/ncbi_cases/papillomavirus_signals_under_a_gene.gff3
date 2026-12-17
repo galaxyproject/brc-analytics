@@ -1,0 +1,12 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ViralProj15454
+#!genome-build-accession NCBI_Assembly:GCF_000861945.1
+# Rows copied verbatim from GCF_000861945.1_ViralProj15454_genomic.gff.gz
+NC_001355.1	RefSeq	gene	64	554	.	+	.	ID=gene-HPV6bgp1;Dbxref=GeneID:1489368;Name=E6;gbkey=Gene;gene=E6;gene_biotype=protein_coding;locus_tag=HPV6bgp1
+NC_001355.1	RefSeq	CDS	102	554	.	+	0	ID=cds-NP_040296.1;Parent=gene-HPV6bgp1;Dbxref=GOA:P06462,InterPro:IPR001334,UniProtKB/Swiss-Prot:P06462,GenBank:NP_040296.1,GeneID:1489368;Name=NP_040296.1;Note=E6 protein%3B E6 proteins are small zinc-binding proteins that share a conserved zinc-binding CXXC motif%3B they act as adapter proteins that alter specific cellular pathways;gbkey=CDS;gene=E6;locus_tag=HPV6bgp1;product=E6 protein;protein_id=NP_040296.1
+NC_001355.1	RefSeq	TATA_box	64	67	.	+	.	ID=id-HPV6bgp1;Parent=gene-HPV6bgp1;Dbxref=GeneID:1489368;gbkey=regulatory;gene=E6;locus_tag=HPV6bgp1;regulatory_class=TATA_box
+NC_001355.1	RefSeq	gene	4423	5802	.	+	.	ID=gene-HPV6bgp8;Dbxref=GeneID:1489371;Name=L2;gbkey=Gene;gene=L2;gene_biotype=protein_coding;locus_tag=HPV6bgp8
+NC_001355.1	RefSeq	CDS	4423	5802	.	+	0	ID=cds-NP_040303.1;Parent=gene-HPV6bgp8;Dbxref=GOA:P03106,InterPro:IPR000784,UniProtKB/Swiss-Prot:P03106,GenBank:NP_040303.1,GeneID:1489371;Name=NP_040303.1;gbkey=CDS;gene=L2;locus_tag=HPV6bgp8;product=minor capsid protein L2;protein_id=NP_040303.1
+NC_001355.1	RefSeq	polyA_signal_sequence	4554	4559	.	+	.	ID=id-HPV6bgp8;Parent=gene-HPV6bgp8;Dbxref=GeneID:1489371;gbkey=regulatory;gene=L2;locus_tag=HPV6bgp8;regulatory_class=polyA_signal_sequence

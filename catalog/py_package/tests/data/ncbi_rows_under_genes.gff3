@@ -1,0 +1,62 @@
+# For each type added for #2150 that is skipped straight under a gene (spec,
+# section 2, step 7), one gene's rows, copied verbatim from the NCBI file named
+# beside the type.
+# five_prime_UTR: GCA_905359455.1_MDC_Fg593_genomic.gff.gz
+CAJPII010000035.1	EMBL	gene	668106	669556	.	-	.	ID=gene-MDCFG593_LOCUS49081;Name=MDCFG593_LOCUS49081;gbkey=Gene;gene_biotype=protein_coding;locus_tag=MDCFG593_LOCUS49081
+CAJPII010000035.1	EMBL	mRNA	668106	669556	.	-	.	ID=rna-MDCFG593_LOCUS49081;Parent=gene-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA;gbkey=mRNA;locus_tag=MDCFG593_LOCUS49081;standard_name=FG593_01942-RA
+CAJPII010000035.1	EMBL	exon	669299	669556	.	-	.	ID=exon-MDCFG593_LOCUS49081-1;Parent=rna-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA;gbkey=mRNA;locus_tag=MDCFG593_LOCUS49081;standard_name=FG593_01942-RA
+CAJPII010000035.1	EMBL	exon	668106	669245	.	-	.	ID=exon-MDCFG593_LOCUS49081-2;Parent=rna-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA;gbkey=mRNA;locus_tag=MDCFG593_LOCUS49081;standard_name=FG593_01942-RA
+CAJPII010000035.1	EMBL	CDS	669299	669442	.	-	0	ID=cds-CAG1967622.1;Parent=rna-MDCFG593_LOCUS49081;Dbxref=NCBI_GP:CAG1967622.1;Name=CAG1967622.1;Note=source:maker%3B~ID:FG593_01942-RA:cds;gbkey=CDS;locus_tag=MDCFG593_LOCUS49081;product=CAG1967622.1;protein_id=CAG1967622.1
+CAJPII010000035.1	EMBL	CDS	668301	669245	.	-	0	ID=cds-CAG1967622.1;Parent=rna-MDCFG593_LOCUS49081;Dbxref=NCBI_GP:CAG1967622.1;Name=CAG1967622.1;Note=source:maker%3B~ID:FG593_01942-RA:cds;gbkey=CDS;locus_tag=MDCFG593_LOCUS49081;product=CAG1967622.1;protein_id=CAG1967622.1
+CAJPII010000035.1	EMBL	exon	669299	669556	.	-	.	ID=id-MDCFG593_LOCUS49081;Parent=gene-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA:exon:5087;gbkey=exon;locus_tag=MDCFG593_LOCUS49081
+CAJPII010000035.1	EMBL	three_prime_UTR	668106	668300	.	-	.	ID=id-MDCFG593_LOCUS49081-2;Parent=gene-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA:three_prime_utr;gbkey=3'UTR;locus_tag=MDCFG593_LOCUS49081
+CAJPII010000035.1	EMBL	five_prime_UTR	669443	669556	.	-	.	ID=id-MDCFG593_LOCUS49081-3;Parent=gene-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA:five_prime_utr;gbkey=5'UTR;locus_tag=MDCFG593_LOCUS49081
+# three_prime_UTR: GCA_905359455.1_MDC_Fg593_genomic.gff.gz
+CAJPII010000035.1	EMBL	gene	668106	669556	.	-	.	ID=gene-MDCFG593_LOCUS49081;Name=MDCFG593_LOCUS49081;gbkey=Gene;gene_biotype=protein_coding;locus_tag=MDCFG593_LOCUS49081
+CAJPII010000035.1	EMBL	mRNA	668106	669556	.	-	.	ID=rna-MDCFG593_LOCUS49081;Parent=gene-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA;gbkey=mRNA;locus_tag=MDCFG593_LOCUS49081;standard_name=FG593_01942-RA
+CAJPII010000035.1	EMBL	exon	669299	669556	.	-	.	ID=exon-MDCFG593_LOCUS49081-1;Parent=rna-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA;gbkey=mRNA;locus_tag=MDCFG593_LOCUS49081;standard_name=FG593_01942-RA
+CAJPII010000035.1	EMBL	exon	668106	669245	.	-	.	ID=exon-MDCFG593_LOCUS49081-2;Parent=rna-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA;gbkey=mRNA;locus_tag=MDCFG593_LOCUS49081;standard_name=FG593_01942-RA
+CAJPII010000035.1	EMBL	CDS	669299	669442	.	-	0	ID=cds-CAG1967622.1;Parent=rna-MDCFG593_LOCUS49081;Dbxref=NCBI_GP:CAG1967622.1;Name=CAG1967622.1;Note=source:maker%3B~ID:FG593_01942-RA:cds;gbkey=CDS;locus_tag=MDCFG593_LOCUS49081;product=CAG1967622.1;protein_id=CAG1967622.1
+CAJPII010000035.1	EMBL	CDS	668301	669245	.	-	0	ID=cds-CAG1967622.1;Parent=rna-MDCFG593_LOCUS49081;Dbxref=NCBI_GP:CAG1967622.1;Name=CAG1967622.1;Note=source:maker%3B~ID:FG593_01942-RA:cds;gbkey=CDS;locus_tag=MDCFG593_LOCUS49081;product=CAG1967622.1;protein_id=CAG1967622.1
+CAJPII010000035.1	EMBL	exon	669299	669556	.	-	.	ID=id-MDCFG593_LOCUS49081;Parent=gene-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA:exon:5087;gbkey=exon;locus_tag=MDCFG593_LOCUS49081
+CAJPII010000035.1	EMBL	three_prime_UTR	668106	668300	.	-	.	ID=id-MDCFG593_LOCUS49081-2;Parent=gene-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA:three_prime_utr;gbkey=3'UTR;locus_tag=MDCFG593_LOCUS49081
+CAJPII010000035.1	EMBL	five_prime_UTR	669443	669556	.	-	.	ID=id-MDCFG593_LOCUS49081-3;Parent=gene-MDCFG593_LOCUS49081;Note=source:maker%3B~ID:FG593_01942-RA:five_prime_utr;gbkey=5'UTR;locus_tag=MDCFG593_LOCUS49081
+# TATA_box: GCF_000861945.1_ViralProj15454_genomic.gff.gz
+NC_001355.1	RefSeq	gene	64	554	.	+	.	ID=gene-HPV6bgp1;Dbxref=GeneID:1489368;Name=E6;gbkey=Gene;gene=E6;gene_biotype=protein_coding;locus_tag=HPV6bgp1
+NC_001355.1	RefSeq	CDS	102	554	.	+	0	ID=cds-NP_040296.1;Parent=gene-HPV6bgp1;Dbxref=GOA:P06462,InterPro:IPR001334,UniProtKB/Swiss-Prot:P06462,GenBank:NP_040296.1,GeneID:1489368;Name=NP_040296.1;Note=E6 protein%3B E6 proteins are small zinc-binding proteins that share a conserved zinc-binding CXXC motif%3B they act as adapter proteins that alter specific cellular pathways;gbkey=CDS;gene=E6;locus_tag=HPV6bgp1;product=E6 protein;protein_id=NP_040296.1
+NC_001355.1	RefSeq	TATA_box	64	67	.	+	.	ID=id-HPV6bgp1;Parent=gene-HPV6bgp1;Dbxref=GeneID:1489368;gbkey=regulatory;gene=E6;locus_tag=HPV6bgp1;regulatory_class=TATA_box
+# polyA_signal_sequence: GCF_000861945.1_ViralProj15454_genomic.gff.gz
+NC_001355.1	RefSeq	gene	4423	5802	.	+	.	ID=gene-HPV6bgp8;Dbxref=GeneID:1489371;Name=L2;gbkey=Gene;gene=L2;gene_biotype=protein_coding;locus_tag=HPV6bgp8
+NC_001355.1	RefSeq	CDS	4423	5802	.	+	0	ID=cds-NP_040303.1;Parent=gene-HPV6bgp8;Dbxref=GOA:P03106,InterPro:IPR000784,UniProtKB/Swiss-Prot:P03106,GenBank:NP_040303.1,GeneID:1489371;Name=NP_040303.1;gbkey=CDS;gene=L2;locus_tag=HPV6bgp8;product=minor capsid protein L2;protein_id=NP_040303.1
+NC_001355.1	RefSeq	polyA_signal_sequence	4554	4559	.	+	.	ID=id-HPV6bgp8;Parent=gene-HPV6bgp8;Dbxref=GeneID:1489371;gbkey=regulatory;gene=L2;locus_tag=HPV6bgp8;regulatory_class=polyA_signal_sequence
+# polyA_site: GCF_000149245.1_CNA3_genomic.gff.gz
+NC_026745.1	RefSeq	gene	12789	13877	.	+	.	ID=gene-CNAG_00002;Dbxref=GeneID:23883874;Name=CNAG_00002;gbkey=Gene;gene_biotype=protein_coding;locus_tag=CNAG_00002
+NC_026745.1	RefSeq	mRNA	12789	13877	.	+	.	ID=rna-XM_012190755.1;Parent=gene-CNAG_00002;Dbxref=GeneID:23883874,GenBank:XM_012190755.1;Name=XM_012190755.1;gbkey=mRNA;locus_tag=CNAG_00002;orig_protein_id=gnl|WGS:AACO|CNAG_00002|gb|AFR92140;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;transcript_id=XM_012190755.1
+NC_026745.1	RefSeq	exon	12789	12903	.	+	.	ID=exon-XM_012190755.1-1;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XM_012190755.1;gbkey=mRNA;locus_tag=CNAG_00002;orig_protein_id=gnl|WGS:AACO|CNAG_00002|gb|AFR92140;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;transcript_id=XM_012190755.1
+NC_026745.1	RefSeq	exon	12992	13076	.	+	.	ID=exon-XM_012190755.1-2;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XM_012190755.1;gbkey=mRNA;locus_tag=CNAG_00002;orig_protein_id=gnl|WGS:AACO|CNAG_00002|gb|AFR92140;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;transcript_id=XM_012190755.1
+NC_026745.1	RefSeq	exon	13137	13255	.	+	.	ID=exon-XM_012190755.1-3;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XM_012190755.1;gbkey=mRNA;locus_tag=CNAG_00002;orig_protein_id=gnl|WGS:AACO|CNAG_00002|gb|AFR92140;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;transcript_id=XM_012190755.1
+NC_026745.1	RefSeq	exon	13311	13479	.	+	.	ID=exon-XM_012190755.1-4;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XM_012190755.1;gbkey=mRNA;locus_tag=CNAG_00002;orig_protein_id=gnl|WGS:AACO|CNAG_00002|gb|AFR92140;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;transcript_id=XM_012190755.1
+NC_026745.1	RefSeq	exon	13531	13877	.	+	.	ID=exon-XM_012190755.1-5;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XM_012190755.1;gbkey=mRNA;locus_tag=CNAG_00002;orig_protein_id=gnl|WGS:AACO|CNAG_00002|gb|AFR92140;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;transcript_id=XM_012190755.1
+NC_026745.1	RefSeq	CDS	12800	12903	.	+	0	ID=cds-XP_012046145.1;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XP_012046145.1;Name=XP_012046145.1;gbkey=CDS;locus_tag=CNAG_00002;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;protein_id=XP_012046145.1
+NC_026745.1	RefSeq	CDS	12992	13076	.	+	1	ID=cds-XP_012046145.1;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XP_012046145.1;Name=XP_012046145.1;gbkey=CDS;locus_tag=CNAG_00002;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;protein_id=XP_012046145.1
+NC_026745.1	RefSeq	CDS	13137	13255	.	+	0	ID=cds-XP_012046145.1;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XP_012046145.1;Name=XP_012046145.1;gbkey=CDS;locus_tag=CNAG_00002;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;protein_id=XP_012046145.1
+NC_026745.1	RefSeq	CDS	13311	13479	.	+	1	ID=cds-XP_012046145.1;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XP_012046145.1;Name=XP_012046145.1;gbkey=CDS;locus_tag=CNAG_00002;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;protein_id=XP_012046145.1
+NC_026745.1	RefSeq	CDS	13531	13578	.	+	0	ID=cds-XP_012046145.1;Parent=rna-XM_012190755.1;Dbxref=GeneID:23883874,GenBank:XP_012046145.1;Name=XP_012046145.1;gbkey=CDS;locus_tag=CNAG_00002;orig_transcript_id=gnl|WGS:AACO|mrna_CNAG_00002T0;product=hypothetical protein;protein_id=XP_012046145.1
+NC_026745.1	RefSeq	polyA_site	13756	13756	.	+	.	ID=id-CNAG_00002;Parent=gene-CNAG_00002;Dbxref=GeneID:23883874;gbkey=polyA_site;locus_tag=CNAG_00002
+# regulatory_region: GCF_000855585.1_ViralProj15012_genomic.gff.gz
+NC_006432.1	RefSeq	gene	56	3007	.	+	.	ID=gene-SEVgp1;Dbxref=GeneID:3160777;Name=NP;gbkey=Gene;gene=NP;gene_biotype=protein_coding;locus_tag=SEVgp1
+NC_006432.1	RefSeq	mRNA	56	3007	.	+	.	ID=rna-SEVgp1;Parent=gene-SEVgp1;Dbxref=GeneID:3160777;gbkey=mRNA;gene=NP;locus_tag=SEVgp1;product=nucleoprotein
+NC_006432.1	RefSeq	exon	56	3007	.	+	.	ID=exon-SEVgp1-1;Parent=rna-SEVgp1;Dbxref=GeneID:3160777;gbkey=mRNA;gene=NP;locus_tag=SEVgp1;product=nucleoprotein
+NC_006432.1	RefSeq	CDS	458	2674	.	+	0	ID=cds-YP_138520.1;Parent=rna-SEVgp1;Dbxref=GenBank:YP_138520.1,GeneID:3160777;Name=YP_138520.1;Note=predominant component of nucleocapsid;gbkey=CDS;gene=NP;locus_tag=SEVgp1;product=nucleoprotein;protein_id=YP_138520.1
+NC_006432.1	RefSeq	regulatory_region	56	67	.	+	.	ID=id-SEVgp1;Parent=gene-SEVgp1;Dbxref=GeneID:3160777;Note=predicted transcription start site;gbkey=regulatory;gene=NP;locus_tag=SEVgp1;regulatory_class=other
+NC_006432.1	RefSeq	polyA_signal_sequence	2496	3007	.	+	.	ID=id-SEVgp1-2;Parent=gene-SEVgp1;Dbxref=GeneID:3160777;gbkey=regulatory;gene=NP;locus_tag=SEVgp1;regulatory_class=polyA_signal_sequence
+# ribosome_entry_site: GCF_000921075.1_ViralProj253318_genomic.gff.gz
+NC_024355.1	RefSeq	gene	182	416	.	-	.	ID=gene-PHAGE6E_1;Dbxref=GeneID:19685886;Name=PHAGE6E_1;gbkey=Gene;gene_biotype=protein_coding;locus_tag=PHAGE6E_1
+NC_024355.1	RefSeq	CDS	182	394	.	-	0	ID=cds-YP_009042507.1;Parent=gene-PHAGE6E_1;Dbxref=GenBank:YP_009042507.1,GeneID:19685886;Name=YP_009042507.1;Note=similar to adenosuccinate synthetase;gbkey=CDS;locus_tag=PHAGE6E_1;product=hypothetical protein;protein_id=YP_009042507.1;transl_table=11
+NC_024355.1	RefSeq	ribosome_entry_site	395	416	.	-	.	ID=id-PHAGE6E_1;Parent=gene-PHAGE6E_1;Dbxref=GeneID:19685886;gbkey=regulatory;locus_tag=PHAGE6E_1;regulatory_class=ribosome_binding_site
+# terminator: GCF_000848705.1_ViralProj14743_genomic.gff.gz
+NC_003461.1	RefSeq	gene	56	1737	.	+	.	ID=gene-Hpv1gp01;Dbxref=GeneID:935258;Name=N;gbkey=Gene;gene=N;gene_biotype=protein_coding;locus_tag=Hpv1gp01
+NC_003461.1	RefSeq	mRNA	56	1737	.	+	.	ID=rna-Hpv1gp01;Parent=gene-Hpv1gp01;Dbxref=GeneID:935258;gbkey=mRNA;gene=N;locus_tag=Hpv1gp01;product=nucleoprotein
+NC_003461.1	RefSeq	exon	56	1737	.	+	.	ID=exon-Hpv1gp01-1;Parent=rna-Hpv1gp01;Dbxref=GeneID:935258;gbkey=mRNA;gene=N;locus_tag=Hpv1gp01;product=nucleoprotein
+NC_003461.1	RefSeq	CDS	120	1694	.	+	0	ID=cds-NP_604433.1;Parent=rna-Hpv1gp01;Dbxref=GenBank:NP_604433.1,GeneID:935258;Name=NP_604433.1;gbkey=CDS;gene=N;locus_tag=Hpv1gp01;product=nucleoprotein;protein_id=NP_604433.1
+NC_003461.1	RefSeq	terminator	1726	1737	.	+	.	ID=id-Hpv1gp01;Parent=gene-Hpv1gp01;Dbxref=GeneID:935258;gbkey=regulatory;gene=N;locus_tag=Hpv1gp01;regulatory_class=terminator

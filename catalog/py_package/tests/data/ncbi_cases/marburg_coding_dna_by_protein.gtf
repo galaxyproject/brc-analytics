@@ -1,0 +1,10 @@
+#gtf-version 2.2
+#!genome-build ASM3112199v1
+#!genome-build-accession NCBI_Assembly:GCA_031121995.1
+# Rows copied verbatim from GCA_031121995.1_ASM3112199v1_genomic.gtf.gz
+EF446132.1	Genbank	gene	4414	5818	.	+	.	gene_id "VP40"; transcript_id ""; gbkey "Gene"; gene "VP40"; gene_biotype "protein_coding"; 
+EF446132.1	Genbank	transcript	4414	5818	.	+	.	gene_id "VP40"; transcript_id "unassigned_transcript_3"; gbkey "mRNA"; gene "VP40"; product "virion protein 40"; transcript_biotype "mRNA"; 
+EF446132.1	Genbank	exon	4414	5818	.	+	.	gene_id "VP40"; transcript_id "unassigned_transcript_3"; gene "VP40"; product "virion protein 40"; transcript_biotype "mRNA"; exon_number "1"; 
+EF446132.1	Genbank	CDS	4567	5475	.	+	0	gene_id "VP40"; transcript_id "unassigned_transcript_3"; gbkey "CDS"; gene "VP40"; product "virion protein 40"; protein_id "ABS17557.1"; exon_number "1"; 
+EF446132.1	Genbank	start_codon	4567	4569	.	+	0	gene_id "VP40"; transcript_id "unassigned_transcript_3"; gbkey "CDS"; gene "VP40"; product "virion protein 40"; protein_id "ABS17557.1"; exon_number "1"; 
+EF446132.1	Genbank	stop_codon	5476	5478	.	+	0	gene_id "VP40"; transcript_id "unassigned_transcript_3"; gbkey "CDS"; gene "VP40"; product "virion protein 40"; protein_id "ABS17557.1"; exon_number "1"; 

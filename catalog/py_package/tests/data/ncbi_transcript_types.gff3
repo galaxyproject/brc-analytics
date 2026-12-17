@@ -64,3 +64,7 @@ NC_006038.1	RefSeq	exon	611456	612782	.	+	.	ID=exon-XR_002633564.1-1;Parent=rna-
 NC_000072.7	BestRefSeq	gene	47758558	47758658	.	+	.	ID=gene-Rny3;Dbxref=GeneID:19874,MGI:MGI:107304;Name=Rny3;description=RNA%2C Y3 small cytoplasmic (associated with Ro protein);gbkey=Gene;gene=Rny3;gene_biotype=Y_RNA
 NC_000072.7	BestRefSeq	Y_RNA	47758558	47758658	.	+	.	ID=rna-NR_024202.2;Parent=gene-Rny3;Dbxref=GeneID:19874,GenBank:NR_024202.2,MGI:MGI:107304;Name=NR_024202.2;gbkey=ncRNA;gene=Rny3;product=RNA%2C Y3 small cytoplasmic (associated with Ro protein);transcript_id=NR_024202.2
 NC_000072.7	BestRefSeq	exon	47758558	47758658	.	+	.	ID=exon-NR_024202.2-1;Parent=rna-NR_024202.2;Dbxref=GeneID:19874,GenBank:NR_024202.2,MGI:MGI:107304;gbkey=ncRNA;gene=Rny3;product=RNA%2C Y3 small cytoplasmic (associated with Ro protein);transcript_id=NR_024202.2
+# GCF_003664375.1_ASM366437v1_genomic.gff.gz
+NZ_RAQN01000009.1	RefSeq	gene	16278	16726	.	+	.	ID=gene-D6968_RS02410;Name=ssrA;gbkey=Gene;gene=ssrA;gene_biotype=tmRNA;locus_tag=D6968_RS02410
+NZ_RAQN01000009.1	cmsearch	tmRNA	16278	16726	.	+	.	ID=rna-D6968_RS02410;Parent=gene-D6968_RS02410;Dbxref=RFAM:RF01849;Note=alphaproteobacterial-type;gbkey=tmRNA;gene=ssrA;inference=COORDINATES: profile:INFERNAL:1.1.5;locus_tag=D6968_RS02410;product=transfer-messenger RNA
+NZ_RAQN01000009.1	cmsearch	exon	16278	16726	.	+	.	ID=exon-D6968_RS02410-1;Parent=rna-D6968_RS02410;Dbxref=RFAM:RF01849;Note=alphaproteobacterial-type;gbkey=tmRNA;gene=ssrA;inference=COORDINATES: profile:INFERNAL:1.1.5;locus_tag=D6968_RS02410;product=transfer-messenger RNA
