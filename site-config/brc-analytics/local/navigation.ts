@@ -52,7 +52,6 @@ const DATA_MENU_ITEMS: NavLinkItem[] = [
   { label: "Species", url: ROUTES.ORGANISMS },
   { label: "Assemblies", url: ROUTES.GENOMES },
   { label: "Genes", url: ROUTES.GENES },
-  { label: "Curated Datasets", url: SITE_ROUTES.CURATED_DATASETS },
 ];
 
 /**

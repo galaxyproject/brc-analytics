@@ -36,7 +36,6 @@ const DATA_LINKS = [
   { label: "Species", url: "/data/organisms" },
   { label: "Assemblies", url: "/data/assemblies" },
   { label: "Genes", url: "/data/genes" },
-  { label: "Curated Datasets", url: "/data/curated-datasets" },
 ];
 
 const CASES: { breakpoint: BreakpointKey; labels: string[] }[] = [
