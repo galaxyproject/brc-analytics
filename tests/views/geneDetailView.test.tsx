@@ -98,6 +98,7 @@ const GENE: Gene = {
   biotype: "protein_coding",
   codingDnaBases: 1869,
   codingSequences: [],
+  frameshiftNote: null,
   geneUid: "d9049485-ed74-5455-98c2-5dc13eef544a",
   location: {
     end: 1296696,
@@ -141,6 +142,13 @@ const GENE: Gene = {
     },
   ],
   ucscBrowserUrl: "https://genome.ucsc.edu/h/GCF_000002765.6",
+};
+
+// P. vivax P01's Pvs230.
+const CODING_SEQUENCE: GeneCodingSequence = {
+  gff3RowId: "cds-VUZ93809.1",
+  proteinAccession: "VUZ93809.1",
+  proteinProduct: "6-cysteine protein P230, putative",
 };
 
 const LOCATION_TEXT = "NC_037282.1:1,292,966-1,296,696 (+)";
@@ -434,11 +442,6 @@ describe("GeneDetailView", () => {
 
 describe("GeneDetailView's protein name", () => {
   const [TRANSCRIPT] = GENE.transcripts;
-  const CODING_SEQUENCE: GeneCodingSequence = {
-    gff3RowId: "cds-VUZ93809.1",
-    proteinAccession: "VUZ93809.1",
-    proteinProduct: "6-cysteine protein P230, putative",
-  };
 
   /**
    * The text under the gene page's title.
@@ -687,6 +690,34 @@ describe("GeneDetailView's proteins and transcripts", () => {
       expect(within(section).queryByRole("table")).not.toBeInTheDocument();
     }
   );
+
+  it("adds NCBI's note when a gene with nothing listed has a frameshift", () => {
+    // Cryptosporidium andersoni's cand_004980.
+    const section = renderSection({
+      frameshiftNote: "nonfunctional due to frameshift",
+      transcripts: [],
+    });
+    expect(
+      within(section).getByText(
+        `${NO_PROTEIN} NCBI's note on the gene: “nonfunctional due to frameshift”.`
+      )
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["transcript", {}],
+    [
+      "protein",
+      {
+        codingSequences: [CODING_SEQUENCE],
+        transcripts: [],
+      },
+    ],
+  ])("leaves NCBI's note out when a %s is listed", (_, gene) => {
+    // Made up: the API gives such a gene no note.
+    const section = renderSection({ ...gene, frameshiftNote: "frameshift" });
+    expect(within(section).queryByText(/frameshift/)).not.toBeInTheDocument();
+  });
 });
 
 describe("GeneDetailView's BioNym summary", () => {

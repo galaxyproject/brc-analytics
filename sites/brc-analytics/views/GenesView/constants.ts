@@ -1,10 +1,10 @@
 import { type ExampleGene } from "./types";
 
 // Genes in the temporary gene snapshot (#1904), shown until a search is made:
-// P. vivax P01's (GCA_900093555.2) Pvs230, and the rest P. falciparum 3D7's
-// (GCF_000002765.6). Gene UIDs are UUID5s of the assembly accession and the
-// gene's GFF3 row ID, so they don't change when the snapshot is regenerated
-// from the same release.
+// P. vivax P01's (GCA_900093555.2) Pvs230, C. andersoni's (GCF_001865355.1)
+// cand_004980, and the rest P. falciparum 3D7's (GCF_000002765.6). Gene UIDs
+// are UUID5s of the assembly accession and the gene's GFF3 row ID, so they
+// don't change when the snapshot is regenerated from the same release.
 export const EXAMPLE_GENES: ExampleGene[] = [
   {
     geneUid: "d9049485-ed74-5455-98c2-5dc13eef544a",
@@ -76,6 +76,12 @@ export const EXAMPLE_GENES: ExampleGene[] = [
     geneUid: "aa81e668-721e-5480-89ab-ee319c445b75",
     locusTag: "PVP01_0415800",
     note: "Pvs230, a P. vivax gene with a protein and no transcript listed",
+    symbol: null,
+  },
+  {
+    geneUid: "b46fcf9b-f9f1-50f1-ab2e-b59f912b098b",
+    locusTag: "cand_004980",
+    note: "A C. andersoni gene that NCBI notes has a frameshift, with no protein",
     symbol: null,
   },
 ];

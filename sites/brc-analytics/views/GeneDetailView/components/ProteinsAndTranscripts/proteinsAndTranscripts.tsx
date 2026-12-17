@@ -13,14 +13,16 @@ import { EMPTY_VALUE } from "@repo/shared/services/genes/constants";
 import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sectionTitle";
 import { type JSX, useId } from "react";
 import { type ProteinsAndTranscriptsProps } from "./types";
-import { getRows, hasProtein } from "./utils";
+import { getNothingListed, getRows, hasProtein } from "./utils";
 
 /**
  * The gene's proteins and transcripts. The protein columns are left out when
  * the gene has no protein, and the transcript columns when it has no
- * transcript, which a sentence then says.
+ * transcript, which a sentence then says. When it has neither, NCBI's note that
+ * it has a frameshift follows, if there is one.
  * @param props - Component props.
- * @param props.gene - The gene's transcripts and coding sequences.
+ * @param props.gene - The gene's transcripts, coding sequences and frameshift
+ * note.
  * @returns The section.
  */
 export const ProteinsAndTranscripts = ({
@@ -88,7 +90,7 @@ export const ProteinsAndTranscripts = ({
         <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400_2_LINES}>
           {showProteins
             ? "NCBI's file doesn't list a transcript for this gene."
-            : "NCBI's file doesn't list a transcript or a protein for this gene."}
+            : getNothingListed(gene.frameshiftNote)}
         </Typography>
       )}
     </GenesPanel>

@@ -78,6 +78,9 @@ export interface Gene {
   codingDnaBases: number | null;
   // A gene has transcripts, coding sequences or neither, never both.
   codingSequences: GeneCodingSequence[];
+  // NCBI's note, "nonfunctional due to frameshift" or "frameshift", when it is
+  // the only one on a gene with no transcripts or coding sequences; else null.
+  frameshiftNote: string | null;
   geneUid: string;
   location: GeneLocation;
   // The GFF3's `locus_tag` and `Name`, as written; at least one is set. Two

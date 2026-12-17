@@ -1,0 +1,5 @@
+#gtf-version 2.2
+#!genome-build ASM14968v1
+#!genome-build-accession NCBI_Assembly:GCF_000149685.1
+# Rows copied verbatim from GCF_000149685.1_ASM14968v1_genomic.gtf.gz
+NW_001813680.1	RefSeq	gene	121056	121799	.	-	.	gene_id "LELG_04204"; transcript_id ""; db_xref "GeneID:5231661"; description "conserved hypothetical protein"; gbkey "Gene"; gene_biotype "other"; locus_tag "LELG_04204"; note "frameshift"; partial "true"; 

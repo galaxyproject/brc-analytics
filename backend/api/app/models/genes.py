@@ -87,6 +87,9 @@ class Gene(_CamelModel):
     name: Optional[str]
     symbol: Optional[str]
     biotype: Optional[str]
+    # NCBI's note, "nonfunctional due to frameshift" or "frameshift", when it is
+    # the only one on a gene with no transcripts or coding sequences; else null.
+    frameshift_note: Optional[str]
     assembly_accession: str
     # The assembly's UCSC Genome Browser address; null when UCSC has no browser
     # for it.

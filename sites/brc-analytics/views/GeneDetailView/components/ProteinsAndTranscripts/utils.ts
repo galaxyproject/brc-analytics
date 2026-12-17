@@ -22,6 +22,18 @@ export function getRows({
 }
 
 /**
+ * What the section says of a gene with no transcript or protein.
+ * @param frameshiftNote - NCBI's note that the gene has a frameshift, if any.
+ * @returns The sentence, and the note after it.
+ */
+export function getNothingListed(frameshiftNote: string | null): string {
+  const sentence =
+    "NCBI's file doesn't list a transcript or a protein for this gene.";
+  if (!frameshiftNote) return sentence;
+  return `${sentence} NCBI's note on the gene: “${frameshiftNote}”.`;
+}
+
+/**
  * Whether the annotation names a protein: a pseudogene's coding sequence often
  * names none, and an RNA gene's transcript has none.
  * @param codingSequence - A coding sequence, or a table row.
