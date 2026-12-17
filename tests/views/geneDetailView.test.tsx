@@ -5,6 +5,7 @@ import {
   type BionymClaims,
   type Gene,
   type GeneCodingSequence,
+  type GeneProteinPiece,
 } from "@repo/shared/services/genes/types";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { type JSX } from "react";
@@ -136,6 +137,7 @@ const GENE: Gene = {
         strand: "+",
       },
       proteinAccession: "XP_001348015.1",
+      proteinPieces: [],
       proteinProduct: "apical membrane antigen 1",
       transcriptId: "XM_001347979.2",
       transcriptProduct: "apical membrane antigen 1",
@@ -148,6 +150,7 @@ const GENE: Gene = {
 const CODING_SEQUENCE: GeneCodingSequence = {
   gff3RowId: "cds-VUZ93809.1",
   proteinAccession: "VUZ93809.1",
+  proteinPieces: [],
   proteinProduct: "6-cysteine protein P230, putative",
 };
 
@@ -561,6 +564,7 @@ describe("GeneDetailView's proteins and transcripts", () => {
           gff3RowId: "rna-PF3D7_1133400",
           location: GENE.location,
           proteinAccession: null,
+          proteinPieces: [],
           proteinProduct: null,
           transcriptId: null,
           transcriptProduct: "a product",
@@ -588,6 +592,7 @@ describe("GeneDetailView's proteins and transcripts", () => {
           gff3RowId: "rna-PF3D7_0203500",
           location: GENE.location,
           proteinAccession: null,
+          proteinPieces: [],
           proteinProduct: null,
           transcriptId: null,
           transcriptProduct: null,
@@ -605,6 +610,7 @@ describe("GeneDetailView's proteins and transcripts", () => {
         {
           gff3RowId: "cds-VUZ93809.1",
           proteinAccession: "VUZ93809.1",
+          proteinPieces: [],
           proteinProduct: "6-cysteine protein P230, putative",
         },
       ],
@@ -624,17 +630,20 @@ describe("GeneDetailView's proteins and transcripts", () => {
         {
           gff3RowId: "cds-YP_009513269.1",
           proteinAccession: "YP_009513269.1",
+          proteinPieces: [],
           proteinProduct: "matrix protein 2-1",
         },
         {
           gff3RowId: "cds-YP_009513270.1",
           proteinAccession: "YP_009513270.1",
+          proteinPieces: [],
           proteinProduct: "matrix protein 2-2",
         },
         // Made up.
         {
           gff3RowId: "cds-none",
           proteinAccession: null,
+          proteinPieces: [],
           proteinProduct: null,
         },
       ],
@@ -654,10 +663,16 @@ describe("GeneDetailView's proteins and transcripts", () => {
         {
           gff3RowId: "cds-PVP01_1201100",
           proteinAccession: null,
+          proteinPieces: [],
           proteinProduct: "PIR protein, pseudogene",
         },
         // Made up.
-        { gff3RowId: "cds-A.1", proteinAccession: "A.1", proteinProduct: null },
+        {
+          gff3RowId: "cds-A.1",
+          proteinAccession: "A.1",
+          proteinPieces: [],
+          proteinProduct: null,
+        },
       ],
       transcripts: [],
     });
@@ -676,6 +691,7 @@ describe("GeneDetailView's proteins and transcripts", () => {
         {
           gff3RowId: "cds-PVP01_0005470",
           proteinAccession: null,
+          proteinPieces: [],
           proteinProduct: null,
         },
       ],
@@ -717,6 +733,167 @@ describe("GeneDetailView's proteins and transcripts", () => {
     // Made up: the API gives such a gene no note.
     const section = renderSection({ ...gene, frameshiftNote: "frameshift" });
     expect(within(section).queryByText(/frameshift/)).not.toBeInTheDocument();
+  });
+});
+
+describe("GeneDetailView's protein pieces", () => {
+  const SEVERAL =
+    "This gene makes more than one long protein that is cut into pieces. NCBI lists the pieces of each one separately, so the same piece can appear more than once, with a different accession.";
+  const COLUMNS = ["Piece", "Product", "NCBI's note"];
+
+  /**
+   * A piece of a protein, as the gene API returns it.
+   * @param piece - Its accession, product and note.
+   * @returns The piece.
+   */
+  function makePiece(
+    piece: Pick<GeneProteinPiece, "note" | "product" | "proteinAccession">
+  ): GeneProteinPiece {
+    return {
+      gff3RowId: `id-${piece.proteinAccession ?? piece.product}`,
+      location: GENE.location,
+      ...piece,
+    };
+  }
+
+  // SARS-CoV-2's ORF1ab: its two proteins, with two and one of their pieces.
+  const LONGER: GeneCodingSequence = {
+    gff3RowId: "cds-YP_009724389.1",
+    proteinAccession: "YP_009724389.1",
+    proteinPieces: [
+      makePiece({
+        note: "nsp1; produced by both pp1a and pp1ab",
+        product: "leader protein",
+        proteinAccession: "YP_009725297.1",
+      }),
+      makePiece({
+        note: null,
+        product: "nsp2",
+        proteinAccession: "YP_009725298.1",
+      }),
+    ],
+    proteinProduct: "ORF1ab polyprotein",
+  };
+  const SHORTER: GeneCodingSequence = {
+    gff3RowId: "cds-YP_009725295.1",
+    proteinAccession: "YP_009725295.1",
+    proteinPieces: [
+      makePiece({
+        note: "nsp1; produced by both pp1a and pp1ab",
+        product: "leader protein",
+        proteinAccession: "YP_009742608.1",
+      }),
+    ],
+    proteinProduct: "ORF1a polyprotein",
+  };
+
+  /**
+   * The section that lists the gene's proteins, and their pieces.
+   * @returns The section.
+   */
+  function getProteinsSection(): HTMLElement {
+    return screen.getByRole("region", { name: "Proteins and transcripts" });
+  }
+
+  /**
+   * The text of each cell of a protein's table of pieces, header first.
+   * @param name - The list's heading.
+   * @returns The rows.
+   */
+  function getPieces(name: string): (string | null)[][] {
+    return within(screen.getByRole("region", { name }))
+      .getAllByRole("row")
+      .map((row) => Array.from(row.children, (cell) => cell.textContent));
+  }
+
+  it("lists each protein's pieces under it, and says why a piece can repeat", () => {
+    renderGene({
+      ...GENE,
+      codingSequences: [LONGER, SHORTER],
+      transcripts: [],
+    });
+    expect(
+      getPieces("Pieces of YP_009724389.1 (ORF1ab polyprotein)")
+    ).toStrictEqual([
+      COLUMNS,
+      [
+        "YP_009725297.1",
+        "leader protein",
+        "nsp1; produced by both pp1a and pp1ab",
+      ],
+      ["YP_009725298.1", "nsp2", "—"],
+    ]);
+    expect(
+      getPieces("Pieces of YP_009725295.1 (ORF1a polyprotein)")
+    ).toStrictEqual([
+      COLUMNS,
+      [
+        "YP_009742608.1",
+        "leader protein",
+        "nsp1; produced by both pp1a and pp1ab",
+      ],
+    ]);
+    expect(screen.getByText(SEVERAL)).toBeInTheDocument();
+  });
+
+  it("leaves out the sentence on repeated pieces when one protein has pieces", () => {
+    renderGene({
+      ...GENE,
+      codingSequences: [LONGER, { ...SHORTER, proteinPieces: [] }],
+      transcripts: [],
+    });
+    expect(
+      screen.getByRole("region", {
+        name: "Pieces of YP_009724389.1 (ORF1ab polyprotein)",
+      })
+    ).toBeInTheDocument();
+    expect(screen.queryByText(SEVERAL)).not.toBeInTheDocument();
+    expect(
+      within(getProteinsSection()).getAllByRole("heading", { level: 3 })
+    ).toHaveLength(1);
+  });
+
+  it("shows a dash for a piece's missing accession", () => {
+    // As Dengue virus strain 814669's membrane proprotein prM.
+    const piece = makePiece({
+      note: null,
+      product: "membrane proprotein prM",
+      proteinAccession: null,
+    });
+    renderGene({
+      ...GENE,
+      codingSequences: [{ ...LONGER, proteinPieces: [piece] }],
+      transcripts: [],
+    });
+    expect(
+      getPieces("Pieces of YP_009724389.1 (ORF1ab polyprotein)")
+    ).toStrictEqual([COLUMNS, ["—", "membrane proprotein prM", "—"]]);
+  });
+
+  it("lists the pieces of a transcript's protein", () => {
+    // Made up, after feline calicivirus, whose polyprotein's CDS is under an mRNA.
+    const piece = makePiece({
+      note: null,
+      product: "a piece",
+      proteinAccession: "P.1",
+    });
+    const [transcript] = GENE.transcripts;
+    renderGene({
+      ...GENE,
+      transcripts: [{ ...transcript, proteinPieces: [piece] }],
+    });
+    expect(
+      getPieces("Pieces of XP_001348015.1 (apical membrane antigen 1)")
+    ).toStrictEqual([COLUMNS, ["P.1", "a piece", "—"]]);
+  });
+
+  it("shows nothing about pieces for a gene with none", () => {
+    renderGene(GENE);
+    expect(
+      within(getProteinsSection()).queryByRole("heading", { level: 3 })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Pieces of/)).not.toBeInTheDocument();
+    expect(screen.queryByText(SEVERAL)).not.toBeInTheDocument();
   });
 });
 

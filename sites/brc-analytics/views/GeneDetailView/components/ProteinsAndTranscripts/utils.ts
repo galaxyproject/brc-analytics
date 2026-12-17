@@ -34,6 +34,18 @@ export function getNothingListed(frameshiftNote: string | null): string {
 }
 
 /**
+ * Whether a row's protein is cut into pieces, as some viruses' are.
+ * @param row - A table row.
+ * @param row.proteinPieces - Its protein's pieces.
+ * @returns True if it has any.
+ */
+export function hasPieces({
+  proteinPieces,
+}: Pick<ProteinTranscriptRow, "proteinPieces">): boolean {
+  return proteinPieces.length > 0;
+}
+
+/**
  * Whether the annotation names a protein: a pseudogene's coding sequence often
  * names none, and an RNA gene's transcript has none.
  * @param codingSequence - A coding sequence, or a table row.

@@ -9,7 +9,7 @@ import datetime
 import re
 import sys
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import unquote
 
@@ -110,6 +110,14 @@ GENE_PART_TYPES = {
     "three_prime_UTR",
 }
 
+# Rows under a CDS read as pieces of its protein, which some viruses cut from
+# one long protein. Any other row under a CDS rejects the file.
+PROTEIN_PIECE_TYPES = {
+    "mature_protein_region_of_CDS",
+    "propeptide_region_of_CDS",
+    "signal_peptide_region_of_CDS",
+}
+
 # The `Note`s that say why a gene has no transcript or CDS rows, as written.
 FRAMESHIFT_NOTES = {"nonfunctional due to frameshift", "frameshift"}
 
@@ -138,6 +146,20 @@ class Location:
     strand: str
 
 
+@dataclass(frozen=True)
+class ProteinPiece:
+    """A protein cut from a CDS's protein: rows under the CDS that share an `ID`."""
+
+    row_id: str
+    # Its rows' `protein_id`, `product` and `Note`, as written; at least one of
+    # the first two is set.
+    protein_accession: Optional[str]
+    product: Optional[str]
+    note: Optional[str]
+    # From its rows' least start to their greatest end.
+    location: Location
+
+
 @dataclass
 class Transcript:
     # The transcript row's GFF3 `ID`, and its `transcript_id`, which tRNA and
@@ -158,6 +180,7 @@ class Transcript:
     orig_transcript_id: Optional[str] = None
     # Its CDS rows' locations, as written, which place its coding DNA.
     cds_rows: List[Location] = field(default_factory=list)
+    protein_pieces: List[ProteinPiece] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -171,6 +194,7 @@ class CodingSequence:
     protein_product: Optional[str]
     # Its rows' locations, as written, which place its coding DNA.
     cds_rows: Tuple[Location, ...]
+    protein_pieces: List[ProteinPiece] = field(default_factory=list)
 
 
 @dataclass
@@ -344,12 +368,7 @@ def one_cds_pair(owner: str, pairs: Set[CdsPair]) -> CdsPair:
 
 
 def _is_inside(location: Location, gene: Gene) -> bool:
-    return (
-        location.seq_name == gene.location.seq_name
-        and location.strand == gene.location.strand
-        and gene.location.start <= location.start
-        and location.end <= gene.location.end
-    )
+    return _contains(span(gene.location), span(location))
 
 
 # A row's sequence, start, end and strand, to compare two rows' places.
@@ -359,6 +378,98 @@ Span = Tuple[str, int, int, str]
 def span(location: Location) -> Span:
     """Where a row is, as a key: its sequence, start, end and strand."""
     return (location.seq_name, location.start, location.end, location.strand)
+
+
+def _contains(outer: Span, inner: Span) -> bool:
+    seq_name, start, end, strand = outer
+    inner_seq_name, inner_start, inner_end, inner_strand = inner
+    return (seq_name, strand) == (inner_seq_name, inner_strand) and (
+        start <= inner_start and inner_end <= end
+    )
+
+
+def _rows_disagree(row_id: str) -> GffProblem:
+    return GffProblem(
+        "A protein piece's rows disagree", f"Protein piece {row_id}'s rows disagree"
+    )
+
+
+def _add_protein_piece(
+    pieces: Dict[str, ProteinPiece],
+    row_type: str,
+    row_id: Optional[str],
+    attributes: Dict[str, List[str]],
+    location: Location,
+    cds_rows: List[Span],
+    unnamed: Set[str],
+) -> None:
+    """Add a row under a CDS to the CDS's pieces, by row ID; skip one that names
+    no protein accession or product, and add its ID to unnamed.
+
+    Raises:
+        GffProblem: The row has no ID or several Notes, isn't inside a row of
+            its CDS, or disagrees with an earlier row of its piece, one that
+            names nothing included.
+    """
+    if row_id is None:
+        raise GffProblem(
+            f"A {row_type} row has no ID",
+            f"A {row_type} row has no ID: {span(location)}",
+        )
+    notes = attributes.get("Note", [])
+    if len(notes) > 1:
+        raise GffProblem(
+            f"A {row_type} row has more than one Note",
+            f"{row_type} row {row_id} has more than one Note",
+        )
+    if not any(_contains(cds_row, span(location)) for cds_row in cds_rows):
+        raise GffProblem(
+            f"A {row_type} row isn't inside a row of its CDS",
+            f"{row_type} row {row_id} isn't inside a row of its CDS",
+        )
+    accession = one_value(attributes, "protein_id")
+    product = one_value(attributes, "product")
+    earlier = pieces.get(row_id)
+    if accession is None and product is None:
+        if earlier is not None:
+            raise _rows_disagree(row_id)
+        unnamed.add(row_id)
+        return
+    if row_id in unnamed:
+        raise _rows_disagree(row_id)
+    piece = ProteinPiece(row_id, accession, product, next(iter(notes), None), location)
+    if earlier is None:
+        pieces[row_id] = piece
+        return
+    if (accession, product, piece.note) != (
+        earlier.protein_accession,
+        earlier.product,
+        earlier.note,
+    ):
+        raise _rows_disagree(row_id)
+    # Rows inside one CDS share its sequence and strand.
+    whole = Location(
+        location.seq_name,
+        min(earlier.location.start, location.start),
+        max(earlier.location.end, location.end),
+        location.strand,
+    )
+    pieces[row_id] = replace(earlier, location=whole)
+
+
+def _pieces_of(
+    owner: str,
+    protein: Optional[str],
+    cds_ids: Iterable[str],
+    pieces: Dict[str, Dict[str, ProteinPiece]],
+) -> List[ProteinPiece]:
+    found = [piece for cds_id in cds_ids for piece in pieces.get(cds_id, {}).values()]
+    if found and protein is None:
+        raise GffProblem(
+            "A CDS with protein pieces names no protein",
+            f"{owner}'s CDS has protein pieces but names no protein",
+        )
+    return found
 
 
 def _check_gene_parts(
@@ -518,6 +629,17 @@ def _coordinate(text: str, line: str) -> int:
         ) from None
 
 
+def _coding_sequence(
+    row_id: str,
+    pairs: Set[CdsPair],
+    rows: List[Location],
+    pieces: Dict[str, Dict[str, ProteinPiece]],
+) -> CodingSequence:
+    accession, product = one_cds_pair(f"CDS {row_id}", pairs)
+    protein_pieces = _pieces_of(f"CDS {row_id}", accession, [row_id], pieces)
+    return CodingSequence(row_id, accession, product, tuple(rows), protein_pieces)
+
+
 def _finish_gene(
     gene: Gene,
     cds: Dict[str, Set[CdsPair]],
@@ -526,9 +648,12 @@ def _finish_gene(
     by_cds_rows: Dict[str, List[Location]],
     parts: Dict[str, List[Location]],
     exon_spans: Set[Span],
+    transcript_cds: Dict[str, List[str]],
+    pieces: Dict[str, Dict[str, ProteinPiece]],
 ) -> None:
     # Name each transcript's protein, make the gene's coding sequences from the
-    # CDS rows straight under it, and check its GENE_PART_TYPES rows, raising
+    # CDS rows straight under it, give each its protein's pieces, and check
+    # its GENE_PART_TYPES rows, raising
     # at the first problem: the gene's later checks are then skipped, so one
     # problem isn't listed twice.
     for transcript in gene.transcripts:
@@ -538,6 +663,12 @@ def _finish_gene(
                 f"Transcript {transcript.row_id}", pairs
             )
             transcript.cds_rows = cds_rows[transcript.row_id]
+        transcript.protein_pieces = _pieces_of(
+            f"Transcript {transcript.row_id}",
+            transcript.protein_accession,
+            transcript_cds.get(transcript.row_id, []),
+            pieces,
+        )
     if by_cds:
         if gene.transcripts:
             raise GffProblem(
@@ -555,11 +686,7 @@ def _finish_gene(
                 f"A CDS row is outside its gene {gene.row_id}",
             )
         gene.coding_sequences = [
-            CodingSequence(
-                row_id,
-                *one_cds_pair(f"CDS {row_id}", pairs),
-                tuple(by_cds_rows[row_id]),
-            )
+            _coding_sequence(row_id, pairs, by_cds_rows[row_id], pieces)
             for row_id, pairs in by_cds.items()
         ]
     if parts:
@@ -638,6 +765,13 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     # The same for the CDS rows straight under each gene, by their own row ID.
     gene_cds: Dict[str, Dict[str, Set[CdsPair]]] = {}
     gene_cds_rows: Dict[str, Dict[str, List[Location]]] = {}
+    # Where each CDS's rows are, by its row ID; the CDS rows under each
+    # transcript, by row ID, in file order; and the protein pieces under each CDS.
+    cds_row_spans: Dict[str, List[Span]] = {}
+    transcript_cds: Dict[str, List[str]] = {}
+    pieces: Dict[str, Dict[str, ProteinPiece]] = {}
+    # The IDs of rows under a CDS that name no protein, and are skipped.
+    unnamed_pieces: Set[str] = set()
     # The locus tag and location of each skipped sequence_feature with a locus tag.
     features: List[Tuple[str, Location]] = []
     # Where the exon rows of each gene's transcripts are, by gene row ID, and
@@ -798,6 +932,10 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                             cds_genes.setdefault(row_id, set()).add(
                                 transcript_genes[parent]
                             )
+                            cds_row_spans.setdefault(row_id, []).append(span(location))
+                            of_transcript = transcript_cds.setdefault(parent, [])
+                            if row_id not in of_transcript:
+                                of_transcript.append(row_id)
                     elif row_type == "exon":
                         transcript_exons.setdefault(
                             transcript_genes[parent], set()
@@ -833,6 +971,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                             row_id, []
                         ).append(location)
                         cds_genes.setdefault(row_id, set()).add(parent)
+                        cds_row_spans.setdefault(row_id, []).append(span(location))
                         continue
                     gene.transcripts.append(
                         _add_transcript(
@@ -840,6 +979,16 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                         )
                     )
                     transcript_genes[row_id] = parent
+                elif row_types[parent] == "CDS" and row_type in PROTEIN_PIECE_TYPES:
+                    _add_protein_piece(
+                        pieces.setdefault(parent, {}),
+                        row_type,
+                        row_id,
+                        attributes,
+                        location,
+                        cds_row_spans.get(parent, []),
+                        unnamed_pieces,
+                    )
                 else:
                     raise GffProblem(
                         f"A {row_type} row is under a {row_types[parent]}, not a gene"
@@ -888,6 +1037,8 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                 gene_cds_rows.get(gene.row_id, {}),
                 gene_parts.get(gene.row_id, {}),
                 transcript_exons.get(gene.row_id, set()),
+                transcript_cds,
+                pieces,
             )
         except GffProblem as problem:
             problems.add(problem)

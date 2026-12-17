@@ -1,0 +1,10 @@
+#gtf-version 2.2
+#!genome-build ViralProj14877
+#!genome-build-accession NCBI_Assembly:GCF_000853345.1
+# Rows copied verbatim from GCF_000853345.1_ViralProj14877_genomic.gtf.gz
+NC_001481.2	RefSeq	gene	1	7683	.	+	.	gene_id "FCVgp1"; transcript_id ""; db_xref "GeneID:1502252"; gbkey "Gene"; gene_biotype "protein_coding"; locus_tag "FCVgp1"; 
+NC_001481.2	RefSeq	transcript	1	7683	.	+	.	gene_id "FCVgp1"; transcript_id "unassigned_transcript_1"; db_xref "GeneID:1502252"; gbkey "mRNA"; locus_tag "FCVgp1"; transcript_biotype "mRNA"; 
+NC_001481.2	RefSeq	exon	1	7683	.	+	.	gene_id "FCVgp1"; transcript_id "unassigned_transcript_1"; db_xref "GeneID:1502252"; locus_tag "FCVgp1"; transcript_biotype "mRNA"; exon_number "1"; 
+NC_001481.2	RefSeq	CDS	20	5308	.	+	0	gene_id "FCVgp1"; transcript_id "unassigned_transcript_1"; db_xref "GenBank:NP_783196.1"; db_xref "GeneID:1502252"; gbkey "CDS"; locus_tag "FCVgp1"; product "polyprotein"; protein_id "NP_783196.1"; exon_number "1"; 
+NC_001481.2	RefSeq	start_codon	20	22	.	+	0	gene_id "FCVgp1"; transcript_id "unassigned_transcript_1"; db_xref "GenBank:NP_783196.1"; db_xref "GeneID:1502252"; gbkey "CDS"; locus_tag "FCVgp1"; product "polyprotein"; protein_id "NP_783196.1"; exon_number "1"; 
+NC_001481.2	RefSeq	stop_codon	5309	5311	.	+	0	gene_id "FCVgp1"; transcript_id "unassigned_transcript_1"; db_xref "GenBank:NP_783196.1"; db_xref "GeneID:1502252"; gbkey "CDS"; locus_tag "FCVgp1"; product "polyprotein"; protein_id "NP_783196.1"; exon_number "1"; 

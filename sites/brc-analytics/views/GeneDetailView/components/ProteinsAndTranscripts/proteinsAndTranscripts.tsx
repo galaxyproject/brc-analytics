@@ -1,4 +1,5 @@
 import { GenesPanel } from "@brc/components/Genes/genes.styles";
+import { ProteinPieces } from "@brc/views/GeneDetailView/components/ProteinPieces/proteinPieces";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import {
   Table,
@@ -13,13 +14,14 @@ import { EMPTY_VALUE } from "@repo/shared/services/genes/constants";
 import { SectionTitle } from "@repo/shared/views/EntityView/ui/SectionTitle/sectionTitle";
 import { type JSX, useId } from "react";
 import { type ProteinsAndTranscriptsProps } from "./types";
-import { getNothingListed, getRows, hasProtein } from "./utils";
+import { getNothingListed, getRows, hasPieces, hasProtein } from "./utils";
 
 /**
  * The gene's proteins and transcripts. The protein columns are left out when
  * the gene has no protein, and the transcript columns when it has no
  * transcript, which a sentence then says. When it has neither, NCBI's note that
- * it has a frameshift follows, if there is one.
+ * it has a frameshift follows, if there is one. The pieces that any protein is
+ * cut into are listed last.
  * @param props - Component props.
  * @param props.gene - The gene's transcripts, coding sequences and frameshift
  * note.
@@ -93,6 +95,7 @@ export const ProteinsAndTranscripts = ({
             : getNothingListed(gene.frameshiftNote)}
         </Typography>
       )}
+      <ProteinPieces proteins={rows.filter(hasPieces)} />
     </GenesPanel>
   );
 };

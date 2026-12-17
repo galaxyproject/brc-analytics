@@ -36,6 +36,16 @@ class GeneOrganism(_CamelModel):
     taxonomy_id: str
 
 
+class GeneProteinPiece(_CamelModel):
+    """A protein cut from a longer one, as some viruses make them."""
+
+    gff3_row_id: str
+    protein_accession: Optional[str]
+    product: Optional[str]
+    note: Optional[str]
+    location: GeneLocation
+
+
 class GeneTranscript(_CamelModel):
     # The transcript's GFF3 row ID: unique within the gene, and set even when
     # transcript_id isn't.
@@ -49,6 +59,7 @@ class GeneTranscript(_CamelModel):
     protein_accession: Optional[str]
     protein_product: Optional[str]
     location: GeneLocation
+    protein_pieces: List[GeneProteinPiece]
 
 
 class GeneCodingSequence(_CamelModel):
@@ -59,6 +70,8 @@ class GeneCodingSequence(_CamelModel):
     # Null when the annotation names none, as for some pseudogenes.
     protein_accession: Optional[str]
     protein_product: Optional[str]
+    # The proteins cut from its protein, by start; a transcript's are too.
+    protein_pieces: List[GeneProteinPiece]
 
 
 class GeneAlias(_CamelModel):
