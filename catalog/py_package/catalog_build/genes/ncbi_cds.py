@@ -8,30 +8,25 @@ gene-reading-spec.md.
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
-from .ncbi_gff3 import Gene
+from .ncbi_gff3 import Annotation, Gene, Location, Span, span
 
-NCBI_GENE_ID = "NCBI Gene ID"
-LOCUS_TAG = "locus tag"
-PROTEIN_ACCESSION = "protein accession"
-
-
-class GeneKey(NamedTuple):
-    """An ID that can match a coding sequence to its gene."""
-
-    kind: str  # NCBI_GENE_ID, LOCUS_TAG or PROTEIN_ACCESSION
-    value: str
+# Where a coding sequence is: its pieces, each a sequence, start, end and strand.
+Place = Tuple[Span, ...]
 
 
 @dataclass(frozen=True)
 class CdsRecord:
-    # The header's NCBI Gene ID, else its locus tag, else its protein accession.
-    gene_key: GeneKey
-    # The header's, checked against the gene's when it is matched by NCBI Gene ID.
-    locus_tag: Optional[str]
+    # The FASTA name: `lcl|NC_004325.2_cds_XP_001351540.1_1`.
+    name: str
+    # The header's `[location=…]`, on the sequence its name gives, as written.
+    place: Place
     # None for a pseudogene's coding sequence.
     protein_accession: Optional[str]
+    # The header's `[locus_tag=…]`, which chooses among genes with CDS rows at
+    # one place; it can name the wrong gene, so it is used for nothing else.
+    locus_tag: Optional[str]
     dna: str
 
 
@@ -57,41 +52,60 @@ def _header_value(header: str, key: str) -> Optional[str]:
     return match[1] if match else None
 
 
-def _ncbi_gene_id(name: str, header: str) -> Optional[str]:
-    # `[db_xref=GeneID:132265040]`; the value can list other databases' IDs too.
-    xrefs = (_header_value(header, "db_xref") or "").split(",")
-    gene_ids = [
-        xref.removeprefix("GeneID:") for xref in xrefs if xref.startswith("GeneID:")
-    ]
-    if len(gene_ids) > 1:
-        raise ValueError(f"The coding DNA {name} has {len(gene_ids)} NCBI Gene IDs")
-    return gene_ids[0] if gene_ids else None
+# A range or one base, with `<` or `>` for a partial end: `<251869..252615`.
+_RANGE = re.compile(r"[<>]?(\d+)(?:\.\.[<>]?(\d+))?")
+_OPPOSITE = {"+": "-", "-": "+"}
 
 
-def _gene_key(name: str, header: str) -> GeneKey:
-    ncbi_gene_id = _ncbi_gene_id(name, header)
-    if ncbi_gene_id is not None:
-        return GeneKey(NCBI_GENE_ID, ncbi_gene_id)
-    locus_tag = _header_value(header, "locus_tag")
-    if locus_tag is not None:
-        return GeneKey(LOCUS_TAG, locus_tag)
-    protein_accession = _header_value(header, "protein_id")
-    if protein_accession is not None:
-        return GeneKey(PROTEIN_ACCESSION, protein_accession)
-    raise ValueError(
-        f"The coding DNA {name} has no NCBI Gene ID, locus tag or protein accession"
+def _pieces(text: str, seq_name: str, strand: str, at: int) -> Tuple[List[Span], int]:
+    # The pieces of the location starting at `at`, and where it ends; raises
+    # ValueError on anything but `complement(…)`, `join(…, …)` and ranges.
+    for word in ("complement(", "join("):
+        if text.startswith(word, at):
+            inner = _OPPOSITE[strand] if word == "complement(" else strand
+            pieces, at = _pieces(text, seq_name, inner, at + len(word))
+            while word == "join(" and text.startswith(",", at):
+                more, at = _pieces(text, seq_name, inner, at + 1)
+                pieces += more
+            if not text.startswith(")", at):
+                raise ValueError(text)
+            return pieces, at + 1
+    match = _RANGE.match(text, at)
+    if match is None:
+        raise ValueError(text)
+    start, end = int(match[1]), int(match[2] or match[1])
+    if start > end:
+        raise ValueError(text)
+    return [(seq_name, start, end, strand)], match.end()
+
+
+def _place(name: str, header: str) -> Place:
+    seq_name = re.match(r"lcl\|(.+?)_cds_", name)
+    location = _header_value(header, "location")
+    if seq_name is None or location is None:
+        raise ValueError(f"The coding DNA {name} doesn't give its location")
+    unread = ValueError(
+        f"The coding DNA {name} has a location the reader doesn't read: {location}"
     )
+    try:
+        pieces, end = _pieces(location, seq_name[1], "+", 0)
+    except ValueError:
+        raise unread from None
+    if end != len(location):
+        raise unread
+    return tuple(pieces)
 
 
 def _record(header: str, sequence: List[str]) -> CdsRecord:
     name = header[1:].split(maxsplit=1)[0]
-    gene_key = _gene_key(name, header)
+    place = _place(name, header)
     if not sequence:
         raise ValueError(f"The coding DNA {name} has no bases")
     return CdsRecord(
-        gene_key,
-        _header_value(header, "locus_tag"),
+        name,
+        place,
         _header_value(header, "protein_id"),
+        _header_value(header, "locus_tag"),
         "".join(sequence),
     )
 
@@ -101,8 +115,9 @@ def read_ncbi_cds(lines: Iterable[str]) -> List[CdsRecord]:
 
     Raises:
         ValueError: The file doesn't start with a record, or a record has no
-            NCBI Gene ID, locus tag or protein accession, several NCBI Gene IDs,
-            or no bases.
+            bases, or no location the reader reads: a `[location=…]` of
+            `complement(…)`, `join(…)` and ranges, on the sequence named by
+            the record's `lcl|<sequence>_cds_…` name.
     """
     records: List[CdsRecord] = []
     header: Optional[str] = None
@@ -127,79 +142,89 @@ def _proteins(gene: Gene) -> Set[str]:
     return {accession for accession in accessions if accession}
 
 
-def _owner(record: CdsRecord, by_key: Dict[GeneKey, List[Gene]]) -> Gene:
-    """The gene a record is for: the one gene with its protein accession, else the
-    one with its gene key.
-
-    Raises:
-        ValueError: For a record matched by its gene key, the key isn't exactly one
-            gene's, or the locus tag isn't that gene's.
-    """
-    if record.protein_accession is not None:
-        by_protein = GeneKey(PROTEIN_ACCESSION, record.protein_accession)
-        with_protein = by_key.get(by_protein, [])
-        # Some headers give another gene's locus tag and NCBI Gene ID, so neither
-        # is checked.
-        if len(with_protein) == 1:
-            return with_protein[0]
-    kind, value = record.gene_key
-    owners = by_key.get(record.gene_key, [])
-    if len(owners) != 1:
-        raise ValueError(
-            f"Coding DNA is for {value}, the {kind} of {len(owners)} genes"
-        )
-    if record.locus_tag is not None and record.locus_tag != owners[0].locus_tag:
-        raise ValueError(
-            f"Coding DNA for {value}, the {kind} of {owners[0].label}, gives"
-            f" the locus tag {record.locus_tag}"
-        )
-    return owners[0]
+def _key(place: Iterable[Span], circular_lengths: Mapping[str, int]) -> Place:
+    # The pieces in order, with a GFF3 row's part past the end of a circular
+    # sequence moved to its start, where the coding DNA's location puts it.
+    pieces = []
+    for seq_name, start, end, strand in place:
+        length = circular_lengths.get(seq_name)
+        if length is None or end <= length:
+            pieces.append((seq_name, start, end, strand))
+        elif start > length:
+            pieces.append((seq_name, start - length, end - length, strand))
+        else:
+            pieces.append((seq_name, start, length, strand))
+            pieces.append((seq_name, 1, end - length, strand))
+    return tuple(sorted(pieces))
 
 
-def _check_records(gene: Gene, proteins: Set[str], records: List[CdsRecord]) -> None:
-    if {r.protein_accession for r in records} - {None} != proteins:
-        raise ValueError(
-            f"{gene.label}'s coding DNA isn't for the proteins in the GFF3"
-        )
-    # One protein's records with different Gene IDs or locus tags could be two
-    # genes' DNA. Each kind of ID is compared only where a header gives it.
-    ids: Dict[Tuple[Optional[str], str], Set[str]] = defaultdict(set)
-    for record in records:
-        accession = record.protein_accession
-        ids[accession, record.gene_key.kind].add(record.gene_key.value)
-        if record.locus_tag is not None:
-            ids[accession, LOCUS_TAG].add(record.locus_tag)
-    for (accession, kind), values in ids.items():
-        if len(values) > 1:
-            raise ValueError(
-                f"{gene.label}'s coding DNA for {accession} gives more than one {kind}"
-            )
+def _rows_place(rows: Iterable[Location]) -> Place:
+    return tuple(span(row) for row in rows)
 
 
-def longest_coding_dna(genes: List[Gene], records: List[CdsRecord]) -> Dict[str, str]:
+def _gff3_cds(annotation: Annotation) -> Dict[Tuple[Place, Optional[str]], Set[str]]:
+    # The genes with CDS rows at each place, for each protein they name.
+    genes: Dict[Tuple[Place, Optional[str]], Set[str]] = defaultdict(set)
+    lengths = annotation.circular_lengths
+    for gene in annotation.genes:
+        for transcript in gene.transcripts:
+            if transcript.cds_rows:
+                place = _key(_rows_place(transcript.cds_rows), lengths)
+                genes[place, transcript.protein_accession].add(gene.row_id)
+        for coding in gene.coding_sequences:
+            place = _key(_rows_place(coding.cds_rows), lengths)
+            genes[place, coding.protein_accession].add(gene.row_id)
+    return genes
+
+
+def longest_coding_dna(
+    annotation: Annotation, records: List[CdsRecord]
+) -> Dict[str, str]:
     """Each gene's longest coding DNA, by the gene's GFF3 row ID.
 
-    The first in the file, if several are as long. A gene with none is left out.
+    A record belongs to the gene with CDS rows at its location that name its
+    protein (none, for a pseudogene's); if several genes do, to the one of
+    them with its header's locus tag. The first in the file, if several are
+    as long. A gene with none is left out.
 
     Raises:
-        ValueError: A record isn't for exactly one gene, a gene doesn't have the
-            same proteins in the records as in the GFF3, or its records for one
-            protein give different NCBI Gene IDs or locus tags.
+        ValueError: A record isn't for exactly one gene, or a gene doesn't
+            have the same proteins in the records as in the GFF3.
     """
-    proteins = {gene.row_id: _proteins(gene) for gene in genes}
-    by_key: Dict[GeneKey, List[Gene]] = defaultdict(list)
-    for gene in genes:
-        if gene.ncbi_gene_id is not None:
-            by_key[GeneKey(NCBI_GENE_ID, gene.ncbi_gene_id)].append(gene)
-        if gene.locus_tag is not None:
-            by_key[GeneKey(LOCUS_TAG, gene.locus_tag)].append(gene)
-        for accession in proteins[gene.row_id]:
-            by_key[GeneKey(PROTEIN_ACCESSION, accession)].append(gene)
+    by_place = _gff3_cds(annotation)
+    locus_tags = {gene.row_id: gene.locus_tag for gene in annotation.genes}
     of_gene: Dict[str, List[CdsRecord]] = defaultdict(list)
     for record in records:
-        of_gene[_owner(record, by_key).row_id].append(record)
-    for gene in genes:
-        _check_records(gene, proteins[gene.row_id], of_gene.get(gene.row_id, []))
+        owners = by_place.get(
+            (_key(record.place, annotation.circular_lengths), record.protein_accession),
+            set(),
+        )
+        if not owners:
+            raise ValueError(
+                f"The coding DNA {record.name} matches no gene's CDS rows, by"
+                " location and protein"
+            )
+        if len(owners) > 1:
+            tagged = {
+                o
+                for o in owners
+                if record.locus_tag is not None and locus_tags[o] == record.locus_tag
+            }
+            if len(tagged) != 1:
+                raise ValueError(
+                    f"The coding DNA {record.name} matches the CDS rows of"
+                    f" {len(owners)} genes, by location and protein, and its"
+                    f" locus tag {record.locus_tag} {len(tagged)} of them"
+                )
+            owners = tagged
+        [owner] = owners
+        of_gene[owner].append(record)
+    for gene in annotation.genes:
+        named = {r.protein_accession for r in of_gene.get(gene.row_id, [])} - {None}
+        if named != _proteins(gene):
+            raise ValueError(
+                f"{gene.label}'s coding DNA isn't for the proteins in the GFF3"
+            )
     return {
         row_id: max(gene_records, key=lambda record: len(record.dna)).dna
         for row_id, gene_records in of_gene.items()

@@ -670,7 +670,7 @@ def source_rows(source: GeneSource, catalog: Path) -> Dict[str, List[Dict[str, A
         records = read_ncbi_cds(text_lines(str(cds_version.path)))
     rows["annotation_file_version"].append(file_version_row(cds_version, asv_id))
     rows["coding_dna"] = coding_dna_rows(
-        accession, asv_id, longest_coding_dna(annotation.genes, records)
+        accession, asv_id, longest_coding_dna(annotation, records)
     )
     return rows
 
