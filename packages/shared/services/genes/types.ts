@@ -1,4 +1,4 @@
-import type { SOURCE_KIND } from "./constants";
+import type { GENE_SEARCH_LIMIT_RANK, SOURCE_KIND } from "./constants";
 
 /**
  * The gene snapshot an answer was read from.
@@ -145,14 +145,57 @@ export interface GeneSearchResult {
 }
 
 export interface GeneSearchResponse {
+  // The assemblies every gene matched is in, not just those returned.
+  assemblyCount: number;
   // The words searched: the query lowercased, trimmed of punctuation, and
   // without the stop words and 1 or 2 character words of a query of several.
   query: string;
   // Best first; each gene once, at its best match.
   results: GeneSearchResult[];
   snapshot: GeneSnapshotInfo;
+  // Every gene matched, not just those returned.
+  total: number;
   // Whether more genes matched than were returned.
   truncated: boolean;
+}
+
+export type GeneSearchLimitRank =
+  (typeof GENE_SEARCH_LIMIT_RANK)[keyof typeof GENE_SEARCH_LIMIT_RANK];
+
+/**
+ * A genus or species, by name, that a gene search is limited to.
+ */
+export interface GeneSearchLimit {
+  name: string;
+  rank: GeneSearchLimitRank;
+}
+
+export interface GeneCoverageGenus {
+  assemblyCount: number;
+  geneCount: number;
+  name: string;
+  speciesCount: number;
+}
+
+export interface GeneCoverageSpecies {
+  assemblyCount: number;
+  geneCount: number;
+  // Null for a species NCBI places in no genus.
+  genus: string | null;
+  name: string;
+}
+
+/**
+ * What the gene data covers: totals, and each genus and species by name.
+ */
+export interface GeneCoverage {
+  assemblyCount: number;
+  geneCount: number;
+  genera: GeneCoverageGenus[];
+  genusCount: number;
+  snapshot: GeneSnapshotInfo;
+  species: GeneCoverageSpecies[];
+  speciesCount: number;
 }
 
 /**

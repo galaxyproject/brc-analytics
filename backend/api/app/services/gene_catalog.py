@@ -18,7 +18,18 @@ from contextlib import contextmanager
 from datetime import timezone
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Literal,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Tuple,
+)
 from uuid import UUID
 
 import duckdb
@@ -160,7 +171,7 @@ ORDER BY list_position({list(_ALIAS_TYPE_ORDER)}, type) NULLS LAST, type, value
 """
 
 
-def _search_sql(word_count: int, by_assembly: bool) -> str:
+def _search_sql(word_count: int, by_assemblies: bool) -> str:
     """The search for a query of word_count words (see _search_params).
 
     The last word may start a term of the gene: a range of the term-sorted
@@ -169,10 +180,16 @@ def _search_sql(word_count: int, by_assembly: bool) -> str:
 
     Ranked best first: exact locus tag or name, exact other alias, locus tag
     or name prefix, other alias prefix, product word (the build's type_rank
-    puts product words after these); then a shorter matched term, then locus
-    tag (else name).
+    puts product words after these); then a shorter matched term. Equal
+    matches take turns between assemblies, reference assemblies first, and
+    within an assembly go by locus tag (else name). Each row also carries the
+    number of genes and of assemblies matched before the limit.
     """
-    assembly = " AND assembly_accession = ?" if by_assembly else ""
+    assemblies = (
+        " AND assembly_accession IN (SELECT unnest(?::VARCHAR[]))"
+        if by_assemblies
+        else ""
+    )
     # One condition per word before the last, each with its own placeholder,
     # bound in turn to that word. Not one condition over a list of the words:
     # each `term = ?` is a range DuckDB reads by skipping row groups, which a
@@ -186,31 +203,65 @@ WITH best AS (
     SELECT gene_uid, type, term, display,
            type_rank + CASE WHEN term = ? THEN 0 ELSE 2 END AS tier
     FROM search_term
-    WHERE term >= ? AND term < ?{assembly}{whole_words}
+    WHERE term >= ? AND term < ?{assemblies}{whole_words}
     QUALIFY row_number() OVER (
         PARTITION BY gene_uid ORDER BY tier, length(term), type, display
     ) = 1
+),
+matched AS (
+    SELECT b.type, b.display, b.tier, length(b.term) AS term_length,
+           g.gene_uid, g.locus_tag, g.name, g.symbol, g.assembly_accession,
+           a.organism_name, a.species_taxonomy_id, a.taxonomy_id, a.is_ref,
+           row_number() OVER (
+               PARTITION BY b.tier, length(b.term), g.assembly_accession
+               ORDER BY coalesce(g.locus_tag, g.name), g.gene_uid
+           ) AS turn
+    FROM best b
+    JOIN gene g ON g.gene_uid = b.gene_uid AND g.latest
+    JOIN assembly a ON a.accession = g.assembly_accession
 )
-SELECT struct_pack(b.type, value := b.display) AS matched_on,
-       g.gene_uid, g.locus_tag, g.name, g.symbol, g.assembly_accession,
+SELECT struct_pack(type, value := display) AS matched_on,
+       gene_uid, locus_tag, name, symbol, assembly_accession,
        struct_pack(
-           name := a.organism_name,
-           species_taxonomy_id := a.species_taxonomy_id,
-           taxonomy_id := a.taxonomy_id
-       ) AS organism
-FROM best b
-JOIN gene g ON g.gene_uid = b.gene_uid AND g.latest
-JOIN assembly a ON a.accession = g.assembly_accession
-ORDER BY b.tier, length(b.term), coalesce(g.locus_tag, g.name), g.gene_uid
+           name := organism_name,
+           species_taxonomy_id := species_taxonomy_id,
+           taxonomy_id := taxonomy_id
+       ) AS organism,
+       count(*) OVER () AS total,
+       count(DISTINCT assembly_accession) OVER () AS assembly_count
+FROM matched
+ORDER BY tier, term_length, turn, is_ref DESC, assembly_accession,
+         coalesce(locus_tag, name), gene_uid
 LIMIT ?
 """
 
 
-def _search_params(words: List[str], assembly: Optional[str], limit: int) -> List[Any]:
+def _search_params(
+    words: List[str], assemblies: Optional[List[str]], limit: int
+) -> List[Any]:
     """_search_sql's parameters, for lowercased words."""
     *others, last = words
-    by_assembly = [assembly] if assembly is not None else []
-    return [last, last, _next_prefix(last), *by_assembly, *others, limit]
+    by_assemblies = [assemblies] if assemblies is not None else []
+    return [last, last, _next_prefix(last), *by_assemblies, *others, limit]
+
+
+# The number of latest genes in each assembly of the snapshot.
+_COVERAGE_SQL = """
+SELECT a.accession, count(g.gene_uid) AS genes
+FROM assembly a
+LEFT JOIN gene g ON g.assembly_accession = a.accession AND g.latest
+GROUP BY a.accession
+ORDER BY a.accession
+"""
+
+
+class GeneSearchPage(NamedTuple):
+    results: List[GeneSearchResult]
+    # Whether more genes matched than were returned.
+    truncated: bool
+    # Every gene matched, and the assemblies they are in, not just this page.
+    total: int
+    assembly_count: int
 
 
 # The surrogate code points, U+D800 to U+DFFF: not characters, so no string
@@ -255,6 +306,8 @@ class GeneCatalogService:
         # length; read from the snapshot (see search_words).
         self._stop_words: frozenset[str] = frozenset()
         self._min_word_length = 0
+        # Read once at open; the snapshot doesn't change while open.
+        self._genes_by_assembly: Mapping[str, int] = {}
         self._con: Optional[duckdb.DuckDBPyConnection] = None
         # Held only while a request's cursor is made from the shared
         # connection, as SRAMirrorService does; the queries run unlocked.
@@ -347,9 +400,10 @@ class GeneCatalogService:
                 (_PROTEIN_PIECES_SQL, [nil, ""]),
                 (_CODING_DNA_SQL, [nil]),
                 (_ALIASES_SQL, [nil, ""]),
-                (_search_sql(2, True), _search_params(["a", "b"], "", 1)),
+                (_search_sql(2, True), _search_params(["a", "b"], [""], 1)),
             ):
                 con.execute(sql, params).fetchall()
+            genes_by_assembly = dict(con.execute(_COVERAGE_SQL).fetchall())
             snapshot = GeneSnapshotInfo(build_id=build_id, update=update)
         except BaseException:
             con.close()
@@ -361,6 +415,7 @@ class GeneCatalogService:
             self._con = con
             self._stop_words = frozenset(stop_words)
             self._min_word_length = min_word_length
+            self._genes_by_assembly = genes_by_assembly
             self.snapshot = snapshot
             self.status = "ready"
         logger.info("Gene snapshot loaded (%s): build %s", self.source, build_id)
@@ -472,21 +527,28 @@ class GeneCatalogService:
         return kept or words[-1:]
 
     def search_genes(
-        self, words: List[str], assembly: Optional[str], limit: int
-    ) -> Tuple[List[GeneSearchResult], bool]:
-        """The genes a search's words find, best first, and whether there
-        were more than limit. The words are lowercase; there is at least one."""
-        sql = _search_sql(len(words), assembly is not None)
-        params = _search_params(words, assembly, limit + 1)
+        self, words: List[str], assemblies: Optional[List[str]], limit: int
+    ) -> GeneSearchPage:
+        """The genes a search's words find, best first, in the given
+        assemblies, else in all. The words are lowercase; there is at least
+        one."""
+        sql = _search_sql(len(words), assemblies is not None)
+        params = _search_params(words, assemblies, limit)
         with self._cursor() as cur:
             rows = _records(cur.execute(sql, params))
+        total = rows[0]["total"] if rows else 0
+        assembly_count = rows[0]["assembly_count"] if rows else 0
         results = [
             GeneSearchResult.model_validate(
                 {**row, "page_url": self.page_url(row["gene_uid"])}
             )
-            for row in rows[:limit]
+            for row in rows
         ]
-        return results, len(rows) > limit
+        return GeneSearchPage(results, total > limit, total, assembly_count)
+
+    def genes_by_assembly(self) -> Mapping[str, int]:
+        """The number of genes in each of the snapshot's assemblies."""
+        return self._genes_by_assembly
 
     def close(self) -> None:
         with self._open_lock:

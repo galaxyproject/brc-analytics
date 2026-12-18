@@ -1,4 +1,5 @@
-import { describeMatch } from "@brc/views/GenesView/utils";
+import { StyledStack } from "@brc/views/GenesView/genesView.styles";
+import { describeMatch, describeTotals } from "@brc/views/GenesView/utils";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import {
   Table,
@@ -22,14 +23,16 @@ import { type JSX, type ReactNode } from "react";
 import { type GeneSearchResultsProps } from "./types";
 
 /**
- * A gene search's results, each with what it matched on, or why there are
- * none.
+ * A gene search's results, each with what it matched on, after how many
+ * genes in how many assemblies matched; or why there are none.
  * @param props - Component props.
+ * @param props.limit - The genus or species the search is limited to.
  * @param props.query - The search, as typed.
  * @param props.search - The search's state.
- * @returns The results' table, or a message.
+ * @returns The results' count and table, or a message.
  */
 export const GeneSearchResults = ({
+  limit,
   query,
   search,
 }: GeneSearchResultsProps): JSX.Element => {
@@ -50,16 +53,21 @@ export const GeneSearchResults = ({
         </Message>
       );
   }
-  const { results, truncated } = search;
+  const { assemblyCount, results, total, truncated } = search;
   if (results.length === 0)
-    return <Message>No genes match &ldquo;{query}&rdquo;.</Message>;
+    return (
+      <Message>
+        No genes match &ldquo;{query}&rdquo;
+        {limit && ` in ${limit.name}`}.
+      </Message>
+    );
   return (
-    <>
-      {truncated && (
-        <Message>
-          Showing the first {GENE_SEARCH_LIMIT} matches; refine your search.
-        </Message>
-      )}
+    <StyledStack>
+      <Message>
+        {describeTotals(total, assemblyCount, limit)}
+        {truncated &&
+          ` Showing the first ${GENE_SEARCH_LIMIT}; refine your search${limit ? "" : ", or limit it to a genus or species"}.`}
+      </Message>
       <TableContainer>
         <Table>
           <TableHead>
@@ -86,7 +94,7 @@ export const GeneSearchResults = ({
           </TableBody>
         </Table>
       </TableContainer>
-    </>
+    </StyledStack>
   );
 };
 

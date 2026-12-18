@@ -1,9 +1,9 @@
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/mui/Chip/constants";
 import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { Typography } from "@mui/material";
+import { BetaChip } from "@repo/shared/components/BetaChip/betaChip";
 import { type JSX } from "react";
-import { StyledBeta, StyledStack } from "./header.styles";
+import { StyledStack } from "./header.styles";
 
 /**
  * Renders the assistant title with its Beta chip.
@@ -19,7 +19,7 @@ export const Header = (): JSX.Element => {
       >
         Analysis assistant
       </Typography>
-      <StyledBeta color={CHIP_PROPS.COLOR.INFO} />
+      <BetaChip />
     </StyledStack>
   );
 };

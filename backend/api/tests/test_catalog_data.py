@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from app.services.catalog_data import AssemblyTaxa
 from app.services.catalog_data import CatalogData as McpCatalogData
 from app.services.tools.catalog_data import CatalogData
 
@@ -811,4 +812,29 @@ class TestAssemblyDisplayNames:
             "GCA_900093555.2": "PvP01",
             "GCA_000002415.2": "Sal-I",
             "GCF_000002415.2": "Salvador I",
+        }
+
+
+# ---------- Assembly genus and species ----------
+
+
+class TestAssemblyTaxa:
+    def test_leaves_out_assemblies_without_a_species(self, tmp_path):
+        assemblies = [
+            {
+                "accession": "GCF_000002765.6",
+                "taxonomicLevelGenus": "Plasmodium",
+                "taxonomicLevelSpecies": "Plasmodium falciparum",
+            },
+            {
+                "accession": "GCF_000859305.1",
+                "taxonomicLevelSpecies": "Small anellovirus",
+            },
+            {"accession": "GCA_NO_SPECIES.1", "taxonomicLevelGenus": "Plasmodium"},
+        ]
+        cat = TestAssemblyDisplayNames._write_catalog(tmp_path, assemblies)
+        accessions = [a["accession"] for a in assemblies] + ["GCA_ABSENT.1"]
+        assert cat.taxa_by_accession(accessions) == {
+            "GCF_000002765.6": AssemblyTaxa("Plasmodium", "Plasmodium falciparum"),
+            "GCF_000859305.1": AssemblyTaxa(None, "Small anellovirus"),
         }

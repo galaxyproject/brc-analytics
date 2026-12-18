@@ -2,7 +2,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set
+from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set
 
 from app.core.errors import CallerInputError
 
@@ -65,6 +65,12 @@ def _is_assembly_scope(wf: Dict[str, Any]) -> bool:
     tools (matching the frontend's default ASSEMBLY-only view). Missing scope
     defaults to ASSEMBLY."""
     return (wf.get("scope") or "ASSEMBLY") == "ASSEMBLY"
+
+
+class AssemblyTaxa(NamedTuple):
+    # None where NCBI places the species in no genus, as for some viruses.
+    genus: Optional[str]
+    species: str
 
 
 def _clean_str(value: Any) -> Optional[str]:
@@ -288,6 +294,20 @@ class CatalogData:
             if name:
                 names[accession] = name
         return names
+
+    def taxa_by_accession(self, accessions: Iterable[str]) -> Dict[str, AssemblyTaxa]:
+        """The genus and species of the requested assemblies, omitting any the
+        catalog lacks or gives no species."""
+        # Stands in for genus and species columns in the gene snapshot's
+        # assembly table; gene search and its coverage join those once added.
+        taxa: Dict[str, AssemblyTaxa] = {}
+        for accession in accessions:
+            asm = self._assemblies_by_accession.get(accession, {})
+            genus = _clean_str(asm.get("taxonomicLevelGenus"))
+            species = _clean_str(asm.get("taxonomicLevelSpecies"))
+            if species:
+                taxa[accession] = AssemblyTaxa(genus=genus or None, species=species)
+        return taxa
 
     def _condense_assembly(self, asm: Dict[str, Any]) -> Dict[str, Any]:
         return {
