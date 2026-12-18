@@ -6,48 +6,14 @@ import logging
 
 import pytest
 import sentry_sdk
-from sentry_sdk.transport import Transport
 
-from app.core.config import get_settings
-from app.core.dependencies import reset_all_services
 from app.core.sentry import before_send, before_send_span
 from app.main import create_app
 
 
-class _CapturingTransport(Transport):
-    def __init__(self, options=None):
-        super().__init__(options)
-        self.events = []
-
-    def capture_envelope(self, envelope):
-        for item in envelope.items:
-            if item.type == "event":
-                self.events.append(item.payload.json)
-
-
 @pytest.fixture()
-def sentry_events(monkeypatch):
-    """Turn on Sentry for create_app with a real-looking DSN, but deliver
-    events to memory so a test run never reaches the network."""
-    transport = _CapturingTransport()
-    real_init = sentry_sdk.init
-    monkeypatch.setattr(
-        sentry_sdk,
-        "init",
-        lambda *args, **kwargs: real_init(*args, transport=transport, **kwargs),
-    )
-    monkeypatch.setenv(
-        "SENTRY_DSN", "https://examplePublicKey@example.ingest.sentry.io/1"
-    )
-    get_settings.cache_clear()
-    reset_all_services()
-    yield transport.events
-    sentry_sdk.get_client().close()
-    # init() falls back to SENTRY_DSN from the environment, so drop it first
-    # or the reset builds a live client of its own.
-    monkeypatch.delenv("SENTRY_DSN")
-    get_settings.cache_clear()
-    real_init()
+def sentry_events(sentry_app_capture):
+    return sentry_app_capture.events
 
 
 def test_create_app_with_sentry_dsn(sentry_events):
@@ -129,3 +95,20 @@ def test_sentry_events_carry_no_query_url(sentry_events):
     dumped = json.dumps(sentry_events)
     assert encoded not in dumped
     assert "base64://[Filtered]" in dumped
+
+
+def test_log_records_stay_out_of_sentry_logs(sentry_app_capture):
+    """Sentry Logs skip before_send, so the base64:// query scrub never runs on
+    a log record; level=None keeps records out of Sentry entirely. Errors
+    still arrive as events, scrubbed."""
+    create_app()
+    encoded = base64.b64encode(b">q\n" + b"ACGTTGCA" * 40).decode("ascii")
+    body = f'{{"err_msg": "bad request", "url": "base64://{encoded}"}}'
+    log = logging.getLogger("app.services.galaxy_service")
+    for level in (logging.INFO, logging.WARNING, logging.ERROR):
+        log.log(level, "Galaxy said: %s", body)
+    sentry_sdk.flush()
+
+    assert "event" in sentry_app_capture.kinds
+    assert "log" not in sentry_app_capture.kinds
+    assert encoded not in sentry_app_capture.dumped()

@@ -9,15 +9,16 @@ RuntimeError("Task group is not initialized. Make sure to use run().").
 
 import asyncio
 import json
+import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import sentry_sdk
 from fastapi.testclient import TestClient
 from fastmcp import Client
-from sentry_sdk.transport import Transport
 
 from app.core.config import get_settings
+from app.core.session_signing import browser_cookie_name
 from app.services.catalog_data import CatalogData
 from app.services.mcp_server import create_mcp_server
 from app.services.sra_mirror import SRAMirrorService
@@ -49,7 +50,6 @@ def _make_app(tmp_path, monkeypatch, sra_mirror_path=None):
     fake_auth.close = AsyncMock()
 
     from app.core import dependencies
-    from app.core.config import get_settings
 
     get_settings.cache_clear()
     dependencies.reset_all_services()
@@ -191,78 +191,48 @@ def test_mcp_endpoint_without_trailing_slash_succeeds(mcp_app):
     assert result["result"]["serverInfo"]["name"] == "BRC Analytics"
 
 
-class _EnvelopeTransport(Transport):
-    """Keeps every item, whatever its type, so data leaking through a new
-    item type still shows up."""
-
-    def __init__(self, options=None):
-        super().__init__(options)
-        self.items = []
-
-    def capture_envelope(self, envelope):
-        for item in envelope.items:
-            self.items.append((item.type, item.payload.json))
-
-
-def test_mcp_traces_are_named_once_and_carry_no_client_secrets(tmp_path, monkeypatch):
+def test_mcp_traces_are_named_once_and_carry_no_client_secrets(
+    tmp_path, monkeypatch, sentry_app_capture
+):
     """sentry-sdk before 2.64 built a mounted app's URL from root_path plus a
     path that already starts with it, so every MCP request reached Sentry as
     /api/v1/mcp/api/v1/mcp/, and a mount is otherwise named by its full URL.
     sentry-sdk 3 also collects headers, cookies and bodies that 2.x left out,
     so check none of a client's secrets get through."""
-    secret = "sentinel-5b1f0c"
-    transport = _EnvelopeTransport()
-    real_init = sentry_sdk.init
-    monkeypatch.setattr(
-        sentry_sdk,
-        "init",
-        lambda *args, **kwargs: real_init(*args, transport=transport, **kwargs),
-    )
-    monkeypatch.setenv(
-        "SENTRY_DSN", "https://examplePublicKey@example.ingest.sentry.io/1"
-    )
-    try:
-        app = _make_app(tmp_path, monkeypatch)
-        with TestClient(app) as client:
-            client.cookies.set("brc_session", secret)
-            for path in ("/api/v1/mcp/", f"/api/v1/mcp?remote-ip={secret}"):
-                response = client.post(
-                    path,
-                    json={
-                        "jsonrpc": "2.0",
-                        "method": "initialize",
-                        "params": {
-                            "protocolVersion": "2024-11-05",
-                            "capabilities": {"experimental": {"note": secret}},
-                            "clientInfo": {"name": "pytest", "version": "1"},
-                        },
-                        "id": 1,
+    # Made at run time: error events carry the source lines around each
+    # frame, this test's included.
+    secret = f"sentinel-{uuid.uuid4().hex}"
+    app = _make_app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        client.cookies.set(browser_cookie_name(), secret)
+        for path in ("/api/v1/mcp/", f"/api/v1/mcp?remote-ip={secret}"):
+            response = client.post(
+                path,
+                json={
+                    "jsonrpc": "2.0",
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"experimental": {"note": secret}},
+                        "clientInfo": {"name": "pytest", "version": "1"},
                     },
-                    headers={
-                        "Accept": "application/json, text/event-stream",
-                        "Authorization": f"Bearer {secret}",
-                        "X-API-Key": secret,
-                        "X-Forwarded-For": secret,
-                        "X-Real-IP": secret,
-                    },
-                )
-                assert response.status_code == 200
-        sentry_sdk.flush()
-    finally:
-        sentry_sdk.get_client().close()
-        # init() falls back to SENTRY_DSN from the environment, so drop it
-        # first or the reset builds a live client of its own.
-        monkeypatch.delenv("SENTRY_DSN")
-        get_settings.cache_clear()
-        real_init()
+                    "id": 1,
+                },
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {secret}",
+                    "X-API-Key": secret,
+                    "X-Forwarded-For": secret,
+                    "X-Real-IP": secret,
+                },
+            )
+            assert response.status_code == 200
+        # A client opens a server stream with a GET, which this stateless
+        # server answers with 405; it still gets the mount's name.
+        client.get("/api/v1/mcp/", headers={"Accept": "text/event-stream"})
+    sentry_sdk.flush()
 
-    segments = [
-        span
-        for kind, payload in transport.items
-        if kind == "span"
-        for span in payload["items"]
-        if span.get("is_segment")
-    ]
+    segments = [s for s in sentry_app_capture.spans if s.get("is_segment")]
     urls = [s["attributes"]["url.full"]["value"] for s in segments]
     assert any(u.endswith("/api/v1/mcp/") for u in urls), urls
     for s in segments:
@@ -274,7 +244,7 @@ def test_mcp_traces_are_named_once_and_carry_no_client_secrets(tmp_path, monkeyp
     } == {("/api/v1/mcp", "route")}
     # The headers did reach Sentry, filtered, so the check below is not vacuous.
     assert any("http.request.header.x-real-ip" in s["attributes"] for s in segments)
-    assert secret not in json.dumps([payload for _, payload in transport.items])
+    assert secret not in sentry_app_capture.dumped()
 
 
 def test_mcp_resources_list_exposes_expected_resources(mcp_app):

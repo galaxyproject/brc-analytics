@@ -101,11 +101,23 @@ class MCPSegmentNameMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            sentry_sdk.get_current_scope().set_transaction_name(
-                MCP_MOUNT_PATH, source="route"
-            )
-        await self.app(scope, receive, send)
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        # Before, for errors reported during the request, and again after:
+        # Sentry's Starlette hook names a request from the path below the
+        # mount, so a GET to it matches the app's root route and becomes "/".
+        self._name()
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self._name()
+
+    @staticmethod
+    def _name() -> None:
+        sentry_sdk.get_current_scope().set_transaction_name(
+            MCP_MOUNT_PATH, source="route"
+        )
 
 
 def create_app() -> FastAPI:

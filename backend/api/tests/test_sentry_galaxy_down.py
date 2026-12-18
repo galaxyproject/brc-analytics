@@ -14,7 +14,6 @@ from app.core.errors import GalaxyDownHTTPException
 from app.core.sentry import before_send
 from app.services import logan_jobs
 from tests.test_kmindex_hold_submit import _down
-from tests.test_mcp_sentry_noise import sentry_events  # noqa: F401
 
 
 def _hint(exc: BaseException) -> dict:
@@ -54,7 +53,7 @@ def test_other_server_errors_still_reach_sentry(error):
 
 
 def test_through_the_fastapi_integration_only_the_plain_503_is_sent(
-    sentry_events,  # noqa: F811
+    sentry_capture,
 ):
     app = FastAPI()
 
@@ -71,7 +70,9 @@ def test_through_the_fastapi_integration_only_the_plain_503_is_sent(
     assert client.get("/plain").status_code == 503
     sentry_sdk.flush()
 
-    assert [e["exception"]["values"][-1]["value"] for e in sentry_events] == ["plain"]
+    assert [e["exception"]["values"][-1]["value"] for e in sentry_capture.events] == [
+        "plain"
+    ]
 
 
 def test_the_partner_and_mcp_outage_503_is_marked():
