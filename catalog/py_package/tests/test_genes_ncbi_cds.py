@@ -328,3 +328,22 @@ def test_coding_dna_over_the_origin_is_matched(cds_rows, location):
     )
     records = [record("P1.1", location=location)]
     assert longest_coding_dna(annotation, records) == {"gene-A": "ATG"}
+
+
+def test_coding_dna_that_names_only_its_location_is_matched_by_it():
+    # T. brucei TREU927 (GCF_000002445.2): pseudogene mRNAs with no gene, whose
+    # coding DNA gives no Gene ID, locus tag or protein, one in seven pieces.
+    annotation, records = read_case("tbrucei_pseudogenes_named_by_location")
+    assert [(r.locus_tag, r.protein_accession) for r in records] == [(None, None)] * 2
+    assert len(records[1].place) == 7
+    assert longest_coding_dna(annotation, records) == {
+        "rna-NC_008409.1:50428..52205": records[0].dna,
+        "rna-NC_008409.1:1058269..1059325": records[1].dna,
+    }
+
+
+def test_coding_dna_missing_a_piece_of_its_cds_rows_is_rejected():
+    annotation, records = read_case("tbrucei_pseudogenes_named_by_location")
+    records[1] = replace(records[1], place=records[1].place[1:])
+    with pytest.raises(ValueError, match="matches no gene's CDS rows"):
+        longest_coding_dna(annotation, records)

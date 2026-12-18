@@ -52,6 +52,7 @@ READABLE_CASES = [
     "raustralis_gene_over_the_origin",
     "scerevisiae_small_rnas",
     "streptobacillus_rows_outside_genes",
+    "tbrucei_pseudogenes_named_by_location",
     "vitrella_genes_sharing_a_locus_tag",
     "ylipolytica_introns_under_a_gene",
 ]
