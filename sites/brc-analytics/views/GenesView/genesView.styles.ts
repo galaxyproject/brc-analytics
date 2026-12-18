@@ -26,7 +26,7 @@ export const StyledTitle = styled(Title)`
 // Flat and edge to edge on phones. Its tables run from edge to edge, as the
 // HCA Data Explorer's project matrices do; text and controls sit in
 // StyledInset, and the tables' outer cells line up with it.
-export const StyledPaper = styled(FluidPaper)`
+export const StyledFluidPaper = styled(FluidPaper)`
   display: grid;
   gap: 24px;
   padding: 20px 0;
@@ -52,7 +52,7 @@ export const StyledPaper = styled(FluidPaper)`
   }
 `;
 
-// Text and controls in StyledPaper, inset from the edges its tables reach.
+// Text and controls in StyledFluidPaper, inset from the edges its tables reach.
 export const StyledInset = styled("div")`
   padding: 0 20px;
 

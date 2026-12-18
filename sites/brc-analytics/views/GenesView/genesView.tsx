@@ -13,8 +13,8 @@ import { GeneSearchResults } from "./components/GeneSearchResults/geneSearchResu
 import { StarterGenes } from "./components/StarterGenes/starterGenes";
 import {
   StyledBackPageView,
+  StyledFluidPaper,
   StyledInset,
-  StyledPaper,
   StyledStack,
   StyledTitle,
 } from "./genesView.styles";
@@ -59,7 +59,7 @@ export const GenesView = ({
       <BackPageContent>
         <BackPageContentSingleColumn>
           <GeneBetaNotice />
-          <StyledPaper elevation={0}>
+          <StyledFluidPaper elevation={0}>
             <StyledInset>
               <GeneSearchForm
                 coverage={coverage}
@@ -74,7 +74,7 @@ export const GenesView = ({
             ) : (
               <GeneSearchResults limit={limit} query={query} search={search} />
             )}
-          </StyledPaper>
+          </StyledFluidPaper>
         </BackPageContentSingleColumn>
       </BackPageContent>
     </StyledBackPageView>
