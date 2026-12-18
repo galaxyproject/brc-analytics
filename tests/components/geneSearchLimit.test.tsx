@@ -4,7 +4,7 @@ import { LIMIT_RANK_LABEL } from "@brc/views/GenesView/constants";
 import { GENE_SEARCH_LIMIT_RANK } from "@repo/shared/services/genes/constants";
 import { type GeneCoverage } from "@repo/shared/services/genes/types";
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 const COVERAGE: GeneCoverage = {
   assemblyCount: 4,
@@ -46,7 +46,7 @@ function renderAndType(text: string): jest.Mock {
   const onLimit = jest.fn();
   render(<GeneSearchLimit coverage={COVERAGE} onLimit={onLimit} />);
   const box = screen.getByRole("combobox", { name: LABEL });
-  box.focus();
+  act(() => box.focus());
   fireEvent.change(box, { target: { value: text } });
   return onLimit;
 }

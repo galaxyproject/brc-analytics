@@ -19,7 +19,7 @@ import {
   type GeneSearchLimit,
   type GeneSearchResult,
 } from "@repo/shared/services/genes/types";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 // jest-dom matchers aren't registered globally in this repo's jest config.
 import "@testing-library/jest-dom";
 import { type JSX } from "react";
@@ -206,7 +206,7 @@ describe("GenesView", () => {
 
   it("searches for the box's text, trimmed, when submitted", () => {
     const { onSearch } = renderView({ status: "idle" });
-    const box = screen.getByRole("searchbox", { name: "Search genes" });
+    const box = screen.getByRole("textbox", { name: "Search genes" });
     fireEvent.change(box, { target: { value: "  apical memb " } });
     fireEvent.submit(screen.getByRole("search"));
     expect(onSearch).toHaveBeenCalledWith("apical memb");
@@ -228,7 +228,7 @@ describe("GenesView", () => {
 
   it("searches when the box's text differs from the search shown", () => {
     const { onSearch } = renderView(found([AMA1]), "ama");
-    fireEvent.change(screen.getByRole("searchbox"), {
+    fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "ama1" },
     });
     fireEvent.submit(screen.getByRole("search"));
@@ -237,25 +237,25 @@ describe("GenesView", () => {
 
   it("shows a new search in the box, as on going Back", () => {
     const { rerender } = renderView(found([AMA1]), "ama1");
-    fireEvent.change(screen.getByRole("searchbox"), {
+    fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "typed but not searched" },
     });
     rerender("ama");
-    expect(screen.getByRole("searchbox")).toHaveValue("ama");
+    expect(screen.getByRole("textbox")).toHaveValue("ama");
   });
 
   it("keeps the box focused when a search is made", () => {
     const { rerender } = renderView(found([AMA1]), "ama");
-    const box = screen.getByRole("searchbox");
-    box.focus();
+    const box = screen.getByRole("textbox");
+    act(() => box.focus());
     rerender("ama1");
-    expect(screen.getByRole("searchbox")).toBe(box);
+    expect(screen.getByRole("textbox")).toBe(box);
     expect(box).toHaveFocus();
   });
 
   it("shows the search in the box", () => {
     renderView(found([AMA1]), "ama");
-    expect(screen.getByRole("searchbox")).toHaveValue("ama");
+    expect(screen.getByRole("textbox")).toHaveValue("ama");
   });
 
   it("lists each result with what it matched on", () => {
@@ -283,6 +283,13 @@ describe("GenesView", () => {
     renderView(found([AMA1], true, 361, 3));
     expect(screen.getByRole("status")).toHaveTextContent(
       "361 genes in 3 assemblies. Showing the first 50; refine your search, or limit it to a genus or species."
+    );
+  });
+
+  it("names the limit when no genes match in it", () => {
+    renderView(found([]), "ama", PLASMODIUM);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "No genes match “ama” in Plasmodium."
     );
   });
 

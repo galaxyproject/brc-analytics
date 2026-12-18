@@ -408,6 +408,7 @@ def test_equal_matches_take_turns_between_assemblies(four_assembly_client):
         "PF3D7_1133400",
         "PVP01_02",
     ]
+    assert (body["total"], body["assemblyCount"]) == (4, 2)
 
 
 def test_a_better_match_comes_before_a_weaker_one_in_another_assembly(

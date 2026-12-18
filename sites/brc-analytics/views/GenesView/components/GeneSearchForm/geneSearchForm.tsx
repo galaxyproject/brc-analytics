@@ -1,13 +1,15 @@
 import { GeneSearchLimit } from "@brc/views/GenesView/components/GeneSearchLimit/geneSearchLimit";
 import { describeLimit } from "@brc/views/GenesView/utils";
+import { INPUT_LABEL_PROPS } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterRange/constants";
 import { FilterTag } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterTag/filterTag";
-import { Button, TextField } from "@mui/material";
+import { Button, InputLabel, OutlinedInput } from "@mui/material";
 import { GENE_SEARCH_MAX_LENGTH } from "@repo/shared/services/genes/constants";
-import { type FormEvent, type JSX, useState } from "react";
+import { type FormEvent, type JSX, useId, useState } from "react";
 import {
   StyledForm,
   StyledLimits,
   StyledSearch,
+  StyledSearchField,
 } from "./geneSearchForm.styles";
 import { type GeneSearchFormProps } from "./types";
 
@@ -31,6 +33,7 @@ export const GeneSearchForm = ({
   onSearch,
   query,
 }: GeneSearchFormProps): JSX.Element => {
+  const inputId = useId();
   const [value, setValue] = useState(query);
   // The query value was last reset to, so a new one resets it during render
   // rather than after it.
@@ -46,16 +49,20 @@ export const GeneSearchForm = ({
   return (
     <StyledSearch>
       <StyledForm onSubmit={onSubmit} role="search">
-        <TextField
-          fullWidth
-          label="Search genes"
-          onChange={(event): void => setValue(event.target.value)}
-          placeholder="A gene ID, symbol, accession or product word, e.g. AMA1"
-          size="small"
-          slotProps={{ htmlInput: { maxLength: GENE_SEARCH_MAX_LENGTH } }}
-          type="search"
-          value={value}
-        />
+        <StyledSearchField fullWidth>
+          <InputLabel {...INPUT_LABEL_PROPS} htmlFor={inputId}>
+            Search genes
+          </InputLabel>
+          <OutlinedInput
+            id={inputId}
+            inputProps={{ maxLength: GENE_SEARCH_MAX_LENGTH }}
+            onChange={(event): void => setValue(event.target.value)}
+            placeholder="A gene ID, symbol, accession or product word, e.g. AMA1"
+            size="small"
+            type="text"
+            value={value}
+          />
+        </StyledSearchField>
         <GeneSearchLimit coverage={coverage} onLimit={onLimit} />
         <Button type="submit" variant="contained">
           Search

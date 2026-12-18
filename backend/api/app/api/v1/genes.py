@@ -53,6 +53,10 @@ def search_genes(
     2 characters are left out. Each gene is listed once, at its best match,
     best first; equal matches take turns between assemblies. At most one of
     assembly, genus and species limits the search.
+
+    Raises:
+        MissingTaxa: for a genus or species limit, when the catalog gives no
+            species for an assembly of the gene data.
     """
     if not q.strip():
         raise HTTPException(status_code=422, detail="The query is empty")
@@ -95,7 +99,12 @@ def gene_coverage(
     catalog: CatalogData = Depends(get_catalog_data),
 ) -> GeneCoverage:
     """The assemblies, species, genera and genes the gene data covers, with
-    each genus and species by name."""
+    each genus and species by name.
+
+    Raises:
+        MissingTaxa: when the catalog gives no species for an assembly of the
+            gene data.
+    """
     if service.snapshot is None:
         raise HTTPException(status_code=503, detail="Gene data is unavailable")
     genes_by_assembly = service.genes_by_assembly()

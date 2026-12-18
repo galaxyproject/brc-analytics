@@ -1,8 +1,15 @@
 import { LIMIT_RANK_LABEL } from "@brc/views/GenesView/constants";
+import { StyledFormControl } from "@brc/views/GenesView/genesView.styles";
 import { DropDownIcon } from "@databiosphere/findable-ui/lib/components/common/Form/components/Select/components/DropDownIcon/dropDownIcon";
+import { INPUT_LABEL_PROPS } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterRange/constants";
 import { HighlightedLabel } from "@databiosphere/findable-ui/lib/components/Filter/components/HighlightedLabel/highlightedLabel";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import { ListItemText, TextField, Typography } from "@mui/material";
+import {
+  InputLabel,
+  ListItemText,
+  OutlinedInput,
+  Typography,
+} from "@mui/material";
 import { type JSX, useMemo, useState } from "react";
 import { LABEL, PLACEHOLDER, SLOT_PROPS } from "./constants";
 import { StyledAutocomplete } from "./geneSearchLimit.styles";
@@ -39,12 +46,8 @@ export const GeneSearchLimit = ({
       getOptionLabel={(option): string => option.name}
       groupBy={(option): string => LIMIT_RANK_LABEL[option.rank]}
       inputValue={inputValue}
-      isOptionEqualToValue={(option, value): boolean =>
-        option.rank === value.rank && option.name === value.name
-      }
       onChange={(_, option): void => {
         if (option) onLimit({ name: option.name, rank: option.rank });
-        setInputValue("");
       }}
       onInputChange={(_, value, reason): void =>
         setInputValue(reason === "reset" ? "" : value)
@@ -52,13 +55,18 @@ export const GeneSearchLimit = ({
       options={options}
       // The arrow findable-ui's theme gives a select.
       popupIcon={<DropDownIcon />}
-      renderInput={(params): JSX.Element => (
-        <TextField
-          {...params}
-          label={LABEL}
-          placeholder={PLACEHOLDER}
-          size="small"
-        />
+      renderInput={({ disabled, slotProps }): JSX.Element => (
+        <StyledFormControl disabled={disabled} fullWidth>
+          <InputLabel {...slotProps.inputLabel} {...INPUT_LABEL_PROPS}>
+            {LABEL}
+          </InputLabel>
+          <OutlinedInput
+            {...slotProps.input}
+            inputProps={slotProps.htmlInput}
+            placeholder={PLACEHOLDER}
+            size="small"
+          />
+        </StyledFormControl>
       )}
       renderOption={({ key, ...props }, option): JSX.Element => (
         <li key={key} {...props}>

@@ -1,4 +1,7 @@
-import { StyledStack } from "@brc/views/GenesView/genesView.styles";
+import {
+  StyledInset,
+  StyledTableGroup,
+} from "@brc/views/GenesView/genesView.styles";
 import { describeMatch, describeTotals } from "@brc/views/GenesView/utils";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import {
@@ -62,7 +65,7 @@ export const GeneSearchResults = ({
       </Message>
     );
   return (
-    <StyledStack>
+    <StyledTableGroup>
       <Message>
         {describeTotals(total, assemblyCount, limit)}
         {truncated &&
@@ -94,7 +97,7 @@ export const GeneSearchResults = ({
           </TableBody>
         </Table>
       </TableContainer>
-    </StyledStack>
+    </StyledTableGroup>
   );
 };
 
@@ -105,7 +108,9 @@ export const GeneSearchResults = ({
  * @returns The text, announced to screen readers when it changes.
  */
 const Message = ({ children }: { children: ReactNode }): JSX.Element => (
-  <Typography role="status" variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
-    {children}
-  </Typography>
+  <StyledInset>
+    <Typography role="status" variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
+      {children}
+    </Typography>
+  </StyledInset>
 );

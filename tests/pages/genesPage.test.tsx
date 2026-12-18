@@ -9,7 +9,7 @@ import {
   type GeneCoverage,
   type GeneSearchLimit,
 } from "@repo/shared/services/genes/types";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 // jest-dom matchers aren't registered globally in this repo's jest config.
 import "@testing-library/jest-dom";
 
@@ -91,7 +91,7 @@ function renderPage(query: Record<string, string> = {}): void {
  * @param text - What to type.
  */
 function submit(text: string): void {
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: text } });
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
   fireEvent.submit(screen.getByRole("search"));
 }
 
@@ -115,7 +115,7 @@ describe("Genes page", () => {
   it("searches for ?q=, trimmed", () => {
     renderPage({ q: " ama " });
     expect(mockUseGeneSearch).toHaveBeenLastCalledWith("ama", null);
-    expect(screen.getByRole("searchbox")).toHaveValue("ama");
+    expect(screen.getByRole("textbox")).toHaveValue("ama");
   });
 
   it("makes no search without ?q=", () => {
@@ -152,6 +152,10 @@ describe("Genes page", () => {
       { q: "ama", species: "Plasmodium vivax" },
       { name: "Plasmodium vivax", rank: GENE_SEARCH_LIMIT_RANK.SPECIES },
     ],
+    [
+      { genus: " Plasmodium ", q: "ama" },
+      { name: "Plasmodium", rank: GENE_SEARCH_LIMIT_RANK.GENUS },
+    ],
   ])("limits the search to the URL's genus or species (%p)", (query, limit) => {
     renderPage(query);
     expect(mockUseGeneSearch).toHaveBeenLastCalledWith("ama", limit);
@@ -160,7 +164,7 @@ describe("Genes page", () => {
   it("pushes a chosen genus beside the search", () => {
     renderPage({ q: "ama" });
     const box = screen.getByRole("combobox", { name: LABEL });
-    box.focus();
+    act(() => box.focus());
     fireEvent.change(box, { target: { value: "plas" } });
     fireEvent.click(
       screen.getByRole("option", {

@@ -8,6 +8,7 @@ import { StarterGenes } from "./components/StarterGenes/starterGenes";
 import {
   StyledGrid,
   StyledHeader,
+  StyledInset,
   StyledPaper,
   StyledTitle,
 } from "./genesView.styles";
@@ -48,13 +49,15 @@ export const GenesView = ({
       </StyledHeader>
       <GeneDataSummary coverage={coverage} />
       <StyledPaper elevation={0}>
-        <GeneSearchForm
-          coverage={coverage}
-          limit={limit}
-          onLimit={onLimit}
-          onSearch={onSubmit}
-          query={query}
-        />
+        <StyledInset>
+          <GeneSearchForm
+            coverage={coverage}
+            limit={limit}
+            onLimit={onLimit}
+            onSearch={onSubmit}
+            query={query}
+          />
+        </StyledInset>
         {search.status === "idle" ? (
           <StarterGenes />
         ) : (

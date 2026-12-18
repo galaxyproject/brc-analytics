@@ -1,5 +1,8 @@
 import { STARTER_GENES } from "@brc/views/GenesView/constants";
-import { StyledStack } from "@brc/views/GenesView/genesView.styles";
+import {
+  StyledInset,
+  StyledTableGroup,
+} from "@brc/views/GenesView/genesView.styles";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import {
   Table,
@@ -21,10 +24,12 @@ import { BIONYM_INTRO } from "./constants";
  */
 export const StarterGenes = (): JSX.Element => {
   return (
-    <StyledStack>
-      <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400_2_LINES}>
-        {BIONYM_INTRO}
-      </Typography>
+    <StyledTableGroup>
+      <StyledInset>
+        <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400_2_LINES}>
+          {BIONYM_INTRO}
+        </Typography>
+      </StyledInset>
       <TableContainer>
         <Table>
           <TableHead>
@@ -42,6 +47,6 @@ export const StarterGenes = (): JSX.Element => {
           </TableBody>
         </Table>
       </TableContainer>
-    </StyledStack>
+    </StyledTableGroup>
   );
 };

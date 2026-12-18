@@ -7,8 +7,7 @@ export const LABEL = "Limit to a genus or species";
 
 export const PLACEHOLDER = "All genera and species";
 
-// The menu as the HCA Atlas Tracker's select fields open theirs, each option
-// spaced as the theme spaces a MenuItem.
+// The menu as the HCA Atlas Tracker's select fields open theirs.
 export const SLOT_PROPS: AutocompleteProps<
   LimitOption,
   false,
@@ -18,11 +17,17 @@ export const SLOT_PROPS: AutocompleteProps<
   listbox: {
     sx: {
       maxHeight: "356px",
-      [`& .${autocompleteClasses.option}`]: {
-        font: FONT.BODY_400,
-        minHeight: "unset",
-        padding: "10px 16px",
+      // As findable-ui's SearchAllFilters spaces its list: headers and
+      // options both 16px in, not MUI's 24px indent for grouped options.
+      [`& .${autocompleteClasses.groupLabel}`]: {
+        padding: "8px 16px",
       },
+      [`& .${autocompleteClasses.option}, & .${autocompleteClasses.groupUl} .${autocompleteClasses.option}`]:
+        {
+          font: FONT.BODY_400,
+          minHeight: "unset",
+          padding: "10px 16px",
+        },
     },
   },
   paper: {
