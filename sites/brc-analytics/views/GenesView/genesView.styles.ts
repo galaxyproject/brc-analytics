@@ -28,7 +28,7 @@ export const StyledGrid = styled("div")`
 `;
 
 // The title and its Beta chip, as the assistant sidebar's header sets them.
-export const StyledHeader = styled(Stack)`
+export const StyledStack = styled(Stack)`
   align-items: center;
   gap: 8px;
   padding-top: 24px;
@@ -102,5 +102,11 @@ export const StyledFormControl = styled(FormControl)`
 
   .MuiOutlinedInput-input {
     text-overflow: ellipsis;
+  }
+
+  /* Hidden while the field has focus, as findable-ui's secondary outlined
+     input hides its placeholder. */
+  .Mui-focused .MuiOutlinedInput-input::placeholder {
+    opacity: 0;
   }
 `;

@@ -7,9 +7,9 @@ import { GeneSearchResults } from "./components/GeneSearchResults/geneSearchResu
 import { StarterGenes } from "./components/StarterGenes/starterGenes";
 import {
   StyledGrid,
-  StyledHeader,
   StyledInset,
   StyledPaper,
+  StyledStack,
   StyledTitle,
 } from "./genesView.styles";
 import { type GenesViewProps } from "./types";
@@ -43,10 +43,10 @@ export const GenesView = ({
   };
   return (
     <StyledGrid>
-      <StyledHeader direction={STACK_PROPS.DIRECTION.ROW}>
+      <StyledStack direction={STACK_PROPS.DIRECTION.ROW}>
         <StyledTitle>Genes</StyledTitle>
         <BetaChip />
-      </StyledHeader>
+      </StyledStack>
       <GeneDataSummary coverage={coverage} />
       <StyledPaper elevation={0}>
         <StyledInset>
