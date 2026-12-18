@@ -1,5 +1,9 @@
 import { useGeneSearch } from "@repo/shared/hooks/useGeneSearch";
-import { type GeneSearchResult } from "@repo/shared/services/genes/types";
+import { GENE_SEARCH_LIMIT_RANK } from "@repo/shared/services/genes/constants";
+import {
+  type GeneSearchLimit,
+  type GeneSearchResult,
+} from "@repo/shared/services/genes/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { type JSX, type ReactNode } from "react";
@@ -30,21 +34,38 @@ function found(truncated = false): { json: () => Promise<unknown> } {
   return {
     json: () =>
       Promise.resolve({
+        assemblyCount: 2,
         query: "ama",
         results: [RESULT],
         snapshot: {},
+        total: 264,
         truncated,
       }),
   };
 }
 
+const PLASMODIUM: GeneSearchLimit = {
+  name: "Plasmodium",
+  rank: GENE_SEARCH_LIMIT_RANK.GENUS,
+};
+
+const P_VIVAX: GeneSearchLimit = {
+  name: "Plasmodium vivax",
+  rank: GENE_SEARCH_LIMIT_RANK.SPECIES,
+};
+
 /**
  * Render useGeneSearch with a query client that doesn't retry.
  * @param query - The search.
- * @returns The hook's result.
+ * @param limit - The genus or species to search in.
+ * @returns The hook's result, and a rerender with another limit.
  */
-function renderUseGeneSearch(query: string): {
+function renderUseGeneSearch(
+  query: string,
+  limit: GeneSearchLimit | null = null
+): {
   current: ReturnType<typeof useGeneSearch>;
+  rerender: (limit: GeneSearchLimit | null) => void;
 } {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -52,7 +73,16 @@ function renderUseGeneSearch(query: string): {
   const wrapper = ({ children }: { children: ReactNode }): JSX.Element => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useGeneSearch(query), { wrapper }).result;
+  const { rerender, result } = renderHook(
+    ({ shown }) => useGeneSearch(query, shown),
+    { initialProps: { shown: limit }, wrapper }
+  );
+  return {
+    get current(): ReturnType<typeof useGeneSearch> {
+      return result.current;
+    },
+    rerender: (shown) => rerender({ shown }),
+  };
 }
 
 beforeEach(() => mockGet.mockReset());
@@ -68,14 +98,45 @@ describe("useGeneSearch", () => {
     const result = renderUseGeneSearch("ama");
     await waitFor(() =>
       expect(result.current).toEqual({
+        assemblyCount: 2,
         results: [RESULT],
         status: "found",
+        total: 264,
         truncated: true,
       })
     );
     expect(mockGet).toHaveBeenCalledWith(
       "genes/search",
       expect.objectContaining({ searchParams: { limit: 50, q: "ama" } })
+    );
+  });
+
+  it.each<[string, GeneSearchLimit, Record<string, string>]>([
+    ["a genus", PLASMODIUM, { genus: "Plasmodium" }],
+    ["a species", P_VIVAX, { species: "Plasmodium vivax" }],
+  ])("sends a limit to %s", async (_, limit, param) => {
+    mockGet.mockReturnValue(found());
+    const result = renderUseGeneSearch("ama", limit);
+    await waitFor(() => expect(result.current.status).toBe("found"));
+    expect(mockGet).toHaveBeenCalledWith(
+      "genes/search",
+      expect.objectContaining({
+        searchParams: { limit: 50, q: "ama", ...param },
+      })
+    );
+  });
+
+  it("searches again when the limit changes", async () => {
+    mockGet.mockReturnValue(found());
+    const result = renderUseGeneSearch("ama", PLASMODIUM);
+    await waitFor(() => expect(result.current.status).toBe("found"));
+    result.rerender(P_VIVAX);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    expect(mockGet).toHaveBeenLastCalledWith(
+      "genes/search",
+      expect.objectContaining({
+        searchParams: { limit: 50, q: "ama", species: "Plasmodium vivax" },
+      })
     );
   });
 
@@ -107,9 +168,11 @@ describe("useGeneSearch", () => {
     await waitFor(() => expect(result.current).toEqual({ status: "loading" }));
     await act(async () => {
       answer?.({
+        assemblyCount: 1,
         query: "ama",
         results: [RESULT],
         snapshot: {},
+        total: 1,
         truncated: false,
       });
     });

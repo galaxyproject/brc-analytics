@@ -1,13 +1,13 @@
-import { describeMatch } from "@brc/views/GenesView/utils";
-import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
+import { GENE_TABLE_GRID_TEMPLATE_COLUMNS } from "@brc/views/GenesView/constants";
+import { describeMatch, describeTotals } from "@brc/views/GenesView/utils";
+import { GridTable } from "@databiosphere/findable-ui/lib/components/Table/table.styles";
 import {
-  Table,
+  Stack,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
-  Typography,
 } from "@mui/material";
 import { ROUTES } from "@repo/shared/routes/constants";
 import {
@@ -18,18 +18,22 @@ import {
 } from "@repo/shared/services/genes/constants";
 import { geneLabel, geneSymbol } from "@repo/shared/services/genes/label";
 import Link from "next/link";
-import { type JSX, type ReactNode } from "react";
+import { type JSX } from "react";
+import { Message } from "./components/Message/message";
+import { StyledGridPaper } from "./geneSearchResults.styles";
 import { type GeneSearchResultsProps } from "./types";
 
 /**
- * A gene search's results, each with what it matched on, or why there are
- * none.
+ * A gene search's results, each with what it matched on, after how many
+ * genes in how many assemblies matched; or why there are none.
  * @param props - Component props.
+ * @param props.limit - The genus or species the search is limited to.
  * @param props.query - The search, as typed.
  * @param props.search - The search's state.
- * @returns The results' table, or a message.
+ * @returns The results' count and table, or a message.
  */
 export const GeneSearchResults = ({
+  limit,
   query,
   search,
 }: GeneSearchResultsProps): JSX.Element => {
@@ -50,54 +54,49 @@ export const GeneSearchResults = ({
         </Message>
       );
   }
-  const { results, truncated } = search;
+  const { assemblyCount, results, total, truncated } = search;
   if (results.length === 0)
-    return <Message>No genes match &ldquo;{query}&rdquo;.</Message>;
+    return (
+      <Message>
+        No genes match &ldquo;{query}&rdquo;
+        {limit && ` in ${limit.name}`}.
+      </Message>
+    );
   return (
-    <>
-      {truncated && (
-        <Message>
-          Showing the first {GENE_SEARCH_LIMIT} matches; refine your search.
-        </Message>
-      )}
-      <TableContainer>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Gene ID</TableCell>
-              <TableCell>Symbol</TableCell>
-              <TableCell>Organism</TableCell>
-              <TableCell>Match</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {results.map((result) => (
-              <TableRow key={result.geneUid}>
-                <TableCell>
-                  <Link href={`${ROUTES.GENE_DETAIL}?uid=${result.geneUid}`}>
-                    {geneLabel(result)}
-                  </Link>
-                </TableCell>
-                <TableCell>{geneSymbol(result) ?? EMPTY_VALUE}</TableCell>
-                <TableCell>{result.organism.name}</TableCell>
-                <TableCell>{describeMatch(result.matchedOn)}</TableCell>
+    <Stack spacing={4} useFlexGap>
+      <Message>
+        {describeTotals(total, assemblyCount, limit)}
+        {truncated &&
+          ` Showing the first ${GENE_SEARCH_LIMIT}; refine your search${limit ? "" : ", or limit it to a genus or species"}.`}
+      </Message>
+      <StyledGridPaper>
+        <TableContainer>
+          <GridTable gridTemplateColumns={GENE_TABLE_GRID_TEMPLATE_COLUMNS}>
+            <TableHead>
+              <TableRow>
+                <TableCell>Gene ID</TableCell>
+                <TableCell>Symbol</TableCell>
+                <TableCell>Organism</TableCell>
+                <TableCell>Match</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
-    </>
+            </TableHead>
+            <TableBody>
+              {results.map((result) => (
+                <TableRow key={result.geneUid}>
+                  <TableCell>
+                    <Link href={`${ROUTES.GENE_DETAIL}?uid=${result.geneUid}`}>
+                      {geneLabel(result)}
+                    </Link>
+                  </TableCell>
+                  <TableCell>{geneSymbol(result) ?? EMPTY_VALUE}</TableCell>
+                  <TableCell>{result.organism.name}</TableCell>
+                  <TableCell>{describeMatch(result.matchedOn)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </GridTable>
+        </TableContainer>
+      </StyledGridPaper>
+    </Stack>
   );
 };
-
-/**
- * A line of text about the search.
- * @param props - Component props.
- * @param props.children - The text.
- * @returns The text, announced to screen readers when it changes.
- */
-const Message = ({ children }: { children: ReactNode }): JSX.Element => (
-  <Typography role="status" variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
-    {children}
-  </Typography>
-);

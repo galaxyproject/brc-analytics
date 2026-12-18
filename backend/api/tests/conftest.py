@@ -58,6 +58,24 @@ def gene_service(gene_snapshot_path):
 
 
 @pytest.fixture
+def four_assembly(tmp_path, gene_snapshot_path):
+    """A gene service over the test snapshot with FOUR_ASSEMBLIES_SQL applied."""
+    from tests.genes_helpers import FOUR_ASSEMBLIES_SQL, altered_snapshot
+
+    service = altered_snapshot(tmp_path, gene_snapshot_path, FOUR_ASSEMBLIES_SQL)
+    yield service
+    service.close()
+
+
+@pytest.fixture
+def four_assembly_client(four_assembly):
+    """A client for the gene routes over four_assembly."""
+    from tests.genes_helpers import make_client
+
+    return make_client(four_assembly)
+
+
+@pytest.fixture
 def gene_client(gene_service):
     """A client for the gene routes, serving gene_service."""
     from tests.genes_helpers import make_client

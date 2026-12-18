@@ -155,6 +155,37 @@ class GeneSearchResponse(_CamelModel):
     results: List[GeneSearchResult]
     # Whether more genes matched than were returned.
     truncated: bool
+    # Every gene matched, and the assemblies they are in, not just these.
+    total: int
+    assembly_count: int
+
+
+class GeneCoverageGenus(_CamelModel):
+    name: str
+    species_count: int
+    assembly_count: int
+    gene_count: int
+
+
+class GeneCoverageSpecies(_CamelModel):
+    name: str
+    # Null for a species NCBI places in no genus.
+    genus: Optional[str]
+    assembly_count: int
+    gene_count: int
+
+
+class GeneCoverage(_CamelModel):
+    """What the gene snapshot covers: totals, and each genus and species,
+    by name."""
+
+    snapshot: GeneSnapshotInfo
+    assembly_count: int
+    species_count: int
+    genus_count: int
+    gene_count: int
+    genera: List[GeneCoverageGenus]
+    species: List[GeneCoverageSpecies]
 
 
 class BionymClaim(_CamelModel):

@@ -49,6 +49,8 @@ def test_a_symbol_prefix_finds_the_gene(gene_client, gene_service):
             }
         ],
         "truncated": False,
+        "total": 1,
+        "assemblyCount": 1,
     }
 
 
@@ -326,6 +328,8 @@ def test_nothing_found(gene_client):
         "query": "nosuchgene",
         "results": [],
         "truncated": False,
+        "total": 0,
+        "assemblyCount": 0,
     }
 
 
@@ -390,3 +394,73 @@ def test_whole_3d7_snapshot():
         ]
     finally:
         service.close()
+
+
+def locus_tags(body):
+    return [r["locusTag"] for r in body["results"]]
+
+
+def test_equal_matches_take_turns_between_assemblies(four_assembly_client):
+    body = search(four_assembly_client, "turnword")
+    assert locus_tags(body) == [
+        "PF3D7_1130400",
+        "PVP01_01",
+        "PF3D7_1133400",
+        "PVP01_02",
+    ]
+    assert (body["total"], body["assemblyCount"]) == (4, 2)
+
+
+def test_a_better_match_comes_before_a_weaker_one_in_another_assembly(
+    four_assembly_client,
+):
+    # P01's second exact match takes its second turn, still before 3D7's
+    # first, weaker one.
+    body = search(four_assembly_client, "bettername")
+    assert locus_tags(body) == ["PVP01_01", "PVP01_02", "PF3D7_1133400"]
+
+
+def assemblies_found(body):
+    return sorted({r["assemblyAccession"] for r in body["results"]})
+
+
+def test_a_genus_limits_the_search_to_its_assemblies(four_assembly_client):
+    body = search(four_assembly_client, "taxonword", genus="Plasmodium")
+    assert assemblies_found(body) == [
+        "GCA_900093555.2",
+        "GCA_TEST_PF.1",
+        "GCF_000002765.6",
+    ]
+
+
+def test_a_species_limits_the_search_to_its_assemblies(four_assembly_client):
+    body = search(four_assembly_client, "taxonword", species="Plasmodium falciparum")
+    assert assemblies_found(body) == ["GCA_TEST_PF.1", "GCF_000002765.6"]
+
+
+def test_an_unknown_genus_finds_nothing(four_assembly_client):
+    body = search(four_assembly_client, "taxonword", genus="Toxoplasma")
+    assert body["results"] == []
+    assert (body["total"], body["assemblyCount"]) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"genus": "Plasmodium", "species": "Plasmodium falciparum"},
+        {"genus": "Plasmodium", "assembly": "GCF_000002765.6"},
+        {"species": "Plasmodium vivax", "assembly": "GCF_000002765.6"},
+    ],
+)
+def test_more_than_one_limit_is_rejected(four_assembly_client, limits):
+    response = four_assembly_client.get(
+        "/api/v1/genes/search", params={"q": "taxonword", **limits}
+    )
+    assert response.status_code == 422
+
+
+def test_the_totals_count_every_match_not_just_the_page(four_assembly_client):
+    body = search(four_assembly_client, "taxonword", limit=2)
+    assert len(body["results"]) == 2
+    assert body["truncated"] is True
+    assert (body["total"], body["assemblyCount"]) == (4, 4)

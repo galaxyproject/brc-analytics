@@ -4,7 +4,9 @@ import { waitForBrowserId } from "@repo/shared/services/assistant-api-client";
 import {
   type BionymClaims,
   type BionymGraph,
+  type GeneCoverage,
   type GeneResponse,
+  type GeneSearchLimit,
   type GeneSearchResponse,
 } from "@repo/shared/services/genes/types";
 import ky, { type HTTPError } from "ky";
@@ -121,6 +123,11 @@ export const apiClient = {
       .json();
   },
 
+  getGeneCoverage: async (signal?: AbortSignal): Promise<GeneCoverage> => {
+    // ky doesn't retry; useGeneCoverage's query does.
+    return httpClient.get("genes/coverage", { retry: 0, signal }).json();
+  },
+
   getLoganSearches: async (
     offset = 0,
     limit = 20
@@ -157,11 +164,15 @@ export const apiClient = {
   searchGenes: async (
     q: string,
     limit: number,
+    searchLimit: GeneSearchLimit | null,
     signal?: AbortSignal
   ): Promise<GeneSearchResponse> => {
+    const searchParams = searchLimit
+      ? { limit, q, [searchLimit.rank]: searchLimit.name }
+      : { limit, q };
     // ky doesn't retry; useGeneSearch's query does.
     return httpClient
-      .get("genes/search", { retry: 0, searchParams: { limit, q }, signal })
+      .get("genes/search", { retry: 0, searchParams, signal })
       .json();
   },
 };

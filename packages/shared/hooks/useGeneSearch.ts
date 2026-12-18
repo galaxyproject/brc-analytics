@@ -4,7 +4,10 @@ import {
   GENE_SEARCH_MAX_LENGTH,
   GENE_SEARCH_MAX_WORDS,
 } from "@repo/shared/services/genes/constants";
-import { type GeneSearchResult } from "@repo/shared/services/genes/types";
+import {
+  type GeneSearchLimit,
+  type GeneSearchResult,
+} from "@repo/shared/services/genes/types";
 import { useQuery } from "@tanstack/react-query";
 
 export type GeneSearchState =
@@ -14,8 +17,10 @@ export type GeneSearchState =
   // retry runs the failed search again.
   | { retry: () => void; status: "unavailable" }
   | {
+      assemblyCount: number;
       results: GeneSearchResult[];
       status: "found";
+      total: number;
       truncated: boolean;
     };
 
@@ -35,23 +40,27 @@ export function isValidGeneSearch(query: string): boolean {
 /**
  * Search the gene API for up to GENE_SEARCH_LIMIT genes.
  * @param q - The search, trimmed; empty for none.
+ * @param limit - The genus or species to search in; null for all.
  * @returns The genes found, loading, or why there are none.
  */
-export function useGeneSearch(q: string): GeneSearchState {
+export function useGeneSearch(
+  q: string,
+  limit: GeneSearchLimit | null
+): GeneSearchState {
   const enabled = q !== "" && isValidGeneSearch(q);
   const { data, isError, refetch } = useQuery({
     enabled,
     queryFn: ({ signal }) =>
-      apiClient.searchGenes(q, GENE_SEARCH_LIMIT, signal),
-    queryKey: ["gene-search", q],
+      apiClient.searchGenes(q, GENE_SEARCH_LIMIT, limit, signal),
+    queryKey: ["gene-search", q, limit],
     // The snapshot only changes at a deploy, so a search isn't rerun.
     staleTime: Infinity,
   });
   if (q === "") return { status: "idle" };
   if (!enabled) return { status: "invalid" };
   if (data) {
-    const { results, truncated } = data;
-    return { results, status: "found", truncated };
+    const { assemblyCount, results, total, truncated } = data;
+    return { assemblyCount, results, status: "found", total, truncated };
   }
   // A retry of a failed search is loading until it answers: refetching a
   // query with no data puts it back to pending, so isError is false.

@@ -1,87 +1,75 @@
-import { type ExampleGene } from "./types";
+import { GENE_SEARCH_LIMIT_RANK } from "@repo/shared/services/genes/constants";
+import { type GeneSearchLimitRank } from "@repo/shared/services/genes/types";
+import { type StarterGene } from "./types";
 
-// Genes in the temporary gene snapshot (#1904), shown until a search is made:
-// P. vivax P01's (GCA_900093555.2) Pvs230, C. andersoni's (GCF_001865355.1)
-// cand_004980, and the rest P. falciparum 3D7's (GCF_000002765.6). Gene UIDs
-// are UUID5s of the assembly accession and the gene's GFF3 row ID, so they
-// don't change when the snapshot is regenerated from the same release.
-export const EXAMPLE_GENES: ExampleGene[] = [
+// Genes to start with, shown until a search is made: well-known malaria genes
+// first, then examples from other species. bionym marks the genes BioNym has
+// summarized. Gene UIDs are UUID5s of the assembly accession
+// and the gene's GFF3 row ID, so they don't change when the gene data is
+// rebuilt from the same release.
+export const STARTER_GENES: StarterGene[] = [
   {
+    bionym: true,
     geneUid: "d9049485-ed74-5455-98c2-5dc13eef544a",
     locusTag: "PF3D7_1133400",
     note: "Apical membrane antigen 1",
+    organism: "Plasmodium falciparum 3D7",
     symbol: "AMA1",
   },
   {
+    bionym: true,
+    geneUid: "f0adadd3-973b-5c61-9e11-7c688b4e0895",
+    locusTag: "PF3D7_1343700",
+    note: "Artemisinin partial resistance",
+    organism: "Plasmodium falciparum 3D7",
+    symbol: "Kelch13",
+  },
+  {
+    bionym: true,
+    geneUid: "01acd065-284a-5e6d-9ffd-92ec072b2b01",
+    locusTag: "PF3D7_0709000",
+    note: "Chloroquine resistance transporter",
+    organism: "Plasmodium falciparum 3D7",
+    symbol: "CRT",
+  },
+  {
+    bionym: false,
     geneUid: "f493ed2a-23d9-5f55-90e1-310c3680d495",
     locusTag: "PF3D7_0831800",
     note: "Histidine-rich protein II",
+    organism: "Plasmodium falciparum 3D7",
     symbol: "HRP2",
   },
   {
+    bionym: false,
     geneUid: "091bb705-4cc0-5416-8f65-6711ad8248db",
     locusTag: "PF3D7_0930300",
     note: "Merozoite surface protein 1",
+    organism: "Plasmodium falciparum 3D7",
     symbol: "MSP1",
   },
   {
+    bionym: false,
     geneUid: "86dfe185-cc1f-577e-991d-100ff28d1c86",
     locusTag: "PF3D7_0304600",
     note: "Circumsporozoite protein",
+    organism: "Plasmodium falciparum 3D7",
     symbol: "CSP",
   },
   {
-    geneUid: "9ef15f58-60fc-5de4-98b8-7c8cb0169013",
-    locusTag: "PF3D7_0105400",
-    note: "No symbol; two transcripts and two old locus tags",
-    symbol: null,
-  },
-  {
-    geneUid: "c309de32-b052-5136-8696-0e8e599b7cef",
-    locusTag: "PF3D7_0203500",
-    note: "A tRNA, with no product and no transcript ID",
-    symbol: null,
-  },
-  {
-    geneUid: "340d7c74-6ca0-5b0d-a0ed-7d3beefb4f41",
-    locusTag: "PF3D7_0100500",
-    note: "A transcribed pseudogene",
-    symbol: null,
-  },
-  {
-    geneUid: "7b3c7733-2509-5585-995f-694be505af1c",
-    locusTag: "PF3D7_0103600",
-    note: "Transcript and protein products differ",
-    symbol: "PSH1",
-  },
-  {
-    geneUid: "26701dae-095d-55c0-9551-adfd5ea8174f",
-    locusTag: "PF3D7_0205700",
-    note: "Two transcripts whose proteins have different products",
-    symbol: null,
-  },
-  {
-    geneUid: "4747203f-fa09-562d-9f2b-21b204dd662c",
-    locusTag: "PF3D7_0112300",
-    note: "A ribosomal RNA",
-    symbol: null,
-  },
-  {
-    geneUid: "542eba05-f671-5495-94fd-f01e7083c05b",
-    locusTag: "PF3D7_0115050",
-    note: "A snoRNA",
-    symbol: null,
-  },
-  {
+    bionym: false,
     geneUid: "aa81e668-721e-5480-89ab-ee319c445b75",
     locusTag: "PVP01_0415800",
     note: "Pvs230, a P. vivax gene with a protein and no transcript listed",
+    organism: "Plasmodium vivax",
     symbol: null,
   },
   {
+    bionym: false,
     geneUid: "b46fcf9b-f9f1-50f1-ab2e-b59f912b098b",
     locusTag: "cand_004980",
-    note: "A C. andersoni gene that NCBI notes has a frameshift, with no protein",
+    note: "A gene that NCBI notes has a frameshift, with no protein",
+    organism: "Cryptosporidium andersoni",
     symbol: null,
   },
 ];
@@ -92,3 +80,16 @@ export const MATCH_TYPE_NAMES: Record<string, string> = {
   ncbi_gene_id: "NCBI Gene ID",
   transcript_id: "transcript ID",
 };
+
+// A search limit's rank, as the limit box's group headers and the limit's tag
+// name it.
+export const LIMIT_RANK_LABEL: Record<GeneSearchLimitRank, string> = {
+  [GENE_SEARCH_LIMIT_RANK.GENUS]: "Genus",
+  [GENE_SEARCH_LIMIT_RANK.SPECIES]: "Species",
+};
+
+// The columns of the starter genes and search results tables: gene ID, symbol,
+// organism, and about or match. On a phone they keep these minimum widths, and
+// the table scrolls sideways.
+export const GENE_TABLE_GRID_TEMPLATE_COLUMNS =
+  "minmax(140px, auto) minmax(80px, auto) minmax(180px, auto) minmax(260px, 1fr)";
