@@ -15,10 +15,9 @@ import { StarterGeneRow } from "./components/StarterGeneRow/starterGeneRow";
 import { BIONYM_INTRO } from "./constants";
 
 /**
- * Genes to start with, shown until a search is made, three of them with a
- * statement from BioNym's summary.
- * @returns The starter genes' table, after a line on what BioNym's statements
- * are.
+ * Genes to start with, shown until a search is made, those BioNym has
+ * summarized tagged.
+ * @returns The starter genes' table, after a line on the BioNym tag.
  */
 export const StarterGenes = (): JSX.Element => {
   return (

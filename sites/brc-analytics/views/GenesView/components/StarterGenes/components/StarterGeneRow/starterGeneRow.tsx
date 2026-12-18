@@ -1,8 +1,9 @@
-import { formatConfidence } from "@brc/views/GeneDetailView/components/BionymSection/utils";
-import { BIONYM_LABEL } from "@brc/views/GenesView/components/StarterGenes/constants";
+import { BIONYM_TAG } from "@brc/views/GenesView/components/StarterGenes/constants";
+import { STATUS_CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/constants";
+import { StatusChip } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/statusChip";
+import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import { TableCell, TableRow, Typography } from "@mui/material";
-import { useGeneBionym } from "@repo/shared/hooks/useGeneBionym";
+import { Stack, TableCell, TableRow, Typography } from "@mui/material";
 import { ROUTES } from "@repo/shared/routes/constants";
 import { EMPTY_VALUE } from "@repo/shared/services/genes/constants";
 import Link from "next/link";
@@ -10,17 +11,14 @@ import { type JSX } from "react";
 import { type StarterGeneRowProps } from "./types";
 
 /**
- * A starter gene, linked to its page, with the statement of BioNym's summary
- * chosen for it and its confidence, once loaded.
+ * A starter gene, linked to its page, with a BioNym tag if BioNym has
+ * summarized it, as the pangenome table tags its anchor assembly.
  * @param props - Component props.
  * @param props.gene - The starter gene.
  * @returns The gene's table row.
  */
 export const StarterGeneRow = ({ gene }: StarterGeneRowProps): JSX.Element => {
-  const { bionymStatement, geneUid, locusTag, note, organism, symbol } = gene;
-  const bionym = useGeneBionym(bionymStatement === null ? undefined : geneUid);
-  const statement =
-    bionymStatement === null ? undefined : bionym?.summary[bionymStatement];
+  const { bionym, geneUid, locusTag, note, organism, symbol } = gene;
   return (
     <TableRow>
       <TableCell>
@@ -29,19 +27,17 @@ export const StarterGeneRow = ({ gene }: StarterGeneRowProps): JSX.Element => {
       <TableCell>{symbol ?? EMPTY_VALUE}</TableCell>
       <TableCell>{organism}</TableCell>
       <TableCell>
-        <Typography component="div" variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
-          {note}
-        </Typography>
-        {statement && (
-          <Typography
-            color={TYPOGRAPHY_PROPS.COLOR.INK_LIGHT}
-            component="div"
-            variant={TYPOGRAPHY_PROPS.VARIANT.BODY_SMALL_400}
-          >
-            {BIONYM_LABEL} {statement.text} (confidence{" "}
-            {formatConfidence(statement.confidence)})
+        <Stack direction={STACK_PROPS.DIRECTION.ROW} spacing={2} useFlexGap>
+          <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
+            {note}
           </Typography>
-        )}
+          {bionym && (
+            <StatusChip
+              color={STATUS_CHIP_PROPS.COLOR.INFO}
+              label={BIONYM_TAG}
+            />
+          )}
+        </Stack>
       </TableCell>
     </TableRow>
   );

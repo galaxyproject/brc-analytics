@@ -3,14 +3,13 @@ import { type GeneSearchLimitRank } from "@repo/shared/services/genes/types";
 import { type StarterGene } from "./types";
 
 // Genes to start with, shown until a search is made: well-known malaria genes
-// first, then examples from other species. bionymStatement picks the
-// statement of BioNym's summary shown for the three genes with a BioNym graph,
-// by its place in the summary. Gene UIDs are UUID5s of the assembly accession
+// first, then examples from other species. bionym marks the genes BioNym has
+// summarized. Gene UIDs are UUID5s of the assembly accession
 // and the gene's GFF3 row ID, so they don't change when the gene data is
 // rebuilt from the same release.
 export const STARTER_GENES: StarterGene[] = [
   {
-    bionymStatement: 0,
+    bionym: true,
     geneUid: "d9049485-ed74-5455-98c2-5dc13eef544a",
     locusTag: "PF3D7_1133400",
     note: "Apical membrane antigen 1",
@@ -18,8 +17,7 @@ export const STARTER_GENES: StarterGene[] = [
     symbol: "AMA1",
   },
   {
-    // The first statement only names Kelch13's chromosome.
-    bionymStatement: 1,
+    bionym: true,
     geneUid: "f0adadd3-973b-5c61-9e11-7c688b4e0895",
     locusTag: "PF3D7_1343700",
     note: "Artemisinin partial resistance",
@@ -27,7 +25,7 @@ export const STARTER_GENES: StarterGene[] = [
     symbol: "Kelch13",
   },
   {
-    bionymStatement: 0,
+    bionym: true,
     geneUid: "01acd065-284a-5e6d-9ffd-92ec072b2b01",
     locusTag: "PF3D7_0709000",
     note: "Chloroquine resistance transporter",
@@ -35,7 +33,7 @@ export const STARTER_GENES: StarterGene[] = [
     symbol: "CRT",
   },
   {
-    bionymStatement: null,
+    bionym: false,
     geneUid: "f493ed2a-23d9-5f55-90e1-310c3680d495",
     locusTag: "PF3D7_0831800",
     note: "Histidine-rich protein II",
@@ -43,7 +41,7 @@ export const STARTER_GENES: StarterGene[] = [
     symbol: "HRP2",
   },
   {
-    bionymStatement: null,
+    bionym: false,
     geneUid: "091bb705-4cc0-5416-8f65-6711ad8248db",
     locusTag: "PF3D7_0930300",
     note: "Merozoite surface protein 1",
@@ -51,7 +49,7 @@ export const STARTER_GENES: StarterGene[] = [
     symbol: "MSP1",
   },
   {
-    bionymStatement: null,
+    bionym: false,
     geneUid: "86dfe185-cc1f-577e-991d-100ff28d1c86",
     locusTag: "PF3D7_0304600",
     note: "Circumsporozoite protein",
@@ -59,7 +57,7 @@ export const STARTER_GENES: StarterGene[] = [
     symbol: "CSP",
   },
   {
-    bionymStatement: null,
+    bionym: false,
     geneUid: "aa81e668-721e-5480-89ab-ee319c445b75",
     locusTag: "PVP01_0415800",
     note: "Pvs230, a P. vivax gene with a protein and no transcript listed",
@@ -67,7 +65,7 @@ export const STARTER_GENES: StarterGene[] = [
     symbol: null,
   },
   {
-    bionymStatement: null,
+    bionym: false,
     geneUid: "b46fcf9b-f9f1-50f1-ab2e-b59f912b098b",
     locusTag: "cand_004980",
     note: "A gene that NCBI notes has a frameshift, with no protein",

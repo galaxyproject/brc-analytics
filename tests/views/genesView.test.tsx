@@ -4,7 +4,7 @@ import {
 } from "@brc/views/GenesView/components/GeneDataSummary/constants";
 import {
   BIONYM_INTRO,
-  BIONYM_LABEL,
+  BIONYM_TAG,
 } from "@brc/views/GenesView/components/StarterGenes/constants";
 import { STARTER_GENES } from "@brc/views/GenesView/constants";
 import { GenesView } from "@brc/views/GenesView/genesView";
@@ -15,7 +15,6 @@ import { createTheme, ThemeProvider } from "@mui/material";
 import { type GeneSearchState } from "@repo/shared/hooks/useGeneSearch";
 import { GENE_SEARCH_LIMIT_RANK } from "@repo/shared/services/genes/constants";
 import {
-  type BionymClaims,
   type GeneCoverage,
   type GeneSearchLimit,
   type GeneSearchResult,
@@ -24,32 +23,6 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 // jest-dom matchers aren't registered globally in this repo's jest config.
 import "@testing-library/jest-dom";
 import { type JSX } from "react";
-
-// BioNym's summaries of the starter genes with a graph: the statements are
-// numbered so a test can tell which one is shown.
-const mockUseGeneBionym = jest.fn();
-jest.mock("@repo/shared/hooks/useGeneBionym", () => ({
-  useGeneBionym: (geneUid: string | undefined): unknown =>
-    mockUseGeneBionym(geneUid),
-}));
-
-/**
- * BioNym's claims for a gene, with a two-statement summary.
- * @param geneUid - The gene's UID.
- * @returns The claims.
- */
-function bionymOf(geneUid: string): BionymClaims {
-  return {
-    geneUid,
-    input: "",
-    runDate: "2026-11-02",
-    sources: [],
-    summary: [
-      { confidence: 0.86, text: `First statement of ${geneUid}.` },
-      { confidence: 0.871, text: `Second statement of ${geneUid}.` },
-    ],
-  };
-}
 
 const SUPPORT_URL = "https://forms.example/request";
 
@@ -166,10 +139,6 @@ beforeAll(() => {
 
 beforeEach(() => {
   setConfig({ supportUrl: SUPPORT_URL } as never);
-  mockUseGeneBionym.mockReset();
-  mockUseGeneBionym.mockImplementation((geneUid?: string) =>
-    geneUid ? bionymOf(geneUid) : null
-  );
 });
 
 describe("GenesView", () => {
@@ -210,20 +179,14 @@ describe("GenesView", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the chosen BioNym statement and its confidence", () => {
+  it("tags the genes BioNym has summarized", () => {
     renderView({ status: "idle" });
-    const [ama1, kelch13, , hrp2] = screen.getAllByRole("row").slice(1);
-    expect(ama1).toHaveTextContent(
-      `${BIONYM_LABEL} First statement of ${STARTER_GENES[0].geneUid}. (confidence 0.86)`
-    );
-    expect(kelch13).toHaveTextContent(
-      `${BIONYM_LABEL} Second statement of ${STARTER_GENES[1].geneUid}. (confidence 0.87)`
-    );
-    expect(hrp2).not.toHaveTextContent(BIONYM_LABEL);
-    // A gene with no graph doesn't ask for one.
-    expect(mockUseGeneBionym).not.toHaveBeenCalledWith(
-      STARTER_GENES[3].geneUid
-    );
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(
+      rows
+        .filter((row) => within(row).queryByText(BIONYM_TAG))
+        .map((row) => within(row).getAllByRole("link")[0].textContent)
+    ).toEqual(["PF3D7_1133400", "PF3D7_1343700", "PF3D7_0709000"]);
   });
 
   it("shows the search's limit as a tag that removes it", () => {

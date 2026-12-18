@@ -59,11 +59,6 @@ jest.mock("@repo/shared/hooks/useGeneCoverage", () => ({
   useGeneCoverage: (): unknown => COVERAGE,
 }));
 
-// The starter genes' BioNym summaries aren't asked for here.
-jest.mock("@repo/shared/hooks/useGeneBionym", () => ({
-  useGeneBionym: (): unknown => null,
-}));
-
 // jsdom has no ResizeObserver; the limit's filter tag observes its label's
 // width with one.
 beforeAll(() => {

@@ -5,9 +5,8 @@ import {
 } from "@repo/shared/services/genes/types";
 
 export interface StarterGene {
-  // The place in BioNym's summary of the statement shown; null for a gene
-  // with no BioNym graph.
-  bionymStatement: number | null;
+  // Whether BioNym has summarized the gene.
+  bionym: boolean;
   geneUid: string;
   locusTag: string;
   note: string;
