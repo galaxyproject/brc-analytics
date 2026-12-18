@@ -191,22 +191,28 @@ def test_mcp_endpoint_without_trailing_slash_succeeds(mcp_app):
     assert result["result"]["serverInfo"]["name"] == "BRC Analytics"
 
 
-class _TransactionTransport(Transport):
+class _EnvelopeTransport(Transport):
+    """Keeps every item, whatever its type, so data leaking through a new
+    item type still shows up."""
+
     def __init__(self, options=None):
         super().__init__(options)
-        self.transactions = []
+        self.items = []
 
     def capture_envelope(self, envelope):
         for item in envelope.items:
-            if item.type == "transaction":
-                self.transactions.append(item.payload.json)
+            self.items.append((item.type, item.payload.json))
 
 
-def test_mcp_transactions_carry_the_mount_path_once(tmp_path, monkeypatch):
-    """Before 2.64, sentry-sdk built a mounted app's URL from root_path plus a
+def test_mcp_traces_carry_the_mount_path_once_and_no_client_secrets(
+    tmp_path, monkeypatch
+):
+    """sentry-sdk before 2.64 built a mounted app's URL from root_path plus a
     path that already starts with it, so every MCP request reached Sentry as
-    /api/v1/mcp/api/v1/mcp/."""
-    transport = _TransactionTransport()
+    /api/v1/mcp/api/v1/mcp/. And sentry-sdk 3 collects headers, cookies and
+    bodies that 2.x left out, so check none of a client's secrets get through."""
+    secret = "sentinel-5b1f0c"
+    transport = _EnvelopeTransport()
     real_init = sentry_sdk.init
     monkeypatch.setattr(
         sentry_sdk,
@@ -219,17 +225,29 @@ def test_mcp_transactions_carry_the_mount_path_once(tmp_path, monkeypatch):
     try:
         app = _make_app(tmp_path, monkeypatch)
         with TestClient(app) as client:
-            for path in ("/api/v1/mcp/", "/api/v1/mcp"):
-                _mcp_post(
-                    client,
-                    "initialize",
-                    {
-                        "protocolVersion": "2024-11-05",
-                        "capabilities": {},
-                        "clientInfo": {"name": "pytest", "version": "1"},
+            client.cookies.set("brc_session", secret)
+            for path in ("/api/v1/mcp/", f"/api/v1/mcp?remote-ip={secret}"):
+                response = client.post(
+                    path,
+                    json={
+                        "jsonrpc": "2.0",
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2024-11-05",
+                            "capabilities": {"experimental": {"note": secret}},
+                            "clientInfo": {"name": "pytest", "version": "1"},
+                        },
+                        "id": 1,
                     },
-                    path=path,
+                    headers={
+                        "Accept": "application/json, text/event-stream",
+                        "Authorization": f"Bearer {secret}",
+                        "X-API-Key": secret,
+                        "X-Forwarded-For": secret,
+                        "X-Real-IP": secret,
+                    },
                 )
+                assert response.status_code == 200
         sentry_sdk.flush()
     finally:
         sentry_sdk.get_client().close()
@@ -239,11 +257,21 @@ def test_mcp_transactions_carry_the_mount_path_once(tmp_path, monkeypatch):
         get_settings.cache_clear()
         real_init()
 
-    urls = [t["request"]["url"] for t in transport.transactions]
+    segments = [
+        span
+        for kind, payload in transport.items
+        if kind == "span"
+        for span in payload["items"]
+        if span.get("is_segment")
+    ]
+    urls = [s["attributes"]["url.full"]["value"] for s in segments]
     assert any(u.endswith("/api/v1/mcp/") for u in urls), urls
-    for t in transport.transactions:
-        assert "/api/v1/mcp/api/v1/mcp" not in t["transaction"], t["transaction"]
-        assert "/api/v1/mcp/api/v1/mcp" not in t["request"]["url"]
+    for s in segments:
+        assert "/api/v1/mcp/api/v1/mcp" not in s["name"]
+        assert "/api/v1/mcp/api/v1/mcp" not in s["attributes"]["url.full"]["value"]
+    # The headers did reach Sentry, filtered, so the check below is not vacuous.
+    assert any("http.request.header.x-real-ip" in s["attributes"] for s in segments)
+    assert secret not in json.dumps([payload for _, payload in transport.items])
 
 
 def test_mcp_resources_list_exposes_expected_resources(mcp_app):

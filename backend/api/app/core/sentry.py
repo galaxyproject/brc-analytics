@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 from pathlib import Path
@@ -6,6 +7,8 @@ from typing import Any, Optional
 
 from fastmcp.exceptions import FastMCPError, McpError
 from pydantic import ValidationError
+from sentry_sdk.integrations.logging import LoggingIntegration
+from sentry_sdk.integrations.pydantic_ai import PydanticAIIntegration
 
 from app.core.errors import CallerInputError, GalaxyDownHTTPException
 
@@ -94,8 +97,9 @@ def _scrub_query_urls(event: dict) -> None:
 
 # Sentry's MCP integration records every tool argument on its span, with or
 # without send_default_pii, so logan_submit's sequence would ride along on
-# every traced call. Span data is only ever in transactions and, when the MCP
-# span is the transaction itself, an event's trace context.
+# every traced call. before_send_span filters it from spans. sentry-sdk 3
+# leaves span data out of an error's trace context, but scrub that too in
+# case it comes back.
 _MCP_SEQUENCE_ARGUMENT = "mcp.request.argument.sequence"
 
 
@@ -108,14 +112,11 @@ def _scrub_mcp_arguments(event: dict) -> None:
     trace = (event.get("contexts") or {}).get("trace")
     if isinstance(trace, dict):
         _scrub_span_data(trace.get("data"))
-    for span in event.get("spans") or []:
-        if isinstance(span, dict):
-            _scrub_span_data(span.get("data"))
 
 
-def before_send_transaction(event: dict, hint: dict) -> Optional[dict]:
-    _scrub_mcp_arguments(event)
-    return event
+def before_send_span(span: dict, hint: dict) -> dict:
+    _scrub_span_data(span.get("attributes"))
+    return span
 
 
 def before_send(event: dict, hint: dict) -> Optional[dict]:
@@ -131,3 +132,52 @@ def before_send(event: dict, hint: dict) -> Optional[dict]:
         ) or _is_mcp_argument_error(exc, event):
             return None
     return event
+
+
+# Sentry's own list for matching what send_default_pii=False used to drop.
+_CLIENT_ADDRESS_TERMS = ["forwarded", "-ip", "remote-", "via", "-user"]
+
+
+def sentry_init_options() -> dict[str, Any]:
+    """Everything sentry_sdk.init() gets apart from dsn, environment and release,
+    so the app and the tests run Sentry the same way."""
+    return {
+        "traces_sample_rate": 1.0,
+        "before_send": before_send,
+        "before_send_span": before_send_span,
+        # sentry-sdk 3 no longer turns the logging integration on, and with it
+        # on, a logged error is only a breadcrumb unless event_level says so.
+        # Most of what this app reports is logger.error/exception. level=None
+        # keeps log records out of Sentry Logs; they carry Galaxy error bodies
+        # and query URLs.
+        # sentry-sdk 3 also reports every tool call the model gets wrong and is
+        # asked to retry, arguments included. Those are routine, and the model
+        # recovers from them; a run that fails outright is still reported.
+        "integrations": [
+            LoggingIntegration(event_level=logging.ERROR, level=None),
+            PydanticAIIntegration(handled_tool_call_exceptions=False),
+        ],
+        # Search queries are users' sequences, some unpublished, and they sit
+        # in frame locals and request bodies; keep both out of events.
+        "max_request_body_size": "never",
+        # sentry-sdk 3's defaults collect more than 2.x did without
+        # send_default_pii: bodies, user info, GenAI prompts and responses
+        # (the assistant's chats), MCP results. Turn each back off. MCP tool
+        # arguments stay on for debugging; before_send_span drops the sequence.
+        "data_collection": {
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_bodies": [],
+            "stack_frame_variables": False,
+            "gen_ai": {"inputs": False, "outputs": False},
+            "mcp": {"inputs": True, "outputs": False},
+            "database_query_data": False,
+            "queues": False,
+            # The built-in denylist already drops auth, token, key, cookie and
+            # session values; these add the client-address headers nginx sets.
+            "http_headers": {
+                "request": {"mode": "denylist", "terms": _CLIENT_ADDRESS_TERMS}
+            },
+            "url_query_params": {"mode": "denylist", "terms": _CLIENT_ADDRESS_TERMS},
+        },
+    }

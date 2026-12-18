@@ -10,7 +10,7 @@ from sentry_sdk.transport import Transport
 
 from app.core.config import get_settings
 from app.core.dependencies import reset_all_services
-from app.core.sentry import before_send, before_send_transaction
+from app.core.sentry import before_send, before_send_span
 from app.main import create_app
 
 
@@ -57,9 +57,14 @@ def test_create_app_with_sentry_dsn(sentry_events):
     # Without the filter, caller-input MCP errors flood Sentry as errors.
     assert sentry_sdk.get_client().options["before_send"] is before_send
     # The MCP integration records tool arguments, a query sequence among them.
-    assert (
-        sentry_sdk.get_client().options["before_send_transaction"]
-        is before_send_transaction
+    assert sentry_sdk.get_client().options["before_send_span"] is before_send_span
+    # Logged errors are most of what this app reports; sentry-sdk 3 makes them
+    # breadcrumbs only unless the logging integration is set up for events.
+    logging.getLogger("app.services.galaxy_service").error("Galaxy is down")
+    sentry_sdk.flush()
+    assert any(
+        (e.get("logentry") or {}).get("message") == "Galaxy is down"
+        for e in sentry_events
     )
 
 
@@ -84,7 +89,22 @@ def test_sentry_does_not_attach_request_bodies(sentry_events):
     # The partner submit body is the query itself.
     create_app()
 
-    assert sentry_sdk.get_client().options["max_request_body_size"] == "never"
+    options = sentry_sdk.get_client().options
+    assert options["max_request_body_size"] == "never"
+    assert options["data_collection"]["http_bodies"] == []
+
+
+def test_sentry_collects_no_locals_user_info_or_chat_content(sentry_events):
+    # sentry-sdk 3 collects all of these by default; 2.x did not without
+    # send_default_pii. Locals and chats can hold a user's query sequence.
+    create_app()
+
+    collection = sentry_sdk.get_client().options["data_collection"]
+    assert collection["stack_frame_variables"] is False
+    assert collection["user_info"] is False
+    assert collection["cookies"]["mode"] == "off"
+    assert collection["gen_ai"] == {"inputs": False, "outputs": False}
+    assert collection["mcp"]["outputs"] is False
 
 
 def test_sentry_events_carry_no_query_url(sentry_events):

@@ -14,7 +14,7 @@ from pydantic import BaseModel, TypeAdapter
 from sentry_sdk.transport import Transport
 
 from app.core.errors import CallerInputError
-from app.core.sentry import before_send, before_send_transaction
+from app.core.sentry import before_send, sentry_init_options
 from app.services.catalog_data import CatalogData
 from app.services.mcp_server import create_mcp_server
 from tests.test_catalog_data import SAMPLE_ORGANISMS, SAMPLE_WORKFLOWS
@@ -37,8 +37,7 @@ def sentry_events():
     sentry_sdk.init(
         dsn="https://examplePublicKey@example.ingest.sentry.io/1",
         transport=transport,
-        before_send=before_send,
-        traces_sample_rate=1.0,
+        **sentry_init_options(),
     )
     yield transport.events
     sentry_sdk.get_client().close()
@@ -215,28 +214,28 @@ def test_missing_catalog_file_is_logged_as_an_error(tmp_path, caplog):
     )
 
 
-class _TransactionTransport(Transport):
+class _EnvelopeTransport(Transport):
+    """Keeps every item, whatever its type, so data leaking through a new
+    item type still shows up."""
+
     def __init__(self, options=None):
         super().__init__(options)
-        self.transactions = []
+        self.items = []
 
     def capture_envelope(self, envelope):
         for item in envelope.items:
-            if item.type == "transaction":
-                self.transactions.append(item.payload.json)
+            self.items.append((item.type, item.payload.json))
 
 
 def test_submitted_sequence_stays_out_of_traces(catalog):
     # The MCP integration puts tool arguments on its span regardless of
     # send_default_pii, and a search query is a user's (maybe unpublished)
     # sequence.
-    transport = _TransactionTransport()
+    transport = _EnvelopeTransport()
     sentry_sdk.init(
         dsn="https://examplePublicKey@example.ingest.sentry.io/1",
         transport=transport,
-        before_send=before_send,
-        before_send_transaction=before_send_transaction,
-        traces_sample_rate=1.0,
+        **sentry_init_options(),
     )
     galaxy = MagicMock()
     galaxy.is_available.return_value = True
@@ -244,7 +243,7 @@ def test_submitted_sequence_stays_out_of_traces(catalog):
     sequence = "ACGTTGCAGGCC" * 30
 
     async def go():
-        with sentry_sdk.start_transaction(name="mcp"):
+        with sentry_sdk.start_span(name="mcp"):
             async with Client(mcp) as client:
                 await client.call_tool(
                     "logan_submit",
@@ -259,16 +258,15 @@ def test_submitted_sequence_stays_out_of_traces(catalog):
         sentry_sdk.get_client().close()
         sentry_sdk.init()
 
-    assert transport.transactions
-    dumped = json.dumps(transport.transactions)
+    assert any(kind == "span" for kind, _ in transport.items)
+    dumped = json.dumps([payload for _, payload in transport.items])
     assert "mcp.request.argument.sequence" in dumped
     assert sequence not in dumped
 
 
 def test_submitted_sequence_stays_out_of_error_events():
-    # An error raised inside the MCP span carries the span's data in its
-    # trace context, and errors go through before_send, not the transaction
-    # hook.
+    # sentry-sdk 2 copied the MCP span's data into an error's trace context;
+    # 3 doesn't, but before_send still scrubs it if it ever comes back.
     event = {
         "contexts": {
             "trace": {"data": {"mcp.request.argument.sequence": "ACGTTGCA" * 20}}
