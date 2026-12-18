@@ -293,7 +293,7 @@ def _stub_agent():
 def _fake_run_result(new_messages):
     return SimpleNamespace(
         output="Ready to go.",
-        usage=lambda: SimpleNamespace(
+        usage=SimpleNamespace(
             input_tokens=10,
             output_tokens=5,
             requests=1,

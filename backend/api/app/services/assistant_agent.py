@@ -807,10 +807,12 @@ class AssistantAgent:
                 # caching and no AI_API_KEY wiring.
                 return self._build_anthropic_model(model_name)
             else:
-                # Let pydantic-ai resolve the model string, keeping what it
-                # meant before 2.0: a bare name and "openai:" were both Chat
-                # Completions. 2.x rejects a bare name and reads "openai:" as
-                # the Responses API.
+                # Let pydantic-ai resolve the model string. 2.x reads "openai:"
+                # as the Responses API, where 1.x meant Chat Completions, and
+                # rejects every bare name, where 1.x read "gpt", "o1" and "o3"
+                # names as OpenAI. An unknown model raising here would fail
+                # every request that needs the assistant, so a bare name goes
+                # to Chat Completions as the default model's always did.
                 prefix, sep, rest = model_name.partition(":")
                 if not sep:
                     return f"openai-chat:{model_name}"
@@ -2587,7 +2589,8 @@ class AssistantAgent:
         The reply often names a workflow by a shortened label ("RNA-Seq
         Paired-End"); the tool results carry its id, and the extractor is shown
         these so it can write that id. Only results count, not call arguments,
-        so a guessed id that came back "not found" is no candidate. The kept
+        so a guessed id that came back "not found", or sat in a call that
+        failed validation, is no candidate. The kept
         history is read, not just this turn, because a workflow is often looked
         up in one turn and committed to in a later one with no tool call; a
         lookup older than the history window is missed. Every IWC id or TRS id
@@ -2599,7 +2602,9 @@ class AssistantAgent:
         texts = []
         for message in messages:
             for part in message.parts:
-                if part.part_kind == "tool-return":
+                # pydantic-ai 2 returns a rejected call as a tool-return marked
+                # "retried", whose text repeats the call's arguments.
+                if part.part_kind == "tool-return" and part.outcome != "retried":
                     texts.append(part.model_response_str())
         traffic = "\n".join(texts)
         # Whole tokens, so "rnaseq-pe-main-v2" is not "rnaseq-pe-main".

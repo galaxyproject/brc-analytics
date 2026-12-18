@@ -509,7 +509,9 @@ def _trace_parts(messages: list[dict]) -> _TurnParts:
                         args = {"_raw": args}
                 calls.append((part.get("tool_name", ""), args or {}))
                 call_ids.append(part.get("tool_call_id") or "")
-            elif kind == "tool-return":
+            elif kind == "tool-return" and part.get("outcome") != "retried":
+                # A call that failed validation comes back as a tool-return
+                # marked "retried"; it returned no data.
                 text = _content_text(part.get("content"))
                 returns.append(text)
                 if part.get("tool_call_id"):
