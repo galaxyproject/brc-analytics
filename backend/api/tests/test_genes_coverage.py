@@ -7,25 +7,33 @@ import pytest
 
 from app.services.catalog_data import CatalogData
 from app.services.gene_catalog import GeneCatalogService
-from app.services.gene_coverage import MissingTaxa
+from app.services.gene_coverage import MissingTaxa, SpeciesInTwoGenera
 from tests.genes_helpers import make_client
 
 GENE_CATALOG_DIR = Path(__file__).parent / "data" / "gene_catalog"
 
 
+def catalog_assemblies():
+    return json.loads((GENE_CATALOG_DIR / "assemblies.json").read_text())
+
+
+def write_catalog(tmp_path, assemblies):
+    (tmp_path / "assemblies.json").write_text(json.dumps(assemblies))
+    for name in ("organisms", "workflows"):
+        (tmp_path / f"{name}.json").write_text("[]")
+    return CatalogData(str(tmp_path))
+
+
 def catalog_without(tmp_path, accession, field=None):
     """The test catalog, less one assembly, or less one field of it."""
-    assemblies = json.loads((GENE_CATALOG_DIR / "assemblies.json").read_text())
+    assemblies = catalog_assemblies()
     if field is None:
         assemblies = [a for a in assemblies if a["accession"] != accession]
     else:
         for a in assemblies:
             if a["accession"] == accession:
                 del a[field]
-    (tmp_path / "assemblies.json").write_text(json.dumps(assemblies))
-    for name in ("organisms", "workflows"):
-        (tmp_path / f"{name}.json").write_text("[]")
-    return CatalogData(str(tmp_path))
+    return write_catalog(tmp_path, assemblies)
 
 
 def test_coverage_counts_the_snapshot_by_genus_and_species(four_assembly_client):
@@ -127,4 +135,24 @@ def test_an_assembly_the_catalog_lacks_is_an_error(
         four_assembly, catalog=catalog_without(tmp_path, "GCF_009858895.2")
     )
     with pytest.raises(MissingTaxa, match="GCF_009858895.2"):
+        client.get(path, params=params)
+
+
+@pytest.mark.parametrize(
+    "path, params",
+    [
+        ("/api/v1/genes/coverage", {}),
+        ("/api/v1/genes/search", {"q": "taxonword", "genus": "Plasmodium"}),
+    ],
+)
+@pytest.mark.parametrize("second_genus", ["Laverania", None])
+def test_a_species_in_two_genera_is_an_error(
+    tmp_path, four_assembly, path, params, second_genus
+):
+    assemblies = catalog_assemblies()
+    for a in assemblies:
+        if a["accession"] == "GCA_TEST_PF.1":
+            a["taxonomicLevelGenus"] = second_genus
+    client = make_client(four_assembly, catalog=write_catalog(tmp_path, assemblies))
+    with pytest.raises(SpeciesInTwoGenera, match="Plasmodium falciparum two genera"):
         client.get(path, params=params)

@@ -17,6 +17,11 @@ class MissingTaxa(Exception):
     """An assembly in the gene snapshot has no species in the catalog."""
 
 
+class SpeciesInTwoGenera(Exception):
+    """The catalog gives one species two genera across the snapshot's
+    assemblies."""
+
+
 def snapshot_taxa(
     genes_by_assembly: Mapping[str, int], catalog: CatalogData
 ) -> Dict[str, AssemblyTaxa]:
@@ -24,11 +29,21 @@ def snapshot_taxa(
 
     Raises:
         MissingTaxa: naming the first assembly the catalog gives no species.
+        SpeciesInTwoGenera: naming the first species given a second genus,
+            or given no genus for one assembly and a genus for another.
     """
     taxa = catalog.taxa_by_accession(genes_by_assembly)
+    genus_of_species: Dict[str, Optional[str]] = {}
     for accession in genes_by_assembly:
         if accession not in taxa:
             raise MissingTaxa(f"The catalog gives no species for {accession}")
+        genus, species = taxa[accession]
+        first = genus_of_species.setdefault(species, genus)
+        if first != genus:
+            raise SpeciesInTwoGenera(
+                f"The catalog gives {species} two genera: "
+                f"{first or 'none'} and {genus or 'none'}"
+            )
     return taxa
 
 

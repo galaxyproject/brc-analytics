@@ -55,8 +55,13 @@ def search_genes(
     assembly, genus and species limits the search.
 
     Raises:
+        HTTPException: 422 for an empty query, a query of more than
+            MAX_SEARCH_WORDS words, or more than one of assembly, genus and
+            species; 503 when the gene data is unavailable.
         MissingTaxa: for a genus or species limit, when the catalog gives no
             species for an assembly of the gene data.
+        SpeciesInTwoGenera: for a genus or species limit, when the catalog
+            gives a species of the gene data two genera.
     """
     if not q.strip():
         raise HTTPException(status_code=422, detail="The query is empty")
@@ -102,8 +107,11 @@ def gene_coverage(
     each genus and species by name.
 
     Raises:
+        HTTPException: 503 when the gene data is unavailable.
         MissingTaxa: when the catalog gives no species for an assembly of the
             gene data.
+        SpeciesInTwoGenera: when the catalog gives a species of the gene
+            data two genera.
     """
     if service.snapshot is None:
         raise HTTPException(status_code=503, detail="Gene data is unavailable")
