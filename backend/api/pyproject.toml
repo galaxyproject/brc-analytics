@@ -14,7 +14,7 @@ dependencies = [
     "bioblend>=1.6.0",
     "duckdb>=1.5.6,<2",
     "fastapi>=0.116.1",
-    "fastmcp>=3.0.0",
+    "fastmcp==4.2.10",
     "httpx>=0.28.1",
     "pydantic>=2.11.7",
     "pydantic-ai-slim[anthropic,openai]==2.82.0",

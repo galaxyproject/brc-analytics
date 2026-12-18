@@ -9,8 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import sentry_sdk
 from fastmcp import Client
-from fastmcp.exceptions import ToolError
-from mcp.shared.exceptions import McpError
+from fastmcp.exceptions import McpError, ToolError
 from pydantic import BaseModel, TypeAdapter
 from sentry_sdk.transport import Transport
 
@@ -121,7 +120,7 @@ def test_upstream_failure_is_still_reported(sentry_events, catalog):
     _call(mcp, "search_ena_keywords", {"keywords": ["AMR Gene Detection"]})
 
     sentry_sdk.flush()
-    assert "ToolError" in _exception_types(sentry_events)
+    assert "ValueError" in _exception_types(sentry_events)
 
 
 def test_unexpected_tool_exception_is_still_reported(sentry_events, catalog):

@@ -4,7 +4,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Optional
 
-from fastmcp.exceptions import FastMCPError
+from fastmcp.exceptions import FastMCPError, McpError
 from pydantic import ValidationError
 
 from app.core.errors import CallerInputError, GalaxyDownHTTPException
@@ -19,11 +19,12 @@ _QUERY_PLACEHOLDER = "base64://[Filtered]"
 
 
 def _unwrap(exc: BaseException) -> BaseException:
-    # fastmcp reports tool/resource failures as `raise ToolError(...) from e`.
-    # Look through those wrappers only: any other exception in the chain is a
-    # failure of its own (e.g. one raised while handling a caller error) and
-    # has to be reported.
-    while isinstance(exc, FastMCPError) and exc.__cause__ is not None:
+    # fastmcp reports tool/resource failures as `raise ToolError(...) from e`,
+    # and since fastmcp 4 a resource failure is wrapped once more in the MCP
+    # SDK's MCPError. Look through those wrappers only: any other exception in
+    # the chain is a failure of its own (e.g. one raised while handling a
+    # caller error) and has to be reported.
+    while isinstance(exc, (FastMCPError, McpError)) and exc.__cause__ is not None:
         exc = exc.__cause__
     return exc
 
