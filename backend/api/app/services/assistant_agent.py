@@ -807,7 +807,15 @@ class AssistantAgent:
                 # caching and no AI_API_KEY wiring.
                 return self._build_anthropic_model(model_name)
             else:
-                # Let pydantic-ai resolve the model string (e.g. "openai:gpt-4o").
+                # Let pydantic-ai resolve the model string, keeping what it
+                # meant before 2.0: a bare name and "openai:" were both Chat
+                # Completions. 2.x rejects a bare name and reads "openai:" as
+                # the Responses API.
+                prefix, sep, rest = model_name.partition(":")
+                if not sep:
+                    return f"openai-chat:{model_name}"
+                if prefix == "openai":
+                    return f"openai-chat:{rest}"
                 return model_name
         except Exception:
             logger.exception("Failed to build LLM model for assistant")
@@ -1259,7 +1267,7 @@ class AssistantAgent:
                 "Extractor left the workflow out; session candidates: %s",
                 [wf["iwc_id"] for wf in workflows],
             )
-        return updates, result.usage()
+        return updates, result.usage
 
     @staticmethod
     def _snapshot_to_updates(
@@ -1576,7 +1584,7 @@ class AssistantAgent:
         )
 
         # Token usage across both calls (the extractor adds a little).
-        token_usage = self._combine_usage(result.usage(), extract_usage)
+        token_usage = self._combine_usage(result.usage, extract_usage)
         logger.info(
             "Token usage: %d in / %d out / %d total (%d requests, %d tool calls)",
             token_usage.input_tokens,

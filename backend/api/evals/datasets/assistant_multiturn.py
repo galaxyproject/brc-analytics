@@ -165,6 +165,6 @@ def build(
                 evaluators=evaluators,
             )
         )
-    dataset = Dataset(cases=cases)
+    dataset = Dataset(name="assistant_multiturn", cases=cases)
     task = make_assistant_conversation_task(deps, entry)
     return dataset, task, FinalSchemaContains.__name__

@@ -17,7 +17,7 @@ dependencies = [
     "fastmcp>=3.0.0",
     "httpx>=0.28.1",
     "pydantic>=2.11.7",
-    "pydantic-ai==1.107.12",
+    "pydantic-ai-slim[anthropic,openai]==2.82.0",
     "python-dotenv>=1.1.1",
     "pyyaml>=6.0",
     "redis>=6.4.0",
@@ -33,7 +33,7 @@ dev = [
     "pytest>=8.4.1",
     "pytest-asyncio>=1.1.0",
     "ruff>=0.13.0",
-    "pydantic-evals>=1.0.0",
+    "pydantic-evals==2.82.0",
     "hypothesis>=6.0",
 ]
 

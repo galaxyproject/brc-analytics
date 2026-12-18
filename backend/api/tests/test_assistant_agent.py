@@ -11,7 +11,6 @@ from hypothesis import strategies as st
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
-    RetryPromptPart,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
@@ -1583,9 +1582,20 @@ class TestBuildModel:
         assert model.model_name == "claude-sonnet-4-6"
 
     def test_non_anthropic_model_left_for_pydantic_ai(self):
-        # A non-Anthropic model with no base URL is passed through untouched.
+        # A non-Anthropic model with no base URL is left for pydantic-ai to
+        # resolve, under any provider prefix but OpenAI's.
         agent = self._agent_with_settings(base_url=None)
-        assert agent._build_model("openai:gpt-4o") == "openai:gpt-4o"
+        assert agent._build_model("groq:llama-3") == "groq:llama-3"
+
+    def test_openai_models_stay_on_chat_completions(self):
+        # pydantic-ai 2 reads "openai:" as the Responses API and rejects a bare
+        # name; both meant Chat Completions before, and the default
+        # AI_PRIMARY_MODEL is a bare name.
+        agent = self._agent_with_settings(base_url=None)
+        assert agent._build_model("openai:gpt-4o") == "openai-chat:gpt-4o"
+        assert agent._build_model("gpt-4-turbo-preview") == (
+            "openai-chat:gpt-4-turbo-preview"
+        )
 
 
 class TestSystemPromptHardening:
@@ -2306,13 +2316,14 @@ class TestCatalogFilterRetry:
             return ModelResponse(parts=[ToolCallPart("query_catalog", args)])
 
         def model_fn(messages, info):
-            parts = messages[-1].parts
-            if any(isinstance(part, ToolReturnPart) for part in parts):
+            parts = [p for p in messages[-1].parts if isinstance(p, ToolReturnPart)]
+            # pydantic-ai 2 sends a tool retry as a tool return marked retried.
+            retries = [p for p in parts if p.outcome == "retried"]
+            if parts and not retries:
                 return ModelResponse(parts=[TextPart("done")])
-            retries = [part for part in parts if isinstance(part, RetryPromptPart)]
             if not retries:
                 return query("contains_any")
-            prompts.append(retries[0].model_response())
+            prompts.append(retries[0].model_response_str())
             # A model told only what was wrong repeats the call; one told what
             # works takes the suggestion.
             return query("in" if "use in" in prompts[-1] else "contains_any")

@@ -18,13 +18,19 @@ def test_history_saved_by_pydantic_ai_v1_still_loads_and_continues():
 
     assert len(messages) == 8
     assert {part.part_kind for m in messages for part in m.parts} == {
-        "retry-prompt",
         "system-prompt",
         "text",
         "tool-call",
         "tool-return",
         "user-prompt",
     }
+    # V2 reads a V1 tool retry-prompt as a tool return marked retried, so the
+    # retry message the model saw is still in the history.
+    (retried,) = messages[2].parts
+    assert retried.part_kind == "tool-return"
+    assert retried.outcome == "retried"
+    assert retried.tool_call_id == "call_1"
+    assert retried.content == "Be more specific: give a species name."
 
     seen: list[int] = []
 

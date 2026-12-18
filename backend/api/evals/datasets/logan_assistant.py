@@ -432,7 +432,7 @@ def build_grounding(
             )
         )
     return (
-        Dataset(cases=cases),
+        Dataset(name="logan_assistant_grounding", cases=cases),
         make_logan_conversation_task(deps, entry),
         NumbersTraceToContext.__name__,
     )
@@ -458,7 +458,7 @@ def build_multiturn(
             )
         )
     return (
-        Dataset(cases=cases),
+        Dataset(name="logan_assistant_multiturn", cases=cases),
         make_logan_conversation_task(deps, entry),
         _DataSourceAccessions.__name__,
     )
