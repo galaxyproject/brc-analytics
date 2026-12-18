@@ -31,6 +31,13 @@ class _CapturingTransport(Transport):
                 self.events.append(item.payload.json)
 
 
+@pytest.fixture(autouse=True)
+def _offline_sentry(monkeypatch):
+    """init() falls back to SENTRY_DSN, so a DSN in the environment would let
+    the reset after each test open a live client."""
+    monkeypatch.setenv("SENTRY_DSN", "")
+
+
 @pytest.fixture()
 def sentry_events():
     transport = _CapturingTransport()

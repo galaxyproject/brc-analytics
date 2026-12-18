@@ -119,8 +119,33 @@ def before_send_span(span: dict, hint: dict) -> dict:
     return span
 
 
+# Model providers echo what they were sent or what the model replied in their
+# errors, and pydantic-ai puts that body in its exception messages: a provider
+# error carries the request back, a bad response its text, and a failed output
+# validation the rejected output as input_value. Any of it can be a user's chat.
+_MODEL_ERROR_MODULES = ("pydantic_ai", "openai", "anthropic")
+_MODEL_ERROR_BODY = re.compile(r", body:.*|(?<=^Error code: \d{3}) - .*", re.DOTALL)
+_VALIDATION_INPUT = re.compile(r"input_value=.*?, input_type=", re.DOTALL)
+
+
+def _scrub_model_errors(event: dict) -> None:
+    values = (event.get("exception") or {}).get("values") or []
+    if not any(
+        str(v.get("module") or "").startswith(_MODEL_ERROR_MODULES) for v in values
+    ):
+        return
+    for v in values:
+        value = v.get("value")
+        if not isinstance(value, str):
+            continue
+        if str(v.get("module") or "").startswith(_MODEL_ERROR_MODULES):
+            value = _MODEL_ERROR_BODY.sub(", body: [Filtered]", value)
+        v["value"] = _VALIDATION_INPUT.sub("input_value=[Filtered], input_type=", value)
+
+
 def before_send(event: dict, hint: dict) -> Optional[dict]:
     _scrub_mcp_arguments(event)
+    _scrub_model_errors(event)
     # Scrub first so the bioblend fingerprint is built from the cleaned message.
     _scrub_query_urls(event)
     _fingerprint_bioblend(event)
@@ -178,6 +203,8 @@ def sentry_init_options() -> dict[str, Any]:
             "http_headers": {
                 "request": {"mode": "denylist", "terms": _CLIENT_ADDRESS_TERMS}
             },
-            "url_query_params": {"mode": "denylist", "terms": _CLIENT_ADDRESS_TERMS},
+            # The auth callback's code and state, and search URLs carrying a
+            # user's sequence; the route already names what was called.
+            "url_query_params": {"mode": "off"},
         },
     }
