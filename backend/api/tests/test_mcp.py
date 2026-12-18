@@ -204,13 +204,12 @@ class _EnvelopeTransport(Transport):
             self.items.append((item.type, item.payload.json))
 
 
-def test_mcp_traces_carry_the_mount_path_once_and_no_client_secrets(
-    tmp_path, monkeypatch
-):
+def test_mcp_traces_are_named_once_and_carry_no_client_secrets(tmp_path, monkeypatch):
     """sentry-sdk before 2.64 built a mounted app's URL from root_path plus a
     path that already starts with it, so every MCP request reached Sentry as
-    /api/v1/mcp/api/v1/mcp/. And sentry-sdk 3 collects headers, cookies and
-    bodies that 2.x left out, so check none of a client's secrets get through."""
+    /api/v1/mcp/api/v1/mcp/, and a mount is otherwise named by its full URL.
+    sentry-sdk 3 also collects headers, cookies and bodies that 2.x left out,
+    so check none of a client's secrets get through."""
     secret = "sentinel-5b1f0c"
     transport = _EnvelopeTransport()
     real_init = sentry_sdk.init
@@ -267,8 +266,12 @@ def test_mcp_traces_carry_the_mount_path_once_and_no_client_secrets(
     urls = [s["attributes"]["url.full"]["value"] for s in segments]
     assert any(u.endswith("/api/v1/mcp/") for u in urls), urls
     for s in segments:
-        assert "/api/v1/mcp/api/v1/mcp" not in s["name"]
         assert "/api/v1/mcp/api/v1/mcp" not in s["attributes"]["url.full"]["value"]
+    # One name for every MCP request, with or without the slash, not a URL.
+    assert {
+        (s["name"], s["attributes"]["sentry.segment.name.source"]["value"])
+        for s in segments
+    } == {("/api/v1/mcp", "route")}
     # The headers did reach Sentry, filtered, so the check below is not vacuous.
     assert any("http.request.header.x-real-ip" in s["attributes"] for s in segments)
     assert secret not in json.dumps([payload for _, payload in transport.items])

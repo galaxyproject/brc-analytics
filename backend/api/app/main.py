@@ -89,6 +89,25 @@ class MCPPathNormalizeMiddleware:
         await self.app(scope, receive, send)
 
 
+class MCPSegmentNameMiddleware:
+    """Name every MCP request after the mount in Sentry.
+
+    A mounted app has no route for Sentry to name the request after, so it
+    falls back to the full URL: host included, and a different name with and
+    without the trailing slash. The tool or method is on the MCP span below.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            sentry_sdk.get_current_scope().set_transaction_name(
+                MCP_MOUNT_PATH, source="route"
+            )
+        await self.app(scope, receive, send)
+
+
 def create_app() -> FastAPI:
     """Build and return the fully configured FastAPI application.
 
@@ -217,7 +236,7 @@ def create_app() -> FastAPI:
         tags=["workflow_runs"],
     )
 
-    app.mount(MCP_MOUNT_PATH, MCPRateLimitMiddleware(mcp_app))
+    app.mount(MCP_MOUNT_PATH, MCPSegmentNameMiddleware(MCPRateLimitMiddleware(mcp_app)))
 
     @app.get("/")
     async def root():
