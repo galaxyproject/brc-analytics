@@ -4,3 +4,7 @@ export const BIONYM_INTRO =
 
 // The tag on a gene BioNym has summarized.
 export const BIONYM_TAG = "BioNym";
+
+// The data-id of a starter gene's About cell, which holds its note and any
+// BioNym tag.
+export const ABOUT_CELL_ID = "about";

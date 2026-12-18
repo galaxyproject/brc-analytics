@@ -2,7 +2,6 @@ import {
   GENE_TABLE_GRID_TEMPLATE_COLUMNS,
   STARTER_GENES,
 } from "@brc/views/GenesView/constants";
-import { GridTable } from "@databiosphere/findable-ui/lib/components/Table/table.styles";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import {
   Stack,
@@ -16,7 +15,11 @@ import {
 import { type JSX } from "react";
 import { StarterGeneRow } from "./components/StarterGeneRow/starterGeneRow";
 import { BIONYM_INTRO } from "./constants";
-import { StyledGridPaper, StyledInset } from "./starterGenes.styles";
+import {
+  StyledGridPaper,
+  StyledGridTable,
+  StyledInset,
+} from "./starterGenes.styles";
 
 /**
  * Genes to start with, shown until a search is made, those BioNym has
@@ -33,7 +36,9 @@ export const StarterGenes = (): JSX.Element => {
       </StyledInset>
       <StyledGridPaper>
         <TableContainer>
-          <GridTable gridTemplateColumns={GENE_TABLE_GRID_TEMPLATE_COLUMNS}>
+          <StyledGridTable
+            gridTemplateColumns={GENE_TABLE_GRID_TEMPLATE_COLUMNS}
+          >
             <TableHead>
               <TableRow>
                 <TableCell>Gene ID</TableCell>
@@ -47,7 +52,7 @@ export const StarterGenes = (): JSX.Element => {
                 <StarterGeneRow gene={gene} key={gene.geneUid} />
               ))}
             </TableBody>
-          </GridTable>
+          </StyledGridTable>
         </TableContainer>
       </StyledGridPaper>
     </Stack>
