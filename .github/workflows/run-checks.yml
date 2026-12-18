@@ -142,7 +142,7 @@ jobs:
       - name: Start backend services
         run: |
           cd backend
-          docker compose up -d --build
+          ./docker-build.sh
           docker compose logs
 
       - name: Wait for services to be healthy

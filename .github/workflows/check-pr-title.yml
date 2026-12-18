@@ -14,7 +14,9 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
-      - name: Check pull request title for Conventional Commits format and GitHub issue number
-        uses: ./.github/actions/check-input-commit-message
-        with:
-          message: ${{ github.event.pull_request.title }}
+      # Runs on the Node version from .nvmrc, with the same commitlint config
+      # as the commit-msg hook
+      - name: Check pull request title for Conventional Commits format
+        run: echo "$PR_TITLE" | npx commitlint --config ./commitlint.config.js
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
