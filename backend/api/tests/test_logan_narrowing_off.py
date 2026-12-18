@@ -114,7 +114,11 @@ def test_off_matches_the_pre_narrowing_capture(
     golden = _golden()[key]
     assert seen["system_prompt"] == golden["system_prompt"]
     assert seen["instructions"] == golden["instructions"]
-    assert seen["tools"] == golden["tools"]
+    # Compare the fields the golden recorded: a pydantic-ai upgrade adds
+    # ToolDefinition fields (2.x added toolset_id, annotations and others)
+    # without changing what the model sees.
+    tools = zip(seen["tools"], golden["tools"], strict=True)
+    assert [{k: t[k] for k in g if k in t} for t, g in tools] == golden["tools"]
     # Not vacuous: the capture saw the Logan block and a real tool list.
     assert "## Logan search context" in seen["instructions"]
     assert any(t["name"] == "query_catalog" for t in seen["tools"])

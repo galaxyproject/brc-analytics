@@ -145,7 +145,12 @@ def test_each_call_is_paired_with_its_own_return():
             "parts": [
                 # Out of order, one a validation retry rather than a return.
                 {"part_kind": "tool-return", "tool_call_id": "c", "content": "C"},
-                {"part_kind": "retry-prompt", "tool_call_id": "b", "content": "bad"},
+                {
+                    "part_kind": "tool-return",
+                    "tool_call_id": "b",
+                    "content": "bad",
+                    "outcome": "retried",
+                },
                 {"part_kind": "tool-return", "tool_call_id": "a", "content": {"n": 1}},
             ],
         },

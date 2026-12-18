@@ -730,3 +730,41 @@ def test_anonymous_searches_run_as_the_service_account_in_their_own_history(
     assert galaxy.credential.secret == "service-key"
     assert galaxy.history_name == "BRC Logan MCP"
     get_settings.cache_clear()
+
+
+def test_sequence_stays_out_of_sentry_when_submit_fails(
+    env, tmp_path, monkeypatch, sentry_capture
+):
+    """An unexpected submit failure is reported, and the sequence the caller
+    sent stays out of the error and the MCP span both."""
+    import sentry_sdk
+    from fastmcp import Client
+
+    _as(monkeypatch, _request())
+    bases = "ACGTTGCAGGCCTTAA" * 20
+    sequence = f">q\n{bases}\n"
+    env.galaxy.submit_kmindex_query.side_effect = RuntimeError("Galaxy exploded")
+    # Built after Sentry starts: the MCP integration wraps its handlers then.
+    gating = MagicMock()
+    gating.is_available.return_value = True
+    mcp = create_mcp_server(_catalog_data(tmp_path), MagicMock(), galaxy=gating)
+
+    async def go():
+        # The span the HTTP request would open, for the MCP span to sit under.
+        with sentry_sdk.start_span(name="mcp"):
+            async with Client(mcp) as client:
+                return await client.call_tool(
+                    "logan_submit",
+                    {"sequence": sequence, "indexes": ["GENOMIC_VRL"]},
+                    raise_on_error=False,
+                )
+
+    result = asyncio.run(go())
+    sentry_sdk.flush()
+
+    assert "may or may not have started" in str(result.content)
+    assert {"event", "span"} <= sentry_capture.kinds, sentry_capture.kinds
+    dumped = sentry_capture.dumped()
+    assert "mcp.request.argument.sequence" in dumped
+    # The bases, not the FASTA: JSON escapes its newlines.
+    assert bases not in dumped

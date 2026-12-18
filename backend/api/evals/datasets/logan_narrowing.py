@@ -489,7 +489,7 @@ def build(
             )
         )
     return (
-        Dataset(cases=cases),
+        Dataset(name="logan_narrowing", cases=cases),
         make_logan_conversation_task(deps, entry),
         LoganQueryShape.__name__,
     )

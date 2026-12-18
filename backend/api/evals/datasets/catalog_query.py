@@ -234,6 +234,6 @@ def build(
                 ],
             )
         )
-    dataset = Dataset(cases=cases)
+    dataset = Dataset(name="catalog_query", cases=cases)
     task = make_assistant_turn_task(deps, entry)
     return dataset, task, QueryCatalogShape.__name__
