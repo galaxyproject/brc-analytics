@@ -1,0 +1,224 @@
+[
+ {
+  "parts": [
+   {
+    "content": "You help people find genomes.",
+    "timestamp": "2026-12-18T12:18:01.952386Z",
+    "dynamic_ref": null,
+    "part_kind": "system-prompt"
+   },
+   {
+    "content": "Which Plasmodium genomes do you have?",
+    "timestamp": "2026-12-18T12:18:01.952555Z",
+    "part_kind": "user-prompt"
+   }
+  ],
+  "timestamp": "2026-12-18T12:18:01.952741Z",
+  "instructions": null,
+  "kind": "request",
+  "run_id": "01a28916-7c53-7214-a13b-44bd20dcd463",
+  "conversation_id": "01a28916-7c53-7214-a13b-44bc92b0ab34",
+  "metadata": null
+ },
+ {
+  "parts": [
+   {
+    "tool_name": "search_organisms",
+    "args": {
+     "query": "plasmodium"
+    },
+    "tool_call_id": "call_1",
+    "tool_kind": null,
+    "id": null,
+    "provider_name": null,
+    "provider_details": null,
+    "part_kind": "tool-call"
+   }
+  ],
+  "usage": {
+   "input_tokens": 62,
+   "cache_write_tokens": 0,
+   "cache_read_tokens": 0,
+   "output_tokens": 5,
+   "input_audio_tokens": 0,
+   "cache_audio_read_tokens": 0,
+   "output_audio_tokens": 0,
+   "details": {}
+  },
+  "model_name": "function:model:",
+  "timestamp": "2026-12-18T12:18:01.953251Z",
+  "kind": "response",
+  "provider_name": null,
+  "provider_url": null,
+  "provider_details": null,
+  "provider_response_id": null,
+  "finish_reason": null,
+  "run_id": "01a28916-7c53-7214-a13b-44bd20dcd463",
+  "conversation_id": "01a28916-7c53-7214-a13b-44bc92b0ab34",
+  "metadata": null,
+  "state": "complete"
+ },
+ {
+  "parts": [
+   {
+    "content": "Be more specific: give a species name.",
+    "tool_name": "search_organisms",
+    "tool_call_id": "call_1",
+    "timestamp": "2026-12-18T12:18:01.953730Z",
+    "part_kind": "retry-prompt"
+   }
+  ],
+  "timestamp": "2026-12-18T12:18:01.953916Z",
+  "instructions": null,
+  "kind": "request",
+  "run_id": "01a28916-7c53-7214-a13b-44bd20dcd463",
+  "conversation_id": "01a28916-7c53-7214-a13b-44bc92b0ab34",
+  "metadata": null
+ },
+ {
+  "parts": [
+   {
+    "tool_name": "search_organisms",
+    "args": {
+     "query": "Plasmodium falciparum"
+    },
+    "tool_call_id": "call_2",
+    "tool_kind": null,
+    "id": null,
+    "provider_name": null,
+    "provider_details": null,
+    "part_kind": "tool-call"
+   }
+  ],
+  "usage": {
+   "input_tokens": 76,
+   "cache_write_tokens": 0,
+   "cache_read_tokens": 0,
+   "output_tokens": 11,
+   "input_audio_tokens": 0,
+   "cache_audio_read_tokens": 0,
+   "output_audio_tokens": 0,
+   "details": {}
+  },
+  "model_name": "function:model:",
+  "timestamp": "2026-12-18T12:18:01.954306Z",
+  "kind": "response",
+  "provider_name": null,
+  "provider_url": null,
+  "provider_details": null,
+  "provider_response_id": null,
+  "finish_reason": null,
+  "run_id": "01a28916-7c53-7214-a13b-44bd20dcd463",
+  "conversation_id": "01a28916-7c53-7214-a13b-44bc92b0ab34",
+  "metadata": null,
+  "state": "complete"
+ },
+ {
+  "parts": [
+   {
+    "tool_name": "search_organisms",
+    "content": [
+     {
+      "taxonomy_id": "5833",
+      "name": "Plasmodium falciparum",
+      "assemblies": 3
+     }
+    ],
+    "tool_call_id": "call_2",
+    "tool_kind": null,
+    "metadata": null,
+    "timestamp": "2026-12-18T12:18:01.954731Z",
+    "outcome": "success",
+    "part_kind": "tool-return",
+    "content_file_digests": []
+   }
+  ],
+  "timestamp": "2026-12-18T12:18:01.954931Z",
+  "instructions": null,
+  "kind": "request",
+  "run_id": "01a28916-7c53-7214-a13b-44bd20dcd463",
+  "conversation_id": "01a28916-7c53-7214-a13b-44bc92b0ab34",
+  "metadata": null
+ },
+ {
+  "parts": [
+   {
+    "content": "Plasmodium falciparum has 3 assemblies in the catalog.",
+    "id": null,
+    "provider_name": null,
+    "provider_details": null,
+    "part_kind": "text"
+   }
+  ],
+  "usage": {
+   "input_tokens": 84,
+   "cache_write_tokens": 0,
+   "cache_read_tokens": 0,
+   "output_tokens": 20,
+   "input_audio_tokens": 0,
+   "cache_audio_read_tokens": 0,
+   "output_audio_tokens": 0,
+   "details": {}
+  },
+  "model_name": "function:model:",
+  "timestamp": "2026-12-18T12:18:01.955286Z",
+  "kind": "response",
+  "provider_name": null,
+  "provider_url": null,
+  "provider_details": null,
+  "provider_response_id": null,
+  "finish_reason": null,
+  "run_id": "01a28916-7c53-7214-a13b-44bd20dcd463",
+  "conversation_id": "01a28916-7c53-7214-a13b-44bc92b0ab34",
+  "metadata": null,
+  "state": "complete"
+ },
+ {
+  "parts": [
+   {
+    "content": "Thanks, and how many assemblies?",
+    "timestamp": "2026-12-18T12:18:01.956743Z",
+    "part_kind": "user-prompt"
+   }
+  ],
+  "timestamp": "2026-12-18T12:18:01.956868Z",
+  "instructions": null,
+  "kind": "request",
+  "run_id": "01a28916-7c64-705d-8e86-15d5206bca18",
+  "conversation_id": "01a28916-7c53-7214-a13b-44bc92b0ab34",
+  "metadata": null
+ },
+ {
+  "parts": [
+   {
+    "content": "Plasmodium falciparum has 3 assemblies in the catalog.",
+    "id": null,
+    "provider_name": null,
+    "provider_details": null,
+    "part_kind": "text"
+   }
+  ],
+  "usage": {
+   "input_tokens": 89,
+   "cache_write_tokens": 0,
+   "cache_read_tokens": 0,
+   "output_tokens": 29,
+   "input_audio_tokens": 0,
+   "cache_audio_read_tokens": 0,
+   "output_audio_tokens": 0,
+   "details": {}
+  },
+  "model_name": "function:model:",
+  "timestamp": "2026-12-18T12:18:01.957329Z",
+  "kind": "response",
+  "provider_name": null,
+  "provider_url": null,
+  "provider_details": null,
+  "provider_response_id": null,
+  "finish_reason": null,
+  "run_id": "01a28916-7c64-705d-8e86-15d5206bca18",
+  "conversation_id": "01a28916-7c53-7214-a13b-44bc92b0ab34",
+  "metadata": null,
+  "state": "complete"
+ }
+]

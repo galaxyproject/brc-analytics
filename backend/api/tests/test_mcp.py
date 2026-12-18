@@ -12,9 +12,12 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import sentry_sdk
 from fastapi.testclient import TestClient
 from fastmcp import Client
+from sentry_sdk.transport import Transport
 
+from app.core.config import get_settings
 from app.services.catalog_data import CatalogData
 from app.services.mcp_server import create_mcp_server
 from app.services.sra_mirror import SRAMirrorService
@@ -186,6 +189,61 @@ def test_mcp_endpoint_without_trailing_slash_succeeds(mcp_app):
         )
     assert result.get("error") is None
     assert result["result"]["serverInfo"]["name"] == "BRC Analytics"
+
+
+class _TransactionTransport(Transport):
+    def __init__(self, options=None):
+        super().__init__(options)
+        self.transactions = []
+
+    def capture_envelope(self, envelope):
+        for item in envelope.items:
+            if item.type == "transaction":
+                self.transactions.append(item.payload.json)
+
+
+def test_mcp_transactions_carry_the_mount_path_once(tmp_path, monkeypatch):
+    """Before 2.64, sentry-sdk built a mounted app's URL from root_path plus a
+    path that already starts with it, so every MCP request reached Sentry as
+    /api/v1/mcp/api/v1/mcp/."""
+    transport = _TransactionTransport()
+    real_init = sentry_sdk.init
+    monkeypatch.setattr(
+        sentry_sdk,
+        "init",
+        lambda *args, **kwargs: real_init(*args, transport=transport, **kwargs),
+    )
+    monkeypatch.setenv(
+        "SENTRY_DSN", "https://examplePublicKey@example.ingest.sentry.io/1"
+    )
+    try:
+        app = _make_app(tmp_path, monkeypatch)
+        with TestClient(app) as client:
+            for path in ("/api/v1/mcp/", "/api/v1/mcp"):
+                _mcp_post(
+                    client,
+                    "initialize",
+                    {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "pytest", "version": "1"},
+                    },
+                    path=path,
+                )
+        sentry_sdk.flush()
+    finally:
+        sentry_sdk.get_client().close()
+        # init() falls back to SENTRY_DSN from the environment, so drop it
+        # first or the reset builds a live client of its own.
+        monkeypatch.delenv("SENTRY_DSN")
+        get_settings.cache_clear()
+        real_init()
+
+    urls = [t["request"]["url"] for t in transport.transactions]
+    assert any(u.endswith("/api/v1/mcp/") for u in urls), urls
+    for t in transport.transactions:
+        assert "/api/v1/mcp/api/v1/mcp" not in t["transaction"], t["transaction"]
+        assert "/api/v1/mcp/api/v1/mcp" not in t["request"]["url"]
 
 
 def test_mcp_resources_list_exposes_expected_resources(mcp_app):
