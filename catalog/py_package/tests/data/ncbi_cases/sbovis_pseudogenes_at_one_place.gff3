@@ -1,0 +1,17 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build tdSchBovi1.2
+#!genome-build-accession NCBI_Assembly:GCA_944470425.2
+# Rows copied verbatim from GCA_944470425.2_tdSchBovi1.2_genomic.gff.gz
+OX103953.1	EMBL	pseudogene	15180459	15185750	.	+	.	ID=gene-SBOV1_LOCUS351;Name=SBOV1_LOCUS351;gbkey=Gene;gene_biotype=pseudogene;locus_tag=SBOV1_LOCUS351;pseudo=true
+OX103953.1	EMBL	mRNA	15180459	15185750	.	+	.	ID=rna-SBOV1_LOCUS351;Parent=gene-SBOV1_LOCUS351;Note=ID:SBOV1_25570.1%3B~source:EVM;gbkey=mRNA;locus_tag=SBOV1_LOCUS351;pseudo=true;standard_name=SBOV1_25570.1
+OX103953.1	EMBL	exon	15180459	15185750	.	+	.	ID=exon-SBOV1_LOCUS351-1;Parent=rna-SBOV1_LOCUS351;Note=ID:SBOV1_25570.1%3B~source:EVM;gbkey=mRNA;locus_tag=SBOV1_LOCUS351;pseudo=true;standard_name=SBOV1_25570.1
+OX103953.1	EMBL	CDS	15180693	15184277	.	+	0	ID=cds-SBOV1_LOCUS351;Parent=rna-SBOV1_LOCUS351;Note=ID:SBOV1_25570.1-cds101%3B~source:EVM;gbkey=CDS;locus_tag=SBOV1_LOCUS351;pseudo=true
+OX103953.1	EMBL	five_prime_UTR	15180459	15180692	.	+	.	ID=id-SBOV1_LOCUS351;Parent=gene-SBOV1_LOCUS351;Note=ID:SBOV1_25570.1-five_prime_utr102%3B~source:EVM;gbkey=5'UTR;locus_tag=SBOV1_LOCUS351;pseudo=true
+OX103953.1	EMBL	pseudogene	15180478	15185750	.	+	.	ID=gene-SBOV1_LOCUS352;Name=SBOV1_LOCUS352;gbkey=Gene;gene_biotype=pseudogene;locus_tag=SBOV1_LOCUS352;pseudo=true
+OX103953.1	EMBL	five_prime_UTR	15180478	15180692	.	+	.	ID=id-SBOV1_LOCUS352;Parent=gene-SBOV1_LOCUS352;Note=ID:SBOV1_25580.1-five_prime_utr102%3B~source:EVM;gbkey=5'UTR;locus_tag=SBOV1_LOCUS352;pseudo=true
+OX103953.1	EMBL	three_prime_UTR	15184278	15185750	.	+	.	ID=id-SBOV1_LOCUS352-2;Parent=gene-SBOV1_LOCUS352;Note=ID:SBOV1_25580.1-three_prime_utr103%3B~source:EVM;gbkey=3'UTR;locus_tag=SBOV1_LOCUS352;pseudo=true
+OX103953.1	EMBL	mRNA	15180478	15185750	.	+	.	ID=rna-SBOV1_LOCUS352;Parent=gene-SBOV1_LOCUS352;Note=ID:SBOV1_25580.1%3B~source:EVM;gbkey=mRNA;locus_tag=SBOV1_LOCUS352;pseudo=true;standard_name=SBOV1_25580.1
+OX103953.1	EMBL	exon	15180478	15185750	.	+	.	ID=exon-SBOV1_LOCUS352-1;Parent=rna-SBOV1_LOCUS352;Note=ID:SBOV1_25580.1%3B~source:EVM;gbkey=mRNA;locus_tag=SBOV1_LOCUS352;pseudo=true;standard_name=SBOV1_25580.1
+OX103953.1	EMBL	CDS	15180693	15184277	.	+	0	ID=cds-SBOV1_LOCUS352;Parent=rna-SBOV1_LOCUS352;Note=ID:SBOV1_25580.1-cds101%3B~source:EVM;gbkey=CDS;locus_tag=SBOV1_LOCUS352;pseudo=true

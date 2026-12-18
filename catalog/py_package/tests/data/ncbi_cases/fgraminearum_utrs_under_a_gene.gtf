@@ -1,0 +1,12 @@
+#gtf-version 2.2
+#!genome-build MDC_Fg593
+#!genome-build-accession NCBI_Assembly:GCA_905359455.1
+# Rows copied verbatim from GCA_905359455.1_MDC_Fg593_genomic.gtf.gz
+CAJPII010000035.1	EMBL	gene	668106	669556	.	-	.	gene_id "MDCFG593_LOCUS49081"; transcript_id ""; gbkey "Gene"; gene_biotype "protein_coding"; locus_tag "MDCFG593_LOCUS49081"; 
+CAJPII010000035.1	EMBL	transcript	668106	669556	.	-	.	gene_id "MDCFG593_LOCUS49081"; transcript_id "unassigned_transcript_1427"; gbkey "mRNA"; locus_tag "MDCFG593_LOCUS49081"; note "source:maker;~ID:FG593_01942-RA"; standard_name "FG593_01942-RA"; transcript_biotype "mRNA"; 
+CAJPII010000035.1	EMBL	exon	669299	669556	.	-	.	gene_id "MDCFG593_LOCUS49081"; transcript_id "unassigned_transcript_1427"; locus_tag "MDCFG593_LOCUS49081"; note "source:maker;~ID:FG593_01942-RA"; standard_name "FG593_01942-RA"; transcript_biotype "mRNA"; exon_number "1"; 
+CAJPII010000035.1	EMBL	exon	668106	669245	.	-	.	gene_id "MDCFG593_LOCUS49081"; transcript_id "unassigned_transcript_1427"; locus_tag "MDCFG593_LOCUS49081"; note "source:maker;~ID:FG593_01942-RA"; standard_name "FG593_01942-RA"; transcript_biotype "mRNA"; exon_number "2"; 
+CAJPII010000035.1	EMBL	CDS	669299	669442	.	-	0	gene_id "MDCFG593_LOCUS49081"; transcript_id "unassigned_transcript_1427"; gbkey "CDS"; locus_tag "MDCFG593_LOCUS49081"; note "source:maker;~ID:FG593_01942-RA:cds"; product "CAG1967622.1"; protein_id "CAG1967622.1"; exon_number "1"; 
+CAJPII010000035.1	EMBL	CDS	668304	669245	.	-	0	gene_id "MDCFG593_LOCUS49081"; transcript_id "unassigned_transcript_1427"; gbkey "CDS"; locus_tag "MDCFG593_LOCUS49081"; note "source:maker;~ID:FG593_01942-RA:cds"; product "CAG1967622.1"; protein_id "CAG1967622.1"; exon_number "2"; 
+CAJPII010000035.1	EMBL	start_codon	669440	669442	.	-	0	gene_id "MDCFG593_LOCUS49081"; transcript_id "unassigned_transcript_1427"; gbkey "CDS"; locus_tag "MDCFG593_LOCUS49081"; note "source:maker;~ID:FG593_01942-RA:cds"; product "CAG1967622.1"; protein_id "CAG1967622.1"; exon_number "1"; 
+CAJPII010000035.1	EMBL	stop_codon	668301	668303	.	-	0	gene_id "MDCFG593_LOCUS49081"; transcript_id "unassigned_transcript_1427"; gbkey "CDS"; locus_tag "MDCFG593_LOCUS49081"; note "source:maker;~ID:FG593_01942-RA:cds"; product "CAG1967622.1"; protein_id "CAG1967622.1"; exon_number "2"; 

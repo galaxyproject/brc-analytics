@@ -23,6 +23,7 @@ GENE_TYPES = {"gene", "pseudogene"}
 OTHER_TOP_LEVEL_TYPES = {
     "binding_site",
     "biological_region",
+    "CAAT_signal",
     "cDNA_match",
     "centromere",
     "D_loop",
@@ -42,6 +43,7 @@ OTHER_TOP_LEVEL_TYPES = {
     "origin_of_replication",
     "polyA_signal_sequence",
     "polyA_site",
+    "primer_binding_site",
     "promoter",
     "protein_binding_site",
     "region",
@@ -57,6 +59,7 @@ OTHER_TOP_LEVEL_TYPES = {
     "stem_loop",
     "STS",
     "tandem_repeat",
+    "TATA_box",
     "telomere",
     "terminal%2Cinverted",
     "terminator",
@@ -88,12 +91,24 @@ TRANSCRIPT_TYPES = {
     "snoRNA",
     "telomerase_RNA",
     "tRNA",
+    "tmRNA",
     "transcript",
 }
 
 # Rows straight under a gene that aren't read, as NCBI's GTF has none of them;
 # _check_gene_parts checks them.
-GENE_PART_TYPES = {"exon", "intron"}
+GENE_PART_TYPES = {
+    "exon",
+    "five_prime_UTR",
+    "intron",
+    "polyA_signal_sequence",
+    "polyA_site",
+    "regulatory_region",
+    "ribosome_entry_site",
+    "TATA_box",
+    "terminator",
+    "three_prime_UTR",
+}
 
 # The `Note`s that say why a gene has no transcript or CDS rows, as written.
 FRAMESHIFT_NOTES = {"nonfunctional due to frameshift", "frameshift"}
@@ -141,6 +156,8 @@ class Transcript:
     # which NCBI's GTF names a transcript after when it has no transcript_id.
     # Read for the GTF check only; not stored.
     orig_transcript_id: Optional[str] = None
+    # Its CDS rows' locations, as written, which place its coding DNA.
+    cds_rows: List[Location] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -152,6 +169,8 @@ class CodingSequence:
     # Its rows' `protein_id` and `product`; a pseudogene's often have neither.
     protein_accession: Optional[str]
     protein_product: Optional[str]
+    # Its rows' locations, as written, which place its coding DNA.
+    cds_rows: Tuple[Location, ...]
 
 
 @dataclass
@@ -200,6 +219,9 @@ class Gene:
 class Annotation:
     header: Header
     genes: List[Gene]
+    # The length of each sequence the file marks as circular. A gene over its
+    # origin ends past that length.
+    circular_lengths: Dict[str, int]
 
 
 class GffProblem(ValueError):
@@ -344,7 +366,7 @@ def _check_gene_parts(
     parts: Dict[str, List[Location]],
     exon_spans: Set[Span],
 ) -> None:
-    """Check the exon and intron rows straight under a gene (GENE_PART_TYPES).
+    """Check the rows straight under a gene that aren't read (GENE_PART_TYPES).
 
     Raises:
         ValueError: A row lies outside the gene; or an exon row is no exon of
@@ -499,13 +521,14 @@ def _coordinate(text: str, line: str) -> int:
 def _finish_gene(
     gene: Gene,
     cds: Dict[str, Set[CdsPair]],
+    cds_rows: Dict[str, List[Location]],
     by_cds: Dict[str, Set[CdsPair]],
-    cds_locations: List[Location],
+    by_cds_rows: Dict[str, List[Location]],
     parts: Dict[str, List[Location]],
     exon_spans: Set[Span],
 ) -> None:
     # Name each transcript's protein, make the gene's coding sequences from the
-    # CDS rows straight under it, and check its exon and intron rows, raising
+    # CDS rows straight under it, and check its GENE_PART_TYPES rows, raising
     # at the first problem: the gene's later checks are then skipped, so one
     # problem isn't listed twice.
     for transcript in gene.transcripts:
@@ -514,6 +537,7 @@ def _finish_gene(
             transcript.protein_accession, transcript.protein_product = one_cds_pair(
                 f"Transcript {transcript.row_id}", pairs
             )
+            transcript.cds_rows = cds_rows[transcript.row_id]
     if by_cds:
         if gene.transcripts:
             raise GffProblem(
@@ -521,13 +545,21 @@ def _finish_gene(
                 f"Gene {gene.row_id} has CDS rows straight under it beside a"
                 " transcript",
             )
-        if not all(_is_inside(location, gene) for location in cds_locations):
+        if not all(
+            _is_inside(location, gene)
+            for locations in by_cds_rows.values()
+            for location in locations
+        ):
             raise GffProblem(
                 "A CDS row is outside its gene",
                 f"A CDS row is outside its gene {gene.row_id}",
             )
         gene.coding_sequences = [
-            CodingSequence(row_id, *one_cds_pair(f"CDS {row_id}", pairs))
+            CodingSequence(
+                row_id,
+                *one_cds_pair(f"CDS {row_id}", pairs),
+                tuple(by_cds_rows[row_id]),
+            )
             for row_id, pairs in by_cds.items()
         ]
     if parts:
@@ -588,6 +620,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
             either of which stops the reading, or no genes and no other problem.
     """
     header = Header()
+    circular_lengths: Dict[str, int] = {}
     # Keyed by GFF3 row ID.
     genes: Dict[str, Gene] = {}
     transcripts: Dict[str, Transcript] = {}
@@ -598,12 +631,13 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
     row_types: Dict[str, str] = {}
     # The attributes of each gene's first row, which its other rows must repeat.
     gene_attribute_text: Dict[str, str] = {}
-    # The protein and product each transcript's CDS rows name.
+    # The protein and product each transcript's CDS rows name, and where those
+    # rows are.
     cds: Dict[str, Set[CdsPair]] = {}
-    # The same for the CDS rows straight under each gene, by their own row ID,
-    # and where those rows are.
+    cds_rows: Dict[str, List[Location]] = {}
+    # The same for the CDS rows straight under each gene, by their own row ID.
     gene_cds: Dict[str, Dict[str, Set[CdsPair]]] = {}
-    gene_cds_locations: Dict[str, List[Location]] = {}
+    gene_cds_rows: Dict[str, Dict[str, List[Location]]] = {}
     # The locus tag and location of each skipped sequence_feature with a locus tag.
     features: List[Tuple[str, Location]] = []
     # Where the exon rows of each gene's transcripts are, by gene row ID, and
@@ -729,6 +763,11 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                         " top-level type the reader skips (spec section 2, step 8):"
                         f" {line}",
                     )
+                if (
+                    row_type == "region"
+                    and one_value(attributes, "Is_circular") == "true"
+                ):
+                    circular_lengths[seq_name] = location.end
                 if row_type == "sequence_feature":
                     locus_tag = one_value(attributes, "locus_tag")
                     if locus_tag is not None:
@@ -754,6 +793,7 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                     if row_type == "CDS":
                         pair = _cds_pair(attributes)
                         cds.setdefault(parent, set()).add(pair)
+                        cds_rows.setdefault(parent, []).append(location)
                         if row_id:
                             cds_genes.setdefault(row_id, set()).add(
                                 transcript_genes[parent]
@@ -789,7 +829,9 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
                         gene_cds.setdefault(parent, {}).setdefault(row_id, set()).add(
                             pair
                         )
-                        gene_cds_locations.setdefault(parent, []).append(location)
+                        gene_cds_rows.setdefault(parent, {}).setdefault(
+                            row_id, []
+                        ).append(location)
                         cds_genes.setdefault(row_id, set()).add(parent)
                         continue
                     gene.transcripts.append(
@@ -841,8 +883,9 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
             _finish_gene(
                 gene,
                 cds,
+                cds_rows,
                 gene_cds.get(gene.row_id, {}),
-                gene_cds_locations.get(gene.row_id, []),
+                gene_cds_rows.get(gene.row_id, {}),
                 gene_parts.get(gene.row_id, {}),
                 transcript_exons.get(gene.row_id, set()),
             )
@@ -853,4 +896,6 @@ def read_ncbi_gff3(lines: Iterable[str]) -> Annotation:
             problems.add(gene_problem)
     if problems:
         raise GffProblems(problems.kinds())
-    return Annotation(header=header, genes=list(genes.values()))
+    return Annotation(
+        header=header, genes=list(genes.values()), circular_lengths=circular_lengths
+    )

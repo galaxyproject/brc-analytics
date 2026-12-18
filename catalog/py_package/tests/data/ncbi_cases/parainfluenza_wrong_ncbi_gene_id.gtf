@@ -1,0 +1,14 @@
+#gtf-version 2.2
+#!genome-build ViralProj14743
+#!genome-build-accession NCBI_Assembly:GCF_000848705.1
+# Rows copied verbatim from GCF_000848705.1_ViralProj14743_genomic.gtf.gz
+NC_003461.1	RefSeq	gene	1741	3663	.	+	.	gene_id "Hpv1gp02"; transcript_id ""; db_xref "GeneID:935260"; gbkey "Gene"; gene "P"; gene_biotype "protein_coding"; locus_tag "Hpv1gp02"; 
+NC_003461.1	RefSeq	transcript	1741	3633	.	+	.	gene_id "Hpv1gp02"; transcript_id "unassigned_transcript_2"; db_xref "GeneID:935260"; gbkey "mRNA"; gene "P"; locus_tag "Hpv1gp02"; note "also transcript for C' protein, C protein, Y1 protein, and putative Y2 protein"; product "phosphoprotein"; transcript_biotype "mRNA"; 
+NC_003461.1	RefSeq	exon	1741	3633	.	+	.	gene_id "Hpv1gp02"; transcript_id "unassigned_transcript_2"; db_xref "GeneID:935260"; gene "P"; locus_tag "Hpv1gp02"; note "also transcript for C' protein, C protein, Y1 protein, and putative Y2 protein"; product "phosphoprotein"; transcript_biotype "mRNA"; exon_number "1"; 
+NC_003461.1	RefSeq	CDS	1844	3547	.	+	0	gene_id "Hpv1gp02"; transcript_id "unassigned_transcript_2"; db_xref "GenBank:NP_604435.1"; db_xref "GeneID:935260"; gbkey "CDS"; gene "P"; locus_tag "Hpv1gp02"; product "phosphoprotein"; protein_id "NP_604435.1"; exon_number "1"; 
+NC_003461.1	RefSeq	start_codon	1844	1846	.	+	0	gene_id "Hpv1gp02"; transcript_id "unassigned_transcript_2"; db_xref "GenBank:NP_604435.1"; db_xref "GeneID:935260"; gbkey "CDS"; gene "P"; locus_tag "Hpv1gp02"; product "phosphoprotein"; protein_id "NP_604435.1"; exon_number "1"; 
+NC_003461.1	RefSeq	stop_codon	3548	3550	.	+	0	gene_id "Hpv1gp02"; transcript_id "unassigned_transcript_2"; db_xref "GenBank:NP_604435.1"; db_xref "GeneID:935260"; gbkey "CDS"; gene "P"; locus_tag "Hpv1gp02"; product "phosphoprotein"; protein_id "NP_604435.1"; exon_number "1"; 
+NC_003461.1	RefSeq	gene	1854	2468	.	+	.	gene_id "Hpv1gp04"; transcript_id ""; db_xref "GeneID:935261"; gbkey "Gene"; gene "C"; gene_biotype "protein_coding"; locus_tag "Hpv1gp04"; 
+NC_003461.1	RefSeq	CDS	1854	2465	.	+	0	gene_id "Hpv1gp04"; transcript_id "unassigned_transcript_4"; db_xref "GenBank:NP_604436.1"; db_xref "GeneID:935261"; gbkey "CDS"; gene "C"; locus_tag "Hpv1gp04"; product "C protein"; protein_id "NP_604436.1"; exon_number "1"; 
+NC_003461.1	RefSeq	start_codon	1854	1856	.	+	0	gene_id "Hpv1gp04"; transcript_id "unassigned_transcript_4"; db_xref "GenBank:NP_604436.1"; db_xref "GeneID:935261"; gbkey "CDS"; gene "C"; locus_tag "Hpv1gp04"; product "C protein"; protein_id "NP_604436.1"; exon_number "1"; 
+NC_003461.1	RefSeq	stop_codon	2466	2468	.	+	0	gene_id "Hpv1gp04"; transcript_id "unassigned_transcript_4"; db_xref "GenBank:NP_604436.1"; db_xref "GeneID:935261"; gbkey "CDS"; gene "C"; locus_tag "Hpv1gp04"; product "C protein"; protein_id "NP_604436.1"; exon_number "1"; 

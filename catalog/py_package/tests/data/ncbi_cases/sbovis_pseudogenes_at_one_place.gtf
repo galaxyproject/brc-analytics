@@ -1,0 +1,16 @@
+#gtf-version 2.2
+#!genome-build tdSchBovi1.2
+#!genome-build-accession NCBI_Assembly:GCA_944470425.2
+# Rows copied verbatim from GCA_944470425.2_tdSchBovi1.2_genomic.gtf.gz
+OX103953.1	EMBL	gene	15180459	15185750	.	+	.	gene_id "SBOV1_LOCUS351"; transcript_id ""; gbkey "Gene"; gene_biotype "pseudogene"; locus_tag "SBOV1_LOCUS351"; pseudo "true"; 
+OX103953.1	EMBL	transcript	15180459	15185750	.	+	.	gene_id "SBOV1_LOCUS351"; transcript_id "unassigned_transcript_658"; gbkey "mRNA"; locus_tag "SBOV1_LOCUS351"; note "ID:SBOV1_25570.1;~source:EVM"; pseudo "true"; standard_name "SBOV1_25570.1"; transcript_biotype "mRNA"; 
+OX103953.1	EMBL	exon	15180459	15185750	.	+	.	gene_id "SBOV1_LOCUS351"; transcript_id "unassigned_transcript_658"; locus_tag "SBOV1_LOCUS351"; note "ID:SBOV1_25570.1;~source:EVM"; pseudo "true"; standard_name "SBOV1_25570.1"; transcript_biotype "mRNA"; exon_number "1"; 
+OX103953.1	EMBL	CDS	15180693	15184274	.	+	0	gene_id "SBOV1_LOCUS351"; transcript_id "unassigned_transcript_658"; gbkey "CDS"; locus_tag "SBOV1_LOCUS351"; note "ID:SBOV1_25570.1-cds101;~source:EVM"; pseudo "true"; exon_number "1"; 
+OX103953.1	EMBL	start_codon	15180693	15180695	.	+	0	gene_id "SBOV1_LOCUS351"; transcript_id "unassigned_transcript_658"; gbkey "CDS"; locus_tag "SBOV1_LOCUS351"; note "ID:SBOV1_25570.1-cds101;~source:EVM"; pseudo "true"; exon_number "1"; 
+OX103953.1	EMBL	stop_codon	15184275	15184277	.	+	0	gene_id "SBOV1_LOCUS351"; transcript_id "unassigned_transcript_658"; gbkey "CDS"; locus_tag "SBOV1_LOCUS351"; note "ID:SBOV1_25570.1-cds101;~source:EVM"; pseudo "true"; exon_number "1"; 
+OX103953.1	EMBL	gene	15180478	15185750	.	+	.	gene_id "SBOV1_LOCUS352"; transcript_id ""; gbkey "Gene"; gene_biotype "pseudogene"; locus_tag "SBOV1_LOCUS352"; pseudo "true"; 
+OX103953.1	EMBL	transcript	15180478	15185750	.	+	.	gene_id "SBOV1_LOCUS352"; transcript_id "unassigned_transcript_660"; gbkey "mRNA"; locus_tag "SBOV1_LOCUS352"; note "ID:SBOV1_25580.1;~source:EVM"; pseudo "true"; standard_name "SBOV1_25580.1"; transcript_biotype "mRNA"; 
+OX103953.1	EMBL	exon	15180478	15185750	.	+	.	gene_id "SBOV1_LOCUS352"; transcript_id "unassigned_transcript_660"; locus_tag "SBOV1_LOCUS352"; note "ID:SBOV1_25580.1;~source:EVM"; pseudo "true"; standard_name "SBOV1_25580.1"; transcript_biotype "mRNA"; exon_number "1"; 
+OX103953.1	EMBL	CDS	15180693	15184274	.	+	0	gene_id "SBOV1_LOCUS352"; transcript_id "unassigned_transcript_660"; gbkey "CDS"; locus_tag "SBOV1_LOCUS352"; note "ID:SBOV1_25580.1-cds101;~source:EVM"; pseudo "true"; exon_number "1"; 
+OX103953.1	EMBL	start_codon	15180693	15180695	.	+	0	gene_id "SBOV1_LOCUS352"; transcript_id "unassigned_transcript_660"; gbkey "CDS"; locus_tag "SBOV1_LOCUS352"; note "ID:SBOV1_25580.1-cds101;~source:EVM"; pseudo "true"; exon_number "1"; 
+OX103953.1	EMBL	stop_codon	15184275	15184277	.	+	0	gene_id "SBOV1_LOCUS352"; transcript_id "unassigned_transcript_660"; gbkey "CDS"; locus_tag "SBOV1_LOCUS352"; note "ID:SBOV1_25580.1-cds101;~source:EVM"; pseudo "true"; exon_number "1"; 

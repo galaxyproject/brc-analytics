@@ -629,7 +629,9 @@ def test_coding_dna_for_other_proteins_rejects_the_assembly(
     (tmp_path / EXCERPT_CDS.name).write_text(
         cds.replace("protein_id=XP_001348015.1", "protein_id=XP_001348015.2")
     )
-    with pytest.raises(ValueError, match="PF3D7_1133400's coding DNA isn't for"):
+    with pytest.raises(
+        ValueError, match="XP_001348015.1_3191 matches no gene.s CDS rows"
+    ):
         build("GCF_000002765.6", gff3, old_file, catalog)
 
 

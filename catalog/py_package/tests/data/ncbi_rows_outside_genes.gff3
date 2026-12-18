@@ -62,3 +62,8 @@ NC_018044.1	RefSeq	origin_of_replication	19666	19933	.	-	.	ID=id-NC_018044.1:196
 NC_000895.1	RefSeq	sequence_secondary_structure	22262	22323	.	+	.	ID=id-NC_000895.1:22262..22323;Note=tRNA like structure sequence;gbkey=misc_structure
 # GCF_026262505.1_NYU_TvagG3_2_genomic.gff.gz
 NC_067203.1	RefSeq	terminal%2Cinverted	478584	478611	.	-	.	ID=id-NC_067203.1:478584..478611;Note=terminal inverted repeat of Mariner transposon ID:TVAGG3_0902110;gbkey=repeat_region;rpt_type=terminal%2Cinverted
+# GCF_000857545.1_ViralProj15247_genomic.gff.gz
+NC_002076.2	RefSeq	TATA_box	85	90	.	+	.	ID=id-NC_002076.2:85..90;gbkey=regulatory;regulatory_class=TATA_box
+NC_002076.2	RefSeq	CAAT_signal	98	103	.	+	.	ID=id-NC_002076.2:98..103;gbkey=regulatory;regulatory_class=CAAT_signal
+# GCF_000853765.1_ViralMultiSegProj14939_genomic.gff.gz
+NC_005082.1	RefSeq	primer_binding_site	1	20	.	+	.	ID=id-NC_005082.1:1..20;gbkey=primer_bind

@@ -1,0 +1,11 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM28415v1
+#!genome-build-accession NCBI_Assembly:GCF_000284155.1
+#!annotation-date 01/08/2026 09:24:08
+#!annotation-source NCBI RefSeq GCF_000284155.1-RS_2026_01_08
+# Rows copied verbatim from GCF_000284155.1_ASM28415v1_genomic.gff.gz
+NC_017058.1	RefSeq	region	1	1296670	.	+	.	ID=NC_017058.1:1..1296670;Dbxref=taxon:1105110;Is_circular=true;Name=ANONYMOUS;gbkey=Src;genome=chromosome;mol_type=genomic DNA;strain=Cutlack
+NC_017058.1	RefSeq	gene	1295912	1296838	.	-	.	ID=gene-MC5_RS06700;Name=secF;gbkey=Gene;gene=secF;gene_biotype=protein_coding;locus_tag=MC5_RS06700;old_locus_tag=MC5_00005
+NC_017058.1	Protein Homology	CDS	1295912	1296838	.	-	0	ID=cds-WP_014411999.1;Parent=gene-MC5_RS06700;Dbxref=GenBank:WP_014411999.1;Name=WP_014411999.1;Ontology_term=GO:0006886,GO:0043952,GO:0015450,GO:0031522;gbkey=CDS;gene=secF;go_component=cell envelope Sec protein transport complex|0031522||IEA;go_function=protein-transporting ATPase activity|0015450||IEA;go_process=intracellular protein transport|0006886||IEA,protein transport by the Sec complex|0043952||IEA;inference=COORDINATES: similar to AA sequence:RefSeq:WP_014365240.1;locus_tag=MC5_RS06700;product=protein translocase subunit SecF;protein_id=WP_014411999.1;transl_table=11
