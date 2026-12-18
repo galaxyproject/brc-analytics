@@ -1,12 +1,18 @@
+import {
+  BackPageContent,
+  BackPageContentSingleColumn,
+  BackPageHero,
+} from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/backPageView.styles";
 import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
 import { BetaChip } from "@repo/shared/components/BetaChip/betaChip";
 import { type JSX } from "react";
+import { GeneBetaNotice } from "./components/GeneBetaNotice/geneBetaNotice";
 import { GeneDataSummary } from "./components/GeneDataSummary/geneDataSummary";
 import { GeneSearchForm } from "./components/GeneSearchForm/geneSearchForm";
 import { GeneSearchResults } from "./components/GeneSearchResults/geneSearchResults";
 import { StarterGenes } from "./components/StarterGenes/starterGenes";
 import {
-  StyledGrid,
+  StyledBackPageView,
   StyledInset,
   StyledPaper,
   StyledStack,
@@ -42,28 +48,35 @@ export const GenesView = ({
     else if (search.status === "unavailable") search.retry();
   };
   return (
-    <StyledGrid>
-      <StyledStack direction={STACK_PROPS.DIRECTION.ROW}>
-        <StyledTitle>Genes</StyledTitle>
-        <BetaChip />
-      </StyledStack>
-      <GeneDataSummary coverage={coverage} />
-      <StyledPaper elevation={0}>
-        <StyledInset>
-          <GeneSearchForm
-            coverage={coverage}
-            limit={limit}
-            onLimit={onLimit}
-            onSearch={onSubmit}
-            query={query}
-          />
-        </StyledInset>
-        {search.status === "idle" ? (
-          <StarterGenes />
-        ) : (
-          <GeneSearchResults limit={limit} query={query} search={search} />
-        )}
-      </StyledPaper>
-    </StyledGrid>
+    <StyledBackPageView>
+      <BackPageHero>
+        <StyledStack direction={STACK_PROPS.DIRECTION.ROW}>
+          <StyledTitle>Genes</StyledTitle>
+          <BetaChip />
+        </StyledStack>
+        <GeneDataSummary coverage={coverage} />
+      </BackPageHero>
+      <BackPageContent>
+        <BackPageContentSingleColumn>
+          <GeneBetaNotice />
+          <StyledPaper elevation={0}>
+            <StyledInset>
+              <GeneSearchForm
+                coverage={coverage}
+                limit={limit}
+                onLimit={onLimit}
+                onSearch={onSubmit}
+                query={query}
+              />
+            </StyledInset>
+            {search.status === "idle" ? (
+              <StarterGenes />
+            ) : (
+              <GeneSearchResults limit={limit} query={query} search={search} />
+            )}
+          </StyledPaper>
+        </BackPageContentSingleColumn>
+      </BackPageContent>
+    </StyledBackPageView>
   );
 };

@@ -14,6 +14,12 @@ export const StyledForm = styled("form")`
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+
+  /* As tall as the 40px boxes beside it. */
+  > .MuiButton-root {
+    padding-bottom: 10px;
+    padding-top: 10px;
+  }
 `;
 
 export const StyledSearchField = styled(StyledFormControl)`

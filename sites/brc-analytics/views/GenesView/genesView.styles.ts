@@ -1,41 +1,22 @@
+import { BackPageView } from "@databiosphere/findable-ui/lib/components/Layout/components/BackPage/backPageView.styles";
 import { FluidPaper } from "@databiosphere/findable-ui/lib/components/common/Paper/components/FluidPaper/fluidPaper";
 import { Title } from "@databiosphere/findable-ui/lib/components/common/Title/title";
 import { FONT } from "@databiosphere/findable-ui/lib/styles/common/constants/font";
 import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
-import {
-  bpDownSm,
-  bpUpSm,
-} from "@databiosphere/findable-ui/lib/styles/common/mixins/breakpoints";
+import { bpDownSm } from "@databiosphere/findable-ui/lib/styles/common/mixins/breakpoints";
 import styled from "@emotion/styled";
 import { FormControl, Stack } from "@mui/material";
 
-// The title-only header of the other top-level data pages, as the Priority
-// Pathogens page lays it out.
-export const StyledGrid = styled("div")`
-  align-content: flex-start;
-  display: grid;
-  flex: 1;
-  gap: 16px;
-  grid-template-columns: 1fr;
-  min-width: 0;
-  padding-bottom: 24px;
-
-  ${bpUpSm} {
-    margin-left: auto;
-    margin-right: auto;
-    max-width: min(calc(100% - 32px), 1232px);
-  }
+// findable-ui's back page grid, as the gene detail page uses it, with its rows
+// kept to their content's height.
+export const StyledBackPageView = styled(BackPageView)`
+  align-content: start;
 `;
 
 // The title and its Beta chip, as the assistant sidebar's header sets them.
 export const StyledStack = styled(Stack)`
   align-items: center;
   gap: 8px;
-  padding-top: 24px;
-
-  ${bpDownSm} {
-    padding: 12px 16px 0;
-  }
 `;
 
 export const StyledTitle = styled(Title)`

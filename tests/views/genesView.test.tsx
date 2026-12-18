@@ -1,7 +1,7 @@
 import {
   BETA_NOTICE,
   REQUEST_LABEL,
-} from "@brc/views/GenesView/components/GeneDataSummary/constants";
+} from "@brc/views/GenesView/components/GeneBetaNotice/constants";
 import {
   BIONYM_INTRO,
   BIONYM_TAG,
