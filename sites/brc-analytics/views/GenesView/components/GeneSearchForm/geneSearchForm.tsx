@@ -2,14 +2,17 @@ import { GeneSearchLimit } from "@brc/views/GenesView/components/GeneSearchLimit
 import { describeLimit } from "@brc/views/GenesView/utils";
 import { INPUT_LABEL_PROPS } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterRange/constants";
 import { FilterTag } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterTag/filterTag";
+import { BUTTON_PROPS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/constants";
+import { INPUT_BASE_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/inputBase";
+import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
 import { Button, InputLabel, OutlinedInput } from "@mui/material";
 import { GENE_SEARCH_MAX_LENGTH } from "@repo/shared/services/genes/constants";
 import { type FormEvent, type JSX, useId, useState } from "react";
 import {
   StyledForm,
-  StyledLimits,
+  StyledFormControl,
   StyledSearch,
-  StyledSearchField,
+  StyledStack,
 } from "./geneSearchForm.styles";
 import { type GeneSearchFormProps } from "./types";
 
@@ -49,7 +52,7 @@ export const GeneSearchForm = ({
   return (
     <StyledSearch>
       <StyledForm onSubmit={onSubmit} role="search">
-        <StyledSearchField fullWidth>
+        <StyledFormControl fullWidth>
           <InputLabel {...INPUT_LABEL_PROPS} htmlFor={inputId}>
             Search genes
           </InputLabel>
@@ -58,23 +61,27 @@ export const GeneSearchForm = ({
             inputProps={{ maxLength: GENE_SEARCH_MAX_LENGTH }}
             onChange={(event): void => setValue(event.target.value)}
             placeholder="A gene ID, symbol, accession or product word, e.g. AMA1"
-            size="small"
-            type="text"
+            size={INPUT_BASE_PROPS.SIZE.SMALL}
+            type={INPUT_BASE_PROPS.TYPE.TEXT}
             value={value}
           />
-        </StyledSearchField>
+        </StyledFormControl>
         <GeneSearchLimit coverage={coverage} onLimit={onLimit} />
-        <Button type="submit" variant="contained">
+        <Button type="submit" variant={BUTTON_PROPS.VARIANT.CONTAINED}>
           Search
         </Button>
       </StyledForm>
       {limit && (
-        <StyledLimits>
+        <StyledStack
+          direction={STACK_PROPS.DIRECTION.ROW}
+          spacing={2}
+          useFlexGap
+        >
           <FilterTag
             label={describeLimit(limit)}
             onRemove={(): void => onLimit(null)}
           />
-        </StyledLimits>
+        </StyledStack>
       )}
     </StyledSearch>
   );

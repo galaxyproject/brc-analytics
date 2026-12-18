@@ -1,5 +1,6 @@
-import { StyledFormControl } from "@brc/views/GenesView/genesView.styles";
+import { StyledFormControl as StyledBaseFormControl } from "@brc/views/GenesView/genesView.styles";
 import styled from "@emotion/styled";
+import { Stack } from "@mui/material";
 
 // The search controls, with the limit's tag beneath them.
 export const StyledSearch = styled("div")`
@@ -22,13 +23,12 @@ export const StyledForm = styled("form")`
   }
 `;
 
-export const StyledSearchField = styled(StyledFormControl)`
+export const StyledFormControl = styled(StyledBaseFormControl)`
   flex: 2 1 320px;
 `;
 
-export const StyledLimits = styled("div")`
+// The limit's tag.
+export const StyledStack = styled(Stack)`
   align-items: center;
-  display: flex;
   flex-wrap: wrap;
-  gap: 8px;
 `;

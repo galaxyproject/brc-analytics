@@ -87,3 +87,9 @@ export const LIMIT_RANK_LABEL: Record<GeneSearchLimitRank, string> = {
   [GENE_SEARCH_LIMIT_RANK.GENUS]: "Genus",
   [GENE_SEARCH_LIMIT_RANK.SPECIES]: "Species",
 };
+
+// The columns of the starter genes and search results tables: gene ID, symbol,
+// organism, and about or match. On a phone they keep these minimum widths, and
+// the table scrolls sideways.
+export const GENE_TABLE_GRID_TEMPLATE_COLUMNS =
+  "minmax(140px, auto) minmax(80px, auto) minmax(180px, auto) minmax(260px, 1fr)";

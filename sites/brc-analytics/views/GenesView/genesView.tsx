@@ -50,7 +50,11 @@ export const GenesView = ({
   return (
     <StyledBackPageView>
       <BackPageHero>
-        <StyledStack direction={STACK_PROPS.DIRECTION.ROW}>
+        <StyledStack
+          direction={STACK_PROPS.DIRECTION.ROW}
+          spacing={2}
+          useFlexGap
+        >
           <StyledTitle>Genes</StyledTitle>
           <BetaChip />
         </StyledStack>

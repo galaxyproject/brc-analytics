@@ -3,6 +3,7 @@ import { StyledFormControl } from "@brc/views/GenesView/genesView.styles";
 import { DropDownIcon } from "@databiosphere/findable-ui/lib/components/common/Form/components/Select/components/DropDownIcon/dropDownIcon";
 import { INPUT_LABEL_PROPS } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterRange/constants";
 import { HighlightedLabel } from "@databiosphere/findable-ui/lib/components/Filter/components/HighlightedLabel/highlightedLabel";
+import { INPUT_BASE_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/inputBase";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import {
   InputLabel,
@@ -64,7 +65,7 @@ export const GeneSearchLimit = ({
             {...slotProps.input}
             inputProps={slotProps.htmlInput}
             placeholder={PLACEHOLDER}
-            size="small"
+            size={INPUT_BASE_PROPS.SIZE.SMALL}
           />
         </StyledFormControl>
       )}

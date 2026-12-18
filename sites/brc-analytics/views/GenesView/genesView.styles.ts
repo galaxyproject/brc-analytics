@@ -16,7 +16,6 @@ export const StyledBackPageView = styled(BackPageView)`
 // The title and its Beta chip, as the assistant sidebar's header sets them.
 export const StyledStack = styled(Stack)`
   align-items: center;
-  gap: 8px;
 `;
 
 export const StyledTitle = styled(Title)`
@@ -50,6 +49,11 @@ export const StyledFluidPaper = styled(FluidPaper)`
       padding-right: 16px;
     }
   }
+
+  /* No padding below a table, which runs to the card's bottom edge. */
+  &:has(> :last-child .MuiTableContainer-root) {
+    padding-bottom: 0;
+  }
 `;
 
 // Text and controls in StyledFluidPaper, inset from the edges its tables reach.
@@ -59,12 +63,6 @@ export const StyledInset = styled("div")`
   ${bpDownSm} {
     padding: 0 16px;
   }
-`;
-
-// A line about a table, close above it.
-export const StyledTableGroup = styled("div")`
-  display: grid;
-  gap: 16px;
 `;
 
 // A field with its label above it rather than in a notched outline, as
