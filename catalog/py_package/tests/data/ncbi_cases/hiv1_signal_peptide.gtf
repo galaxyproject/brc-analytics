@@ -1,0 +1,8 @@
+#gtf-version 2.2
+#!genome-build ViralProj15476
+#!genome-build-accession NCBI_Assembly:GCF_000864765.1
+# Rows copied verbatim from GCF_000864765.1_ViralProj15476_genomic.gtf.gz
+NC_001802.1	RefSeq	gene	5771	8341	.	+	.	gene_id "HIV1gp8"; transcript_id ""; db_xref "GeneID:155971"; gbkey "Gene"; gene "env"; gene_biotype "protein_coding"; locus_tag "HIV1gp8"; 
+NC_001802.1	RefSeq	CDS	5771	8338	.	+	0	gene_id "HIV1gp8"; transcript_id "unassigned_transcript_8"; db_xref "GenBank:NP_057856.1"; db_xref "GeneID:155971"; gbkey "CDS"; gene "env"; locus_tag "HIV1gp8"; product "Envelope surface glycoprotein gp160, precursor"; protein_id "NP_057856.1"; exon_number "1"; 
+NC_001802.1	RefSeq	start_codon	5771	5773	.	+	0	gene_id "HIV1gp8"; transcript_id "unassigned_transcript_8"; db_xref "GenBank:NP_057856.1"; db_xref "GeneID:155971"; gbkey "CDS"; gene "env"; locus_tag "HIV1gp8"; product "Envelope surface glycoprotein gp160, precursor"; protein_id "NP_057856.1"; exon_number "1"; 
+NC_001802.1	RefSeq	stop_codon	8339	8341	.	+	0	gene_id "HIV1gp8"; transcript_id "unassigned_transcript_8"; db_xref "GenBank:NP_057856.1"; db_xref "GeneID:155971"; gbkey "CDS"; gene "env"; locus_tag "HIV1gp8"; product "Envelope surface glycoprotein gp160, precursor"; protein_id "NP_057856.1"; exon_number "1"; 

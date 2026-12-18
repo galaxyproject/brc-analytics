@@ -56,10 +56,10 @@ from .check_against_ncbi_gtf import (
     text_lines,
 )
 from .ncbi_cds import cds_next_to, longest_coding_dna, read_ncbi_cds
-from .ncbi_gff3 import Annotation, read_ncbi_gff3
+from .ncbi_gff3 import Annotation, ProteinPiece, read_ncbi_gff3
 from .ncbi_release import Release, find_release
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # DuckDB's zstd compression needs the storage format of 1.2 or later. In an older
 # one, the default, it stores the column uncompressed, without an error.
@@ -200,6 +200,26 @@ CREATE TABLE coding_sequence (
     protein_product VARCHAR,
     latest BOOLEAN NOT NULL,
     PRIMARY KEY (gene_uid, asv_id, gff3_row_id),
+    FOREIGN KEY (gene_uid, asv_id) REFERENCES gene (gene_uid, asv_id)
+);
+
+-- The proteins cut from a transcript's or coding sequence's protein, which
+-- cut_from_row_id names by its GFF3 row ID. A CDS under several transcripts
+-- gives its pieces to each.
+CREATE TABLE protein_piece (
+    gene_uid UUID NOT NULL,
+    asv_id VARCHAR NOT NULL,
+    cut_from_row_id VARCHAR NOT NULL,
+    gff3_row_id VARCHAR NOT NULL,
+    protein_accession VARCHAR,
+    product VARCHAR,
+    note VARCHAR,
+    seq_name VARCHAR NOT NULL,
+    start BIGINT NOT NULL,
+    "end" BIGINT NOT NULL,
+    strand VARCHAR NOT NULL,
+    latest BOOLEAN NOT NULL,
+    PRIMARY KEY (gene_uid, asv_id, cut_from_row_id, gff3_row_id),
     FOREIGN KEY (gene_uid, asv_id) REFERENCES gene (gene_uid, asv_id)
 );
 
@@ -461,6 +481,43 @@ def coding_dna_rows(
     ]
 
 
+def protein_piece_rows(
+    uid: str, asv_id: str, cut_from_row_id: str, pieces: List[ProteinPiece]
+) -> List[Dict[str, Any]]:
+    """The protein_piece rows of the pieces cut from one transcript's or coding
+    sequence's protein."""
+    return [
+        {
+            "gene_uid": uid,
+            "asv_id": asv_id,
+            "cut_from_row_id": cut_from_row_id,
+            "gff3_row_id": piece.row_id,
+            "protein_accession": piece.protein_accession,
+            "product": piece.product,
+            "note": piece.note,
+            "seq_name": piece.location.seq_name,
+            "start": piece.location.start,
+            "end": piece.location.end,
+            "strand": piece.location.strand,
+            "latest": True,
+        }
+        for piece in pieces
+    ]
+
+
+def piece_terms(
+    pieces: List[ProteinPiece],
+    aliases: List[Tuple[Optional[str], str]],
+    products: List[Tuple[str, str]],
+) -> None:
+    """Add pieces' accessions and products to a gene's, so a piece finds its gene
+    as the gene's other proteins do."""
+    for piece in pieces:
+        aliases.append((piece.protein_accession, "protein_accession"))
+        if piece.product:
+            products.append((piece.product, "protein_product"))
+
+
 def annotation_rows(
     annotation: Annotation,
     release: Release,
@@ -494,6 +551,7 @@ def annotation_rows(
         "gene": [],
         "transcript": [],
         "coding_sequence": [],
+        "protein_piece": [],
         "alt_id": [],
         "search_term": [],
     }
@@ -548,6 +606,10 @@ def annotation_rows(
                 products.append((transcript.transcript_product, "transcript_product"))
             if transcript.protein_product:
                 products.append((transcript.protein_product, "protein_product"))
+            rows["protein_piece"] += protein_piece_rows(
+                uid, asv_id, transcript.row_id, transcript.protein_pieces
+            )
+            piece_terms(transcript.protein_pieces, aliases, products)
         for coding_sequence in gene.coding_sequences:
             rows["coding_sequence"].append(
                 {
@@ -562,6 +624,10 @@ def annotation_rows(
             aliases.append((coding_sequence.protein_accession, "protein_accession"))
             if coding_sequence.protein_product:
                 products.append((coding_sequence.protein_product, "protein_product"))
+            rows["protein_piece"] += protein_piece_rows(
+                uid, asv_id, coding_sequence.row_id, coding_sequence.protein_pieces
+            )
+            piece_terms(coding_sequence.protein_pieces, aliases, products)
         aliases.extend((tag, "old_locus_tag") for tag in gene.old_locus_tags)
         present_aliases = [(v, t) for v, t in dict.fromkeys(aliases) if v]
         for value, alias_type in present_aliases:

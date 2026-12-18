@@ -14,9 +14,9 @@ from app.core.dependencies import get_bionym_graphs, get_gene_catalog_service
 from app.services.bionym_graphs import BionymGraphStore
 from app.services.gene_catalog import GeneCatalogService
 
-# Sixteen of 3D7's genes, exported from a snapshot as text so the fixture can
-# be reviewed. scripts/export_test_gene_snapshot.py writes it, and lists the
-# genes and what each is there to test.
+# Sixteen of 3D7's genes and SARS-CoV-2's ORF1ab, exported from a snapshot as
+# text so the fixture can be reviewed. scripts/export_test_gene_snapshot.py
+# writes it, and lists the genes and what each is there to test.
 GENE_SNAPSHOT_EXPORT = Path(__file__).parent / "data" / "gene_snapshot"
 
 # The test snapshot's build ID, read from its export rather than from a

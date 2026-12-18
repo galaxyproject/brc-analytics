@@ -1,12 +1,12 @@
-"""Write the backend tests' gene snapshot: a few of 3D7's genes, as text.
+"""Write the backend tests' gene snapshot: a few genes, as text.
 
     uv run python scripts/export_test_gene_snapshot.py ~/genes.duckdb
 
-(run from backend/api), where the file is a snapshot that has 3D7, as written by
-catalog_build.genes.build_gene_snapshot. Keeps only GENES' rows and those of
-their assembly, and exports the result with EXPORT DATABASE to
-tests/data/gene_snapshot, which conftest.py imports when the tests start. Rerun
-it when the snapshot's tables change.
+(run from backend/api), where the file is a snapshot that has 3D7 and
+SARS-CoV-2, as written by catalog_build.genes.build_gene_snapshot. Keeps only
+GENES' rows and those of their assemblies, and exports the result with EXPORT
+DATABASE to tests/data/gene_snapshot, which conftest.py imports when the tests
+start. Rerun it when the snapshot's tables change.
 """
 
 import argparse
@@ -38,6 +38,7 @@ GENES = {
     "PF3D7_1130200": "PF3D7_11, for truncation",
     "PF3D7_1130300": "PF3D7_11, for truncation",
     "PF3D7_1130400": "PF3D7_11, for truncation",
+    "GU280_gp01": "SARS-CoV-2's ORF1ab: two proteins, each cut into pieces",
 }
 
 
@@ -89,7 +90,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Write the backend tests' gene snapshot from a whole one."
     )
-    parser.add_argument("snapshot", type=Path, help="A gene snapshot that has 3D7")
+    parser.add_argument(
+        "snapshot", type=Path, help="A gene snapshot that has 3D7 and SARS-CoV-2"
+    )
     args = parser.parse_args()
     export(args.snapshot, EXPORT_DIR)
 

@@ -1,0 +1,11 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ViralProj15476
+#!genome-build-accession NCBI_Assembly:GCF_000864765.1
+# Rows copied verbatim from GCF_000864765.1_ViralProj15476_genomic.gff.gz
+NC_001802.1	RefSeq	gene	5771	8341	.	+	.	ID=gene-HIV1gp8;Dbxref=GeneID:155971;Name=env;gbkey=Gene;gene=env;gene_biotype=protein_coding;locus_tag=HIV1gp8
+NC_001802.1	RefSeq	CDS	5771	8341	.	+	0	ID=cds-NP_057856.1;Parent=gene-HIV1gp8;Dbxref=GenBank:NP_057856.1,GeneID:155971;Name=NP_057856.1;gbkey=CDS;gene=env;locus_tag=HIV1gp8;product=Envelope surface glycoprotein gp160%2C precursor;protein_id=NP_057856.1
+NC_001802.1	RefSeq	signal_peptide_region_of_CDS	5771	5854	.	+	.	ID=id-NP_057856.1:1..28;Parent=cds-NP_057856.1;gbkey=Prot;product=hypothetical protein;protein_id=NP_579893.2
+NC_001802.1	RefSeq	mature_protein_region_of_CDS	5855	7303	.	+	.	ID=id-NP_057856.1:29..511;Note=mediates binding of HIV-1 to CD4 and cellular co-receptors%3B cooperates with gp41 to mediate fusion of viral membrane with cellular membrane during virus entry into cells;Parent=cds-NP_057856.1;experiment=DESCRIPTION:[PMID:24179160];gbkey=Prot;product=Envelope surface glycoprotein gp120;protein_id=NP_579894.2
+NC_001802.1	RefSeq	mature_protein_region_of_CDS	7304	8338	.	+	.	ID=id-NP_057856.1:512..856;Note=cooperates with gp120 to mediate fusion of viral membrane with cellular membrane during virus entry into cells;Parent=cds-NP_057856.1;gbkey=Prot;product=Envelope transmembrane domain;protein_id=NP_579895.1

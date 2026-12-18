@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 # The snapshot schema this service reads (build_gene_snapshot's
 # SCHEMA_VERSION); a file of another version is reported unavailable.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # The order aliases are listed in on a gene.
 _ALIAS_TYPE_ORDER = (
@@ -131,6 +131,13 @@ SELECT gff3_row_id, protein_accession, protein_product
 FROM coding_sequence
 WHERE gene_uid = ? AND asv_id = ?
 ORDER BY protein_accession NULLS LAST, gff3_row_id
+"""
+
+_PROTEIN_PIECES_SQL = f"""
+SELECT cut_from_row_id, gff3_row_id, protein_accession, product, note, {_LOCATION}
+FROM protein_piece
+WHERE gene_uid = ? AND asv_id = ?
+ORDER BY start, "end", gff3_row_id
 """
 
 # From the annotation set version _GENE_SQL reads the gene from.
@@ -337,6 +344,7 @@ class GeneCatalogService:
                 (_GENE_SQL, [nil]),
                 (_TRANSCRIPTS_SQL, [nil, ""]),
                 (_CODING_SEQUENCES_SQL, [nil, ""]),
+                (_PROTEIN_PIECES_SQL, [nil, ""]),
                 (_CODING_DNA_SQL, [nil]),
                 (_ALIASES_SQL, [nil, ""]),
                 (_search_sql(2, True), _search_params(["a", "b"], "", 1)),
@@ -404,6 +412,14 @@ class GeneCatalogService:
                 cur.execute(_CODING_SEQUENCES_SQL, [gene_uid, asv_id])
             )
             aliases = _records(cur.execute(_ALIASES_SQL, [gene_uid, asv_id]))
+            pieces = _records(cur.execute(_PROTEIN_PIECES_SQL, [gene_uid, asv_id]))
+
+        # Each piece goes to the transcript or coding sequence it is cut from.
+        cut_from: Dict[str, List[Dict[str, Any]]] = {}
+        for piece in pieces:
+            cut_from.setdefault(piece.pop("cut_from_row_id"), []).append(piece)
+        for owner in [*transcripts, *coding_sequences]:
+            owner["protein_pieces"] = cut_from.get(owner["gff3_row_id"], [])
 
         gene = genes[0]
         # Stored as UTC without a zone.

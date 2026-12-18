@@ -1,0 +1,8 @@
+#gtf-version 2.2
+#!genome-build ViralMultiSegProj15521
+#!genome-build-accession NCBI_Assembly:GCF_000865725.1
+# Rows copied verbatim from GCF_000865725.1_ViralMultiSegProj15521_genomic.gtf.gz
+NC_002017.1	RefSeq	gene	33	1733	.	+	.	gene_id "FLUAVs4gp1"; transcript_id ""; db_xref "GeneID:956529"; gbkey "Gene"; gene "HA"; gene_biotype "protein_coding"; locus_tag "FLUAVs4gp1"; 
+NC_002017.1	RefSeq	CDS	33	1730	.	+	0	gene_id "FLUAVs4gp1"; transcript_id "unassigned_transcript_6"; db_xref "GOA:P03452"; db_xref "UniProtKB/Swiss-Prot:P03452"; db_xref "GenBank:NP_040980.1"; db_xref "GeneID:956529"; gbkey "CDS"; gene "HA"; locus_tag "FLUAVs4gp1"; product "haemagglutinin"; protein_id "NP_040980.1"; exon_number "1"; 
+NC_002017.1	RefSeq	start_codon	33	35	.	+	0	gene_id "FLUAVs4gp1"; transcript_id "unassigned_transcript_6"; db_xref "GOA:P03452"; db_xref "UniProtKB/Swiss-Prot:P03452"; db_xref "GenBank:NP_040980.1"; db_xref "GeneID:956529"; gbkey "CDS"; gene "HA"; locus_tag "FLUAVs4gp1"; product "haemagglutinin"; protein_id "NP_040980.1"; exon_number "1"; 
+NC_002017.1	RefSeq	stop_codon	1731	1733	.	+	0	gene_id "FLUAVs4gp1"; transcript_id "unassigned_transcript_6"; db_xref "GOA:P03452"; db_xref "UniProtKB/Swiss-Prot:P03452"; db_xref "GenBank:NP_040980.1"; db_xref "GeneID:956529"; gbkey "CDS"; gene "HA"; locus_tag "FLUAVs4gp1"; product "haemagglutinin"; protein_id "NP_040980.1"; exon_number "1"; 

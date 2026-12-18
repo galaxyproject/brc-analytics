@@ -6,10 +6,12 @@ import pytest
 from catalog_build.genes.ncbi_gff3 import (
     GENE_PART_TYPES,
     OTHER_TOP_LEVEL_TYPES,
+    PROTEIN_PIECE_TYPES,
     TRANSCRIPT_TYPES,
     GffProblems,
     Location,
     ProblemKind,
+    ProteinPiece,
     read_ncbi_gff3,
 )
 
@@ -209,14 +211,99 @@ def test_cds_rows_beside_a_transcript_fail():
         read_case("vitrella_cds_beside_an_mrna")
 
 
-def test_proteins_under_a_cds_fail():
-    # The virus's capsid protein precursor is cut into two proteins, each with
-    # its own accession, in rows under the precursor's CDS.
-    with pytest.raises(
-        ValueError,
-        match="mature_protein_region_of_CDS row is under CDS cds-NP_066256.1",
-    ):
-        read_case("vesivirus_proteins_under_a_cds")
+def pieces_of(owner):
+    return [(p.protein_accession, p.product) for p in owner.protein_pieces]
+
+
+def test_protein_pieces_are_read_with_every_field():
+    # Influenza A's HA (GCF_000865725.1) is cut into HA1 and HA2; its signal
+    # peptide's row names no protein, so isn't a piece.
+    [gene] = read_case("influenza_a_protein_pieces").genes
+    [ha] = gene.coding_sequences
+    assert ha.protein_pieces == [
+        ProteinPiece(
+            "id-NP_040980.1:18..344",
+            "YP_163735.1",
+            "HA1",
+            None,
+            Location("NC_002017.1", 84, 1064, "+"),
+        ),
+        ProteinPiece(
+            "id-NP_040980.1:345..566",
+            "YP_163736.1",
+            "HA2",
+            None,
+            Location("NC_002017.1", 1065, 1730, "+"),
+        ),
+    ]
+
+
+def test_each_protein_of_a_gene_has_its_own_pieces():
+    # SARS-CoV-2's ORF1ab (GCF_009858895.2) makes two proteins, and NCBI lists
+    # the pieces of each, so 10 are listed twice, with different accessions.
+    [gene] = read_case("sarscov2_protein_pieces").genes
+    longer, shorter = gene.coding_sequences
+    assert (longer.protein_accession, len(longer.protein_pieces)) == (
+        "YP_009724389.1",
+        15,
+    )
+    assert (shorter.protein_accession, len(shorter.protein_pieces)) == (
+        "YP_009725295.1",
+        11,
+    )
+    assert pieces_of(longer)[0] == ("YP_009725297.1", "leader protein")
+    assert pieces_of(shorter)[0] == ("YP_009742608.1", "leader protein")
+    # The polymerase is written as two rows, where the reading frame shifts.
+    [polymerase] = [p for p in longer.protein_pieces if p.row_id.endswith("4393..5324")]
+    assert polymerase == ProteinPiece(
+        "id-YP_009724389.1:4393..5324",
+        "YP_009725307.1",
+        "RNA-dependent RNA polymerase",
+        "nsp12; NiRAN and RdRp; produced by pp1ab only",
+        Location("NC_045512.2", 13442, 16236, "+"),
+    )
+
+
+def test_a_piece_with_a_product_and_no_accession_is_read():
+    # Dengue virus strain 814669 (GCF_004786575.1): a propeptide row.
+    [gene] = read_case("dengue_protein_pieces").genes
+    [polyprotein] = gene.coding_sequences
+    assert (None, "membrane proprotein prM") in pieces_of(polyprotein)
+
+
+def test_the_pieces_of_a_cds_under_a_transcript_are_the_transcript_s():
+    # Feline calicivirus (GCF_000853345.1): the polyprotein's CDS is under an mRNA.
+    [gene, *_] = read_case("feline_calicivirus_protein_pieces").genes
+    [transcript] = gene.transcripts
+    assert transcript.protein_accession == "NP_783196.1"
+    assert pieces_of(transcript)[:2] == [
+        ("NP_783303.1", "p5.6"),
+        ("NP_783304.1", "p32"),
+    ]
+    assert len(transcript.protein_pieces) == 8
+
+
+def test_a_signal_peptide_that_names_a_protein_is_a_piece():
+    # HIV-1's env (GCF_000864765.1).
+    [gene] = read_case("hiv1_signal_peptide").genes
+    assert pieces_of(gene.coding_sequences[0])[0] == (
+        "NP_579893.2",
+        "hypothetical protein",
+    )
+
+
+def test_the_spec_lists_the_piece_types():
+    listed = types_in_spec(7, "**Rows under a CDS** of type", " are pieces")
+    assert listed == PROTEIN_PIECE_TYPES
+
+
+def test_vesivirus_capsid_pieces_are_read():
+    # Vesivirus (GCF_000847705.1): the capsid protein precursor's two pieces.
+    [gene] = read_case("vesivirus_proteins_under_a_cds").genes
+    assert pieces_of(gene.coding_sequences[0]) == [
+        ("NP_786888.1", "leader of the capsid (LC)"),
+        ("NP_786889.1", "capsid protein"),
+    ]
 
 
 def test_rows_outside_genes_are_skipped():
@@ -785,9 +872,9 @@ def test_any_other_type_outside_a_gene_fails(row_type):
                 GENE_A,
                 MRNA_A,
                 CDS_A,
-                "NC_1.1\tRefSeq\tsignal_peptide_region_of_CDS\t1\t30\t.\t+\t.\tParent=cds-A",
+                "NC_1.1\tRefSeq\texon\t1\t30\t.\t+\t.\tParent=cds-A",
             ],
-            "signal_peptide_region_of_CDS row is under CDS cds-A, not a gene or transcript",
+            "exon row is under CDS cds-A, not a gene or transcript",
         ),
         (
             [GENE_A, MRNA_A, OPERON + ";Parent=gene-A"],
@@ -941,20 +1028,15 @@ def test_a_row_whose_start_isnt_a_whole_number_is_listed_and_reading_goes_on():
 
 
 def test_a_failed_row_under_a_cds_hides_the_cds_genes_later_checks():
-    # Made up, after Vesivirus's rows under a CDS: the CDS is also outside its
+    # Made up: a row under a CDS fails, and the CDS is also outside its
     # gene, which isn't listed, since a row of the gene failed.
     cds = (
         "NC_1.1\tRefSeq\tCDS\t1\t120\t.\t+\t0\tID=cds-P1;Parent=gene-A;"
         "protein_id=P1;product=a protein"
     )
-    region = (
-        "NC_1.1\tRefSeq\tmature_protein_region_of_CDS\t1\t60\t.\t+\t.\t"
-        "ID=id-P1:1..20;Parent=cds-P1"
-    )
-    kinds = [p.kind for p in problems_of([GENE_A, cds, region])]
-    assert kinds == [
-        "A mature_protein_region_of_CDS row is under a CDS, not a gene or transcript"
-    ]
+    exon = "NC_1.1\tRefSeq\texon\t1\t60\t.\t+\t.\tID=exon-P1;Parent=cds-P1"
+    kinds = [p.kind for p in problems_of([GENE_A, cds, exon])]
+    assert kinds == ["A exon row is under a CDS, not a gene or transcript"]
 
 
 def test_a_failed_feature_elsewhere_doesnt_hide_a_gene_with_its_locus_tag():
@@ -988,11 +1070,10 @@ def test_a_failed_row_under_a_cds_of_two_genes_hides_both_genes():
         "NC_1.1\tRefSeq\tmRNA\t1\t90\t.\t+\t.\tID=rna-B;Parent=gene-B",
         "NC_1.1\tRefSeq\tCDS\t1\t90\t.\t+\t0\tID=cds-P1;Parent=rna-A,rna-B;"
         "protein_id=P1;product=a protein",
-        "NC_1.1\tRefSeq\tsignal_peptide_region_of_CDS\t1\t30\t.\t+\t.\t"
-        "ID=id-P1:1..10;Parent=cds-P1",
+        "NC_1.1\tRefSeq\texon\t1\t30\t.\t+\t.\tID=exon-P1;Parent=cds-P1",
     ]
     assert [p.kind for p in problems_of(rows)] == [
-        "A signal_peptide_region_of_CDS row is under a CDS, not a gene or transcript"
+        "A exon row is under a CDS, not a gene or transcript"
     ]
 
 
@@ -1090,3 +1171,115 @@ def test_a_transcript_with_no_gene_written_twice_fails():
     assert [p.kind for p in problems_of([trna, trna])] == [
         "A transcript is written as several rows"
     ]
+
+
+# Made up, after the protein pieces of real viruses (the cases above): a CDS
+# whose protein is cut into pieces, and a piece of it.
+POLYPROTEIN = CDS_A + ";protein_id=P1.1;product=polyprotein"
+
+
+def piece(start=1, end=30, strand="+", seq="NC_1.1", attributes="product=piece"):
+    return (
+        f"{seq}\tRefSeq\tmature_protein_region_of_CDS\t{start}\t{end}\t.\t{strand}"
+        f"\t.\tID=id-P1.1:1..10;Parent=cds-A;{attributes}"
+    )
+
+
+def test_a_piece_with_an_accession_and_no_product_is_read():
+    [gene] = read_ncbi_gff3(
+        [GENE_A, MRNA_A, POLYPROTEIN, piece(attributes="protein_id=P2.1")]
+    ).genes
+    assert [
+        (p.protein_accession, p.product) for p in gene.transcripts[0].protein_pieces
+    ] == [("P2.1", None)]
+
+
+def test_the_pieces_of_a_cds_under_two_transcripts_are_on_both():
+    rows = [
+        GENE_A,
+        MRNA_A,
+        MRNA_A.replace("ID=rna-A", "ID=rna-A2"),
+        POLYPROTEIN.replace("Parent=rna-A", "Parent=rna-A,rna-A2"),
+        piece(),
+    ]
+    [gene] = read_ncbi_gff3(rows).genes
+    assert [[p.row_id for p in t.protein_pieces] for t in gene.transcripts] == [
+        ["id-P1.1:1..10"],
+        ["id-P1.1:1..10"],
+    ]
+
+
+# The CDS in two rows, with a gap between them.
+SPLIT_POLYPROTEIN = [
+    POLYPROTEIN.replace("\t90\t", "\t30\t"),
+    POLYPROTEIN.replace("\t1\t90\t", "\t61\t90\t"),
+]
+
+
+def test_a_cds_in_several_rows_gives_its_transcript_each_piece_once():
+    rows = [GENE_A, MRNA_A, *SPLIT_POLYPROTEIN, piece()]
+    [gene] = read_ncbi_gff3(rows).genes
+    assert [p.row_id for p in gene.transcripts[0].protein_pieces] == ["id-P1.1:1..10"]
+
+
+@pytest.mark.parametrize(
+    "rows, reason",
+    [
+        (
+            [POLYPROTEIN, piece().replace("ID=id-P1.1:1..10;", "")],
+            "A mature_protein_region_of_CDS row has no ID",
+        ),
+        (
+            [POLYPROTEIN, piece(attributes="product=piece;Note=a,b")],
+            "has more than one Note",
+        ),
+        ([POLYPROTEIN, piece(80, 100)], "isn't inside a row of its CDS"),
+        ([*SPLIT_POLYPROTEIN, piece(40, 50)], "isn't inside a row of its CDS"),
+        ([POLYPROTEIN, piece(strand="-")], "isn't inside a row of its CDS"),
+        ([POLYPROTEIN, piece(seq="NC_2.1")], "isn't inside a row of its CDS"),
+        # A row that names nothing is skipped, but only where it belongs.
+        ([POLYPROTEIN, piece(80, 100, attributes="gbkey=Prot")], "isn't inside"),
+        (
+            [CDS_A, piece()],
+            "Transcript rna-A's CDS has protein pieces but names no protein",
+        ),
+        (
+            [GENE_CDS_A, piece()],
+            "CDS cds-A's CDS has protein pieces but names no protein",
+        ),
+    ]
+    + [
+        (
+            [
+                POLYPROTEIN,
+                piece(1, 30, attributes=first),
+                piece(31, 60, attributes=second),
+            ],
+            "Protein piece id-P1.1:1..10's rows disagree",
+        )
+        for first, second in [
+            ("protein_id=P2.1", "protein_id=P3.1"),
+            ("product=piece", "product=other"),
+            ("product=piece;Note=a", "product=piece"),
+            # A row that names nothing, after a row of the piece or before one.
+            ("product=piece", "gbkey=Prot"),
+            ("gbkey=Prot", "product=piece"),
+        ]
+    ],
+)
+def test_rejected_protein_pieces(rows, reason):
+    if rows[0] != GENE_CDS_A:
+        rows = [GENE_A, MRNA_A, *rows]
+    else:
+        rows = [GENE_A, *rows]
+    with pytest.raises(ValueError, match=reason):
+        read_ncbi_gff3(rows)
+
+
+def test_a_piece_s_rows_make_one_piece_from_the_least_start_to_the_greatest_end():
+    # In either order: the whole piece runs from the least start to the
+    # greatest end.
+    rows = [GENE_A, MRNA_A, POLYPROTEIN, piece(30, 60), piece(1, 30)]
+    [gene] = read_ncbi_gff3(rows).genes
+    [whole] = gene.transcripts[0].protein_pieces
+    assert whole.location == Location("NC_1.1", 1, 60, "+")

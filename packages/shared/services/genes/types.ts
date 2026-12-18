@@ -26,12 +26,28 @@ export interface GeneOrganism {
   taxonomyId: string;
 }
 
+/**
+ * A protein cut from a longer one, as some viruses make them.
+ */
+export interface GeneProteinPiece {
+  // Its GFF3 row ID, unique among the pieces of one protein.
+  gff3RowId: string;
+  location: GeneLocation;
+  // NCBI's note on the piece, as written.
+  note: string | null;
+  // At least one of product and proteinAccession is set.
+  product: string | null;
+  proteinAccession: string | null;
+}
+
 export interface GeneTranscript {
   // The transcript's GFF3 row ID: unique within the gene, and set even when
   // transcriptId isn't.
   gff3RowId: string;
   location: GeneLocation;
   proteinAccession: string | null;
+  // The proteins cut from its protein, by start.
+  proteinPieces: GeneProteinPiece[];
   // The CDS's product: the protein's name.
   proteinProduct: string | null;
   // Null when the annotation gives none, as for tRNAs and pseudogene
@@ -49,6 +65,8 @@ export interface GeneCodingSequence {
   gff3RowId: string;
   // Null when the annotation names none, as for some pseudogenes.
   proteinAccession: string | null;
+  // The proteins cut from its protein, by start.
+  proteinPieces: GeneProteinPiece[];
   proteinProduct: string | null;
 }
 

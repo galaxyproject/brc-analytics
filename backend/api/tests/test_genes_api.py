@@ -82,6 +82,7 @@ def test_gene(gene_client, gene_uid):
                     "end": 1296696,
                     "strand": "+",
                 },
+                "proteinPieces": [],
             }
         ],
         "codingSequences": [],
@@ -204,7 +205,7 @@ FROM gene, (VALUES
 WHERE gene_uid = '{uid}';
 INSERT INTO annotation_set_version
 SELECT * REPLACE ('older' AS asv_id, 0 AS version, false AS latest)
-FROM annotation_set_version;
+FROM annotation_set_version WHERE assembly_accession = 'GCF_000002765.6';
 INSERT INTO gene
 SELECT * REPLACE ('older' AS asv_id, false AS latest)
 FROM gene WHERE gene_uid = '{uid}';
@@ -232,13 +233,95 @@ def test_coding_sequences_are_the_gene_s_own_in_accession_order(
             "gff3RowId": "cds-A.1",
             "proteinAccession": "A.1",
             "proteinProduct": "protein A",
+            "proteinPieces": [],
         },
         {
             "gff3RowId": "cds-B.1",
             "proteinAccession": "B.1",
             "proteinProduct": "protein B",
+            "proteinPieces": [],
         },
-        {"gff3RowId": "cds-PSEUDO", "proteinAccession": None, "proteinProduct": None},
+        {
+            "gff3RowId": "cds-PSEUDO",
+            "proteinAccession": None,
+            "proteinProduct": None,
+            "proteinPieces": [],
+        },
+    ]
+
+
+def test_each_protein_s_pieces_are_listed_under_it_by_start(gene_client, gene_uid):
+    # SARS-CoV-2's ORF1ab makes two proteins, and NCBI lists the pieces of
+    # each; its polymerase is written as two rows.
+    gene = gene_client.get(f"/api/v1/genes/{gene_uid('GU280_gp01')}").json()["gene"]
+    assert gene["transcripts"] == []
+    longer, shorter = gene["codingSequences"]
+    assert (longer["proteinAccession"], len(longer["proteinPieces"])) == (
+        "YP_009724389.1",
+        15,
+    )
+    assert (shorter["proteinAccession"], len(shorter["proteinPieces"])) == (
+        "YP_009725295.1",
+        11,
+    )
+    for protein in (longer, shorter):
+        starts = [p["location"]["start"] for p in protein["proteinPieces"]]
+        assert starts == sorted(starts)
+    assert longer["proteinPieces"][10] == {
+        "gff3RowId": "id-YP_009724389.1:4393..5324",
+        "proteinAccession": "YP_009725307.1",
+        "product": "RNA-dependent RNA polymerase",
+        "note": "nsp12; NiRAN and RdRp; produced by pp1ab only",
+        "location": {
+            "seqName": "NC_045512.2",
+            "start": 13442,
+            "end": 16236,
+            "strand": "+",
+        },
+    }
+
+
+# Made up: a piece of AMA1's protein, and one in an older annotation set
+# version, which isn't the one the gene is read from.
+TRANSCRIPT_PIECE_SQL = """
+INSERT INTO protein_piece
+SELECT gene_uid, asv_id, 'rna-XM_001347979.2', 'id-1', 'P.1', 'a piece', NULL,
+       'NC_037282.1', 1292966, 1293000, '+', true
+FROM gene WHERE gene_uid = '{uid}';
+INSERT INTO annotation_set_version
+SELECT * REPLACE ('older' AS asv_id, 0 AS version, false AS latest)
+FROM annotation_set_version WHERE assembly_accession = 'GCF_000002765.6';
+INSERT INTO gene
+SELECT * REPLACE ('older' AS asv_id, false AS latest)
+FROM gene WHERE gene_uid = '{uid}';
+INSERT INTO protein_piece VALUES ('{uid}', 'older', 'rna-XM_001347979.2', 'id-OLD',
+    'OLD.1', 'old piece', NULL, 'NC_037282.1', 1292966, 1293000, '+', false);
+"""
+
+
+def test_a_transcript_s_pieces_are_its_own(tmp_path, gene_snapshot_path, gene_uid):
+    uid = gene_uid("PF3D7_1133400")
+    service = altered_snapshot(
+        tmp_path, gene_snapshot_path, TRANSCRIPT_PIECE_SQL.format(uid=uid)
+    )
+    try:
+        response = make_client(service).get(f"/api/v1/genes/{uid}")
+    finally:
+        service.close()
+    [transcript] = response.json()["gene"]["transcripts"]
+    assert transcript["proteinPieces"] == [
+        {
+            "gff3RowId": "id-1",
+            "proteinAccession": "P.1",
+            "product": "a piece",
+            "note": None,
+            "location": {
+                "seqName": "NC_037282.1",
+                "start": 1292966,
+                "end": 1293000,
+                "strand": "+",
+            },
+        }
     ]
 
 
@@ -307,6 +390,7 @@ def test_concurrent_requests(gene_service, gene_uid):
         "DROP TABLE alt_id",
         "ALTER TABLE transcript DROP COLUMN protein_product",
         "DROP TABLE coding_sequence",
+        "DROP TABLE protein_piece",
         "ALTER TABLE coding_dna DROP COLUMN dna",
     ],
 )

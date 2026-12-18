@@ -8,3 +8,6 @@ gene_sources:
   # organism: Cryptosporidium andersoni
   - accession: GCF_001865355.1
     gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/001/865/355/GCF_001865355.1_ASM186535v1/GCF_001865355.1_ASM186535v1_genomic.gff.gz
+  # organism: Betacoronavirus pandemicum (SARS-CoV-2)
+  - accession: GCF_009858895.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/009/858/895/GCF_009858895.2_ASM985889v3/GCF_009858895.2_ASM985889v3_genomic.gff.gz

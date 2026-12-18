@@ -1,1 +1,3 @@
 gene_uid,asv_id,gff3_row_id,protein_accession,protein_product,latest
+a67a7585-3ee8-509e-ad65-b5f831c5d689,ncbi-refseq-GCF_009858895.2-12301fd1,cds-YP_009724389.1,YP_009724389.1,ORF1ab polyprotein,true
+a67a7585-3ee8-509e-ad65-b5f831c5d689,ncbi-refseq-GCF_009858895.2-12301fd1,cds-YP_009725295.1,YP_009725295.1,ORF1a polyprotein,true

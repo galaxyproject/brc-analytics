@@ -64,6 +64,26 @@ CATALOG = [
         "taxonomicLevelStrain": None,
         "ucscBrowserUrl": None,
     },
+    {
+        "accession": "GCF_009858895.2",
+        "isRef": "No",
+        "ncbiTaxonomyId": "2697049",
+        "speciesTaxonomyId": "3418604",
+        "taxonomicLevelIsolate": None,
+        "taxonomicLevelSpecies": "Betacoronavirus pandemicum",
+        "taxonomicLevelStrain": None,
+        "ucscBrowserUrl": None,
+    },
+    {
+        "accession": "GCF_000853345.1",
+        "isRef": "No",
+        "ncbiTaxonomyId": "11978",
+        "speciesTaxonomyId": "3433199",
+        "taxonomicLevelIsolate": None,
+        "taxonomicLevelSpecies": "Vesivirus felis",
+        "taxonomicLevelStrain": "Vesivirus felis strain Urbana",
+        "ucscBrowserUrl": None,
+    },
 ]
 
 
@@ -147,6 +167,7 @@ def test_counts(snapshot):
         "gene": 4,
         "transcript": 5,
         "coding_sequence": 0,
+        "protein_piece": 0,
         "alt_id": 21,
         "search_term": 40,
         "coding_dna": 2,
@@ -387,6 +408,69 @@ def test_a_coding_sequence_s_protein_and_product_find_its_gene(tmp_path, catalog
         ]
 
 
+PIECE_COLUMNS = (
+    "cut_from_row_id, gff3_row_id, protein_accession, product, note, seq_name,"
+    ' start, "end", strand, latest'
+)
+
+
+def test_protein_pieces_are_stored_with_the_protein_they_are_cut_from(
+    tmp_path, catalog
+):
+    with written_case(
+        tmp_path, catalog, "sarscov2_protein_pieces", "GCF_009858895.2"
+    ) as con:
+        assert con.execute(
+            "SELECT cut_from_row_id, count(*) FROM protein_piece"
+            " GROUP BY ALL ORDER BY ALL"
+        ).fetchall() == [("cds-YP_009724389.1", 15), ("cds-YP_009725295.1", 11)]
+        assert con.execute(
+            f"SELECT {PIECE_COLUMNS} FROM protein_piece"
+            " WHERE protein_accession = 'YP_009725307.1'"
+        ).fetchall() == [
+            (
+                "cds-YP_009724389.1",
+                "id-YP_009724389.1:4393..5324",
+                "YP_009725307.1",
+                "RNA-dependent RNA polymerase",
+                "nsp12; NiRAN and RdRp; produced by pp1ab only",
+                "NC_045512.2",
+                13442,
+                16236,
+                "+",
+                True,
+            )
+        ]
+        # A piece finds its gene by its accession and the words of its
+        # product, but not by its note.
+        terms = con.execute(
+            "SELECT term, type, display FROM search_term"
+            " WHERE term IN ('yp_009725307', 'polymerase', 'nsp12')"
+            " ORDER BY term"
+        ).fetchall()
+        assert terms == [
+            ("polymerase", "protein_product", "RNA-dependent RNA polymerase"),
+            ("yp_009725307", "protein_accession", "YP_009725307.1"),
+        ]
+
+
+def test_the_pieces_of_a_transcript_s_protein_are_the_transcript_s(tmp_path, catalog):
+    with written_case(
+        tmp_path, catalog, "feline_calicivirus_protein_pieces", "GCF_000853345.1"
+    ) as con:
+        assert con.execute(
+            "SELECT cut_from_row_id, count(*) FROM protein_piece GROUP BY ALL"
+        ).fetchall() == [("rna-FCVgp1", 8)]
+        # A transcript's pieces find the gene too: p5.6 is NP_783303.1.
+        assert con.execute(
+            "SELECT term, type FROM search_term"
+            " WHERE term IN ('np_783303', 'p5.6') ORDER BY term"
+        ).fetchall() == [
+            ("np_783303", "protein_accession"),
+            ("p5.6", "protein_product"),
+        ]
+
+
 def test_every_protein_of_a_gene_is_stored_and_finds_it(tmp_path, catalog):
     with written_case(
         tmp_path, catalog, "metapneumovirus_two_proteins", "GCF_002815375.1"
@@ -447,6 +531,7 @@ def test_tables_declare_their_keys(snapshot):
         "gene",
         "transcript",
         "coding_sequence",
+        "protein_piece",
         "coding_dna",
         "alt_id",
     }
@@ -456,6 +541,7 @@ def test_tables_declare_their_keys(snapshot):
         "gene",
         "transcript",
         "coding_sequence",
+        "protein_piece",
         "coding_dna",
         "alt_id",
         "search_term",
