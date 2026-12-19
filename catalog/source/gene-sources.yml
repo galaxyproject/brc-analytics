@@ -11,3 +11,591 @@ gene_sources:
   # organism: Betacoronavirus pandemicum (SARS-CoV-2)
   - accession: GCF_009858895.2
     gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/009/858/895/GCF_009858895.2_ASM985889v3/GCF_009858895.2_ASM985889v3_genomic.gff.gz
+  # organism: Orthoflavivirus zikaense strain MR 766
+  - accession: GCF_000882815.3
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/882/815/GCF_000882815.3_ViralProj36615/GCF_000882815.3_ViralProj36615_genomic.gff.gz
+  # organism: Enterovirus betacoxsackie
+  - accession: GCF_002816685.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/816/685/GCF_002816685.1_ASM281668v1/GCF_002816685.1_ASM281668v1_genomic.gff.gz
+  # organism: Anelloviridae sp.
+  - accession: GCF_004286375.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/004/286/375/GCF_004286375.1_ASM428637v1/GCF_004286375.1_ASM428637v1_genomic.gff.gz
+  # organism: Dependoparvovirus primate1
+  - accession: GCF_000846525.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/846/525/GCF_000846525.1_ViralProj14455/GCF_000846525.1_ViralProj14455_genomic.gff.gz
+  # organism: Betatorquevirus homini7
+  - accession: GCF_000888255.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/888/255/GCF_000888255.1_ViralProj48163/GCF_000888255.1_ViralProj48163_genomic.gff.gz
+  # organism: Betatorquevirus homini16
+  - accession: GCF_000929855.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/929/855/GCF_000929855.1_ViralProj268591/GCF_000929855.1_ViralProj268591_genomic.gff.gz
+  # organism: Minovirus pimephalis
+  - accession: GCF_002285005.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/285/005/GCF_002285005.1_ViralProj400925/GCF_002285005.1_ViralProj400925_genomic.gff.gz
+  # organism: Cyclovirus homa
+  - accession: GCF_002820145.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/820/145/GCF_002820145.1_ASM282014v1/GCF_002820145.1_ASM282014v1_genomic.gff.gz
+  # organism: Porprismacovirus humas3
+  - accession: GCF_003963575.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/003/963/575/GCF_003963575.1_ASM396357v1/GCF_003963575.1_ASM396357v1_genomic.gff.gz
+  # organism: Human PoSCV5-like circular virus
+  - accession: GCF_013087445.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/013/087/445/GCF_013087445.1_ASM1308744v1/GCF_013087445.1_ASM1308744v1_genomic.gff.gz
+  # organism: Vesivirus exanthema
+  - accession: GCF_000852525.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/852/525/GCF_000852525.1_ViralProj14874/GCF_000852525.1_ViralProj14874_genomic.gff.gz
+  # organism: Rabbit vesivirus
+  - accession: GCF_000867805.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/867/805/GCF_000867805.1_ViralProj18289/GCF_000867805.1_ViralProj18289_genomic.gff.gz
+  # organism: Betatorquevirus homini5
+  - accession: GCF_000888975.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/888/975/GCF_000888975.1_ViralProj48177/GCF_000888975.1_ViralProj48177_genomic.gff.gz
+  # organism: Gyrovirus homsa4 strain Tu243
+  - accession: GCF_000913875.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/913/875/GCF_000913875.1_ViralProj227356/GCF_000913875.1_ViralProj227356_genomic.gff.gz
+  # organism: Gemykibivirus humas5
+  - accession: GCF_001679875.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/001/679/875/GCF_001679875.1_ViralProj327665/GCF_001679875.1_ViralProj327665_genomic.gff.gz
+  # organism: Orthohantavirus thailandense strain Anjozorobe/Em/MDG/2009/ATD49
+  - accession: GCF_002145785.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/145/785/GCF_002145785.1_ViralMultiSegProj386346/GCF_002145785.1_ViralMultiSegProj386346_genomic.gff.gz
+  # organism: Betatorquevirus homini11
+  - accession: GCF_002818465.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/818/465/GCF_002818465.1_ASM281846v1/GCF_002818465.1_ASM281846v1_genomic.gff.gz
+  # organism: Recovirus tulani
+  - accession: GCF_004786795.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/004/786/795/GCF_004786795.1_ASM478679v1/GCF_004786795.1_ASM478679v1_genomic.gff.gz
+  # organism: Betatorquevirus homini36
+  - accession: GCF_018580655.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/018/580/655/GCF_018580655.1_ASM1858065v1/GCF_018580655.1_ASM1858065v1_genomic.gff.gz
+  # organism: Paslahepevirus balayani
+  - accession: GCF_023120075.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/023/120/075/GCF_023120075.1_ASM2312007v1/GCF_023120075.1_ASM2312007v1_genomic.gff.gz
+  # organism: Orthobunyavirus oropoucheense
+  - accession: GCF_000853785.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/853/785/GCF_000853785.1_ViralMultiSegProj14943/GCF_000853785.1_ViralMultiSegProj14943_genomic.gff.gz
+  # organism: Mammarenavirus lujoense
+  - accession: GCF_000885555.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/885/555/GCF_000885555.1_ViralMultiSegProj38405/GCF_000885555.1_ViralMultiSegProj38405_genomic.gff.gz
+  # organism: Bandavirus bhanjanagarense strain ibAr2709
+  - accession: GCF_001019855.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/001/019/855/GCF_001019855.1_ViralMultiSegProj285593/GCF_001019855.1_ViralMultiSegProj285593_genomic.gff.gz
+  # organism: Gammatorquevirus homidi6
+  - accession: GCF_002818605.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/818/605/GCF_002818605.1_ASM281860v1/GCF_002818605.1_ASM281860v1_genomic.gff.gz
+  # organism: Orthobunyavirus encephalitidis strain BFS 283
+  - accession: GCF_003972565.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/003/972/565/GCF_003972565.1_ASM397256v1/GCF_003972565.1_ASM397256v1_genomic.gff.gz
+  # organism: Phlebovirus cocleense strain GML244915
+  - accession: GCF_013086615.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/013/086/615/GCF_013086615.1_ASM1308661v1/GCF_013086615.1_ASM1308661v1_genomic.gff.gz
+  # organism: Deltapolyomavirus septihominis
+  - accession: GCF_000889175.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/889/175/GCF_000889175.1_ViralProj51557/GCF_000889175.1_ViralProj51557_genomic.gff.gz
+  # organism: Human fecal virus Jorvi2
+  - accession: GCF_002219885.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/219/885/GCF_002219885.1_ViralProj394289/GCF_002219885.1_ViralProj394289_genomic.gff.gz
+  # organism: Alphapapillomavirus 8
+  - accession: GCF_000861925.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/861/925/GCF_000861925.1_ViralProj15450/GCF_000861925.1_ViralProj15450_genomic.gff.gz
+  # organism: Human T-lymphotropic virus 4 strain 1863LE
+  - accession: GCF_000882595.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/882/595/GCF_000882595.1_ViralProj33481/GCF_000882595.1_ViralProj33481_genomic.gff.gz
+  # organism: Ledantevirus ledantec strain DakHD763
+  - accession: GCF_002118505.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/118/505/GCF_002118505.1_ViralProj385649/GCF_002118505.1_ViralProj385649_genomic.gff.gz
+  # organism: Respirovirus pneumoniae strain ZHYMgz01
+  - accession: GCF_006298365.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/006/298/365/GCF_006298365.1_ASM629836v1/GCF_006298365.1_ASM629836v1_genomic.gff.gz
+  # organism: Thogotovirus thogotoense strain SiAr 126
+  - accession: GCF_000854245.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/854/245/GCF_000854245.1_ViralMultiSegProj15043/GCF_000854245.1_ViralMultiSegProj15043_genomic.gff.gz
+  # organism: Gammapapillomavirus 9 strain HPV116
+  - accession: GCF_000884175.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/884/175/GCF_000884175.1_ViralProj39691/GCF_000884175.1_ViralProj39691_genomic.gff.gz
+  # organism: Gammapapillomavirus 15
+  - accession: GCF_000898235.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/898/235/GCF_000898235.1_ViralProj167865/GCF_000898235.1_ViralProj167865_genomic.gff.gz
+  # organism: Gammapapillomavirus 18
+  - accession: GCF_002006915.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/006/915/GCF_002006915.1_ViralProj376170/GCF_002006915.1_ViralProj376170_genomic.gff.gz
+  # organism: Macaca mulatta papillomavirus 6
+  - accession: GCF_004134585.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/004/134/585/GCF_004134585.1_ASM413458v1/GCF_004134585.1_ASM413458v1_genomic.gff.gz
+  # organism: Tibrovirus congo
+  - accession: GCF_002815815.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/815/815/GCF_002815815.1_ASM281581v1/GCF_002815815.1_ASM281581v1_genomic.gff.gz
+  # organism: Orbivirus changuinolaense
+  - accession: GCF_000911195.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/911/195/GCF_000911195.1_ViralMultiSegProj226021/GCF_000911195.1_ViralMultiSegProj226021_genomic.gff.gz
+  # organism: Orbivirus alphamitchellense strain AUS1960/01
+  - accession: GCF_002829365.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/829/365/GCF_002829365.1_ASM282936v1/GCF_002829365.1_ASM282936v1_genomic.gff.gz
+  # organism: Paundivirus hollandii
+  - accession: GCF_003443495.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/003/443/495/GCF_003443495.1_ASM344349v1/GCF_003443495.1_ASM344349v1_genomic.gff.gz
+  # organism: Asfivirus haemorrhagiae strain L60
+  - accession: GCF_003032865.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/003/032/865/GCF_003032865.1_ASM303286v1/GCF_003032865.1_ASM303286v1_genomic.gff.gz
+  # organism: Fusarium verticillioides strain BRIP53263
+  - accession: GCA_003317015.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/003/317/015/GCA_003317015.2_ASM331701v2/GCA_003317015.2_ASM331701v2_genomic.gff.gz
+  # organism: Ehrlichia muris strain Wisconsin
+  - accession: GCF_051097115.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/051/097/115/GCF_051097115.1_Emur_Wisc_2.1/GCF_051097115.1_Emur_Wisc_2.1_genomic.gff.gz
+  # organism: Neoehrlichia mikurensis
+  - accession: GCF_024299005.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/024/299/005/GCF_024299005.1_ASM2429900v1/GCF_024299005.1_ASM2429900v1_genomic.gff.gz
+  # organism: Borrelia hermsii strain ML2
+  - accession: GCF_020422925.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/020/422/925/GCF_020422925.2_ASM2042292v2/GCF_020422925.2_ASM2042292v2_genomic.gff.gz
+  # organism: Borreliella burgdorferi Bol26
+  - accession: GCF_000181575.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/181/575/GCF_000181575.2_ASM18157v2/GCF_000181575.2_ASM18157v2_genomic.gff.gz
+  # organism: Rickettsia endosymbiont of Lasioglossum villosulum
+  - accession: GCF_964026455.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/964/026/455/GCF_964026455.1_iyLasVill1.Rickettsia_sp_1.1/GCF_964026455.1_iyLasVill1.Rickettsia_sp_1.1_genomic.gff.gz
+  # organism: Helicobacter pylori 26695
+  - accession: GCF_000307795.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/307/795/GCF_000307795.1_ASM30779v1/GCF_000307795.1_ASM30779v1_genomic.gff.gz
+  # organism: Rickettsia felis strain LSU-Lb
+  - accession: GCF_000804505.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/804/505/GCF_000804505.1_ASM80450v1/GCF_000804505.1_ASM80450v1_genomic.gff.gz
+  # organism: Ordospora colligata
+  - accession: GCA_004325055.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/004/325/055/GCA_004325055.1_Ordospora_FISK_v1/GCA_004325055.1_Ordospora_FISK_v1_genomic.gff.gz
+  # organism: Coxiella burnetii RSA 493
+  - accession: GCF_000007765.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/007/765/GCF_000007765.2_ASM776v2/GCF_000007765.2_ASM776v2_genomic.gff.gz
+  # organism: Encephalitozoon hellem ATCC 50504
+  - accession: GCF_000277815.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/277/815/GCF_000277815.2_ASM27781v3/GCF_000277815.2_ASM27781v3_genomic.gff.gz
+  # organism: Leuconostoc mesenteroides subsp. mesenteroides ATCC 8293
+  - accession: GCF_000014445.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/014/445/GCF_000014445.1_ASM1444v1/GCF_000014445.1_ASM1444v1_genomic.gff.gz
+  # organism: Bergeyella zoohelcum strain NCTC11660
+  - accession: GCF_900445655.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/900/445/655/GCF_900445655.1_51184_H02/GCF_900445655.1_51184_H02_genomic.gff.gz
+  # organism: Neisseria meningitidis strain PartJ-Nmeningitidis-RM8376
+  - accession: GCF_022869645.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/022/869/645/GCF_022869645.1_ASM2286964v1/GCF_022869645.1_ASM2286964v1_genomic.gff.gz
+  # organism: Neisseria gonorrhoeae strain WHO_X_2024
+  - accession: GCF_040368535.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/040/368/535/GCF_040368535.1_WHO_X_2024/GCF_040368535.1_WHO_X_2024_genomic.gff.gz
+  # organism: Neisseria gonorrhoeae strain WHO_I_2024
+  - accession: GCF_040404325.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/040/404/325/GCF_040404325.1_WHO_I_2024/GCF_040404325.1_WHO_I_2024_genomic.gff.gz
+  # organism: Nematocida displodere strain JUm2807
+  - accession: GCF_001642395.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/001/642/395/GCF_001642395.1_ASM164239v1/GCF_001642395.1_ASM164239v1_genomic.gff.gz
+  # organism: Neisseria gonorrhoeae strain WHO_V_2024
+  - accession: GCF_040369685.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/040/369/685/GCF_040369685.1_WHO_V_2024/GCF_040369685.1_WHO_V_2024_genomic.gff.gz
+  # organism: Nematocida major strain JUm2507
+  - accession: GCF_021653875.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/021/653/875/GCF_021653875.1_ASM2165387v1/GCF_021653875.1_ASM2165387v1_genomic.gff.gz
+  # organism: Nematocida parisii strain LUAm13
+  - accession: GCA_024243855.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/024/243/855/GCA_024243855.1_npar_LUAm13/GCA_024243855.1_npar_LUAm13_genomic.gff.gz
+  # organism: Hepatospora eriocheir strain GB1
+  - accession: GCA_002087885.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/002/087/885/GCA_002087885.1_ASM208788v1/GCA_002087885.1_ASM208788v1_genomic.gff.gz
+  # organism: Clostridium tetani E88
+  - accession: GCF_000007625.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/007/625/GCF_000007625.1_ASM762v1/GCF_000007625.1_ASM762v1_genomic.gff.gz
+  # organism: Geobacillus stearothermophilus strain LuGst23
+  - accession: GCF_030339115.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/030/339/115/GCF_030339115.1_ASM3033911v1/GCF_030339115.1_ASM3033911v1_genomic.gff.gz
+  # organism: Brucella canis ATCC 23365
+  - accession: GCF_000018525.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/018/525/GCF_000018525.1_ASM1852v1/GCF_000018525.1_ASM1852v1_genomic.gff.gz
+  # organism: Actinomyces israelii strain F0345
+  - accession: GCF_030253495.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/030/253/495/GCF_030253495.1_ASM3025349v1/GCF_030253495.1_ASM3025349v1_genomic.gff.gz
+  # organism: Babesia ovis
+  - accession: GCA_023705535.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/023/705/535/GCA_023705535.2_Bovis.genome.20180530v2/GCA_023705535.2_Bovis.genome.20180530v2_genomic.gff.gz
+  # organism: Leptospira semungkisensis strain SSS9
+  - accession: GCF_004770055.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/004/770/055/GCF_004770055.1_ASM477005v1/GCF_004770055.1_ASM477005v1_genomic.gff.gz
+  # organism: Pneumocystis murina B123
+  - accession: GCF_000349005.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/349/005/GCF_000349005.2_Pneumo_murina_B123_V4/GCF_000349005.2_Pneumo_murina_B123_V4_genomic.gff.gz
+  # organism: Vibrio cholerae IEC224
+  - accession: GCF_000250855.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/250/855/GCF_000250855.1_ASM25085v1/GCF_000250855.1_ASM25085v1_genomic.gff.gz
+  # organism: Leptospira congkakensis strain 201702421
+  - accession: GCF_004770265.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/004/770/265/GCF_004770265.1_ASM477026v1/GCF_004770265.1_ASM477026v1_genomic.gff.gz
+  # organism: Leptospira ognonensis strain 201702476
+  - accession: GCF_004770745.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/004/770/745/GCF_004770745.1_ASM477074v1/GCF_004770745.1_ASM477074v1_genomic.gff.gz
+  # organism: Leptospira cinconiae strain WS58.C1
+  - accession: GCF_040833995.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/040/833/995/GCF_040833995.1_ASM4083399v1/GCF_040833995.1_ASM4083399v1_genomic.gff.gz
+  # organism: Leptospira jelokensis strain 201702419
+  - accession: GCF_004769775.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/004/769/775/GCF_004769775.1_ASM476977v1/GCF_004769775.1_ASM476977v1_genomic.gff.gz
+  # organism: Leptospira licerasiae ATCC BAA-1110
+  - accession: GCF_000526875.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/526/875/GCF_000526875.1_ASM52687v1/GCF_000526875.1_ASM52687v1_genomic.gff.gz
+  # organism: Leptospira alexanderi serovar Manhao 3 str. L 60
+  - accession: GCF_000243815.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/243/815/GCF_000243815.2_gls454062v02/GCF_000243815.2_gls454062v02_genomic.gff.gz
+  # organism: Leptospira abararensis strain 201903074
+  - accession: GCF_016918735.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/016/918/735/GCF_016918735.1_ASM1691873v1/GCF_016918735.1_ASM1691873v1_genomic.gff.gz
+  # organism: Theileria orientalis strain Shintoku
+  - accession: GCF_000740895.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/740/895/GCF_000740895.1_ASM74089v1/GCF_000740895.1_ASM74089v1_genomic.gff.gz
+  # organism: Leptospira yasudae strain F1
+  - accession: GCF_003545925.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/003/545/925/GCF_003545925.1_ASM354592v1/GCF_003545925.1_ASM354592v1_genomic.gff.gz
+  # organism: Hamiltosporidium tvaerminnensis
+  - accession: GCA_004325045.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/004/325/045/GCA_004325045.1_FIOER33_v1/GCA_004325045.1_FIOER33_v1_genomic.gff.gz
+  # organism: Aeromonas hydrophila subsp. hydrophila ATCC 7966
+  - accession: GCF_000014805.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/014/805/GCF_000014805.1_ASM1480v1/GCF_000014805.1_ASM1480v1_genomic.gff.gz
+  # organism: Vibrio fluvialis strain ATCC 33809
+  - accession: GCF_001558415.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/001/558/415/GCF_001558415.2_ASM155841v2/GCF_001558415.2_ASM155841v2_genomic.gff.gz
+  # organism: Leptospira ainazelensis strain 201903071
+  - accession: GCF_016918785.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/016/918/785/GCF_016918785.1_ASM1691878v1/GCF_016918785.1_ASM1691878v1_genomic.gff.gz
+  # organism: Vibrio furnissii strain FDAARGOS_777
+  - accession: GCF_006364355.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/006/364/355/GCF_006364355.1_ASM636435v1/GCF_006364355.1_ASM636435v1_genomic.gff.gz
+  # organism: Enterobacter chinensis strain 170198
+  - accession: GCF_034008295.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/034/008/295/GCF_034008295.1_ASM3400829v1/GCF_034008295.1_ASM3400829v1_genomic.gff.gz
+  # organism: Enterobacter soli strain LF7a
+  - accession: GCF_000224675.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/224/675/GCF_000224675.1_ASM22467v1/GCF_000224675.1_ASM22467v1_genomic.gff.gz
+  # organism: Nakaseomyces glabratus strain ML72254
+  - accession: GCA_024195175.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/024/195/175/GCA_024195175.2_BUUCAGL_2022/GCA_024195175.2_BUUCAGL_2022_genomic.gff.gz
+  # organism: Shigella sonnei strain ATCC 29930
+  - accession: GCF_002950395.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/002/950/395/GCF_002950395.1_ASM295039v1/GCF_002950395.1_ASM295039v1_genomic.gff.gz
+  # organism: Sphingobacterium multivorum strain FDAARGOS_1203
+  - accession: GCF_016894225.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/016/894/225/GCF_016894225.1_ASM1689422v1/GCF_016894225.1_ASM1689422v1_genomic.gff.gz
+  # organism: Plasmodium berghei strain K173
+  - accession: GCA_900044335.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/900/044/335/GCA_900044335.1_PbK173/GCA_900044335.1_PbK173_genomic.gff.gz
+  # organism: Nakaseomyces glabratus strain BG2
+  - accession: GCA_014217725.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/014/217/725/GCA_014217725.1_ASM1421772v1/GCA_014217725.1_ASM1421772v1_genomic.gff.gz
+  # organism: Porospora cf. gigantea A
+  - accession: GCF_019968955.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/019/968/955/GCF_019968955.1_MNHN_PgigA_v1/GCF_019968955.1_MNHN_PgigA_v1_genomic.gff.gz
+  # organism: Nakaseomyces glabratus strain CAS08-0016
+  - accession: GCA_020797205.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/020/797/205/GCA_020797205.1_ASM2079720v1/GCA_020797205.1_ASM2079720v1_genomic.gff.gz
+  # organism: Nakaseomyces glabratus strain BG2
+  - accession: GCA_041121415.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/041/121/415/GCA_041121415.1_ASM4112141v1/GCA_041121415.1_ASM4112141v1_genomic.gff.gz
+  # organism: Klebsiella variicola 342
+  - accession: GCF_048819275.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/048/819/275/GCF_048819275.1_ASM4881927v1/GCF_048819275.1_ASM4881927v1_genomic.gff.gz
+  # organism: Lodderomyces parapsilosis strain USM026
+  - accession: GCA_016735825.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/016/735/825/GCA_016735825.1_ASM1673582v1/GCA_016735825.1_ASM1673582v1_genomic.gff.gz
+  # organism: Candida albicans WO-1
+  - accession: GCA_000149445.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/149/445/GCA_000149445.2_ASM14944v2/GCA_000149445.2_ASM14944v2_genomic.gff.gz
+  # organism: Meyerozyma guilliermondii ATCC 6260
+  - accession: GCF_000149425.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/149/425/GCF_000149425.1_ASM14942v1/GCF_000149425.1_ASM14942v1_genomic.gff.gz
+  # organism: Candida albicans SC5314
+  - accession: GCF_000182965.3
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/182/965/GCF_000182965.3_ASM18296v3/GCF_000182965.3_ASM18296v3_genomic.gff.gz
+  # organism: Candida albicans Ca529L
+  - accession: GCA_000691765.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/691/765/GCA_000691765.2_Cand_albi_Ca529L_V1/GCA_000691765.2_Cand_albi_Ca529L_V1_genomic.gff.gz
+  # organism: Candida albicans P37039
+  - accession: GCA_000784515.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/784/515/GCA_000784515.1_Cand_albi_P37039_V1/GCA_000784515.1_Cand_albi_P37039_V1_genomic.gff.gz
+  # organism: Candida albicans P78042
+  - accession: GCA_000784615.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/784/615/GCA_000784615.1_Cand_albi_P78042_V1/GCA_000784615.1_Cand_albi_P78042_V1_genomic.gff.gz
+  # organism: Gregarina niphandrodes
+  - accession: GCF_000223845.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/223/845/GCF_000223845.1_GNI3/GCF_000223845.1_GNI3_genomic.gff.gz
+  # organism: Plasmodium malariae
+  - accession: GCA_900088575.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/900/088/575/GCA_900088575.1_Pmal/GCA_900088575.1_Pmal_genomic.gff.gz
+  # organism: Golovinomyces cichoracearum
+  - accession: GCA_003611235.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/003/611/235/GCA_003611235.1_ASM361123v1/GCA_003611235.1_ASM361123v1_genomic.gff.gz
+  # organism: Cryptococcus tetragattii IND107
+  - accession: GCF_000835755.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/835/755/GCF_000835755.1_ASM83575v2/GCF_000835755.1_ASM83575v2_genomic.gff.gz
+  # organism: Cryptococcus gattii EJB2
+  - accession: GCA_000835745.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/835/745/GCA_000835745.1_Cryp_gatt_EJB2_V1/GCA_000835745.1_Cryp_gatt_EJB2_V1_genomic.gff.gz
+  # organism: Cryptococcus neoformans c45
+  - accession: GCA_002215855.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/002/215/855/GCA_002215855.1_Cryp_neof_C45_V1/GCA_002215855.1_Cryp_neof_C45_V1_genomic.gff.gz
+  # organism: Cryptococcus neoformans C23
+  - accession: GCA_002215825.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/002/215/825/GCA_002215825.1_Cryp_neof_C23_V1/GCA_002215825.1_Cryp_neof_C23_V1_genomic.gff.gz
+  # organism: Cryptococcus neoformans strain CM20
+  - accession: GCA_002222115.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/002/222/115/GCA_002222115.1_Cryp_neof_grubii_cng5_V1/GCA_002222115.1_Cryp_neof_grubii_cng5_V1_genomic.gff.gz
+  # organism: Cryptococcus neoformans strain V31
+  - accession: GCA_002215745.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/002/215/745/GCA_002215745.1_Cneo_seroA_V31/GCA_002215745.1_Cneo_seroA_V31_genomic.gff.gz
+  # organism: Entamoeba histolytica KU27
+  - accession: GCA_000338855.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/338/855/GCA_000338855.1_EHA_ku27_v1/GCA_000338855.1_EHA_ku27_v1_genomic.gff.gz
+  # organism: Uncinocarpus reesii 1704
+  - accession: GCF_000003515.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/003/515/GCF_000003515.1_ASM351v2/GCF_000003515.1_ASM351v2_genomic.gff.gz
+  # organism: Plasmodium ovale
+  - accession: GCA_900088555.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/900/088/555/GCA_900088555.1_Poc1/GCA_900088555.1_Poc1_genomic.gff.gz
+  # organism: Onchocerca flexuosa
+  - accession: GCA_002249935.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/002/249/935/GCA_002249935.1_O_flexuosa_1.0.allpaths.pg.lrna/GCA_002249935.1_O_flexuosa_1.0.allpaths.pg.lrna_genomic.gff.gz
+  # organism: Coccidioides posadasii str. Silveira
+  - accession: GCF_018416015.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/018/416/015/GCF_018416015.2_ASM1841601v2/GCF_018416015.2_ASM1841601v2_genomic.gff.gz
+  # organism: Leishmania panamensis strain MHOM/PA/94/PSC-1
+  - accession: GCA_000755165.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/755/165/GCA_000755165.2_ASM75516v2/GCA_000755165.2_ASM75516v2_genomic.gff.gz
+  # organism: Blastomyces silverae strain UAMH 139
+  - accession: GCA_001014755.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/001/014/755/GCA_001014755.1_ASM101475v1/GCA_001014755.1_ASM101475v1_genomic.gff.gz
+  # organism: Trichophyton equinum CBS 127.97
+  - accession: GCA_000151175.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/151/175/GCA_000151175.1_ASM15117v1/GCA_000151175.1_ASM15117v1_genomic.gff.gz
+  # organism: Entamoeba dispar SAW760
+  - accession: GCF_000209125.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/209/125/GCF_000209125.1_JCVI_EDISG_1.0/GCF_000209125.1_JCVI_EDISG_1.0_genomic.gff.gz
+  # organism: Aspergillus fumigatus strain CNM-CM8714
+  - accession: GCA_012656185.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/012/656/185/GCA_012656185.1_ASM1265618v1/GCA_012656185.1_ASM1265618v1_genomic.gff.gz
+  # organism: Penicillium digitatum Pd1
+  - accession: GCF_000315645.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/315/645/GCF_000315645.1_PdigPd1_v1/GCF_000315645.1_PdigPd1_v1_genomic.gff.gz
+  # organism: Kwoniella bestiolae CBS 10118
+  - accession: GCF_000512585.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/512/585/GCF_000512585.2_ASM51258v3/GCF_000512585.2_ASM51258v3_genomic.gff.gz
+  # organism: Histoplasma capsulatum G186AR
+  - accession: GCF_000150115.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/150/115/GCF_000150115.1_ASM15011v1/GCF_000150115.1_ASM15011v1_genomic.gff.gz
+  # organism: Aspergillus fumigatus strain D-2-47L-2
+  - accession: GCA_020501185.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/020/501/185/GCA_020501185.1_ASM2050118v1/GCA_020501185.1_ASM2050118v1_genomic.gff.gz
+  # organism: Aspergillus fumigatus strain D-2-47L-1
+  - accession: GCA_020498815.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/020/498/815/GCA_020498815.1_ASM2049881v1/GCA_020498815.1_ASM2049881v1_genomic.gff.gz
+  # organism: Histoplasma ohiense strain G217B-UCSF2
+  - accession: GCA_051312685.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/051/312/685/GCA_051312685.1_HcG217B_UCSF2/GCA_051312685.1_HcG217B_UCSF2_genomic.gff.gz
+  # organism: Trichuris trichiura
+  - accession: GCA_000613005.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/613/005/GCA_000613005.1_TTRE2.1/GCA_000613005.1_TTRE2.1_genomic.gff.gz
+  # organism: Rhizopus microsporus strain GL28
+  - accession: GCA_011763565.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/011/763/565/GCA_011763565.1_ASM1176356v1/GCA_011763565.1_ASM1176356v1_genomic.gff.gz
+  # organism: Trichuris suis
+  - accession: GCA_000797535.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/797/535/GCA_000797535.1_T_suis_1.0.allpaths/GCA_000797535.1_T_suis_1.0.allpaths_genomic.gff.gz
+  # organism: Echinococcus granulosus
+  - accession: GCA_021556725.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/021/556/725/GCA_021556725.1_ASM2155672v1/GCA_021556725.1_ASM2155672v1_genomic.gff.gz
+  # organism: Aspergillus fumigatus strain 47-4
+  - accession: GCA_040142865.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/040/142/865/GCA_040142865.1_UCR_Afum_47-4_1.0/GCA_040142865.1_UCR_Afum_47-4_1.0_genomic.gff.gz
+  # organism: Toxoplasma gondii TgCatPRC2
+  - accession: GCA_000256725.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/256/725/GCA_000256725.2_TGCATPRC2_v2/GCA_000256725.2_TGCATPRC2_v2_genomic.gff.gz
+  # organism: Angiostrongylus cantonensis
+  - accession: GCA_009735665.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/009/735/665/GCA_009735665.1_ACgenome_NGS_v2/GCA_009735665.1_ACgenome_NGS_v2_genomic.gff.gz
+  # organism: Neurospora tetrasperma FGSC 2508
+  - accession: GCF_000213175.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/213/175/GCF_000213175.1_v2.0/GCF_000213175.1_v2.0_genomic.gff.gz
+  # organism: Aspergillus nidulans FGSC A4
+  - accession: GCF_000011425.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/011/425/GCF_000011425.1_ASM1142v1/GCF_000011425.1_ASM1142v1_genomic.gff.gz
+  # organism: Rhizoclosmatium hyalinum strain JEL0917
+  - accession: GCA_027596175.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/027/596/175/GCA_027596175.1_ASM2759617v1/GCA_027596175.1_ASM2759617v1_genomic.gff.gz
+  # organism: Aspergillus niger strain CBS 147346
+  - accession: GCA_023137835.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/023/137/835/GCA_023137835.1_ASM2313783v1/GCA_023137835.1_ASM2313783v1_genomic.gff.gz
+  # organism: Penicillium expansum strain d1
+  - accession: GCA_000769735.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/769/735/GCA_000769735.1_ASM76973v1/GCA_000769735.1_ASM76973v1_genomic.gff.gz
+  # organism: Aspergillus niger strain CBS 147371
+  - accession: GCA_023134235.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/023/134/235/GCA_023134235.1_ASM2313423v1/GCA_023134235.1_ASM2313423v1_genomic.gff.gz
+  # organism: Aspergillus tubingensis strain IFM 57143
+  - accession: GCA_027923665.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/027/923/665/GCA_027923665.1_AtubIFM57143_1.0/GCA_027923665.1_AtubIFM57143_1.0_genomic.gff.gz
+  # organism: Aspergillus glaucus CBS 516.65
+  - accession: GCF_001890805.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/001/890/805/GCF_001890805.1_Aspgl1/GCF_001890805.1_Aspgl1_genomic.gff.gz
+  # organism: Fusarium acuminatum
+  - accession: GCA_038181435.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/038/181/435/GCA_038181435.1_ASM3818143v1/GCA_038181435.1_ASM3818143v1_genomic.gff.gz
+  # organism: Fusarium culmorum strain Class2-1B
+  - accession: GCA_016952355.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/016/952/355/GCA_016952355.1_ASM1695235v1/GCA_016952355.1_ASM1695235v1_genomic.gff.gz
+  # organism: Aspergillus niger strain CBS 769.97
+  - accession: GCA_023137765.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/023/137/765/GCA_023137765.1_ASM2313776v1/GCA_023137765.1_ASM2313776v1_genomic.gff.gz
+  # organism: Aspergillus niger strain CBS 118.52
+  - accession: GCA_023134325.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/023/134/325/GCA_023134325.1_ASM2313432v1/GCA_023134325.1_ASM2313432v1_genomic.gff.gz
+  # organism: Aspergillus ibericus CBS 121593
+  - accession: GCF_003184845.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/003/184/845/GCF_003184845.1_Aspibe1/GCF_003184845.1_Aspibe1_genomic.gff.gz
+  # organism: Anopheles ziemanni
+  - accession: GCF_943734765.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/943/734/765/GCF_943734765.1_idAnoZiCoDA_A2_x.2/GCF_943734765.1_idAnoZiCoDA_A2_x.2_genomic.gff.gz
+  # organism: Aspergillus brasiliensis strain IFM 66951
+  - accession: GCA_027924065.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/027/924/065/GCA_027924065.1_AbraIFM66951_1.0/GCA_027924065.1_AbraIFM66951_1.0_genomic.gff.gz
+  # organism: Aspergillus flavus NRRL3357
+  - accession: GCF_014117465.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/014/117/465/GCF_014117465.1_ASM1411746v1/GCF_014117465.1_ASM1411746v1_genomic.gff.gz
+  # organism: Anopheles funestus
+  - accession: GCF_943734845.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/943/734/845/GCF_943734845.2_idAnoFuneDA-416_04/GCF_943734845.2_idAnoFuneDA-416_04_genomic.gff.gz
+  # organism: Dichomitus squalens LYAD-421 SS1
+  - accession: GCF_000275845.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/275/845/GCF_000275845.1_Dichomitus_squalens_v1.0/GCF_000275845.1_Dichomitus_squalens_v1.0_genomic.gff.gz
+  # organism: Anopheles coluzzii
+  - accession: GCF_943734685.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/943/734/685/GCF_943734685.1_AcolN3/GCF_943734685.1_AcolN3_genomic.gff.gz
+  # organism: Fonsecaea pedrosoi CBS 271.37
+  - accession: GCF_000835455.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/835/455/GCF_000835455.1_Fons_pedr_CBS_271_37_V1/GCF_000835455.1_Fons_pedr_CBS_271_37_V1_genomic.gff.gz
+  # organism: Trametes coccinea BRFM310
+  - accession: GCA_002092935.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/002/092/935/GCA_002092935.1_Pycco1/GCA_002092935.1_Pycco1_genomic.gff.gz
+  # organism: Aspergillus flavus strain CA14
+  - accession: GCA_003709025.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/003/709/025/GCA_003709025.1_ASM370902v1/GCA_003709025.1_ASM370902v1_genomic.gff.gz
+  # organism: Fusarium sambucinum
+  - accession: GCA_050947815.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/050/947/815/GCA_050947815.1_OSU_Fsam_2.1/GCA_050947815.1_OSU_Fsam_2.1_genomic.gff.gz
+  # organism: Exophiala aquamarina CBS 119918
+  - accession: GCF_000709125.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/709/125/GCF_000709125.1_Exop_aqua_CBS_119918_V1/GCF_000709125.1_Exop_aqua_CBS_119918_V1_genomic.gff.gz
+  # organism: Fusarium graminearum strain MDC_Fg13
+  - accession: GCA_901446245.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/901/446/245/GCA_901446245.1_MDC_Fg13/GCA_901446245.1_MDC_Fg13_genomic.gff.gz
+  # organism: Schizophyllum commune strain 227.2
+  - accession: GCA_041438035.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/041/438/035/GCA_041438035.1_Schco2272_1/GCA_041438035.1_Schco2272_1_genomic.gff.gz
+  # organism: Schizophyllum commune strain 225.1
+  - accession: GCA_041438045.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/041/438/045/GCA_041438045.1_Schco2251_1/GCA_041438045.1_Schco2251_1_genomic.gff.gz
+  # organism: Fusarium musae strain F31
+  - accession: GCF_019915245.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/019/915/245/GCF_019915245.1_ASM1991524v1/GCF_019915245.1_ASM1991524v1_genomic.gff.gz
+  # organism: Schizophyllum commune Loenen D
+  - accession: GCA_023508725.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/023/508/725/GCA_023508725.1_Schco_LoeD_1/GCA_023508725.1_Schco_LoeD_1_genomic.gff.gz
+  # organism: Trypanosoma cruzi strain Berenice
+  - accession: GCA_013358655.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/013/358/655/GCA_013358655.1_ASM1335865v1/GCA_013358655.1_ASM1335865v1_genomic.gff.gz
+  # organism: Fusarium acutatum strain NRRL 13308
+  - accession: GCA_012932015.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/012/932/015/GCA_012932015.1_ASM1293201v1/GCA_012932015.1_ASM1293201v1_genomic.gff.gz
+  # organism: Rhizopus delemar strain GL23
+  - accession: GCA_011763735.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/011/763/735/GCA_011763735.1_ASM1176373v1/GCA_011763735.1_ASM1176373v1_genomic.gff.gz
+  # organism: Rhizopus delemar strain GL12
+  - accession: GCA_011763715.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/011/763/715/GCA_011763715.1_ASM1176371v1/GCA_011763715.1_ASM1176371v1_genomic.gff.gz
+  # organism: Fusarium oxysporum strain 09-002
+  - accession: GCA_024865645.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/024/865/645/GCA_024865645.1_FO09_002/GCA_024865645.1_FO09_002_genomic.gff.gz
+  # organism: Fusarium torreyae strain CF00136
+  - accession: GCA_027945595.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/027/945/595/GCA_027945595.1_F_torr_CF00136/GCA_027945595.1_F_torr_CF00136_genomic.gff.gz
+  # organism: Leptotrombidium deliense
+  - accession: GCA_003675905.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/003/675/905/GCA_003675905.2_ASM367590v2/GCA_003675905.2_ASM367590v2_genomic.gff.gz
+  # organism: Rhizopus arrhizus strain GL16
+  - accession: GCA_011763775.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/011/763/775/GCA_011763775.1_ASM1176377v1/GCA_011763775.1_ASM1176377v1_genomic.gff.gz
+  # organism: Schizophyllum commune Tattone D
+  - accession: GCA_023508785.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/023/508/785/GCA_023508785.1_Schco_TatD_1/GCA_023508785.1_Schco_TatD_1_genomic.gff.gz
+  # organism: Fusarium oxysporum strain CF00165
+  - accession: GCA_027945335.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/027/945/335/GCA_027945335.1_F_oxy_CF00165/GCA_027945335.1_F_oxy_CF00165_genomic.gff.gz
+  # organism: Ganoderma sinense ZZ0214-1
+  - accession: GCA_002760635.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/002/760/635/GCA_002760635.1_GanSi1.6/GCA_002760635.1_GanSi1.6_genomic.gff.gz
+  # organism: Fusarium mangiferae strain MRC7560
+  - accession: GCF_900044065.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/900/044/065/GCF_900044065.1_Genome_assembly_version_1/GCF_900044065.1_Genome_assembly_version_1_genomic.gff.gz
+  # organism: Onchocerca flexuosa
+  - accession: GCA_900618345.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/900/618/345/GCA_900618345.1_O_flexuosa_Cordoba_0011_upd/GCA_900618345.1_O_flexuosa_Cordoba_0011_upd_genomic.gff.gz
+  # organism: Trichinella spiralis strain ISS 195
+  - accession: GCF_000181795.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/181/795/GCF_000181795.1_Trichinella_spiralis-3.7.1/GCF_000181795.1_Trichinella_spiralis-3.7.1_genomic.gff.gz
+  # organism: Ganoderma leucocontextum strain Dai12418
+  - accession: GCA_022813035.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/022/813/035/GCA_022813035.1_Ganleu1/GCA_022813035.1_Ganleu1_genomic.gff.gz
+  # organism: Rhizopus delemar RA 99-880
+  - accession: GCF_000149305.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/149/305/GCF_000149305.1_RO3/GCF_000149305.1_RO3_genomic.gff.gz
+  # organism: Fusarium decemcellulare strain NRRL 13412
+  - accession: GCA_013266205.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/013/266/205/GCA_013266205.1_ASM1326620v1/GCA_013266205.1_ASM1326620v1_genomic.gff.gz
+  # organism: Necator americanus
+  - accession: GCF_000507365.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/507/365/GCF_000507365.1_N_americanus_v1/GCF_000507365.1_N_americanus_v1_genomic.gff.gz
+  # organism: Rhizopus microsporus
+  - accession: GCA_000825725.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/825/725/GCA_000825725.1_Rmicro_CBS_344.29_Allpaths-LG/GCA_000825725.1_Rmicro_CBS_344.29_Allpaths-LG_genomic.gff.gz
+  # organism: Phytophthora infestans strain 1306
+  - accession: GCA_026225685.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/026/225/685/GCA_026225685.1_Pinf1306_UCR_1/GCA_026225685.1_Pinf1306_UCR_1_genomic.gff.gz
+  # organism: Anisakis simplex
+  - accession: GCA_900617985.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/900/617/985/GCA_900617985.1_A_simplex_0011_upd/GCA_900617985.1_A_simplex_0011_upd_genomic.gff.gz
+  # organism: Rhizopus arrhizus strain GL7
+  - accession: GCA_011952115.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/011/952/115/GCA_011952115.2_ASM1195211v2/GCA_011952115.2_ASM1195211v2_genomic.gff.gz
+  # organism: Dermacentor silvarum
+  - accession: GCF_013339745.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/013/339/745/GCF_013339745.2_BIME_Dsil_1.4/GCF_013339745.2_BIME_Dsil_1.4_genomic.gff.gz
+  # organism: Caenorhabditis brenneri strain CFB2252
+  - accession: GCA_964036135.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/964/036/135/GCA_964036135.1_CAEBRE_CFB2252/GCA_964036135.1_CAEBRE_CFB2252_genomic.gff.gz
+  # organism: Gongylonema pulchrum
+  - accession: GCA_900617915.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/900/617/915/GCA_900617915.1_G_pulchrum_Hokkaido_0011_upd/GCA_900617915.1_G_pulchrum_Hokkaido_0011_upd_genomic.gff.gz
+  # organism: Perkinsus olseni
+  - accession: GCA_013115895.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/013/115/895/GCA_013115895.1_ASM1311589v1/GCA_013115895.1_ASM1311589v1_genomic.gff.gz
+  # organism: Austropuccinia psidii MF-1
+  - accession: GCA_000469055.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/469/055/GCA_000469055.2_ASM46905v2/GCA_000469055.2_ASM46905v2_genomic.gff.gz
+  # organism: Betainfluenzavirus influenzae strain B/Lee/1940
+  - accession: GCF_000820495.2
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/820/495/GCF_000820495.2_ViralMultiSegProj14656/GCF_000820495.2_ViralMultiSegProj14656_genomic.gff.gz
+  # organism: Mammarenavirus juninense strain XJ13
+  - accession: GCF_000856545.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/856/545/GCF_000856545.1_ViralMultiSegProj15028/GCF_000856545.1_ViralMultiSegProj15028_genomic.gff.gz
+  # organism: Alphainfluenzavirus influenzae strain A/New York/392/2004
+  - accession: GCF_000865085.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/865/085/GCF_000865085.1_ViralMultiSegProj15622/GCF_000865085.1_ViralMultiSegProj15622_genomic.gff.gz
+  # organism: St-Valerien swine virus strain AB90
+  - accession: GCF_000883855.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/883/855/GCF_000883855.1_ViralProj38093/GCF_000883855.1_ViralProj38093_genomic.gff.gz
+  # organism: Phlebovirus siciliaense strain Izmir 19
+  - accession: GCF_000891955.1
+    gff3: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/891/955/GCF_000891955.1_ViralMultiSegProj66185/GCF_000891955.1_ViralMultiSegProj66185_genomic.gff.gz
