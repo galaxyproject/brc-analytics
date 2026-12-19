@@ -14,6 +14,7 @@ from catalog_build.genes.ncbi_release import (
     find_release,
     report_release,
 )
+from catalog_build.load import ncbi_api
 
 DATA = Path(__file__).parent / "data"
 # Copied from NCBI: files of an assembly's folder, and the accession and
@@ -270,6 +271,20 @@ def test_an_accession_ncbi_has_no_report_for_fails(p01):
     p01.answer.clear()
     with pytest.raises(ValueError, match="no report for GCA_900093555.2"):
         release_of(p01)
+
+
+def test_a_busy_ncbi_is_asked_again_for_its_report(p01, monkeypatch):
+    answers = iter(
+        [
+            SimpleNamespace(status_code=502, headers={}),
+            SimpleNamespace(
+                status_code=200, raise_for_status=lambda: None, json=lambda: p01.answer
+            ),
+        ]
+    )
+    monkeypatch.setattr(ncbi_release.requests, "post", lambda *a, **k: next(answers))
+    monkeypatch.setattr(ncbi_api.time, "sleep", lambda seconds: None)
+    assert release_of(p01) == P01_RELEASE
 
 
 def test_a_gff3_that_is_not_ncbis_fails(p01):

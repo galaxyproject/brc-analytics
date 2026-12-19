@@ -15,6 +15,7 @@ import requests
 from ..load.ncbi_api import (
     DATASET_REPORT_FILTERS,
     DATASET_REPORT_URL,
+    SERVER_BUSY,
     rate_limit_handler,
 )
 from .check_against_ncbi_gtf import open_source
@@ -113,7 +114,8 @@ def fetch_dataset_report(accession: str) -> Dict[str, Any]:
     """
     body = {"accessions": [accession], "filters": DATASET_REPORT_FILTERS}
     response = rate_limit_handler(
-        lambda: requests.post(DATASET_REPORT_URL, json=body, timeout=120)
+        lambda: requests.post(DATASET_REPORT_URL, json=body, timeout=120),
+        retry_statuses=SERVER_BUSY,
     )
     reports: List[Dict[str, Any]] = response.json().get("reports", [])
     if not reports:
