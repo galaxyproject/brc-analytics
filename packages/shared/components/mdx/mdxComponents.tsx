@@ -1,6 +1,5 @@
-import { Grid } from "@databiosphere/findable-ui/lib/components/common/Grid/grid";
 import { Link } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
-import { AccordionDetails as MAccordionDetails } from "@mui/material";
+import { Box, AccordionDetails as MAccordionDetails } from "@mui/material";
 import { Accordion } from "@repo/shared/components/Accordion/accordion";
 import { AccordionSummary } from "@repo/shared/components/Accordion/components/AccordionSummary/accordionSummary";
 import {
@@ -20,7 +19,7 @@ export const sharedMDXComponents: MDXComponents = {
   Accordion,
   AccordionDetails: MAccordionDetails,
   AccordionSummary,
-  Grid,
+  Box,
   Section,
   SectionContent,
   SectionHeadline,

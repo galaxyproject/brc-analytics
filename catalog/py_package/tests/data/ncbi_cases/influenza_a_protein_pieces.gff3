@@ -1,0 +1,11 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ViralMultiSegProj15521
+#!genome-build-accession NCBI_Assembly:GCF_000865725.1
+# Rows copied verbatim from GCF_000865725.1_ViralMultiSegProj15521_genomic.gff.gz
+NC_002017.1	RefSeq	gene	33	1733	.	+	.	ID=gene-FLUAVs4gp1;Dbxref=GeneID:956529;Name=HA;gbkey=Gene;gene=HA;gene_biotype=protein_coding;locus_tag=FLUAVs4gp1
+NC_002017.1	RefSeq	CDS	33	1733	.	+	0	ID=cds-NP_040980.1;Parent=gene-FLUAVs4gp1;Dbxref=GOA:P03452,UniProtKB/Swiss-Prot:P03452,GenBank:NP_040980.1,GeneID:956529;Name=NP_040980.1;gbkey=CDS;gene=HA;locus_tag=FLUAVs4gp1;product=haemagglutinin;protein_id=NP_040980.1
+NC_002017.1	RefSeq	signal_peptide_region_of_CDS	33	83	.	+	.	ID=id-NP_040980.1:1..17;Parent=cds-NP_040980.1;gbkey=Prot
+NC_002017.1	RefSeq	mature_protein_region_of_CDS	84	1064	.	+	.	ID=id-NP_040980.1:18..344;Parent=cds-NP_040980.1;gbkey=Prot;product=HA1;protein_id=YP_163735.1
+NC_002017.1	RefSeq	mature_protein_region_of_CDS	1065	1730	.	+	.	ID=id-NP_040980.1:345..566;Parent=cds-NP_040980.1;gbkey=Prot;product=HA2;protein_id=YP_163736.1

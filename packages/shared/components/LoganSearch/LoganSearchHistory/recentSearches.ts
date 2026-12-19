@@ -5,7 +5,8 @@ export interface RecentSearch {
   // as. Null for a query pasted without a header.
   queryName: string | null;
   // The query as submitted, in FASTA form, so the search can be edited and
-  // run again. Absent on entries stored before it was kept.
+  // run again. Absent for a gene's search, and on entries stored before it was
+  // kept.
   sequence?: string;
   // ISO 8601.
   submittedAt: string;

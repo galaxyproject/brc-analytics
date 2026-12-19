@@ -20,7 +20,7 @@ export function LaunchesSection({ resource }: Props): JSX.Element {
     <AccountSection
       count={items.length}
       emptyState={
-        <Typography color="text.secondary" variant="body2">
+        <Typography color="textSecondary" variant="body2">
           Workflows you send to Galaxy are listed here so you can find your way
           back to them.
         </Typography>

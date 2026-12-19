@@ -3,6 +3,7 @@ import {
   ANCHOR_TARGET,
   REL_ATTRIBUTE,
 } from "@databiosphere/findable-ui/lib/components/Links/common/entities";
+import { StatusChip } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/statusChip";
 import { BUTTON_PRESETS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/presets";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { replaceParameters } from "@databiosphere/findable-ui/lib/utils/replaceParameters";
@@ -10,13 +11,12 @@ import {
   Button,
   CardActions,
   CardContent,
-  Chip,
   Link as MLink,
   Stack,
   Typography,
 } from "@mui/material";
 import { TruncatedText } from "@repo/shared/components/TruncatedText/truncatedText";
-import { CHIP_PROPS } from "@repo/shared/components/workflow/WorkflowCategory/constants";
+import { CHIP_PROPS as COMPONENT_CHIP_PROPS } from "@repo/shared/components/workflow/WorkflowCategory/constants";
 import { ROUTES } from "@repo/shared/routes/constants";
 import Link from "next/link";
 import { type JSX } from "react";
@@ -67,7 +67,7 @@ export const Card = ({ row }: Props): JSX.Element => {
       </CardContent>
       <CardActions>
         {row.original.disabled ? (
-          <Chip {...CHIP_PROPS} />
+          <StatusChip {...COMPONENT_CHIP_PROPS} />
         ) : (
           <Button
             {...BUTTON_PRESETS.PRIMARY_CONTAINED}

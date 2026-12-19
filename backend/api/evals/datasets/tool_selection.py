@@ -131,6 +131,6 @@ def build(
                 evaluators=evaluators,
             )
         )
-    dataset = Dataset(cases=cases)
+    dataset = Dataset(name="tool_selection", cases=cases)
     task = make_assistant_turn_task(deps, entry)
     return dataset, task, ToolCallMatch.__name__

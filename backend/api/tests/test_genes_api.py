@@ -55,6 +55,7 @@ def test_gene(gene_client, gene_uid):
         "name": "AMA1",
         "symbol": "AMA1",
         "biotype": "protein_coding",
+        "frameshiftNote": None,
         "assemblyAccession": "GCF_000002765.6",
         "ucscBrowserUrl": "https://genome.ucsc.edu/h/GCF_000002765.6",
         "organism": {
@@ -81,8 +82,11 @@ def test_gene(gene_client, gene_uid):
                     "end": 1296696,
                     "strand": "+",
                 },
+                "proteinPieces": [],
             }
         ],
+        "codingSequences": [],
+        "codingDnaBases": 1869,
         "aliases": [
             {
                 "value": value,
@@ -144,6 +148,23 @@ def test_assembly_without_a_ucsc_browser(tmp_path, gene_snapshot_path, gene_uid)
     assert response.json()["gene"]["ucscBrowserUrl"] is None
 
 
+def test_a_frameshift_note(tmp_path, gene_snapshot_path, gene_uid):
+    note = "nonfunctional due to frameshift"
+    service = altered_snapshot(
+        tmp_path,
+        gene_snapshot_path,
+        f"UPDATE gene SET frameshift_note = '{note}' WHERE locus_tag = 'PF3D7_0203500'",
+    )
+    try:
+        response = make_client(service).get(
+            f"/api/v1/genes/{gene_uid('PF3D7_0203500')}"
+        )
+    finally:
+        service.close()
+    assert response.status_code == 200
+    assert response.json()["gene"]["frameshiftNote"] == note
+
+
 def test_unknown_gene_is_404(gene_client):
     response = gene_client.get(f"/api/v1/genes/{uuid.uuid4()}")
     assert response.status_code == 404
@@ -170,6 +191,188 @@ def test_transcript_and_protein_products_differ(gene_client, gene_uid):
     assert transcript["proteinProduct"] == "putative ATP-dependent RNA helicase"
 
 
+# AMA1's transcript swapped for three coding sequences, stored out of order,
+# and one that belongs to an older annotation set version.
+CODING_SEQUENCES_SQL = """
+DELETE FROM transcript WHERE gene_uid = '{uid}';
+INSERT INTO coding_sequence
+SELECT gene_uid, asv_id, c.row_id, c.accession, c.product, true
+FROM gene, (VALUES
+    ('cds-PSEUDO', NULL, NULL),
+    ('cds-B.1', 'B.1', 'protein B'),
+    ('cds-A.1', 'A.1', 'protein A')
+) c(row_id, accession, product)
+WHERE gene_uid = '{uid}';
+INSERT INTO annotation_set_version
+SELECT * REPLACE ('older' AS asv_id, 0 AS version, false AS latest)
+FROM annotation_set_version WHERE assembly_accession = 'GCF_000002765.6';
+INSERT INTO gene
+SELECT * REPLACE ('older' AS asv_id, false AS latest)
+FROM gene WHERE gene_uid = '{uid}';
+INSERT INTO coding_sequence
+VALUES ('{uid}', 'older', 'cds-OLD.1', 'OLD.1', 'old protein', false);
+"""
+
+
+def test_coding_sequences_are_the_gene_s_own_in_accession_order(
+    tmp_path, gene_snapshot_path, gene_uid
+):
+    uid = gene_uid("PF3D7_1133400")
+    service = altered_snapshot(
+        tmp_path, gene_snapshot_path, CODING_SEQUENCES_SQL.format(uid=uid)
+    )
+    try:
+        response = make_client(service).get(f"/api/v1/genes/{uid}")
+    finally:
+        service.close()
+    assert response.status_code == 200
+    gene = response.json()["gene"]
+    assert gene["transcripts"] == []
+    assert gene["codingSequences"] == [
+        {
+            "gff3RowId": "cds-A.1",
+            "proteinAccession": "A.1",
+            "proteinProduct": "protein A",
+            "proteinPieces": [],
+        },
+        {
+            "gff3RowId": "cds-B.1",
+            "proteinAccession": "B.1",
+            "proteinProduct": "protein B",
+            "proteinPieces": [],
+        },
+        {
+            "gff3RowId": "cds-PSEUDO",
+            "proteinAccession": None,
+            "proteinProduct": None,
+            "proteinPieces": [],
+        },
+    ]
+
+
+def test_each_protein_s_pieces_are_listed_under_it_by_start(gene_client, gene_uid):
+    # SARS-CoV-2's ORF1ab makes two proteins, and NCBI lists the pieces of
+    # each; its polymerase is written as two rows.
+    gene = gene_client.get(f"/api/v1/genes/{gene_uid('GU280_gp01')}").json()["gene"]
+    assert gene["transcripts"] == []
+    longer, shorter = gene["codingSequences"]
+    assert (longer["proteinAccession"], len(longer["proteinPieces"])) == (
+        "YP_009724389.1",
+        15,
+    )
+    assert (shorter["proteinAccession"], len(shorter["proteinPieces"])) == (
+        "YP_009725295.1",
+        11,
+    )
+    for protein in (longer, shorter):
+        starts = [p["location"]["start"] for p in protein["proteinPieces"]]
+        assert starts == sorted(starts)
+    assert longer["proteinPieces"][10] == {
+        "gff3RowId": "id-YP_009724389.1:4393..5324",
+        "proteinAccession": "YP_009725307.1",
+        "product": "RNA-dependent RNA polymerase",
+        "note": "nsp12; NiRAN and RdRp; produced by pp1ab only",
+        "location": {
+            "seqName": "NC_045512.2",
+            "start": 13442,
+            "end": 16236,
+            "strand": "+",
+        },
+    }
+
+
+# Made up: a piece of AMA1's protein, and one in an older annotation set
+# version, which isn't the one the gene is read from.
+TRANSCRIPT_PIECE_SQL = """
+INSERT INTO protein_piece
+SELECT gene_uid, asv_id, 'rna-XM_001347979.2', 'id-1', 'P.1', 'a piece', NULL,
+       'NC_037282.1', 1292966, 1293000, '+', true
+FROM gene WHERE gene_uid = '{uid}';
+INSERT INTO annotation_set_version
+SELECT * REPLACE ('older' AS asv_id, 0 AS version, false AS latest)
+FROM annotation_set_version WHERE assembly_accession = 'GCF_000002765.6';
+INSERT INTO gene
+SELECT * REPLACE ('older' AS asv_id, false AS latest)
+FROM gene WHERE gene_uid = '{uid}';
+INSERT INTO protein_piece VALUES ('{uid}', 'older', 'rna-XM_001347979.2', 'id-OLD',
+    'OLD.1', 'old piece', NULL, 'NC_037282.1', 1292966, 1293000, '+', false);
+"""
+
+
+def test_a_transcript_s_pieces_are_its_own(tmp_path, gene_snapshot_path, gene_uid):
+    uid = gene_uid("PF3D7_1133400")
+    service = altered_snapshot(
+        tmp_path, gene_snapshot_path, TRANSCRIPT_PIECE_SQL.format(uid=uid)
+    )
+    try:
+        response = make_client(service).get(f"/api/v1/genes/{uid}")
+    finally:
+        service.close()
+    [transcript] = response.json()["gene"]["transcripts"]
+    assert transcript["proteinPieces"] == [
+        {
+            "gff3RowId": "id-1",
+            "proteinAccession": "P.1",
+            "product": "a piece",
+            "note": None,
+            "location": {
+                "seqName": "NC_037282.1",
+                "start": 1292966,
+                "end": 1293000,
+                "strand": "+",
+            },
+        }
+    ]
+
+
+def test_a_gene_with_no_transcripts_or_coding_sequences(
+    tmp_path, gene_snapshot_path, gene_uid
+):
+    uid = gene_uid("PF3D7_1133400")
+    service = altered_snapshot(
+        tmp_path, gene_snapshot_path, f"DELETE FROM transcript WHERE gene_uid = '{uid}'"
+    )
+    try:
+        response = make_client(service).get(f"/api/v1/genes/{uid}")
+    finally:
+        service.close()
+    assert response.status_code == 200
+    gene = response.json()["gene"]
+    assert gene["locusTag"] == "PF3D7_1133400"
+    assert (gene["transcripts"], gene["codingSequences"]) == ([], [])
+
+
+def test_coding_dna(gene_client, gene_service, gene_uid):
+    uid = gene_uid("PF3D7_1133400")
+    header, dna = gene_service.get_coding_dna(uid).splitlines()
+    assert header == ">PF3D7_1133400 longest coding sequence, 1869 bases"
+    gene = gene_client.get(f"/api/v1/genes/{uid}").json()["gene"]
+    assert len(dna) == gene["codingDnaBases"] == 1869
+    assert dna.startswith("ATGAGAAAATTATACTGCGTATTA")
+    assert dna.endswith("TAA")
+
+
+def test_coding_dna_of_a_gene_with_no_locus_tag(tmp_path, gene_snapshot_path, gene_uid):
+    uid = gene_uid("PF3D7_1133400")
+    service = altered_snapshot(
+        tmp_path,
+        gene_snapshot_path,
+        f"UPDATE gene SET locus_tag = NULL WHERE gene_uid = '{uid}'",
+    )
+    assert service.get_coding_dna(uid).startswith(">AMA1 longest")
+
+
+def test_a_gene_without_coding_dna(gene_client, gene_service, gene_uid):
+    uid = gene_uid("PF3D7_0203500")
+    gene = gene_client.get(f"/api/v1/genes/{uid}").json()["gene"]
+    assert gene["codingDnaBases"] is None
+    assert gene_service.get_coding_dna(uid) is None
+
+
+def test_coding_dna_of_an_unknown_gene(gene_service):
+    assert gene_service.get_coding_dna(uuid.uuid4()) is None
+
+
 def test_concurrent_requests(gene_service, gene_uid):
     # Each request makes its own cursor from the shared connection.
     uids = [gene_uid(lt) for lt in ["PF3D7_1133400", "PF3D7_0105400"]] * 50
@@ -186,6 +389,9 @@ def test_concurrent_requests(gene_service, gene_uid):
         "ALTER TABLE snapshot DROP COLUMN search_stop_words",
         "DROP TABLE alt_id",
         "ALTER TABLE transcript DROP COLUMN protein_product",
+        "DROP TABLE coding_sequence",
+        "DROP TABLE protein_piece",
+        "ALTER TABLE coding_dna DROP COLUMN dna",
     ],
 )
 def test_snapshot_of_another_shape_is_unavailable(tmp_path, gene_snapshot_path, change):

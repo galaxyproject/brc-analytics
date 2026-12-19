@@ -4,7 +4,6 @@ import type {
   AnalysisSchema,
   AssistantChatResponse,
   ClearableField,
-  LoganContext,
   SuggestionChip,
 } from "@repo/shared/services/api-client/types";
 import { assistantAPIClient } from "@repo/shared/services/assistant-api-client";
@@ -77,7 +76,6 @@ export const useAssistantChat = ({
   const [suggestions, setSuggestions] = useState<SuggestionChip[]>([]);
   const [isSaved, setIsSaved] = useState(false);
   const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
-  const [logan, setLogan] = useState<LoganContext | null>(null);
   const [loading, setLoading] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,10 +151,6 @@ export const useAssistantChat = ({
     routerRef.current = router;
   });
   const { isAuthenticated, isConfigured, isLoading: isAuthLoading } = useAuth();
-  // Whether the conversation is saved is the account's to say. Read off auth, so
-  // a save, reply or restore that lands after signing out can't put the label
-  // back.
-  const isSignedOut = isConfigured && !isAuthLoading && !isAuthenticated;
   // A question of whitespace is no question: it would neither be asked nor
   // leave the conversation it displaced restorable.
   const question = initialMessage?.trim();
@@ -174,7 +168,6 @@ export const useAssistantChat = ({
     setSuggestions([]);
     setIsSaved(false);
     setHandoffUrl(null);
-    setLogan(null);
     setLoading(false);
     setIsRestoring(false);
     setError(null);
@@ -211,7 +204,6 @@ export const useAssistantChat = ({
           setSchema(restored.schema_state);
           setSuggestions(restored.suggestions);
           setHandoffUrl(restored.handoff_url);
-          setLogan(restored.logan ?? null);
           // Whether this is already on disk is the server's to answer.
           // Inferring it from auth state instead would re-save every signed-in
           // session on every mount just to find out.
@@ -316,7 +308,6 @@ export const useAssistantChat = ({
         setSchema(created.schema_state);
         setSuggestions(created.suggestions);
         setHandoffUrl(created.handoff_url);
-        setLogan(created.logan ?? null);
         // ?sessionId= goes too: it names the conversation this one displaced,
         // and left behind it would be restored over the Logan session.
         stripQueryParam(router, [
@@ -343,7 +334,7 @@ export const useAssistantChat = ({
   // someone who signed in *because* we offered to keep this conversation has
   // not sent a turn since, so nothing has been written and the session dies
   // with its two-hour TTL. Claim and persist it as soon as we know who they
-  // are -- and only let the UI call it saved once that has come back.
+  // are -- and only count it saved once that has come back.
   useEffect(() => {
     if (!isConfigured || isAuthLoading || !isAuthenticated) return;
     // A turn in flight is about to save this itself, and mid-send the
@@ -374,7 +365,7 @@ export const useAssistantChat = ({
         }
       })
       .catch((error: unknown) => {
-        // The label stays off, which is the honest reading. But the latch was
+        // Not saved, so a later turn may still save it. But the latch was
         // set before the request went out, so leaving it set after a failure
         // that a retry could fix means this session is never saved again --
         // and this effect exists for the user who signs in to keep what is on
@@ -501,11 +492,9 @@ export const useAssistantChat = ({
         setSchema(response.schema_state);
         setSuggestions(response.suggestions);
         setHandoffUrl(response.handoff_url);
-        setLogan(response.logan ?? null);
         // Latched, not mirrored: a later turn whose write fails does not
-        // un-save the turns already on disk, and flickering the label would
-        // say something worse than either state on its own. A reply that
-        // moved to another session starts the latch over for it.
+        // un-save the turns already on disk. A reply that moved to another
+        // session starts the latch over for it.
         if (!isSameSession) setIsSaved(response.saved);
         else if (response.saved) setIsSaved(true);
       } catch (err) {
@@ -668,10 +657,8 @@ export const useAssistantChat = ({
       error,
       handoffUrl,
       isRestoring,
-      isSaved: isSaved && !isSignedOut,
       lastSave,
       loading,
-      logan,
       messages,
       savedAnalysisId,
       schema,

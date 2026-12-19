@@ -1,0 +1,18 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ViralProj14877
+#!genome-build-accession NCBI_Assembly:GCF_000853345.1
+# Rows copied verbatim from GCF_000853345.1_ViralProj14877_genomic.gff.gz
+NC_001481.2	RefSeq	gene	1	7683	.	+	.	ID=gene-FCVgp1;Dbxref=GeneID:1502252;Name=FCVgp1;gbkey=Gene;gene_biotype=protein_coding;locus_tag=FCVgp1
+NC_001481.2	RefSeq	mRNA	1	7683	.	+	.	ID=rna-FCVgp1;Parent=gene-FCVgp1;Dbxref=GeneID:1502252;gbkey=mRNA;locus_tag=FCVgp1
+NC_001481.2	RefSeq	exon	1	7683	.	+	.	ID=exon-FCVgp1-1;Parent=rna-FCVgp1;Dbxref=GeneID:1502252;gbkey=mRNA;locus_tag=FCVgp1
+NC_001481.2	RefSeq	CDS	20	5311	.	+	0	ID=cds-NP_783196.1;Parent=rna-FCVgp1;Dbxref=GenBank:NP_783196.1,GeneID:1502252;Name=NP_783196.1;gbkey=CDS;locus_tag=FCVgp1;product=polyprotein;protein_id=NP_783196.1
+NC_001481.2	RefSeq	mature_protein_region_of_CDS	20	157	.	+	.	ID=id-NP_783196.1:1..46;Note=This leader peptide is not conserved%3B the cleavage site was confirmed by direct sequencing;Parent=cds-NP_783196.1;gbkey=Prot;product=p5.6;protein_id=NP_783303.1
+NC_001481.2	RefSeq	mature_protein_region_of_CDS	158	1012	.	+	.	ID=id-NP_783196.1:47..331;Note=counterpart of the RHDV 23-KDa protein of Rabbit hemorrhagic disease virus (RHDV) and the 45-KDa N-terminal protein of Southampton virus (SHV)%3B represents one of the most divergent regions of polyprotein sequence within and between Caliciviridae genera%3B thought to be functionally similar to the 2B protein of picornaviruses that alone%2C or as a part of its precursor%2C 2BC%2C is involved in membrane modifications in virus infected cells%3B both N-termonal and C-terminal cleavage sites were confirmed by direct sequencing;Parent=cds-NP_783196.1;gbkey=Prot;product=p32;protein_id=NP_783304.1
+NC_001481.2	RefSeq	mature_protein_region_of_CDS	1013	2074	.	+	.	ID=id-NP_783196.1:332..685;Note=found in FCV membranous replication complexes%3B probable ortholog of the 2C protein of picornaviruses;Parent=cds-NP_783196.1;gbkey=Prot;product=NTPase;protein_id=NP_783305.1
+NC_001481.2	RefSeq	mature_protein_region_of_CDS	2075	3232	.	+	.	ID=id-NP_783196.1:686..1071;Note=precursor of p30 and VPg%3B detected in FCV membranous replication complexes%3B the N-terminal (p30) domain is thought to function as a membrane anchor for the C-terminal (VPg) domain;Parent=cds-NP_783196.1;gbkey=Prot;product=p30-VPg;protein_id=NP_783309.1
+NC_001481.2	RefSeq	mature_protein_region_of_CDS	2075	2899	.	+	.	ID=id-NP_783196.1:686..960;Note=located in the polyprotein between NTPase and VPg%3B second most variable region of the calicivirus polyprotein%3B detected in FCV membranous replication complexes;Parent=cds-NP_783196.1;gbkey=Prot;product=p30;protein_id=NP_783306.1
+NC_001481.2	RefSeq	mature_protein_region_of_CDS	2900	3232	.	+	.	ID=id-NP_783196.1:961..1071;Parent=cds-NP_783196.1;gbkey=Prot;product=VPg;protein_id=NP_783307.1
+NC_001481.2	RefSeq	mature_protein_region_of_CDS	3233	5308	.	+	.	ID=id-NP_783196.1:1072..1763;Note=the Pro-Pol rpotein is stable in in vitro studies and the predicted cleavage sites between the trypsin-like cysteine proteinase and RNA-dependent RNA polymerase domains%2C E/T-1346 and E/G-1420%2C are not required for production of viable virus. These domains exist in the form of separate proteins in RHDV and SHV;Parent=cds-NP_783196.1;gbkey=Prot;product=Pro-Pol;protein_id=NP_783308.1
+NC_001481.2	RefSeq	mature_protein_region_of_CDS	4055	5308	.	+	.	ID=id-NP_783196.1:1346..1763;Parent=cds-NP_783196.1;gbkey=Prot;partial=true;product=RNA-dependent RNA polymerase;protein_id=NP_783310.1;start_range=.,4055

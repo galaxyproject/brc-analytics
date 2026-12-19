@@ -2,7 +2,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set
 
 from app.core.errors import CallerInputError
 
@@ -20,10 +20,9 @@ def trs_id_key(workflow_id: str) -> str:
     return key if key.startswith("#") else f"#{key}"
 
 
-def assembly_fasta_url(accession: str) -> str:
-    """The URL of an assembly's gzipped FASTA on UCSC's GenArk hub, as the
-    site fills in ASSEMBLY_FASTA_URL. The asset publisher fetches genomes
-    from it too, so both build it here."""
+def assembly_hub_url(accession: str) -> str:
+    """The base URL of an assembly's directory on UCSC's GenArk hub, without
+    a trailing slash."""
     parts = accession.split("_", 1)
     if len(parts) != 2 or len(parts[1]) < 9:
         raise ValueError(f"Invalid accession format: '{accession}'")
@@ -32,8 +31,32 @@ def assembly_fasta_url(accession: str) -> str:
         "https://hgdownload.soe.ucsc.edu/hubs/"
         f"{prefix}/"
         f"{suffix[:3]}/{suffix[3:6]}/{suffix[6:9]}/"
-        f"{accession}/{accession}.fa.gz"
+        f"{accession}"
     )
+
+
+def assembly_fasta_url(accession: str) -> str:
+    """The URL of an assembly's gzipped FASTA on UCSC's GenArk hub, as the
+    site fills in ASSEMBLY_FASTA_URL. The asset publisher fetches genomes
+    from it too, so both build it here.
+
+    Released asset manifests record this URL as their genome inputs' source,
+    and a manifest loads only while that still equals what this returns
+    (check_bundle in asset_registry.py). Changing the form here therefore
+    drops every released bundle from the catalog; if the site's URL has to
+    move, give the asset catalog its own copy of the old form first."""
+    return f"{assembly_hub_url(accession)}/{accession}.fa.gz"
+
+
+def gene_model_url(assembly: Mapping[str, Any]) -> Optional[str]:
+    """An assembly's geneModelUrl from the BRC catalog, or None when absent.
+
+    The catalog JSON uses the literal string "None" (not null) for assemblies
+    without a gene model."""
+    url = assembly.get("geneModelUrl")
+    if not url or url == "None":
+        return None
+    return str(url)
 
 
 def _is_assembly_scope(wf: Dict[str, Any]) -> bool:
@@ -44,10 +67,24 @@ def _is_assembly_scope(wf: Dict[str, Any]) -> bool:
     return (wf.get("scope") or "ASSEMBLY") == "ASSEMBLY"
 
 
+class AssemblyTaxa(NamedTuple):
+    # None where NCBI places the species in no genus, as for some viruses.
+    genus: Optional[str]
+    species: str
+
+
+def _clean_str(value: Any) -> Optional[str]:
+    """Return a stripped non-empty string, or None for blank/non-string values."""
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
 class CatalogData:
     """
-    Loads the full BRC catalog (organisms, assemblies, workflows) into memory
-    and exposes search/lookup methods used by the MCP server.
+    Loads the BRC catalog (organisms, assemblies, workflows, and optional
+    pangenomes) into memory for the MCP server and asset API.
     """
 
     def __init__(self, catalog_path: str):
@@ -55,11 +92,13 @@ class CatalogData:
         self.organisms: List[Dict[str, Any]] = []
         self.assemblies: List[Dict[str, Any]] = []
         self.workflow_categories: List[Dict[str, Any]] = []
+        self._pangenomes: List[Dict[str, Any]] = []
 
         # Lookup indexes built after loading
         self._organisms_by_tax_id: Dict[str, Dict[str, Any]] = {}
         self._assemblies_by_accession: Dict[str, Dict[str, Any]] = {}
         self._assemblies_by_tax_id: Dict[str, List[Dict[str, Any]]] = {}
+        self._assembly_names: Dict[str, str] = {}
         self._workflows_by_iwc_id: Dict[str, Dict[str, Any]] = {}
         self._iwc_id_by_trs_key: Dict[str, str] = {}
         self._lineage_by_tax_id: Dict[str, Set[str]] = {}
@@ -82,11 +121,25 @@ class CatalogData:
                 self.assemblies = data
             elif name == "workflows":
                 self.workflow_categories = data
+        pangenomes_path = self.catalog_path / "pangenomes.json"
+        try:
+            with open(pangenomes_path, encoding="utf-8") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            logger.warning(f"Optional pangenomes overlay not found: {pangenomes_path}")
+        else:
+            if not isinstance(data, list):
+                raise ValueError(
+                    f"Expected JSON list in {pangenomes_path}, "
+                    f"got {type(data).__name__}"
+                )
+            self._pangenomes = data
         self._build_indexes()
         wf_count = sum(len(c.get("workflows", [])) for c in self.workflow_categories)
         logger.info(
             f"CatalogData loaded: {len(self.organisms)} organisms, "
-            f"{len(self.assemblies)} assemblies, {wf_count} workflows"
+            f"{len(self.assemblies)} assemblies, {wf_count} workflows, "
+            f"{len(self._pangenomes)} pangenomes"
         )
 
     def _build_indexes(self) -> None:
@@ -99,6 +152,9 @@ class CatalogData:
             accession = asm.get("accession", "")
             if accession:
                 self._assemblies_by_accession[accession] = asm
+                strain_name = _clean_str(asm.get("strainName"))
+                if strain_name:
+                    self._assembly_names[accession] = strain_name
             tax_id = str(asm.get("ncbiTaxonomyId", ""))
             if tax_id:
                 self._assemblies_by_tax_id.setdefault(tax_id, []).append(asm)
@@ -120,6 +176,16 @@ class CatalogData:
                         self._lineage_by_tax_id[tid] = set(lineage_strs)
                     else:
                         existing.update(lineage_strs)
+
+        # Pangenome member names take precedence over strainName (matching
+        # the site's pangenome display labels in PangenomeSection), and name
+        # members the assemblies catalog doesn't carry.
+        for pangenome in self._pangenomes:
+            for member in pangenome["members"]:
+                accession = _clean_str(member["accession"])
+                name = _clean_str(member["name"])
+                if accession and name:
+                    self._assembly_names[accession] = name
 
         # A workflow can be listed under several categories. Index it once,
         # preferring an ASSEMBLY-scope copy (the only kind the tools serve),
@@ -220,11 +286,37 @@ class CatalogData:
             return self._condense_assembly(asm)
         return None
 
+    def get_assembly_display_names(self, accessions: Iterable[str]) -> Dict[str, str]:
+        """Display names for the requested accessions, omitting any without one."""
+        names: Dict[str, str] = {}
+        for accession in accessions:
+            name = self._assembly_names.get(accession)
+            if name:
+                names[accession] = name
+        return names
+
+    def taxa_by_accession(self, accessions: Iterable[str]) -> Dict[str, AssemblyTaxa]:
+        """The genus and species of the requested assemblies, omitting any the
+        catalog lacks or gives no species."""
+        # Stands in for genus and species columns in the gene snapshot's
+        # assembly table; gene search and its coverage join those once added.
+        taxa: Dict[str, AssemblyTaxa] = {}
+        for accession in accessions:
+            asm = self._assemblies_by_accession.get(accession, {})
+            genus = _clean_str(asm.get("taxonomicLevelGenus"))
+            species = _clean_str(asm.get("taxonomicLevelSpecies"))
+            if species:
+                taxa[accession] = AssemblyTaxa(genus=genus or None, species=species)
+        return taxa
+
     def _condense_assembly(self, asm: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "accession": asm.get("accession"),
             "species": asm.get("taxonomicLevelSpecies"),
             "strain": asm.get("strainName"),
+            "isolate": asm.get("isolateName"),
+            "assemblyName": asm.get("assemblyName"),
+            "collectionLocation": asm.get("collectionLocation"),
             "ncbiTaxonomyId": asm.get("ncbiTaxonomyId"),
             "level": asm.get("level"),
             "ploidy": asm.get("ploidy"),
@@ -398,9 +490,8 @@ class CatalogData:
                 # not all assemblies may be hosted there
                 resolved[key] = assembly_fasta_url(accession)
             elif variable == "GENE_MODEL_URL":
-                # Catalog JSON uses the string "None" (not null) for missing gene models
-                gene_url = asm.get("geneModelUrl")
-                if gene_url and gene_url != "None":
+                gene_url = gene_model_url(asm)
+                if gene_url:
                     resolved[key] = gene_url
                 else:
                     unresolved.append(

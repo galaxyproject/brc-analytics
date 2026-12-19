@@ -12,6 +12,7 @@ but assert against a fixed fixture so they don't drift with the live catalog.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -449,6 +450,7 @@ def con():
         ),
     ]
     c.executemany("INSERT INTO assembly VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    c.execute("ALTER TABLE assembly ADD COLUMN isolateName VARCHAR")
     yield c
     c.close()
 
@@ -849,3 +851,30 @@ def test_facets_have_stable_order_on_count_ties(con):
     # resolve deterministically by key, not shuffle.
     out = execute(CatalogQuery(operation="facets", facet_by=["level"]), con)
     assert list(out["facets"]["level"]) == ["Chromosome", "Scaffold", "Contig"]
+
+
+BUILT_CATALOG = Path(__file__).resolve().parents[3] / "catalog" / "output"
+
+
+def test_built_catalog_answers_isolate_and_location_queries():
+    pytest.importorskip("duckdb")
+    con = connect(str(BUILT_CATALOG))
+    assert con is not None
+    by_isolate = execute(
+        CatalogQuery(
+            operation="list",
+            filters=[Filter(field="isolateName", op=Op.eq, value="NB45")],
+        ),
+        con,
+    )
+    assert [(r["accession"], r["isolateName"]) for r in by_isolate["rows"]] == [
+        ("GCA_014843675.1", "NB45")
+    ]
+    by_name_and_place = CatalogQuery(
+        operation="count",
+        filters=[
+            Filter(field="assemblyName", op=Op.eq, value="PvMHC087"),
+            Filter(field="collectionLocation", op=Op.eq, value="Ethiopia"),
+        ],
+    )
+    assert execute(by_name_and_place, con) == {"total": 1}

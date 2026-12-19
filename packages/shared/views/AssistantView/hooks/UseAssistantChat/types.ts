@@ -2,7 +2,6 @@ import type {
   AnalysisSchema,
   ChatMessageRole,
   ClearableField,
-  LoganContext,
   SuggestionChip,
 } from "@repo/shared/services/api-client/types";
 
@@ -78,11 +77,8 @@ export interface UseAssistantChatState {
   handoffUrl: string | null;
   /** A conversation is being restored, or a saved one opened. */
   isRestoring: boolean;
-  /** The conversation is saved to the signed-in account; false once signed out. */
-  isSaved: boolean;
   lastSave: LastSave | null;
   loading: boolean;
-  logan: LoganContext | null;
   messages: ChatMessageDisplay[];
   savedAnalysisId: string | null;
   schema: AnalysisSchema | null;

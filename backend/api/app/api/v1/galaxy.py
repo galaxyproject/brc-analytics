@@ -20,8 +20,10 @@ from app.core.dependencies import (
     check_submit_rate_limit,
     get_cache_service,
     get_galaxy_credential,
+    get_gene_catalog_service,
     get_sra_mirror_service,
 )
+from app.core.errors import GalaxyDownHTTPException
 from app.core.galaxy_credential import GalaxyCredential
 from app.core.rate_limit import client_ip
 from app.models.galaxy import (
@@ -30,12 +32,14 @@ from app.models.galaxy import (
     GalaxyJobResult,
     GalaxyJobStatus,
     GalaxyJobSubmission,
+    KmindexGeneSubmission,
     KmindexHoldStatus,
     KmindexOrder,
     KmindexQuerySubmission,
     KmindexQueueHistory,
     KmindexQueueStatus,
     KmindexResults,
+    KmindexSearch,
     KmindexSort,
     KmindexSubmitHeld,
     KmindexSubmitQueued,
@@ -52,6 +56,7 @@ from app.services.galaxy_service import (
     GalaxyJobFailed,
     GalaxyJobNotComplete,
     GalaxyJobNotFound,
+    GalaxyNotAnswering,
     GalaxyService,
     GalaxySubmitNotStarted,
     KmindexExportEmpty,
@@ -62,11 +67,14 @@ from app.services.galaxy_service import (
     ShardFetchError,
     ToolRequestNotFound,
     ToolRequestPending,
+    _read_not_answered,
     galaxy_never_got_it,
     is_galaxy_outage,
     is_unlinked_account_error,
+    outage_cause,
     usable_export_file,
 )
+from app.services.gene_catalog import GeneCatalogService
 from app.services.kmindex_booking import book_kmindex_job, resolve_queued_request
 from app.services.kmindex_filters import (
     KmindexFilters,
@@ -366,6 +374,29 @@ def get_queue_galaxy_service(
     return GalaxyService(cache, credential=credential)
 
 
+def _queue_unreadable(e: Exception) -> HTTPException:
+    # An outage isn't our bug, so a warning rather than a Sentry event per poll.
+    logger.warning(f"Galaxy isn't answering a queue read: {outage_cause(e)}")
+    return GalaxyDownHTTPException(
+        status_code=503,
+        detail=kmindex_holds.QUEUE_DOWN_MESSAGE,
+        headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
+    )
+
+
+def status_unreadable(what: str, e: Exception) -> HTTPException:
+    """The 503 for a status read Galaxy didn't answer, logged as a warning:
+    every open search polls, so an outage isn't worth a Sentry event each."""
+    logger.warning(
+        f"Galaxy isn't answering a status read for {what}: {outage_cause(e)}"
+    )
+    return GalaxyDownHTTPException(
+        status_code=503,
+        detail=kmindex_holds.STATUS_DOWN_MESSAGE,
+        headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
+    )
+
+
 @router.get("/kmindex/queue", response_model=KmindexQueueStatus)
 async def kmindex_queue(
     galaxy_service: GalaxyService = Depends(get_queue_galaxy_service),
@@ -377,6 +408,8 @@ async def kmindex_queue(
     try:
         return await galaxy_service.get_kmindex_queue()
     except Exception as e:
+        if isinstance(e, GalaxyNotAnswering):
+            raise _queue_unreadable(e) from e
         logger.exception("Failed to read the kmindex queue")
         raise HTTPException(
             status_code=502, detail="Failed to read the search queue"
@@ -395,6 +428,8 @@ async def kmindex_queue_history(
     try:
         return await galaxy_service.get_kmindex_queue_history(hours)
     except Exception as e:
+        if isinstance(e, GalaxyNotAnswering):
+            raise _queue_unreadable(e) from e
         logger.exception("Failed to read the kmindex queue history")
         raise HTTPException(
             status_code=502, detail="Failed to read the search queue history"
@@ -468,7 +503,7 @@ def _held_response(hold_id: uuid.UUID) -> JSONResponse:
 
 
 def _galaxy_down() -> HTTPException:
-    return HTTPException(
+    return GalaxyDownHTTPException(
         status_code=503,
         detail=kmindex_holds.DOWN_MESSAGE,
         headers={"Retry-After": str(kmindex_holds.RETRY_AFTER_SECONDS)},
@@ -477,7 +512,7 @@ def _galaxy_down() -> HTTPException:
 
 async def _send_kmindex_search(
     request: Request,
-    submission: KmindexQuerySubmission,
+    submission: KmindexSearch,
     galaxy_service: GalaxyService,
 ) -> _SentSearch:
     """
@@ -577,37 +612,18 @@ async def _send_kmindex_search(
     return _SentSearch(response, job_id=response.job_id)
 
 
-@router.post(
-    "/kmindex/submit",
-    response_model=GalaxyJobResponse,
-    responses={
-        202: {"model": KmindexSubmitQueued | KmindexSubmitHeld},
-        503: {"description": "Galaxy isn't answering; see Retry-After"},
-    },
-)
-async def submit_kmindex_query(
+async def _submit_search(
     request: Request,
-    body: KmindexWebSubmission,
-    galaxy_service: GalaxyService = Depends(get_galaxy_service),
-    _rate_limit=Depends(check_rate_limit),
-    _submit_limit=Depends(check_submit_rate_limit),
-):
+    submission: KmindexSearch,
+    address: Optional[str],
+    galaxy_service: GalaxyService,
+) -> Any:
     """
-    Submit a Logan/kmindex sequence search. Poll the returned job_id for status.
+    Send a web search and answer for it.
 
-    A 202 means Galaxy accepted the search but hasn't made its job yet: poll
-    the returned tool_request_id instead. A 202 with status "held" means
-    Galaxy wasn't answering and the search was kept to send later: poll the
-    hold_id. Sending the same search again while
-    it waits attaches to it rather than queueing it twice.
-
-    notify_email asks for one email when the search finishes. Only for
-    searches made without signing in, for now.
+    The address goes no further than this: everything below, including the
+    pending records and the fingerprint, sees a plain search.
     """
-    # The address goes no further than this: everything below, including the
-    # pending records and the fingerprint, sees a plain search.
-    address = body.notify_email
-    submission = KmindexQuerySubmission(**body.model_dump(exclude={"notify_email"}))
     try:
         if not galaxy_service.is_available():
             raise HTTPException(
@@ -652,6 +668,77 @@ async def submit_kmindex_query(
         raise HTTPException(
             status_code=500, detail="Failed to submit kmindex query"
         ) from e
+
+
+_SUBMIT_RESPONSES: Dict[int | str, Dict[str, Any]] = {
+    202: {"model": KmindexSubmitQueued | KmindexSubmitHeld},
+    503: {"description": "Galaxy isn't answering; see Retry-After"},
+}
+
+
+@router.post(
+    "/kmindex/submit", response_model=GalaxyJobResponse, responses=_SUBMIT_RESPONSES
+)
+async def submit_kmindex_query(
+    request: Request,
+    body: KmindexWebSubmission,
+    galaxy_service: GalaxyService = Depends(get_galaxy_service),
+    _rate_limit=Depends(check_rate_limit),
+    _submit_limit=Depends(check_submit_rate_limit),
+):
+    """
+    Submit a Logan/kmindex sequence search. Poll the returned job_id for status.
+
+    A 202 means Galaxy accepted the search but hasn't made its job yet: poll
+    the returned tool_request_id instead. A 202 with status "held" means
+    Galaxy wasn't answering and the search was kept to send later: poll the
+    hold_id. Sending the same search again while
+    it waits attaches to it rather than queueing it twice.
+
+    notify_email asks for one email when the search finishes. Only for
+    searches made without signing in, for now.
+    """
+    submission = KmindexQuerySubmission(**body.model_dump(exclude={"notify_email"}))
+    return await _submit_search(request, submission, body.notify_email, galaxy_service)
+
+
+@router.post(
+    "/kmindex/submit-gene",
+    response_model=GalaxyJobResponse,
+    responses={
+        **_SUBMIT_RESPONSES,
+        404: {"description": "No such gene, or it has no coding DNA"},
+        503: {
+            "description": "Gene data is unavailable, or Galaxy isn't answering; "
+            "see Retry-After, sent only for Galaxy"
+        },
+    },
+)
+async def submit_kmindex_gene(
+    request: Request,
+    body: KmindexGeneSubmission,
+    galaxy_service: GalaxyService = Depends(get_galaxy_service),
+    genes: GeneCatalogService = Depends(get_gene_catalog_service),
+    _rate_limit=Depends(check_rate_limit),
+    _submit_limit=Depends(check_submit_rate_limit),
+):
+    """
+    Submit a Logan/kmindex search for a gene's longest coding sequence.
+
+    The sequence is read from the gene snapshot and sent whole, so the limit on
+    a sequence sent to /kmindex/submit doesn't apply. The answers are the same.
+    """
+    if not genes.is_available():
+        raise HTTPException(status_code=503, detail="Gene data is unavailable")
+    sequence = await asyncio.to_thread(genes.get_coding_dna, body.gene_uid)
+    if sequence is None:
+        raise HTTPException(
+            status_code=404, detail=f"Gene {body.gene_uid} has no coding DNA"
+        )
+    submission = KmindexSearch(
+        sequence=sequence, **body.model_dump(exclude={"gene_uid", "notify_email"})
+    )
+    return await _submit_search(request, submission, body.notify_email, galaxy_service)
 
 
 @router.get("/kmindex/holds/{hold_id}", response_model=KmindexHoldStatus)
@@ -710,6 +797,8 @@ async def get_kmindex_tool_request(
             ),
         ) from e
     except Exception as e:
+        if _read_not_answered(e):
+            raise status_unreadable(tool_request_id, e) from e
         logger.warning(f"Could not read tool request {tool_request_id}: {e}")
         raise HTTPException(
             status_code=502, detail="Could not reach Galaxy to check the search"
@@ -723,7 +812,8 @@ async def get_kmindex_tool_request(
 
 @router.get("/kmindex/jobs/{job_id}/results", response_model=KmindexResults)
 async def get_kmindex_results(
-    job_id: str,
+    # The id is echoed back and pasted into the logan_blaster shell command.
+    job_id: str = PathParam(..., pattern=JOB_ID_PATTERN),
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     # B008 exempts a Query default under a plain or inline-literal annotation
@@ -1116,6 +1206,8 @@ async def get_job_status(
     except GalaxyJobNotFound as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except Exception as e:
+        if _read_not_answered(e):
+            raise status_unreadable(job_id, e) from e
         logger.error(f"Failed to get job status for {job_id}: {str(e)}")
         raise HTTPException(
             status_code=500, detail=error_detail("Failed to get job status", e)
@@ -1194,6 +1286,8 @@ async def get_job_details(
     except GalaxyJobNotFound as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except Exception as e:
+        if _read_not_answered(e):
+            raise status_unreadable(job_id, e) from e
         logger.error(f"Failed to get job details for {job_id}: {str(e)}")
         raise HTTPException(
             status_code=500, detail=error_detail("Failed to get job details", e)

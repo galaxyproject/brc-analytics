@@ -1,10 +1,40 @@
+# The catalog build's Python environment. `catalog/py_package` is a workspace
+# member; `backend/api` is a separate uv project with its own lock.
+[project]
+name = "brc-analytics-catalog"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["catalog_build"]
+
+[dependency-groups]
+dev = [
+    "mypy==1.19.1",
+    "pytest==9.0.3",
+    "ruff==0.11.0",
+    "types-PyYAML==6.0.12.20260518",
+    "types-requests==2.33.0.20260518",
+]
+ga2 = [
+    "ete3==3.1.3",
+    "pillow==13.0.0",
+]
+
+[tool.uv]
+package = false
+default-groups = "all"
+
+[tool.uv.sources]
+catalog_build = { workspace = true }
+
+[tool.uv.workspace]
+members = ["catalog/py_package"]
+exclude = ["backend/**"]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 88
 indent-width = 4
 extend-exclude = [
-    "backend/pyproject.toml",
-    "backend/poetry.lock",
     "catalog/py_package/catalog_build/generated_schema/",
 ]
 
@@ -28,6 +58,7 @@ ignore_missing_imports = true
 exclude = [
     "^backend/",  # backend has its own type checking setup
     "venv/",
+    ".venv/",
     "catalog/py_package/catalog_build/generated_schema/",
 ]
 

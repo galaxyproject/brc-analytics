@@ -94,21 +94,10 @@ function chatReply(): Awaited<ReturnType<typeof mockClient.assistantChat>> {
  * @param isAuthenticated - Whether someone is signed in
  */
 function auth(isAuthenticated: boolean): void {
-  authState({ isAuthenticated, isConfigured: true, isLoading: false });
-}
-
-/**
- * Put the hook in an auth state that need not be settled or configured.
- * @param state - The auth flags the hook reads
- */
-function authState(
-  state: Pick<
-    ReturnType<typeof useAuth>,
-    "isAuthenticated" | "isConfigured" | "isLoading"
-  >
-): void {
   mockUseAuth.mockReturnValue({
-    ...state,
+    isAuthenticated,
+    isConfigured: true,
+    isLoading: false,
     login: jest.fn(),
     logout: jest.fn(),
     user: null,
@@ -151,12 +140,11 @@ describe("useAssistantChat auto-save", () => {
     // without the explicit save the conversation dies with its session TTL.
     auth(true);
 
-    const { result } = renderHook(() =>
-      useAssistantChat({ sessionKey: SESSION_KEY })
-    );
+    renderHook(() => useAssistantChat({ sessionKey: SESSION_KEY }));
 
-    await waitFor(() => expect(result.current.state.isSaved).toBe(true));
-    expect(mockClient.assistantSaveSession).toHaveBeenCalledWith(STORED_ID);
+    await waitFor(() =>
+      expect(mockClient.assistantSaveSession).toHaveBeenCalledWith(STORED_ID)
+    );
   });
 
   test("a conversation the server already has is not saved again", async () => {
@@ -175,29 +163,9 @@ describe("useAssistantChat auto-save", () => {
       useAssistantChat({ sessionKey: SESSION_KEY })
     );
 
-    await waitFor(() => expect(result.current.state.isSaved).toBe(true));
+    await waitFor(() => expect(result.current.state.isRestoring).toBe(false));
+    expect(result.current.state.messages).toHaveLength(2);
     expect(mockClient.assistantSaveSession).not.toHaveBeenCalled();
-  });
-
-  test("signing out drops the saved label", async () => {
-    // logout only clears the user -- no reload, no redirect -- so a latched
-    // isSaved left the panel offering to save a conversation it was calling
-    // saved in the same row.
-    auth(true);
-    mockClient.assistantRestore.mockResolvedValue({
-      ...restored(),
-      saved: true,
-    } as unknown as Awaited<ReturnType<typeof mockClient.assistantRestore>>);
-
-    const { rerender, result } = renderHook(() =>
-      useAssistantChat({ sessionKey: SESSION_KEY })
-    );
-    await waitFor(() => expect(result.current.state.isSaved).toBe(true));
-
-    auth(false);
-    rerender();
-
-    await waitFor(() => expect(result.current.state.isSaved).toBe(false));
   });
 
   test("a signed-out conversation is never sent to the account", async () => {
@@ -209,21 +177,6 @@ describe("useAssistantChat auto-save", () => {
 
     await waitFor(() => expect(result.current.state.isRestoring).toBe(false));
     expect(mockClient.assistantSaveSession).not.toHaveBeenCalled();
-    expect(result.current.state.isSaved).toBe(false);
-  });
-
-  test("a failed save leaves the label off rather than claiming otherwise", async () => {
-    auth(true);
-    mockClient.assistantSaveSession.mockRejectedValue(new Error("no database"));
-
-    const { result } = renderHook(() =>
-      useAssistantChat({ sessionKey: SESSION_KEY })
-    );
-
-    await waitFor(() =>
-      expect(mockClient.assistantSaveSession).toHaveBeenCalledTimes(1)
-    );
-    expect(result.current.state.isSaved).toBe(false);
   });
 
   test("a save that could succeed later is tried again", async () => {
@@ -272,7 +225,11 @@ describe("useAssistantChat auto-save", () => {
         await jest.advanceTimersByTimeAsync(5_000);
       });
 
-      await waitFor(() => expect(result.current.state.isSaved).toBe(true));
+      await waitFor(() =>
+        expect(result.current.state.lastSave).toEqual({
+          savedAnalysisId: "analysis-1",
+        })
+      );
       expect(mockClient.assistantSaveSession).toHaveBeenCalledTimes(2);
     } finally {
       jest.useRealTimers();
@@ -331,23 +288,14 @@ describe("useAssistantChat auto-save", () => {
     });
 
     expect(mockClient.assistantSaveSession).toHaveBeenCalledTimes(1);
+    expect(result.current.state.lastSave).toBeNull();
+    expect(result.current.state.savedAnalysisId).toBeNull();
   });
 
-  test("a turn is only called saved when the backend says it wrote it", async () => {
+  test("a turn the backend did not write is saved by the sign-in save", async () => {
     auth(true);
     localStorage.clear();
-    // Take the explicit save out of play so the assertion can only be reading
-    // the chat response's own flag.
-    mockClient.assistantSaveSession.mockRejectedValue(new Error("no database"));
-    mockClient.assistantChat.mockResolvedValue({
-      handoff_url: null,
-      is_complete: false,
-      reply: "ok",
-      saved: false,
-      schema_state: null,
-      session_id: STORED_ID,
-      suggestions: [],
-    } as unknown as Awaited<ReturnType<typeof mockClient.assistantChat>>);
+    mockClient.assistantChat.mockResolvedValue(chatReply());
 
     const { result } = renderHook(() =>
       useAssistantChat({ sessionKey: SESSION_KEY })
@@ -356,22 +304,51 @@ describe("useAssistantChat auto-save", () => {
       await result.current.actions.onSendMessage("hello");
     });
 
-    expect(result.current.state.isSaved).toBe(false);
+    await waitFor(() =>
+      expect(mockClient.assistantSaveSession).toHaveBeenCalledWith(STORED_ID)
+    );
+  });
 
-    mockClient.assistantChat.mockResolvedValue({
-      handoff_url: null,
-      is_complete: false,
-      reply: "ok",
-      saved: true,
-      schema_state: null,
-      session_id: STORED_ID,
-      suggestions: [],
-    } as unknown as Awaited<ReturnType<typeof mockClient.assistantChat>>);
-    await act(async () => {
-      await result.current.actions.onSendMessage("again");
-    });
+  test("a later turn the backend wrote on the same session is not saved again", async () => {
+    jest.useFakeTimers();
+    try {
+      auth(true);
+      localStorage.clear();
+      const save = deferred<SaveResponse>();
+      mockClient.assistantSaveSession.mockReturnValueOnce(save.promise);
+      mockClient.assistantChat.mockResolvedValue(chatReply());
 
-    expect(result.current.state.isSaved).toBe(true);
+      const { result } = renderHook(() =>
+        useAssistantChat({ sessionKey: SESSION_KEY })
+      );
+      await act(async () => {
+        await result.current.actions.onSendMessage("hello");
+      });
+      await waitFor(() =>
+        expect(mockClient.assistantSaveSession).toHaveBeenCalledWith(STORED_ID)
+      );
+      mockClient.assistantChat.mockResolvedValue({
+        ...chatReply(),
+        saved: true,
+        saved_analysis_id: "analysis-1",
+      });
+      await act(async () => {
+        await result.current.actions.onSendMessage("again");
+      });
+
+      // A failure a retry could fix frees the sign-in save to run again, and
+      // only the turn's own flag now stands in its way.
+      await act(async () => {
+        save.reject(new Error("network down"));
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5_000);
+      });
+
+      expect(mockClient.assistantSaveSession).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("a confirmed save is reported with the analysis it saved", async () => {
@@ -537,135 +514,78 @@ describe("useAssistantChat auto-save", () => {
       save.resolve({ saved_analysis_id: "analysis-1" });
     });
 
-    expect(result.current.state.isSaved).toBe(true);
     expect(result.current.state.savedAnalysisId).toBe("analysis-1");
   });
 
-  test("a save that lands after signing out does not mark the conversation saved", async () => {
+  test("a conversation that fails to open does not inherit the saved state of the one it replaced", async () => {
+    // A 5xx keeps the opened session for a retry, so the next turn continues
+    // it and comes back on the same session -- which leaves the latch alone.
     auth(true);
-    const save = deferred<SaveResponse>();
-    mockClient.assistantSaveSession.mockReturnValueOnce(save.promise);
-
-    const { rerender, result } = renderHook(() =>
-      useAssistantChat({ sessionKey: SESSION_KEY })
-    );
-    await waitFor(() =>
-      expect(mockClient.assistantSaveSession).toHaveBeenCalledWith(STORED_ID)
-    );
-
-    auth(false);
-    rerender();
-    await act(async () => {
-      save.resolve({ saved_analysis_id: "analysis-1" });
-    });
-
-    expect(result.current.state.isSaved).toBe(false);
-  });
-
-  test("a conversation that loads after signing out does not show as saved", async () => {
-    auth(true);
-    const restore =
-      deferred<Awaited<ReturnType<typeof mockClient.assistantRestore>>>();
-    mockClient.assistantRestore.mockReturnValueOnce(restore.promise);
-
-    const { rerender, result } = renderHook(() =>
-      useAssistantChat({ sessionKey: SESSION_KEY })
-    );
-    await waitFor(() =>
-      expect(mockClient.assistantRestore).toHaveBeenCalledWith(STORED_ID)
-    );
-
-    auth(false);
-    rerender();
-    await act(async () => {
-      restore.resolve({
-        ...restored(),
-        saved: true,
-        saved_analysis_id: "analysis-1",
-      } as unknown as Awaited<ReturnType<typeof mockClient.assistantRestore>>);
-    });
-
-    expect(result.current.state.messages).toHaveLength(2);
-    expect(result.current.state.isSaved).toBe(false);
-  });
-
-  test("a reply that lands after signing out does not show as saved", async () => {
-    auth(true);
-    mockClient.assistantRestore.mockResolvedValue({
+    mockClient.assistantRestore.mockResolvedValueOnce({
       ...restored(),
       saved: true,
     } as unknown as Awaited<ReturnType<typeof mockClient.assistantRestore>>);
-    const turn =
-      deferred<Awaited<ReturnType<typeof mockClient.assistantChat>>>();
-    mockClient.assistantChat.mockReturnValueOnce(turn.promise);
-
-    const { rerender, result } = renderHook(() =>
-      useAssistantChat({ sessionKey: SESSION_KEY })
-    );
-    await waitFor(() => expect(result.current.state.isSaved).toBe(true));
-    let sending!: Promise<void>;
-    act(() => {
-      sending = result.current.actions.onSendMessage("still there?");
+    mockClient.assistantRestore.mockRejectedValueOnce(httpError(500));
+    mockApiClient.openSavedAnalysis.mockResolvedValueOnce({
+      session_id: OPENED_ID,
+    } as Awaited<ReturnType<typeof mockApiClient.openSavedAnalysis>>);
+    mockClient.assistantChat.mockResolvedValue({
+      ...chatReply(),
+      session_id: OPENED_ID,
     });
 
-    auth(false);
-    rerender();
+    const { result } = renderHook(() =>
+      useAssistantChat({ sessionKey: SESSION_KEY })
+    );
+    await waitFor(() => expect(result.current.state.messages).toHaveLength(2));
     await act(async () => {
-      turn.resolve({
-        ...chatReply(),
-        saved: true,
-        saved_analysis_id: "analysis-1",
+      await result.current.actions.onOpenConversation("analysis-opened");
+    });
+    await waitFor(() => expect(result.current.state.isRestoring).toBe(false));
+
+    await act(async () => {
+      await result.current.actions.onSendMessage("still there?");
+    });
+
+    await waitFor(() =>
+      expect(mockClient.assistantSaveSession).toHaveBeenCalledWith(OPENED_ID)
+    );
+  });
+
+  test("a save retry due after signing out is not sent", async () => {
+    jest.useFakeTimers();
+    try {
+      auth(true);
+      mockClient.assistantSaveSession.mockRejectedValueOnce(
+        new Error("network down")
+      );
+
+      const { rerender } = renderHook(() =>
+        useAssistantChat({ sessionKey: SESSION_KEY })
+      );
+      await waitFor(() =>
+        expect(mockClient.assistantSaveSession).toHaveBeenCalledTimes(1)
+      );
+
+      auth(false);
+      rerender();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5_000);
       });
-      await sending;
-    });
 
-    expect(result.current.state.messages.at(-1)?.content).toBe("ok");
-    expect(result.current.state.isSaved).toBe(false);
+      expect(mockClient.assistantSaveSession).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
-  test("a saved conversation shows as saved while sign-in is still loading", async () => {
-    // Not yet known to be signed out, so the label shows what the server said.
-    authState({ isAuthenticated: false, isConfigured: true, isLoading: true });
-    mockClient.assistantRestore.mockResolvedValue({
-      ...restored(),
-      saved: true,
-    } as unknown as Awaited<ReturnType<typeof mockClient.assistantRestore>>);
-
-    const { result } = renderHook(() =>
-      useAssistantChat({ sessionKey: SESSION_KEY })
-    );
-
-    await waitFor(() => expect(result.current.state.isSaved).toBe(true));
-  });
-
-  test("a saved conversation shows as saved where login is not configured", async () => {
-    authState({
-      isAuthenticated: false,
-      isConfigured: false,
-      isLoading: false,
-    });
-    mockClient.assistantRestore.mockResolvedValue({
-      ...restored(),
-      saved: true,
-    } as unknown as Awaited<ReturnType<typeof mockClient.assistantRestore>>);
-
-    const { result } = renderHook(() =>
-      useAssistantChat({ sessionKey: SESSION_KEY })
-    );
-
-    await waitFor(() => expect(result.current.state.isSaved).toBe(true));
-  });
-
-  test("a reply that moves to a new, unsaved session does not keep the saved label", async () => {
+  test("a reply that moves to a new, unsaved session saves the new session", async () => {
     auth(true);
     const save = deferred<SaveResponse>();
     mockClient.assistantSaveSession.mockReturnValueOnce(save.promise);
     const turn =
       deferred<Awaited<ReturnType<typeof mockClient.assistantChat>>>();
     mockClient.assistantChat.mockReturnValueOnce(turn.promise);
-    // The new session's own sign-in save can't land, so only the reply speaks
-    // for it.
-    mockClient.assistantSaveSession.mockRejectedValueOnce(httpError(409));
 
     const { result } = renderHook(() =>
       useAssistantChat({ sessionKey: SESSION_KEY })
@@ -680,7 +600,7 @@ describe("useAssistantChat auto-save", () => {
     await act(async () => {
       save.resolve({ saved_analysis_id: "analysis-1" });
     });
-    expect(result.current.state.isSaved).toBe(true);
+    expect(result.current.state.savedAnalysisId).toBe("analysis-1");
 
     await act(async () => {
       turn.resolve({
@@ -692,6 +612,8 @@ describe("useAssistantChat auto-save", () => {
       await sending;
     });
 
-    expect(result.current.state.isSaved).toBe(false);
+    await waitFor(() =>
+      expect(mockClient.assistantSaveSession).toHaveBeenCalledWith(OPENED_ID)
+    );
   });
 });

@@ -1,15 +1,18 @@
 """Check the GFF3 reader against NCBI's GTF of the same annotation.
 
-    python -m catalog_build.genes.check_against_ncbi_gtf <GFF3 URL or path> \\
+    uv run python -m catalog_build.genes.check_against_ncbi_gtf <GFF3 URL or path> \\
         [--gtf <GTF URL or path>]
 
 NCBI publishes each annotation as a GFF3 and as a GTF, converting between them
 with its own code. So where both files say something about a gene, reading the
 GFF3 with ncbi_gff3 should give what the GTF says: the gene's location, locus
-tag, symbol, NCBI Gene ID, biotype and old locus tags, and each of its
-transcripts' ID, biotype, location, protein and products; and both files'
-headers should name the same assembly and release. The GTF's gene IDs aren't
-compared: it makes repeated gene names unique (`Trnaa-ggc_1`).
+tag, symbol, NCBI Gene ID, biotype and old locus tags, each of its transcripts'
+ID, biotype, location, protein and products, and each of its coding sequences'
+protein and product; and both files' headers should name the same assembly and
+release. The GTF's gene IDs aren't compared: it makes repeated gene names unique
+(`Trnaa-ggc_1`), and names `unassigned_gene_N` both a gene row with no locus
+tag or name and a transcript the GFF3 gives no gene; the latter has no gene
+row, so its gene spans its rows.
 
 The GTF defaults to the GFF3's address with `.gff.gz` replaced by `.gtf.gz`.
 Prints each kind of difference with a count and examples, and exits 1 if there
@@ -23,8 +26,19 @@ import re
 import sys
 from collections import defaultdict
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union, cast
+from dataclasses import dataclass, field, replace
+from typing import (
+    Dict,
+    FrozenSet,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+    cast,
+)
 
 import requests
 
@@ -34,12 +48,18 @@ from .ncbi_gff3 import (
     Gene,
     Header,
     Location,
+    Span,
     Transcript,
     one_cds_pair,
     one_value,
     read_header_line,
     read_ncbi_gff3,
+    span,
 )
+
+# NCBI's GTF names a gene row with no locus tag or name `unassigned_gene_N`,
+# and a transcript the GFF3 gives no gene, which has no gene row.
+_UNASSIGNED_GENE = re.compile(r"^unassigned_gene_\d+$")
 
 # `gene_id "PF3D7_1133400"; db_xref "GeneID:810891";`
 _GTF_ATTRIBUTE = re.compile(r'(\S+) "([^"]*)";')
@@ -64,14 +84,19 @@ class GtfTranscript:
     transcript_product: Optional[str] = None
     protein_accession: Optional[str] = None
     protein_product: Optional[str] = None
+    has_cds: bool = False
 
 
 @dataclass
 class GtfGene:
     gene_id: str
     attributes: Dict[str, List[str]]
+    # From the first of its rows to the last.
     location: Location
     transcripts: Dict[str, GtfTranscript] = field(default_factory=dict)
+    has_gene_row: bool = True
+    # Where each of its `gene` rows is.
+    rows: List[Location] = field(default_factory=list)
 
 
 @dataclass
@@ -85,6 +110,11 @@ def _gtf_attributes(text: str) -> Dict[str, List[str]]:
     for key, value in _GTF_ATTRIBUTE.findall(text):
         attributes[key].append(value)
     return attributes
+
+
+def _widen(location: Location, other: Location) -> None:
+    location.start = min(location.start, other.start)
+    location.end = max(location.end, other.end)
 
 
 def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
@@ -111,13 +141,22 @@ def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
         gene = genes.get(gene_id)
         if row_type == "gene":
             if gene is None:
-                genes[gene_id] = GtfGene(gene_id, attributes, location)
+                gene = genes[gene_id] = GtfGene(gene_id, attributes, replace(location))
             else:
-                gene.location.start = min(gene.location.start, location.start)
-                gene.location.end = max(gene.location.end, location.end)
+                _widen(gene.location, location)
+            gene.rows.append(location)
             continue
         if gene is None:
-            raise ValueError(f"GTF row for {gene_id} comes before its gene row")
+            if not _UNASSIGNED_GENE.match(gene_id):
+                raise ValueError(f"GTF row for {gene_id} comes before its gene row")
+            # A transcript the GFF3 gives no gene: no gene row, so its rows
+            # make the gene, spanning them all. A copy: widening the gene
+            # mustn't widen the row's transcript.
+            gene = genes[gene_id] = GtfGene(
+                gene_id, {}, replace(location), has_gene_row=False
+            )
+        elif not gene.has_gene_row:
+            _widen(gene.location, location)
         transcript_id = one_value(attributes, "transcript_id")
         if transcript_id is None:
             raise ValueError(f"A GTF row without a transcript_id: {raw.rstrip()}")
@@ -130,13 +169,14 @@ def read_ncbi_gtf(lines: Iterable[str]) -> GtfAnnotation:
             transcript.location = location
             transcript.transcript_product = transcript.transcript_product or product
         elif row_type == "CDS":
+            transcript.has_cds = True
             cds[(gene_id, transcript_id)].add(
                 (one_value(attributes, "protein_id"), product)
             )
     for (gene_id, transcript_id), pairs in cds.items():
         transcript = genes[gene_id].transcripts[transcript_id]
         transcript.protein_accession, transcript.protein_product = one_cds_pair(
-            transcript_id, pairs
+            f"GTF transcript {transcript_id}", pairs
         )
     return GtfAnnotation(header, list(genes.values()))
 
@@ -174,67 +214,75 @@ def _gtf_facts(gene: GtfGene) -> Dict[str, object]:
     }
 
 
-def _key(location: Location) -> Tuple[str, int, int, str]:
-    return (location.seq_name, location.start, location.end, location.strand)
-
-
 # NCBI's GTF numbers the transcripts that have neither a transcript_id nor an
 # orig_transcript_id in the GFF3.
 _UNASSIGNED = re.compile(r"^unassigned_transcript_\d+$")
 
-TranscriptRecord = Tuple[str, Optional[Tuple[str, int, int, str]], str, str, str]
+TranscriptRecord = Tuple[str, Optional[Span], str, str, str]
 
 
 def _record(t: Union[Transcript, GtfTranscript]) -> TranscriptRecord:
     """A transcript's biotype, location, protein and products, as one unit."""
     return (
         t.biotype or "",
-        _key(t.location) if t.location else None,
+        span(t.location) if t.location else None,
         t.protein_accession or "",
         t.transcript_product or "",
         t.protein_product or "",
     )
 
 
-def _gtf_name(transcript: Transcript) -> Optional[str]:
-    """The ID NCBI's GTF gives a transcript, where the GFF3 implies one.
+def _gtf_names(transcript: Transcript) -> Tuple[str, ...]:
+    """The IDs NCBI's GTF can give a transcript, where the GFF3 implies one.
 
-    Its transcript_id, else its orig_transcript_id, with a `gnl|…|` prefix
-    dropped (`gnl|ASM:GCA_000002765|mrna.PF3D7_0100500-RA` →
-    `mrna.PF3D7_0100500-RA`); else none: the GTF numbers it as
-    unassigned_transcript_N. As NCBI's GTF writer does (gene-reading-spec.md,
-    "What NCBI's writers do").
+    Its transcript_id, else its orig_transcript_id; for an ID starting `gnl|…|`,
+    both as written and without the prefix (`gnl|ASM:GCA_000002765|mrna.X-RA`,
+    `mrna.X-RA`); else none: the GTF numbers it as unassigned_transcript_N
+    (gene-reading-spec.md, section 5).
     """
     name = transcript.transcript_id or transcript.orig_transcript_id
-    if name and name.startswith("gnl|"):
-        return name.rpartition("|")[2]
-    return name
+    if not name:
+        return ()
+    if name.startswith("gnl|"):
+        return (name, name.rpartition("|")[2])
+    return (name,)
 
 
 def _transcripts_agree(gene: Gene, gtf_gene: GtfGene) -> bool:
-    """Whether each transcript has the same biotype, location, protein and products.
+    """Whether each transcript has the same biotype, location, protein and
+    products, and each coding sequence the same protein and product.
 
-    A transcript is matched to the GTF transcript of the ID the GFF3 implies
-    for it (_gtf_name). The ones with none are matched as a whole against the
-    GTF's unassigned_transcript_N. Any GTF transcript left over is a
-    difference, so a transcript ID the reader drops can't pass.
+    A transcript is matched to the GTF transcript under the first of its IDs
+    (_gtf_names) the GTF has. The ones with none are matched as a whole against
+    the GTF's unassigned_transcript_N, and so are coding sequences: the GTF
+    writes a CDS with no transcript or transcript ID as one with CDS rows and no
+    transcript row, so with no biotype, location or transcript product. Any GTF
+    transcript left over is a difference, so a transcript ID the reader drops
+    can't pass, nor can a GTF with a `gnl|` ID both with and without its prefix.
     """
     named: Dict[str, Transcript] = {}
-    unnamed: List[TranscriptRecord] = []
+    unnamed: List[TranscriptRecord] = [
+        ("", None, c.protein_accession or "", "", c.protein_product or "")
+        for c in gene.coding_sequences
+    ]
     for transcript in gene.transcripts:
-        name = _gtf_name(transcript)
-        if name is None:
+        names = _gtf_names(transcript)
+        if not names:
             unnamed.append(_record(transcript))
-        elif name in named:
+            continue
+        name = next((n for n in names if n in gtf_gene.transcripts), None)
+        if name is None or name in named:
             return False
-        else:
-            named[name] = transcript
+        named[name] = transcript
     for name, transcript in named.items():
-        gtf_transcript = gtf_gene.transcripts.get(name)
-        if gtf_transcript is None or _record(gtf_transcript) != _record(transcript):
+        if _record(gtf_gene.transcripts[name]) != _record(transcript):
             return False
     rest = [i for i in gtf_gene.transcripts if i not in named]
     if not all(_UNASSIGNED.match(i) for i in rest):
+        return False
+    # A coding sequence that names no protein or product has an empty record, so
+    # it could match a GTF transcript that has no CDS rows and names nothing.
+    if gene.coding_sequences and not all(gtf_gene.transcripts[i].has_cds for i in rest):
         return False
     return sorted(unnamed) == sorted(_record(gtf_gene.transcripts[i]) for i in rest)
 
@@ -243,11 +291,11 @@ def compare(genes: List[Gene], gtf_genes: List[GtfGene]) -> Dict[str, List[str]]
     """Each kind of difference, with the genes that have it."""
     differences: Dict[str, List[str]] = defaultdict(list)
     # Genes are paired by location; genes at the same location pair in order.
-    by_location: Dict[Tuple[str, int, int, str], List[GtfGene]] = defaultdict(list)
+    by_location: Dict[Span, List[GtfGene]] = defaultdict(list)
     for gtf_gene in gtf_genes:
-        by_location[_key(gtf_gene.location)].append(gtf_gene)
+        by_location[span(gtf_gene.location)].append(gtf_gene)
     for gene in genes:
-        candidates = by_location.get(_key(gene.location))
+        candidates = by_location.get(span(gene.location))
         if not candidates:
             differences["only in the GFF3"].append(gene.label)
             continue
@@ -255,7 +303,9 @@ def compare(genes: List[Gene], gtf_genes: List[GtfGene]) -> Dict[str, List[str]]
         ours, theirs = _gff3_facts(gene), _gtf_facts(gtf_gene)
         differences_here = [fact for fact in ours if ours[fact] != theirs[fact]]
         if not _transcripts_agree(gene, gtf_gene):
-            differences_here.append("transcripts")
+            differences_here.append(
+                "coding sequences" if gene.coding_sequences else "transcripts"
+            )
         for fact in differences_here:
             differences[fact].append(gene.label)
     unpaired = [g.gene_id for remaining in by_location.values() for g in remaining]
@@ -264,9 +314,30 @@ def compare(genes: List[Gene], gtf_genes: List[GtfGene]) -> Dict[str, List[str]]
     return dict(differences)
 
 
+def _by_rows_over_the_origin(annotation: Annotation) -> Dict[FrozenSet[Span], Location]:
+    """The GFF3's location of each gene over a circular sequence's origin, by the two
+    rows the GTF gives it: to the sequence's last base, and from its first."""
+    by_rows = {}
+    for gene in annotation.genes:
+        seq_name, start, end, strand = span(gene.location)
+        length = annotation.circular_lengths.get(seq_name)
+        if length is not None and end > length:
+            before = (seq_name, start, length, strand)
+            after = (seq_name, 1, end - length, strand)
+            by_rows[frozenset((before, after))] = gene.location
+    return by_rows
+
+
 def compare_files(annotation: Annotation, gtf: GtfAnnotation) -> Dict[str, List[str]]:
     """compare()'s differences, and any header line naming the release that differs."""
-    differences = compare(annotation.genes, gtf.genes)
+    over_the_origin = _by_rows_over_the_origin(annotation)
+    gtf_genes = [
+        replace(
+            g, location=over_the_origin.get(frozenset(map(span, g.rows)), g.location)
+        )
+        for g in gtf.genes
+    ]
+    differences = compare(annotation.genes, gtf_genes)
     header = [
         key
         for key in RELEASE_HEADER_KEYS
@@ -289,7 +360,9 @@ def gtf_next_to(gff3: str) -> str:
     """Where NCBI puts the GTF beside a GFF3: `_genomic.gff.gz` → `_genomic.gtf.gz`."""
     gtf = re.sub(r"\.gff3?(\.gz)?$", r".gtf\1", gff3)
     if gtf == gff3:
-        raise ValueError(f"No GTF name for {gff3}: give the GTF's address")
+        raise ValueError(
+            f"No GTF name for {gff3}: it doesn't end in .gff, .gff3 or either with .gz"
+        )
     return gtf
 
 

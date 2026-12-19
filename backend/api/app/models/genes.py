@@ -36,6 +36,16 @@ class GeneOrganism(_CamelModel):
     taxonomy_id: str
 
 
+class GeneProteinPiece(_CamelModel):
+    """A protein cut from a longer one, as some viruses make them."""
+
+    gff3_row_id: str
+    protein_accession: Optional[str]
+    product: Optional[str]
+    note: Optional[str]
+    location: GeneLocation
+
+
 class GeneTranscript(_CamelModel):
     # The transcript's GFF3 row ID: unique within the gene, and set even when
     # transcript_id isn't.
@@ -49,6 +59,19 @@ class GeneTranscript(_CamelModel):
     protein_accession: Optional[str]
     protein_product: Optional[str]
     location: GeneLocation
+    protein_pieces: List[GeneProteinPiece]
+
+
+class GeneCodingSequence(_CamelModel):
+    """A CDS the annotation puts straight under a gene, with no transcript."""
+
+    # The CDS's GFF3 row ID: unique within the gene.
+    gff3_row_id: str
+    # Null when the annotation names none, as for some pseudogenes.
+    protein_accession: Optional[str]
+    protein_product: Optional[str]
+    # The proteins cut from its protein, by start; a transcript's are too.
+    protein_pieces: List[GeneProteinPiece]
 
 
 class GeneAlias(_CamelModel):
@@ -77,13 +100,20 @@ class Gene(_CamelModel):
     name: Optional[str]
     symbol: Optional[str]
     biotype: Optional[str]
+    # NCBI's note, "nonfunctional due to frameshift" or "frameshift", when it is
+    # the only one on a gene with no transcripts or coding sequences; else null.
+    frameshift_note: Optional[str]
     assembly_accession: str
     # The assembly's UCSC Genome Browser address; null when UCSC has no browser
     # for it.
     ucsc_browser_url: Optional[str]
     organism: GeneOrganism
     location: GeneLocation
+    # A gene has transcripts, coding sequences or neither, never both.
     transcripts: List[GeneTranscript]
+    coding_sequences: List[GeneCodingSequence]
+    # Null when the gene has no coding DNA.
+    coding_dna_bases: Optional[int]
     aliases: List[GeneAlias]
     status: Literal["current", "not_in_latest"]
     provenance: GeneProvenance
@@ -99,7 +129,8 @@ class GeneSearchMatch(_CamelModel):
     """What a search matched a gene on."""
 
     # A search_term type: an alias type, or transcript_product or
-    # protein_product for a word of one of the gene's transcripts' products.
+    # protein_product for a word of a product of one of the gene's transcripts
+    # or coding sequences.
     type: str
     # The alias as written, or the whole product the word is in.
     value: str
@@ -124,6 +155,37 @@ class GeneSearchResponse(_CamelModel):
     results: List[GeneSearchResult]
     # Whether more genes matched than were returned.
     truncated: bool
+    # Every gene matched, and the assemblies they are in, not just these.
+    total: int
+    assembly_count: int
+
+
+class GeneCoverageGenus(_CamelModel):
+    name: str
+    species_count: int
+    assembly_count: int
+    gene_count: int
+
+
+class GeneCoverageSpecies(_CamelModel):
+    name: str
+    # Null for a species NCBI places in no genus.
+    genus: Optional[str]
+    assembly_count: int
+    gene_count: int
+
+
+class GeneCoverage(_CamelModel):
+    """What the gene snapshot covers: totals, and each genus and species,
+    by name."""
+
+    snapshot: GeneSnapshotInfo
+    assembly_count: int
+    species_count: int
+    genus_count: int
+    gene_count: int
+    genera: List[GeneCoverageGenus]
+    species: List[GeneCoverageSpecies]
 
 
 class BionymClaim(_CamelModel):

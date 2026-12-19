@@ -3802,7 +3802,9 @@ class TestResultsEndpoint:
     def test_a_column_that_is_not_sortable_is_rejected(self, service):
         client = self._client(service)
 
-        response = client.get("/galaxy/kmindex/jobs/job1/results?sort=bogus")
+        response = client.get(
+            "/galaxy/kmindex/jobs/0123456789abcdef/results?sort=bogus"
+        )
 
         assert response.status_code == 422
         # The location as well as the code: this endpoint also answers 422 for
@@ -3812,10 +3814,22 @@ class TestResultsEndpoint:
             ["query", "sort"]
         ]
 
+    def test_a_job_id_that_is_not_a_galaxy_id_is_rejected(self, service):
+        client = self._client(service)
+
+        response = client.get("/galaxy/kmindex/jobs/job1;rm%20-rf/results")
+
+        assert response.status_code == 422
+        assert [error["loc"] for error in response.json()["detail"]] == [
+            ["path", "job_id"]
+        ]
+
     def test_a_direction_that_is_not_asc_or_desc_is_rejected(self, service):
         client = self._client(service)
 
-        response = client.get("/galaxy/kmindex/jobs/job1/results?order=sideways")
+        response = client.get(
+            "/galaxy/kmindex/jobs/0123456789abcdef/results?order=sideways"
+        )
 
         assert response.status_code == 422
         assert [error["loc"] for error in response.json()["detail"]] == [
@@ -3828,7 +3842,7 @@ class TestResultsEndpoint:
         client = self._client(service)
 
         response = client.get(
-            "/galaxy/kmindex/jobs/job1/results?sort=accession&order=desc"
+            "/galaxy/kmindex/jobs/0123456789abcdef/results?sort=accession&order=desc"
         )
         body = response.json()
 
@@ -3846,7 +3860,7 @@ class TestResultsEndpoint:
         )
         client = self._client(service)
 
-        response = client.get("/galaxy/kmindex/jobs/job1/results")
+        response = client.get("/galaxy/kmindex/jobs/0123456789abcdef/results")
 
         assert response.status_code == 422
         assert response.json()["detail"] == "Job job1 failed with state: error"
@@ -3859,7 +3873,7 @@ class TestResultsEndpoint:
         )
         client = self._client(service)
 
-        response = client.get("/galaxy/kmindex/jobs/job1/results")
+        response = client.get("/galaxy/kmindex/jobs/0123456789abcdef/results")
 
         assert response.status_code == 202
         assert (
@@ -3877,7 +3891,7 @@ class TestResultsEndpoint:
         )
         client = self._client(service)
 
-        response = client.get("/galaxy/kmindex/jobs/job1/results")
+        response = client.get("/galaxy/kmindex/jobs/0123456789abcdef/results")
 
         assert response.status_code == 202
         assert (
@@ -3898,7 +3912,7 @@ class TestResultsEndpoint:
         )
         client = self._client(service)
 
-        response = client.get("/galaxy/kmindex/jobs/job1/results")
+        response = client.get("/galaxy/kmindex/jobs/0123456789abcdef/results")
 
         assert response.status_code == 500
 

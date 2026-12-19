@@ -102,7 +102,7 @@ export function AuthButton(): JSX.Element | null {
         <UserMenuHeader role="presentation">
           <Typography variant="subtitle2">{displayName}</Typography>
           {user?.email && (
-            <Typography color="text.secondary" variant="caption">
+            <Typography color="textSecondary" variant="caption">
               {user.email}
             </Typography>
           )}

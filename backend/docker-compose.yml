@@ -3,6 +3,9 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      args:
+        # Set from .nvmrc by docker-build.sh; a build without it fails.
+        NODE_VERSION: ${NODE_VERSION:-}
     ports:
       - "8080:80"
     depends_on:

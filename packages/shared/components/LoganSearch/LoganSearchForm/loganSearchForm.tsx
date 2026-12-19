@@ -33,8 +33,10 @@ import {
   type RecentSearch,
 } from "@repo/shared/components/LoganSearch/LoganSearchHistory/recentSearches";
 import { busyNotice } from "@repo/shared/components/LoganSearch/LoganSearchStatus/queueNote";
+import { type LoganSearchGene } from "@repo/shared/components/LoganSearch/types";
 import {
   describeIndexSet,
+  type ParsedQuery,
   parseQuery,
   selectIndexes,
   sortIndexes,
@@ -42,7 +44,7 @@ import {
 import { useKmindexQueue } from "@repo/shared/hooks/useKmindexQueue";
 import { type useKmindexSearch } from "@repo/shared/hooks/useKmindexSearch";
 import { useAuth } from "@repo/shared/providers/authentication/provider";
-import { type ChangeEvent, type JSX, useMemo, useState } from "react";
+import { type ChangeEvent, Fragment, type JSX, useMemo, useState } from "react";
 
 // A search to start from instead of the sample query: the one being edited.
 export interface LoganSearchFormInitial {
@@ -52,6 +54,8 @@ export interface LoganSearchFormInitial {
 }
 
 interface LoganSearchFormProps {
+  // The gene to search for, instead of a pasted sequence.
+  gene?: LoganSearchGene;
   // Read on mount only; remount the form (with a key) to load another.
   initial?: LoganSearchFormInitial;
   // Called once Galaxy has accepted a search, with what the history list
@@ -102,6 +106,33 @@ function isEmailShaped(value: string): boolean {
   const [local, domain] = parts;
   const dot = domain.indexOf(".");
   return local !== "" && dot > 0 && dot < domain.length - 1;
+}
+
+/**
+ * Why a pasted query can't be sent.
+ * @param query - The query.
+ * @returns The reason, or null when it can be.
+ */
+function getQueryProblem(query: ParsedQuery): string | null {
+  const { bases, error, records } = query;
+  if (error) return error;
+  // The backend refuses multi-record FASTA with a 422; say so here instead.
+  if (records > 1) return `${records} records, but a query is one sequence`;
+  if (bases > MAX_QUERY_BASES)
+    return `${bases} bases, but queries are capped at ${MAX_QUERY_BASES}`;
+  return null;
+}
+
+/**
+ * What a pasted query is read as.
+ * @param query - The query.
+ * @returns Its length and format.
+ */
+function describeQuery(query: ParsedQuery): string {
+  const { bases, format } = query;
+  return format === "fastq"
+    ? `${bases} bases. FASTQ; headers and quality scores are ignored.`
+    : `${bases} bases. FASTA; headers are ignored.`;
 }
 
 /**
@@ -168,6 +199,7 @@ function NotifyEmailField({
 }
 
 export const LoganSearchForm = ({
+  gene,
   initial,
   onSubmitted,
   search,
@@ -182,9 +214,8 @@ export const LoganSearchForm = ({
   // to when DEFAULT_INDEX is missing is the first index the instance does
   // have, never All -- a default nobody chose should be the cheapest coherent
   // job, never the dearest one on offer.
-  const [picked, setPicked] = useState<string[] | null>(
-    initial?.indexes ?? null
-  );
+  const startIndexes = gene?.indexes ?? initial?.indexes ?? null;
+  const [picked, setPicked] = useState<string[] | null>(startIndexes);
   const [threshold, setThreshold] = useState(initial?.threshold ?? 0.5);
   const notify = useNotifyEmail(search.notifyAvailable);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -250,19 +281,7 @@ export const LoganSearchForm = ({
       : describeIndexSet(options, indexes);
 
   const query = parseQuery(sequence);
-  const { bases, records } = query;
-  const tooLong = bases > MAX_QUERY_BASES;
-  // The backend refuses multi-record FASTA with a 422; say so here instead.
-  const tooManyRecords = records > 1;
-  let queryHelp =
-    query.format === "fastq"
-      ? `${bases} bases. FASTQ; headers and quality scores are ignored.`
-      : `${bases} bases. FASTA; headers are ignored.`;
-  if (tooLong)
-    queryHelp = `${bases} bases, but queries are capped at ${MAX_QUERY_BASES}`;
-  if (tooManyRecords)
-    queryHelp = `${records} records, but a query is one sequence`;
-  if (query.error) queryHelp = query.error;
+  const queryProblem = getQueryProblem(query);
   // An errored job keeps its jobId with no results forever, so leaving the
   // error out of this leaves the form stuck "running" with no way back.
   const isRunning =
@@ -271,12 +290,10 @@ export const LoganSearchForm = ({
     Boolean(search.pendingRequestId) ||
     Boolean(search.jobId && !search.results && !search.error);
 
+  const isQueryReady = Boolean(gene) || (query.bases > 0 && !queryProblem);
   const canSubmit =
     indexes.length > 0 &&
-    bases > 0 &&
-    !tooLong &&
-    !tooManyRecords &&
-    !query.error &&
+    isQueryReady &&
     !notify.error &&
     !isRunning &&
     !search.isLoadingIndexes;
@@ -288,62 +305,76 @@ export const LoganSearchForm = ({
         <FormGrid>
           <FormColumn>
             <Typography variant="h6">Query sequence</Typography>
-            <TextField
-              error={tooLong || tooManyRecords || Boolean(query.error)}
-              fullWidth
-              helperText={queryHelp}
-              maxRows={20}
-              minRows={6}
-              multiline
-              onChange={(e): void => {
-                setSequence(e.target.value);
-                setFileError(null);
-              }}
-              slotProps={{ input: { sx: { fontFamily: "monospace" } } }}
-              value={sequence}
-            />
-            <ControlRow>
-              <Button
-                component="label"
-                size="small"
-                startIcon={<UploadFile />}
-                variant="outlined"
-              >
-                Load FASTA/FASTQ file
-                <input
-                  accept={QUERY_FILE_TYPES}
-                  hidden
-                  onChange={onQueryFile}
-                  type="file"
+            {gene ? (
+              gene.summary
+            ) : (
+              <Fragment>
+                <TextField
+                  error={Boolean(queryProblem)}
+                  fullWidth
+                  helperText={queryProblem ?? describeQuery(query)}
+                  maxRows={20}
+                  minRows={6}
+                  multiline
+                  onChange={(e): void => {
+                    setSequence(e.target.value);
+                    setFileError(null);
+                  }}
+                  slotProps={{ input: { sx: { fontFamily: "monospace" } } }}
+                  value={sequence}
                 />
-              </Button>
-              <Typography
-                color={fileError ? "error" : "textSecondary"}
-                role={fileError ? "alert" : undefined}
-                variant="caption"
-              >
-                {fileError ??
-                  "Replaces the text above. One record, read in your browser."}
-              </Typography>
-            </ControlRow>
-            <ControlRow aria-labelledby="logan-examples" role="group">
-              <Typography component="span" id="logan-examples" variant="body2">
-                Examples
-              </Typography>
-              <IndexChips>
-                {LOGAN_EXAMPLES.map((example) => (
-                  <Tooltip describeChild key={example.key} title={example.note}>
-                    <Chip
-                      clickable
-                      label={example.label}
-                      onClick={(): void => loadExample(example)}
-                      size="small"
-                      variant="outlined"
+                <ControlRow>
+                  <Button
+                    component="label"
+                    size="small"
+                    startIcon={<UploadFile />}
+                    variant="outlined"
+                  >
+                    Load FASTA/FASTQ file
+                    <input
+                      accept={QUERY_FILE_TYPES}
+                      hidden
+                      onChange={onQueryFile}
+                      type="file"
                     />
-                  </Tooltip>
-                ))}
-              </IndexChips>
-            </ControlRow>
+                  </Button>
+                  <Typography
+                    color={fileError ? "error" : "textSecondary"}
+                    role={fileError ? "alert" : undefined}
+                    variant="caption"
+                  >
+                    {fileError ??
+                      "Replaces the text above. One record, read in your browser."}
+                  </Typography>
+                </ControlRow>
+                <ControlRow aria-labelledby="logan-examples" role="group">
+                  <Typography
+                    component="span"
+                    id="logan-examples"
+                    variant="body2"
+                  >
+                    Examples
+                  </Typography>
+                  <IndexChips>
+                    {LOGAN_EXAMPLES.map((example) => (
+                      <Tooltip
+                        describeChild
+                        key={example.key}
+                        title={example.note}
+                      >
+                        <Chip
+                          clickable
+                          label={example.label}
+                          onClick={(): void => loadExample(example)}
+                          size="small"
+                          variant="outlined"
+                        />
+                      </Tooltip>
+                    ))}
+                  </IndexChips>
+                </ControlRow>
+              </Fragment>
+            )}
           </FormColumn>
 
           <FormSpan>
@@ -435,7 +466,9 @@ export const LoganSearchForm = ({
                     const jobId = await search.submit({
                       indexes,
                       ...notify.submission,
-                      sequence: query.fasta,
+                      ...(gene
+                        ? { gene_uid: gene.uid }
+                        : { sequence: query.fasta }),
                       threshold,
                       zvalue: 6,
                     });
@@ -443,8 +476,12 @@ export const LoganSearchForm = ({
                       onSubmitted?.({
                         indexes,
                         jobId,
-                        queryName: queryNameOf(query.fasta),
-                        sequence: query.fasta,
+                        ...(gene
+                          ? { queryName: gene.name }
+                          : {
+                              queryName: queryNameOf(query.fasta),
+                              sequence: query.fasta,
+                            }),
                         submittedAt: new Date().toISOString(),
                         threshold,
                       });
@@ -461,7 +498,7 @@ export const LoganSearchForm = ({
                   wedged, which is exactly when it would be disabled otherwise. */}
                 <Button
                   onClick={(): void => {
-                    setPicked(null);
+                    setPicked(startIndexes);
                     search.reset();
                   }}
                   variant="outlined"

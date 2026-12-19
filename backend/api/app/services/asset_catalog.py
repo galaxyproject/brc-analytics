@@ -5,10 +5,17 @@ Every manifest under app/data/assets/bundles/<accession>/ is checked on its
 own and against the producer registry. At runtime a manifest that fails is
 logged and left out, so one bad bundle can't take the API down; strict
 loading, used by the tests over the shipped data, raises instead.
+
+Bundles are grouped by their subject and producer: (assembly, producer,
+compared assembly), the last None unless the producer compares two
+assemblies. Latest and per-version lookups stay inside one group, so two
+comparisons of an assembly are never mixed up. A comparison's group is
+listed under both of its accessions.
 """
 
 import logging
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -27,6 +34,29 @@ from app.services.asset_store import (
 )
 
 logger = logging.getLogger(__name__)
+
+# (assembly, producer, compared assembly or None): one group of bundles.
+GroupKey = Tuple[str, str, Optional[str]]
+
+
+@dataclass(frozen=True)
+class BundleGroup:
+    """One producer's bundles with one subject, latest first."""
+
+    producer: str
+    assembly: str
+    compared_to: Optional[str]
+    bundles: List[BundleManifest]
+
+    def side(self, accession: str) -> str:
+        """Which of the subject's fields accession is: `assembly` or
+        `compared_to`."""
+        return "compared_to" if accession == self.compared_to else "assembly"
+
+
+def _group_key(manifest: BundleManifest) -> GroupKey:
+    subject = manifest.subject
+    return (subject.assembly, manifest.producer.id, subject.compared_to)
 
 
 def _newest_first(manifests: Iterable[BundleManifest]) -> List[BundleManifest]:
@@ -72,33 +102,41 @@ class AssetCatalog:
     def __init__(self, manifests: Iterable[BundleManifest]):
         self._bundles: Dict[str, BundleManifest] = {}
         self._urls: Dict[str, Dict[str, str]] = {}
-        by_producer: Dict[Tuple[str, str], List[BundleManifest]] = defaultdict(list)
+        grouped: Dict[GroupKey, List[BundleManifest]] = defaultdict(list)
         for manifest in manifests:
             if manifest.bundle_id in self._bundles:
                 raise RegistryError(f"bundle {manifest.bundle_id} is listed twice")
             self._bundles[manifest.bundle_id] = manifest
             self._urls[manifest.bundle_id] = _file_urls(manifest)
-            by_producer[(manifest.subject.assembly, manifest.producer.id)].append(
-                manifest
-            )
+            grouped[_group_key(manifest)].append(manifest)
 
-        # (accession, producer) -> its bundles, latest first.
-        self._by_producer: Dict[Tuple[str, str], List[BundleManifest]] = {
-            key: _newest_first(bundles) for key, bundles in by_producer.items()
+        # group -> its bundles, latest first.
+        self._groups: Dict[GroupKey, List[BundleManifest]] = {
+            key: _newest_first(bundles) for key, bundles in grouped.items()
         }
-        # (accession, producer, version) -> that version's bundles, newest
-        # first.
-        self._by_version: Dict[Tuple[str, str, int], List[BundleManifest]] = (
-            defaultdict(list)
-        )
-        for (accession, producer_id), bundles in self._by_producer.items():
+        # (assembly, producer, compared, version) -> that version's bundles,
+        # newest first.
+        self._by_version: Dict[
+            Tuple[str, str, Optional[str], int], List[BundleManifest]
+        ] = defaultdict(list)
+        for key, bundles in self._groups.items():
             for manifest in bundles:
-                key = (accession, producer_id, manifest.producer.version)
-                self._by_version[key].append(manifest)
-        # accession -> producer ids, sorted.
-        self._producers: Dict[str, List[str]] = defaultdict(list)
-        for accession, producer_id in sorted(self._by_producer):
-            self._producers[accession].append(producer_id)
+                self._by_version[(*key, manifest.producer.version)].append(manifest)
+        # accession -> the groups listed under it: by producer, then those
+        # it's the assembly of before those it's compared in, then by the
+        # other accession.
+        listed: Dict[str, List[Tuple[Tuple[str, int, str], GroupKey]]] = defaultdict(
+            list
+        )
+        for key in self._groups:
+            assembly, producer_id, compared_to = key
+            listed[assembly].append(((producer_id, 0, compared_to or ""), key))
+            if compared_to is not None:
+                listed[compared_to].append(((producer_id, 1, assembly), key))
+        self._listed: Dict[str, List[GroupKey]] = {
+            accession: [key for _, key in sorted(entries)]
+            for accession, entries in listed.items()
+        }
 
     @classmethod
     def load(
@@ -158,22 +196,46 @@ class AssetCatalog:
         filename."""
         return self._urls.get(bundle_id, {}).get(filename)
 
-    def producers(self, accession: str) -> List[str]:
-        """The ids of the producers with bundles for an assembly, sorted."""
-        return list(self._producers.get(accession, []))
+    def groups(self, accession: str) -> List[BundleGroup]:
+        """Every group of bundles listed under an assembly: its own, and
+        the comparisons it's in on either side."""
+        groups = []
+        for key in self._listed.get(accession, []):
+            assembly, producer_id, compared_to = key
+            groups.append(
+                BundleGroup(
+                    producer=producer_id,
+                    assembly=assembly,
+                    compared_to=compared_to,
+                    bundles=list(self._groups[key]),
+                )
+            )
+        return groups
 
-    def bundles(self, accession: str, producer_id: str) -> List[BundleManifest]:
-        """A producer's bundles for an assembly, latest first."""
-        return list(self._by_producer.get((accession, producer_id), []))
+    def bundles(
+        self, accession: str, producer_id: str, compared_to: Optional[str] = None
+    ) -> List[BundleManifest]:
+        """A producer's bundles for an assembly, compared with compared_to
+        (None for a producer that compares nothing), latest first."""
+        return list(self._groups.get((accession, producer_id, compared_to), []))
 
     def version_bundles(
-        self, accession: str, producer_id: str, version: int
+        self,
+        accession: str,
+        producer_id: str,
+        version: int,
+        compared_to: Optional[str] = None,
     ) -> List[BundleManifest]:
-        """A producer version's bundles for an assembly, newest first. More
-        than one when the version was re-run on other inputs."""
-        return list(self._by_version.get((accession, producer_id, version), []))
+        """A producer version's bundles for an assembly, compared with
+        compared_to, newest first. More than one when the version was re-run
+        on other inputs."""
+        key = (accession, producer_id, compared_to, version)
+        return list(self._by_version.get(key, []))
 
-    def latest(self, accession: str, producer_id: str) -> Optional[BundleManifest]:
-        """The highest producer version's newest bundle for an assembly."""
-        bundles = self._by_producer.get((accession, producer_id))
+    def latest(
+        self, accession: str, producer_id: str, compared_to: Optional[str] = None
+    ) -> Optional[BundleManifest]:
+        """The highest producer version's newest bundle for an assembly,
+        compared with compared_to."""
+        bundles = self._groups.get((accession, producer_id, compared_to))
         return bundles[0] if bundles else None

@@ -7,14 +7,24 @@ from pydantic import BaseModel
 
 from .common import LoadDestinationParams
 
+DATASET_REPORT_URL = "https://api.ncbi.nlm.nih.gov/datasets/v2/genome/dataset_report"
+# Include old or suppressed assemblies.
+DATASET_REPORT_FILTERS = {"assembly_version": "all_assemblies"}
+
 
 class NcbiGenomeAnnotationInfo(BaseModel):
     status: str | None = None
 
 
+class NcbiGenomeBiosample(BaseModel):
+    geo_loc_name: str | None = None
+
+
 class NcbiGenomeAssemblyInfo(BaseModel):
     assembly_level: str
+    assembly_name: str | None = None
     assembly_status: str | None = None
+    biosample: NcbiGenomeBiosample | None = None
     refseq_category: str | None = None
     release_date: str
 
@@ -222,12 +232,10 @@ def post_ncbi_request(url: str, json_data, batch_size=1000, min_batch_size=50):
 )
 def ncbi_genomes(accessions: list[str]):
     yield from post_ncbi_request(
-        "https://api.ncbi.nlm.nih.gov/datasets/v2/genome/dataset_report",
+        DATASET_REPORT_URL,
         {
             "accessions": accessions,
-            "filters": {
-                "assembly_version": "all_assemblies"  # Include old or suppressed assemblies
-            },
+            "filters": DATASET_REPORT_FILTERS,
             "page_size": 500,  # Initial page size for pagination
         },
     )

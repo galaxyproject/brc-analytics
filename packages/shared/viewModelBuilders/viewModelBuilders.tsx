@@ -5,12 +5,11 @@ import type {
   Value,
 } from "@databiosphere/findable-ui/lib/components/common/KeyValuePairs/keyValuePairs";
 import { type KeyValuePairs } from "@databiosphere/findable-ui/lib/components/common/KeyValuePairs/keyValuePairs";
-import { Stack } from "@databiosphere/findable-ui/lib/components/common/Stack/stack";
 import { Link } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
 import { type BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
-import { type ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
 import { type NTagCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/NTagCell/nTagCell";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
+import { type StatusChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/StatusChipCell/statusChipCell";
+import { STATUS_CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/constants";
 import { replaceParameters } from "@databiosphere/findable-ui/lib/utils/replaceParameters";
 import type {
   AssemblyContract,
@@ -30,6 +29,7 @@ import { type Tooltip } from "@repo/shared/components/Tooltip/tooltip";
 import { ROUTES } from "@repo/shared/routes/constants";
 import { formatDate } from "@repo/shared/utils/date-fns/utils";
 import { type AnalysisPortals } from "@repo/shared/views/EntityView/assembly/components/Side/AnalysisPortals/analysisPortals";
+import { KeyValuesElType } from "@repo/shared/views/EntityView/ui/KeyValuesElType/keyValuesElType";
 import { type CellContext } from "@tanstack/react-table";
 import { parseISO } from "date-fns";
 import { type ComponentProps, type ReactNode } from "react";
@@ -133,9 +133,16 @@ export const buildAssemblyDetails = (
     ENTITY_DETAIL_LABEL.ACCESSION,
     <CopyText value={assembly.accession}>{assembly.accession}</CopyText>
   );
+  if (assembly.assemblyName)
+    keyValuePairs.set(ENTITY_DETAIL_LABEL.ASSEMBLY_NAME, assembly.assemblyName);
+  if (assembly.collectionLocation)
+    keyValuePairs.set(
+      ENTITY_DETAIL_LABEL.COLLECTION_LOCATION,
+      assembly.collectionLocation
+    );
   return {
     KeyElType: KeyElType,
-    KeyValuesElType: (props) => <Stack {...props} gap={4} />,
+    KeyValuesElType,
     ValueElType: ValueElType,
     keyValuePairs,
   };
@@ -277,21 +284,20 @@ export function buildGroupTag(taxonomicGroup: string[]): SpeciesTag | null {
 /**
  * Build props for the "is ref" cell.
  * @param entity - Entity with an isRef property.
- * @returns Props for the ChipCell component.
+ * @returns Props for the StatusChipCell component.
  */
 export const buildIsRef = (
   entity: AssemblyContract
-): ComponentProps<typeof ChipCell> => {
+): ComponentProps<typeof StatusChipCell> => {
   return {
     getValue: () => ({
       color:
         entity.isRef.toLowerCase() === "yes"
-          ? CHIP_PROPS.COLOR.SUCCESS
-          : CHIP_PROPS.COLOR.DEFAULT,
+          ? STATUS_CHIP_PROPS.COLOR.SUCCESS
+          : STATUS_CHIP_PROPS.COLOR.DEFAULT,
       label: entity.isRef,
-      variant: CHIP_PROPS.VARIANT.STATUS,
     }),
-  } as ComponentProps<typeof ChipCell>;
+  };
 };
 
 /**
@@ -373,7 +379,7 @@ export const buildOrganismDetails = (
 
   return {
     KeyElType: KeyElType,
-    KeyValuesElType: (props) => <Stack {...props} gap={4} />,
+    KeyValuesElType,
     ValueElType: ValueElType,
     keyValuePairs,
   };
@@ -594,12 +600,7 @@ export function getGenomeIsolateText(
   genome: AssemblyContract,
   defaultValue = ""
 ): string {
-  if (
-    genome.taxonomicLevelIsolate !== undefined &&
-    genome.taxonomicLevelIsolate !== "None"
-  )
-    return genome.taxonomicLevelIsolate;
-  return defaultValue;
+  return genome.isolateName || defaultValue;
 }
 
 /**
@@ -612,12 +613,7 @@ export function getGenomeSerotypeText(
   genome: AssemblyContract,
   defaultValue = ""
 ): string {
-  if (
-    genome.taxonomicLevelSerotype !== undefined &&
-    genome.taxonomicLevelSerotype !== "None"
-  )
-    return genome.taxonomicLevelSerotype;
-  return defaultValue;
+  return genome.taxonomicLevelSerotype || defaultValue;
 }
 
 /**
@@ -630,10 +626,35 @@ export function getGenomeStrainText(
   entity: AssemblyContract,
   defaultValue = ""
 ): string {
-  if (entity.strainName) return entity.strainName;
-  if (entity.taxonomicLevelStrain !== "None")
-    return entity.taxonomicLevelStrain;
-  return defaultValue;
+  return entity.strainName || entity.taxonomicLevelStrain || defaultValue;
+}
+
+/**
+ * Get a one-line name for an assembly, for places with room for one name: the
+ * first of its strain, serotype, isolate and assembly name, labelled with its
+ * kind, such as "Isolate: NB45".
+ * @param assembly - Assembly entity.
+ * @param defaultValue - Default value if the assembly has none of these names.
+ * @returns assembly label.
+ */
+export function getAssemblyLabel(
+  assembly: AssemblyContract,
+  defaultValue: string
+): string {
+  const names: [string, string | null | undefined][] = [
+    [ENTITY_DETAIL_LABEL.TAXONOMIC_LEVEL_STRAIN, getGenomeStrainText(assembly)],
+    [
+      ENTITY_DETAIL_LABEL.TAXONOMIC_LEVEL_SEROTYPE,
+      getGenomeSerotypeText(assembly),
+    ],
+    [
+      ENTITY_DETAIL_LABEL.TAXONOMIC_LEVEL_ISOLATE,
+      getGenomeIsolateText(assembly),
+    ],
+    [ENTITY_DETAIL_LABEL.ASSEMBLY_NAME, assembly.assemblyName],
+  ];
+  const named = names.find(([, name]) => name);
+  return named ? `${named[0]}: ${named[1]}` : defaultValue;
 }
 
 /**

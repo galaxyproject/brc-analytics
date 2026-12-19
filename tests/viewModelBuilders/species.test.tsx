@@ -21,13 +21,13 @@ jest.mock("@repo/shared/services/api-client/api-client", () => ({
 describe("buildGenomeSpecies", () => {
   test("surfaces species, taxonomy id and all populated minor fields", () => {
     const genome = {
+      isolateName: "ISO-1",
       ncbiTaxonomyId: "208964",
       priority: "CRITICAL",
       priorityPathogenName: "Pseudomonas aeruginosa",
       speciesTaxonomyId: "287",
       strainName: "PAO1",
       taxonomicGroup: ["Bacteria", "Proteobacteria"],
-      taxonomicLevelIsolate: "ISO-1",
       taxonomicLevelSerotype: "O1",
       taxonomicLevelSpecies: "Pseudomonas aeruginosa",
       taxonomicLevelStrain: "PAO1",
@@ -64,10 +64,10 @@ describe("buildGenomeSpecies", () => {
       speciesTaxonomyId: "5833",
       strainName: "",
       taxonomicGroup: [],
-      taxonomicLevelIsolate: "None",
-      taxonomicLevelSerotype: "None",
+      taxonomicLevelIsolate: null,
+      taxonomicLevelSerotype: null,
       taxonomicLevelSpecies: "Plasmodium falciparum",
-      taxonomicLevelStrain: "None",
+      taxonomicLevelStrain: null,
     } as unknown as BRCDataCatalogGenome;
 
     const props = buildGenomeSpecies(genome);
@@ -111,7 +111,7 @@ describe("buildAssemblySpecies", () => {
       strainName: "",
       taxonomicGroup: [],
       taxonomicLevelSpecies: "Drosophila melanogaster",
-      taxonomicLevelStrain: "None",
+      taxonomicLevelStrain: null,
     } as unknown as GA2AssemblyEntity;
 
     const props = buildAssemblySpecies(assembly);
@@ -128,8 +128,8 @@ describe("organism detail species cell (accession primary, no self-link)", () =>
       speciesTaxonomyId: "5833",
       strainName: "3D7",
       taxonomicGroup: [],
-      taxonomicLevelIsolate: "None",
-      taxonomicLevelSerotype: "None",
+      taxonomicLevelIsolate: null,
+      taxonomicLevelSerotype: null,
       taxonomicLevelSpecies: "Plasmodium falciparum",
       taxonomicLevelStrain: "3D7",
     } as unknown as BRCDataCatalogGenome;

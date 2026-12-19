@@ -1,0 +1,13 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ViralProj14743
+#!genome-build-accession NCBI_Assembly:GCF_000848705.1
+# Rows copied verbatim from GCF_000848705.1_ViralProj14743_genomic.gff.gz
+NC_003461.1	RefSeq	gene	1741	3663	.	+	.	ID=gene-Hpv1gp02;Dbxref=GeneID:935260;Name=P;gbkey=Gene;gene=P;gene_biotype=protein_coding;locus_tag=Hpv1gp02
+NC_003461.1	RefSeq	mRNA	1741	3633	.	+	.	ID=rna-Hpv1gp02;Parent=gene-Hpv1gp02;Dbxref=GeneID:935260;Note=also transcript for C' protein%2C C protein%2C Y1 protein%2C and putative Y2 protein;gbkey=mRNA;gene=P;locus_tag=Hpv1gp02;product=phosphoprotein
+NC_003461.1	RefSeq	exon	1741	3633	.	+	.	ID=exon-Hpv1gp02-1;Parent=rna-Hpv1gp02;Dbxref=GeneID:935260;Note=also transcript for C' protein%2C C protein%2C Y1 protein%2C and putative Y2 protein;gbkey=mRNA;gene=P;locus_tag=Hpv1gp02;product=phosphoprotein
+NC_003461.1	RefSeq	CDS	1844	3550	.	+	0	ID=cds-NP_604435.1;Parent=rna-Hpv1gp02;Dbxref=GenBank:NP_604435.1,GeneID:935260;Name=NP_604435.1;gbkey=CDS;gene=P;locus_tag=Hpv1gp02;product=phosphoprotein;protein_id=NP_604435.1
+NC_003461.1	RefSeq	terminator	3622	3633	.	+	.	ID=id-Hpv1gp02;Parent=gene-Hpv1gp02;Dbxref=GeneID:935260;gbkey=regulatory;gene=P;locus_tag=Hpv1gp02;regulatory_class=terminator
+NC_003461.1	RefSeq	gene	1854	2468	.	+	.	ID=gene-Hpv1gp04;Dbxref=GeneID:935261;Name=C;gbkey=Gene;gene=C;gene_biotype=protein_coding;locus_tag=Hpv1gp04
+NC_003461.1	RefSeq	CDS	1854	2468	.	+	0	ID=cds-NP_604436.1;Parent=gene-Hpv1gp04;Dbxref=GenBank:NP_604436.1,GeneID:935261;Name=NP_604436.1;gbkey=CDS;gene=C;locus_tag=Hpv1gp04;product=C protein;protein_id=NP_604436.1

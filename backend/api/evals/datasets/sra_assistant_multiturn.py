@@ -127,7 +127,7 @@ def build(
                 evaluators=evaluators,
             )
         )
-    dataset = Dataset(cases=cases)
+    dataset = Dataset(name="sra_assistant_multiturn", cases=cases)
     task = make_assistant_conversation_task(deps, entry)
     # Compute against the cases actually built (respects --only) rather than the
     # full _CASES, so a filtered run reports a metric its selected cases carry.

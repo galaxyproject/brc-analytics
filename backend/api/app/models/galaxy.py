@@ -2,6 +2,7 @@
 
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional, Union
+from uuid import UUID
 
 from pydantic import BaseModel, Field, computed_field, field_validator
 
@@ -87,17 +88,9 @@ def query_bases(sequence: str) -> int:
     )
 
 
-class KmindexQuerySubmission(BaseModel):
-    """Request model for a Logan/kmindex sequence search."""
+class KmindexSettings(BaseModel):
+    """How to run a Logan/kmindex search, whatever it looks for."""
 
-    # max_length is a cheap guard on the raw payload so a multi-megabyte body
-    # is rejected before it is parsed; single_record/max_bases below enforce
-    # the real limit on base count.
-    sequence: str = Field(
-        ...,
-        max_length=MAX_QUERY_BASES * 4,
-        description="Query sequence in FASTA format",
-    )
     indexes: List[str] = Field(
         ...,
         min_length=1,
@@ -112,9 +105,6 @@ class KmindexQuerySubmission(BaseModel):
     # Range and default follow logan-search.org, which is authoritative for Logan.
     threshold: float = Field(
         default=0.5, ge=0.25, le=1.0, description="Minimum proportion of shared k-mers"
-    )
-    filename: Optional[str] = Field(
-        default="query", description="Name for the uploaded query file"
     )
 
     @field_validator("indexes")
@@ -138,6 +128,19 @@ class KmindexQuerySubmission(BaseModel):
         if not seen:
             raise ValueError("Select at least one index")
         return seen
+
+
+class KmindexSearch(KmindexSettings):
+    """A Logan/kmindex search, ready to send to Galaxy or keep until it can be.
+
+    Its sequence can be any length, for a gene's. One that a caller gives is a
+    KmindexQuerySubmission, which caps it.
+    """
+
+    sequence: str = Field(..., description="Query sequence in FASTA format")
+    filename: Optional[str] = Field(
+        default="query", description="Name for the uploaded query file"
+    )
 
     @field_validator("sequence")
     @classmethod
@@ -174,6 +177,19 @@ class KmindexQuerySubmission(BaseModel):
             )
         return value
 
+
+class KmindexQuerySubmission(KmindexSearch):
+    """Request model for a Logan/kmindex sequence search."""
+
+    # max_length is a cheap guard on the raw payload so a multi-megabyte body
+    # is rejected before it is parsed; within_base_limit below enforces
+    # the real limit on base count.
+    sequence: str = Field(
+        ...,
+        max_length=MAX_QUERY_BASES * 4,
+        description="Query sequence in FASTA format",
+    )
+
     @field_validator("sequence")
     @classmethod
     def within_base_limit(cls, value: str) -> str:
@@ -190,12 +206,12 @@ class KmindexQuerySubmission(BaseModel):
         return value
 
 
-class KmindexWebSubmission(KmindexQuerySubmission):
-    """A search from the web form, which may also ask for an email.
+class _NotifyEmail(BaseModel):
+    """What a search from the web form may also ask for.
 
-    Only the native submit route takes this. It splits the address off before
+    Only the native submit routes take this. They split the address off before
     anything else sees the search, so the pending records, the fingerprint and
-    the analytics all keep handling a plain KmindexQuerySubmission.
+    the analytics all keep handling a plain KmindexSearch.
     """
 
     notify_email: Optional[str] = Field(
@@ -203,6 +219,16 @@ class KmindexWebSubmission(KmindexQuerySubmission):
         max_length=254,
         description="Email the searcher when the search finishes (anonymous only)",
     )
+
+
+class KmindexWebSubmission(KmindexQuerySubmission, _NotifyEmail):
+    """A search from the web form for a sequence the reader gives."""
+
+
+class KmindexGeneSubmission(KmindexSettings, _NotifyEmail):
+    """A search from the web form for a gene, whose sequence we look up."""
+
+    gene_uid: UUID
 
 
 class SraRunMetadata(BaseModel):
@@ -581,7 +607,7 @@ class KmindexQueueStatus(BaseModel):
 
 
 class KmindexQueueHistoryRow(BaseModel):
-    """One search, as far as timing goes. Deliberately no job id or query."""
+    """One search's timing and size. Deliberately no job id or query content."""
 
     submitted: str = Field(..., description="UTC ISO 8601")
     state: str
@@ -595,6 +621,11 @@ class KmindexQueueHistoryRow(BaseModel):
     )
     wait_minutes: Optional[float] = None
     run_minutes: Optional[float] = None
+    query_bases: Optional[int] = Field(
+        None,
+        description="Bases in the query, across all its sequences; None when "
+        "this server has no record of the search",
+    )
 
 
 class KmindexQueueHistory(BaseModel):
@@ -612,6 +643,11 @@ class KmindexQueueHistory(BaseModel):
     run_p50_minutes: Optional[float] = None
     truncated: bool = Field(
         ..., description="The listing hit its page ceiling, so older rows are missing"
+    )
+    query_bases_total: Optional[int] = Field(
+        None,
+        description="Sum of query_bases over the rows that have one; None when "
+        "this server keeps no record of searches",
     )
     rows: List[KmindexQueueHistoryRow]
 

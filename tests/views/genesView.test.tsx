@@ -1,15 +1,47 @@
+import {
+  BETA_NOTICE,
+  REQUEST_LABEL,
+} from "@brc/views/GenesView/components/GeneBetaNotice/constants";
+import {
+  BIONYM_INTRO,
+  BIONYM_TAG,
+} from "@brc/views/GenesView/components/StarterGenes/constants";
+import { STARTER_GENES } from "@brc/views/GenesView/constants";
 import { GenesView } from "@brc/views/GenesView/genesView";
 import { describeMatch } from "@brc/views/GenesView/utils";
+import { setConfig } from "@databiosphere/findable-ui/lib/config/config";
 import { ThemeProvider as EmotionThemeProvider } from "@emotion/react";
 import { createTheme, ThemeProvider } from "@mui/material";
 import { type GeneSearchState } from "@repo/shared/hooks/useGeneSearch";
-import { type GeneSearchResult } from "@repo/shared/services/genes/types";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { GENE_SEARCH_LIMIT_RANK } from "@repo/shared/services/genes/constants";
+import {
+  type GeneCoverage,
+  type GeneSearchLimit,
+  type GeneSearchResult,
+} from "@repo/shared/services/genes/types";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 // jest-dom matchers aren't registered globally in this repo's jest config.
 import "@testing-library/jest-dom";
 import { type JSX } from "react";
 
+const SUPPORT_URL = "https://forms.example/request";
+
 const theme = createTheme();
+
+const COVERAGE: GeneCoverage = {
+  assemblyCount: 4,
+  geneCount: 16364,
+  genera: [],
+  genusCount: 2,
+  snapshot: { buildId: "test", update: null },
+  species: [],
+  speciesCount: 3,
+};
+
+const PLASMODIUM: GeneSearchLimit = {
+  name: "Plasmodium",
+  rank: GENE_SEARCH_LIMIT_RANK.GENUS,
+};
 
 const ORGANISM = {
   name: "Plasmodium falciparum 3D7",
@@ -46,52 +78,135 @@ const TRAMP: GeneSearchResult = {
  * Render the genes page's view.
  * @param search - The search's state.
  * @param query - The search shown.
- * @returns The onSearch mock.
+ * @param limit - The genus or species the search is limited to.
+ * @returns The onSearch and onLimit mocks.
  */
 function renderView(
   search: GeneSearchState,
-  query = ""
-): { onSearch: jest.Mock; rerender: (query: string) => void } {
+  query = "",
+  limit: GeneSearchLimit | null = null
+): {
+  onLimit: jest.Mock;
+  onSearch: jest.Mock;
+  rerender: (query: string) => void;
+} {
+  const onLimit = jest.fn();
   const onSearch = jest.fn();
   const view = (shown: string): JSX.Element => (
     <ThemeProvider theme={theme}>
       <EmotionThemeProvider theme={theme}>
-        <GenesView onSearch={onSearch} query={shown} search={search} />
+        <GenesView
+          coverage={COVERAGE}
+          limit={limit}
+          onLimit={onLimit}
+          onSearch={onSearch}
+          query={shown}
+          search={search}
+        />
       </EmotionThemeProvider>
     </ThemeProvider>
   );
   const { rerender } = render(view(query));
-  return { onSearch, rerender: (shown) => rerender(view(shown)) };
+  return { onLimit, onSearch, rerender: (shown) => rerender(view(shown)) };
 }
 
 /**
  * A found search's state.
  * @param results - The genes found.
  * @param truncated - Whether more genes matched.
+ * @param total - Every gene matched.
+ * @param assemblyCount - The assemblies they are in.
  * @returns The state.
  */
 function found(
   results: GeneSearchResult[],
-  truncated = false
+  truncated = false,
+  total = results.length,
+  assemblyCount = 1
 ): GeneSearchState {
-  return { results, status: "found", truncated };
+  return { assemblyCount, results, status: "found", total, truncated };
 }
 
+// jsdom has no ResizeObserver; the limit's filter tag observes its label's
+// width with one, to show a tooltip when it is cut off.
+beforeAll(() => {
+  global.ResizeObserver ??= class {
+    disconnect(): void {}
+    observe(): void {}
+    unobserve(): void {}
+  };
+});
+
+beforeEach(() => {
+  setConfig({ supportUrl: SUPPORT_URL } as never);
+});
+
 describe("GenesView", () => {
-  it("shows the example genes until a search is made", () => {
+  it("is labelled a beta, and says what the gene data covers", () => {
     renderView({ status: "idle" });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Genes"
+    );
+    expect(screen.getByText("Beta")).toBeVisible();
     expect(
-      screen.getByRole("columnheader", { name: "Example of" })
+      screen.getByText(
+        "Gene pages for 4 assemblies of 3 species in 2 genera, 16,364 genes in all, read from NCBI's annotations and checked against NCBI's own GTF files."
+      )
     ).toBeVisible();
-    expect(screen.getByRole("link", { name: "PF3D7_1133400" })).toHaveAttribute(
+    expect(screen.getByText(BETA_NOTICE, { exact: false })).toBeVisible();
+    expect(screen.getByRole("link", { name: REQUEST_LABEL })).toHaveAttribute(
+      "href",
+      SUPPORT_URL
+    );
+  });
+
+  it("lists the starter genes until a search is made", () => {
+    renderView({ status: "idle" });
+    expect(screen.getByText(BIONYM_INTRO)).toBeVisible();
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(
+      rows.map((row) => within(row).getAllByRole("link")[0].textContent)
+    ).toEqual(STARTER_GENES.map(({ locusTag }) => locusTag));
+    expect(
+      within(rows[0]).getByRole("link", { name: "PF3D7_1133400" })
+    ).toHaveAttribute(
       "href",
       "/data/genes/detail?uid=d9049485-ed74-5455-98c2-5dc13eef544a"
+    );
+    // None of the old examples of how NCBI writes genes, such as a tRNA.
+    expect(
+      screen.queryByRole("link", { name: "PF3D7_0203500" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("tags the genes BioNym has summarized", () => {
+    renderView({ status: "idle" });
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(
+      rows
+        .filter((row) => within(row).queryByText(BIONYM_TAG))
+        .map((row) => within(row).getAllByRole("link")[0].textContent)
+    ).toEqual(["PF3D7_1133400", "PF3D7_1343700", "PF3D7_0709000"]);
+  });
+
+  it("shows the search's limit as a tag that removes it", () => {
+    const { onLimit } = renderView(found([AMA1]), "ama", PLASMODIUM);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove filter: Genus: Plasmodium" })
+    );
+    expect(onLimit).toHaveBeenCalledWith(null);
+  });
+
+  it("says how many genes matched, in how many assemblies of the limit", () => {
+    renderView(found([AMA1], false, 264, 2), "ama", PLASMODIUM);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "264 genes in 2 assemblies of Plasmodium."
     );
   });
 
   it("searches for the box's text, trimmed, when submitted", () => {
     const { onSearch } = renderView({ status: "idle" });
-    const box = screen.getByRole("searchbox", { name: "Search genes" });
+    const box = screen.getByRole("textbox", { name: "Search genes" });
     fireEvent.change(box, { target: { value: "  apical memb " } });
     fireEvent.submit(screen.getByRole("search"));
     expect(onSearch).toHaveBeenCalledWith("apical memb");
@@ -113,7 +228,7 @@ describe("GenesView", () => {
 
   it("searches when the box's text differs from the search shown", () => {
     const { onSearch } = renderView(found([AMA1]), "ama");
-    fireEvent.change(screen.getByRole("searchbox"), {
+    fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "ama1" },
     });
     fireEvent.submit(screen.getByRole("search"));
@@ -122,25 +237,25 @@ describe("GenesView", () => {
 
   it("shows a new search in the box, as on going Back", () => {
     const { rerender } = renderView(found([AMA1]), "ama1");
-    fireEvent.change(screen.getByRole("searchbox"), {
+    fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "typed but not searched" },
     });
     rerender("ama");
-    expect(screen.getByRole("searchbox")).toHaveValue("ama");
+    expect(screen.getByRole("textbox")).toHaveValue("ama");
   });
 
   it("keeps the box focused when a search is made", () => {
     const { rerender } = renderView(found([AMA1]), "ama");
-    const box = screen.getByRole("searchbox");
-    box.focus();
+    const box = screen.getByRole("textbox");
+    act(() => box.focus());
     rerender("ama1");
-    expect(screen.getByRole("searchbox")).toBe(box);
+    expect(screen.getByRole("textbox")).toBe(box);
     expect(box).toHaveFocus();
   });
 
   it("shows the search in the box", () => {
     renderView(found([AMA1]), "ama");
-    expect(screen.getByRole("searchbox")).toHaveValue("ama");
+    expect(screen.getByRole("textbox")).toHaveValue("ama");
   });
 
   it("lists each result with what it matched on", () => {
@@ -154,15 +269,27 @@ describe("GenesView", () => {
       within(rows[1]).getByRole("link", { name: "PF3D7_1218000" })
     ).toHaveAttribute("href", `/data/genes/detail?uid=${TRAMP.geneUid}`);
     expect(screen.queryByText(/refine your search/)).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("columnheader", { name: "Example of" })
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(BIONYM_INTRO)).not.toBeInTheDocument();
+  });
+
+  it("doesn't suggest a limit when the search already has one", () => {
+    renderView(found([AMA1], true, 272, 2), "kinase", PLASMODIUM);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "272 genes in 2 assemblies of Plasmodium. Showing the first 50; refine your search."
+    );
   });
 
   it("says when the results are only the first 50", () => {
-    renderView(found([AMA1], true));
+    renderView(found([AMA1], true, 361, 3));
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Showing the first 50 matches; refine your search."
+      "361 genes in 3 assemblies. Showing the first 50; refine your search, or limit it to a genus or species."
+    );
+  });
+
+  it("names the limit when no genes match in it", () => {
+    renderView(found([]), "ama", PLASMODIUM);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "No genes match “ama” in Plasmodium."
     );
   });
 

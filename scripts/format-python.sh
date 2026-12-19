@@ -23,11 +23,11 @@ STATUS=0
 
 # Fix or check formatting of Python files using Ruff (Rust-based formatter)
 echo "$OPERATION_VERB Python file formatting with Ruff..."
-ruff format $FORMAT_COMMAND_EXTRA catalog/ backend/ || STATUS=1
+uv run ruff format $FORMAT_COMMAND_EXTRA catalog/ backend/ || STATUS=1
 
 # Fix or check sorting of imports with Ruff
 echo "$OPERATION_VERB import sort order with Ruff..."
-ruff check --select I $CHECK_COMMAND_EXTRA catalog/ backend/ || STATUS=1
+uv run ruff check --select I $CHECK_COMMAND_EXTRA catalog/ backend/ || STATUS=1
 
 # Report and exit with an error if either Ruff command failed
 if [[ $STATUS != 0 ]]; then

@@ -1,0 +1,9 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM281537v1
+#!genome-build-accession NCBI_Assembly:GCF_002815375.1
+# Rows copied verbatim from GCF_002815375.1_ASM281537v1_genomic.gff.gz
+NC_039199.1	RefSeq	gene	4737	5463	.	+	.	ID=gene-D1Y22_gp5;Dbxref=GeneID:37626967;Name=M2;gbkey=Gene;gene=M2;gene_biotype=protein_coding;locus_tag=D1Y22_gp5
+NC_039199.1	RefSeq	CDS	4737	5300	.	+	0	ID=cds-YP_009513269.1;Parent=gene-D1Y22_gp5;Dbxref=GenBank:YP_009513269.1,GeneID:37626967;Name=YP_009513269.1;gbkey=CDS;gene=M2;locus_tag=D1Y22_gp5;product=matrix protein 2-1;protein_id=YP_009513269.1
+NC_039199.1	RefSeq	CDS	5248	5463	.	+	0	ID=cds-YP_009513270.1;Parent=gene-D1Y22_gp5;Dbxref=GenBank:YP_009513270.1,GeneID:37626967;Name=YP_009513270.1;gbkey=CDS;gene=M2;locus_tag=D1Y22_gp5;product=matrix protein 2-2;protein_id=YP_009513270.1

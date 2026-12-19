@@ -1,0 +1,8 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM186535v1
+#!genome-build-accession NCBI_Assembly:GCF_001865355.1
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_001865355.1_ASM186535v1_genomic.gff.gz
+NW_027122881.1	RefSeq	gene	1576	1933	.	-	.	ID=gene-cand_004980;Dbxref=GeneID:92364683;Name=cand_004980;Note=nonfunctional due to frameshift;description=calcium-transporting ATPase;end_range=1933,.;gbkey=Gene;gene_biotype=other;locus_tag=cand_004980;partial=true

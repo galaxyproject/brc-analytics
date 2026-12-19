@@ -2,11 +2,12 @@
 
 import copy
 import json
-import os
-import tempfile
+from pathlib import Path
 
 import pytest
 
+from app.services.catalog_data import AssemblyTaxa
+from app.services.catalog_data import CatalogData as McpCatalogData
 from app.services.tools.catalog_data import CatalogData
 
 SAMPLE_ORGANISMS = [
@@ -137,6 +138,21 @@ SAMPLE_WORKFLOWS = [
         ],
     },
 ]
+
+
+# An assembly NCBI names by isolate only, as the catalog writes it.
+ISOLATE_ONLY_ASSEMBLY = {
+    "accession": "GCA_014843675.1",
+    "assemblyName": "ASM1484367v1",
+    "collectionLocation": "China:NaBang",
+    "isolateName": "NB45",
+    "ncbiTaxonomyId": 5855,
+    "speciesTaxonomyId": 5855,
+    "strainName": None,
+    "taxonomicLevelIsolate": None,
+    "taxonomicLevelSpecies": "Plasmodium vivax",
+    "taxonomicLevelStrain": None,
+}
 
 
 @pytest.fixture()
@@ -315,6 +331,28 @@ class TestAssemblyQueries:
 
     def test_get_assembly_details_not_found(self, catalog):
         assert catalog.get_assembly_details("GCF_BOGUS") is None
+
+    @pytest.mark.parametrize(
+        "catalog_class", [CatalogData, McpCatalogData], ids=["assistant", "mcp"]
+    )
+    def test_isolate_only_assembly_has_no_none_strain(self, tmp_path, catalog_class):
+        organism = {
+            "ncbiTaxonomyId": 5855,
+            "taxonomicLevelSpecies": "Plasmodium vivax",
+            "genomes": [ISOLATE_ONLY_ASSEMBLY],
+        }
+        (tmp_path / "organisms.json").write_text(json.dumps([organism]))
+        (tmp_path / "assemblies.json").write_text(json.dumps([ISOLATE_ONLY_ASSEMBLY]))
+        (tmp_path / "workflows.json").write_text(json.dumps([]))
+        details = catalog_class(str(tmp_path)).get_assembly_details("GCA_014843675.1")
+        # The MCP catalog condenses to camelCase, the assistant's to snake_case.
+        assert details["strain"] is None
+        assert details["isolate"] == "NB45"
+        assert (
+            details.get("assembly_name") or details["assemblyName"]
+        ) == "ASM1484367v1"
+        location = details.get("collection_location") or details["collectionLocation"]
+        assert location == "China:NaBang"
 
     def test_assembly_detail_fields(self, catalog):
         details = catalog.get_assembly_details("GCF_000002765.6")
@@ -683,3 +721,120 @@ class TestSharedWorkflow:
         # No id means it can't be de-duplicated or looked up, so it isn't indexed
         # -- but one missing id must not swallow the others.
         assert catalog.get_compatible_workflows(["HAPLOID"]) == []
+
+
+# ---------- Assembly display names & optional pangenomes overlay ----------
+
+
+class TestAssemblyDisplayNames:
+    @staticmethod
+    def _write_catalog(tmp_path, assemblies, pangenomes=None):
+        (tmp_path / "organisms.json").write_text("[]")
+        (tmp_path / "workflows.json").write_text("[]")
+        (tmp_path / "assemblies.json").write_text(json.dumps(assemblies))
+        if pangenomes is not None:
+            raw = pangenomes if isinstance(pangenomes, str) else json.dumps(pangenomes)
+            (tmp_path / "pangenomes.json").write_text(raw)
+        return McpCatalogData(str(tmp_path))
+
+    def test_strain_name_without_pangenomes_file(self, tmp_path):
+        cat = self._write_catalog(
+            tmp_path,
+            [
+                {"accession": "GCF_000002415.2", "strainName": "Salvador I"},
+                {"accession": "GCA_000000015.1", "strainName": None},
+                {"accession": "GCA_000000025.1", "strainName": "   "},
+            ],
+        )
+        assert cat.get_assembly_display_names(
+            ["GCF_000002415.2", "GCA_000000015.1", "GCA_000000025.1", "GCF_999999999.1"]
+        ) == {"GCF_000002415.2": "Salvador I"}
+
+    def test_pangenome_overrides_and_preserves_strain_when_blank(self, tmp_path):
+        cat = self._write_catalog(
+            tmp_path,
+            [
+                {"accession": "GCA_1.1", "strainName": "Raw Strain"},
+                {"accession": "GCA_2.1", "strainName": "Keep Me"},
+                {"accession": "GCA_3.1", "strainName": "Also Keep"},
+            ],
+            pangenomes=[
+                {
+                    "speciesTaxonomyId": "5855",
+                    "members": [
+                        {"accession": "GCA_1.1", "name": "PvP01"},
+                        {"accession": "GCA_2.1", "name": "   "},
+                        {"accession": "GCA_3.1", "name": None},
+                        {"accession": "GCA_4.1", "name": "Pangenome Only"},
+                    ],
+                },
+            ],
+        )
+        assert cat.get_assembly_display_names(
+            ["GCA_1.1", "GCA_2.1", "GCA_3.1", "GCA_4.1", "GCA_5.1"]
+        ) == {
+            "GCA_1.1": "PvP01",
+            "GCA_2.1": "Keep Me",
+            "GCA_3.1": "Also Keep",
+            "GCA_4.1": "Pangenome Only",
+        }
+
+    @pytest.mark.parametrize(
+        "bad_pangenomes, exc_type",
+        [
+            ("not valid json", json.JSONDecodeError),
+            ({"pangenomes": []}, ValueError),
+            (["not-a-dict"], TypeError),
+            ([{"members": None}], TypeError),
+            ([{"speciesTaxonomyId": "5855"}], KeyError),
+            ([{"members": [{"accession": "GCA_1.1"}]}], KeyError),
+            ([{"members": ["not-a-dict"]}], TypeError),
+        ],
+    )
+    def test_malformed_pangenomes_overlay_raises(
+        self, tmp_path, bad_pangenomes, exc_type
+    ):
+        with pytest.raises(exc_type):
+            self._write_catalog(
+                tmp_path,
+                [{"accession": "GCF_000002415.2", "strainName": "Salvador I"}],
+                pangenomes=bad_pangenomes,
+            )
+
+    def test_shipped_catalog_pangenomes_resolve(self):
+        catalog_output = Path(__file__).resolve().parents[3] / "catalog" / "output"
+        if not (catalog_output / "pangenomes.json").exists():
+            pytest.skip("shipped catalog/output/pangenomes.json not present")
+        cat = McpCatalogData(str(catalog_output))
+        assert cat.get_assembly_display_names(
+            ["GCA_900093555.2", "GCA_000002415.2", "GCF_000002415.2"]
+        ) == {
+            "GCA_900093555.2": "PvP01",
+            "GCA_000002415.2": "Sal-I",
+            "GCF_000002415.2": "Salvador I",
+        }
+
+
+# ---------- Assembly genus and species ----------
+
+
+class TestAssemblyTaxa:
+    def test_leaves_out_assemblies_without_a_species(self, tmp_path):
+        assemblies = [
+            {
+                "accession": "GCF_000002765.6",
+                "taxonomicLevelGenus": "Plasmodium",
+                "taxonomicLevelSpecies": "Plasmodium falciparum",
+            },
+            {
+                "accession": "GCF_000859305.1",
+                "taxonomicLevelSpecies": "Small anellovirus",
+            },
+            {"accession": "GCA_NO_SPECIES.1", "taxonomicLevelGenus": "Plasmodium"},
+        ]
+        cat = TestAssemblyDisplayNames._write_catalog(tmp_path, assemblies)
+        accessions = [a["accession"] for a in assemblies] + ["GCA_ABSENT.1"]
+        assert cat.taxa_by_accession(accessions) == {
+            "GCF_000002765.6": AssemblyTaxa("Plasmodium", "Plasmodium falciparum"),
+            "GCF_000859305.1": AssemblyTaxa(None, "Small anellovirus"),
+        }

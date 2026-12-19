@@ -40,3 +40,6 @@ venv
 # ASTMH 2026 slide decks -- vendored from d-callan/astmh-2026 as presented at the meeting
 # (unreferenced assets dropped, two oversized screenshots downscaled; deck HTML untouched)
 /sites/brc-analytics/public/learn/astmh-2026/
+
+# Cyclospora webinar deck -- vendored verbatim; authored markup the repo does not maintain
+/sites/brc-analytics/public/learn/presentations/

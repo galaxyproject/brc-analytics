@@ -48,7 +48,7 @@ export const StyledTabs = styled(Tabs)`
       padding: 0;
     }
 
-    .MuiTabs-flexContainer {
+    .MuiTabs-list {
       gap: 0;
     }
 

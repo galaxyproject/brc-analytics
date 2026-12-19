@@ -1,17 +1,17 @@
 import { FluidPaper } from "@databiosphere/findable-ui/lib/components/common/Paper/paper.styles";
+import { StatusChip } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/statusChip";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { ChevronRightRounded } from "@mui/icons-material";
 import {
   AccordionDetails,
   AccordionSummary,
-  Chip,
   Divider,
   Typography,
 } from "@mui/material";
 import { Fragment, type JSX } from "react";
 import { Workflow } from "./components/Workflow/workflow";
 import {
-  CHIP_PROPS,
+  CHIP_PROPS as COMPONENT_CHIP_PROPS,
   TYPOGRAPHY_PROPS as COMPONENT_TYPOGRAPHY_PROPS,
   SVG_ICON_PROPS,
 } from "./constants";
@@ -40,7 +40,7 @@ export const WorkflowCategory = ({
       <AccordionSummary
         expandIcon={
           disabled ? (
-            <Chip {...CHIP_PROPS} />
+            <StatusChip {...COMPONENT_CHIP_PROPS} />
           ) : (
             <ChevronRightRounded {...SVG_ICON_PROPS} />
           )

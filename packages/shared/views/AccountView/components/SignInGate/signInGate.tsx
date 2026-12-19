@@ -7,6 +7,7 @@ import {
 } from "@mui/material";
 import { useAuth } from "@repo/shared/providers/authentication/provider";
 import { type JSX } from "react";
+import { StyledLoadingStack } from "./signInGate.styles";
 import type { Props } from "./types";
 
 /**
@@ -29,9 +30,9 @@ export function SignInGate({ children, message }: Props): JSX.Element | null {
 
   if (isLoading) {
     return (
-      <Stack alignItems="center" py={6}>
+      <StyledLoadingStack>
         <CircularProgress aria-label="Loading" />
-      </Stack>
+      </StyledLoadingStack>
     );
   }
 

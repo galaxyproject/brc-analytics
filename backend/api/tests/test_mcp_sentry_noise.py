@@ -9,41 +9,19 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import sentry_sdk
 from fastmcp import Client
-from fastmcp.exceptions import ToolError
-from mcp.shared.exceptions import McpError
+from fastmcp.exceptions import MCPError, ToolError
 from pydantic import BaseModel, TypeAdapter
-from sentry_sdk.transport import Transport
 
 from app.core.errors import CallerInputError
-from app.core.sentry import before_send, before_send_transaction
+from app.core.sentry import before_send
 from app.services.catalog_data import CatalogData
 from app.services.mcp_server import create_mcp_server
 from tests.test_catalog_data import SAMPLE_ORGANISMS, SAMPLE_WORKFLOWS
 
 
-class _CapturingTransport(Transport):
-    def __init__(self, options=None):
-        super().__init__(options)
-        self.events = []
-
-    def capture_envelope(self, envelope):
-        for item in envelope.items:
-            if item.type == "event":
-                self.events.append(item.payload.json)
-
-
 @pytest.fixture()
-def sentry_events():
-    transport = _CapturingTransport()
-    sentry_sdk.init(
-        dsn="https://examplePublicKey@example.ingest.sentry.io/1",
-        transport=transport,
-        before_send=before_send,
-        traces_sample_rate=1.0,
-    )
-    yield transport.events
-    sentry_sdk.get_client().close()
-    sentry_sdk.init()
+def sentry_events(sentry_capture):
+    return sentry_capture.events
 
 
 @pytest.fixture()
@@ -103,7 +81,7 @@ def test_unknown_organism_resource_is_not_reported(sentry_events, catalog):
 
     async def go():
         async with Client(mcp) as client:
-            with pytest.raises(McpError):
+            with pytest.raises(MCPError):
                 await client.read_resource("brc://catalog/organisms/99999999")
 
     asyncio.run(go())
@@ -121,7 +99,7 @@ def test_upstream_failure_is_still_reported(sentry_events, catalog):
     _call(mcp, "search_ena_keywords", {"keywords": ["AMR Gene Detection"]})
 
     sentry_sdk.flush()
-    assert "ToolError" in _exception_types(sentry_events)
+    assert "ValueError" in _exception_types(sentry_events)
 
 
 def test_unexpected_tool_exception_is_still_reported(sentry_events, catalog):
@@ -216,68 +194,20 @@ def test_missing_catalog_file_is_logged_as_an_error(tmp_path, caplog):
     )
 
 
-class _TransactionTransport(Transport):
-    def __init__(self, options=None):
-        super().__init__(options)
-        self.transactions = []
-
-    def capture_envelope(self, envelope):
-        for item in envelope.items:
-            if item.type == "transaction":
-                self.transactions.append(item.payload.json)
-
-
-def test_submitted_sequence_stays_out_of_traces(catalog):
-    # The MCP integration puts tool arguments on its span regardless of
-    # send_default_pii, and a search query is a user's (maybe unpublished)
-    # sequence.
-    transport = _TransactionTransport()
-    sentry_sdk.init(
-        dsn="https://examplePublicKey@example.ingest.sentry.io/1",
-        transport=transport,
-        before_send=before_send,
-        before_send_transaction=before_send_transaction,
-        traces_sample_rate=1.0,
-    )
-    galaxy = MagicMock()
-    galaxy.is_available.return_value = True
-    mcp = create_mcp_server(catalog, MagicMock(), galaxy=galaxy)
-    sequence = "ACGTTGCAGGCC" * 30
+def test_tool_results_stay_out_of_traces(sentry_capture, catalog):
+    # A result can hold what a caller searched for, an SRA run list or a
+    # Logan cohort; the MCP integration records it unless outputs are off.
+    mcp = create_mcp_server(catalog, MagicMock())
 
     async def go():
-        with sentry_sdk.start_transaction(name="mcp"):
+        with sentry_sdk.start_span(name="mcp"):
             async with Client(mcp) as client:
-                await client.call_tool(
-                    "logan_submit",
-                    {"sequence": sequence, "indexes": ["vertebrata"]},
-                    raise_on_error=False,
-                )
+                return await client.call_tool("get_organism", {"taxonomy_id": "5833"})
 
-    try:
-        asyncio.run(go())
-        sentry_sdk.flush()
-    finally:
-        sentry_sdk.get_client().close()
-        sentry_sdk.init()
+    result = asyncio.run(go())
+    sentry_sdk.flush()
 
-    assert transport.transactions
-    dumped = json.dumps(transport.transactions)
-    assert "mcp.request.argument.sequence" in dumped
-    assert sequence not in dumped
-
-
-def test_submitted_sequence_stays_out_of_error_events():
-    # An error raised inside the MCP span carries the span's data in its
-    # trace context, and errors go through before_send, not the transaction
-    # hook.
-    event = {
-        "contexts": {
-            "trace": {"data": {"mcp.request.argument.sequence": "ACGTTGCA" * 20}}
-        },
-        "logentry": {"message": "x"},
-        "logger": "app.foo",
-    }
-    out = before_send(event, {})
-    assert out["contexts"]["trace"]["data"]["mcp.request.argument.sequence"] == (
-        "[Filtered]"
-    )
+    # Only in the result: the call asked by id.
+    assert "malaria parasite" in str(result.content)
+    assert any(s["name"].startswith("tools/call") for s in sentry_capture.spans)
+    assert "malaria parasite" not in sentry_capture.dumped()

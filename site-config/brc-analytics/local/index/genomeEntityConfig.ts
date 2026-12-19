@@ -1,16 +1,16 @@
 import { type BRCDataCatalogGenome } from "@brc/apis/assembly";
 import { getGenomeId, getGenomeTitle } from "@brc/apis/utils";
+import { AppStatusChip } from "@brc/components/AppStatusChip/appStatusChip";
 import * as V from "@brc/viewModelBuilders/viewModelBuilders";
 import { BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
-import { ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
 import { NTagCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/NTagCell/nTagCell";
+import { StatusChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/StatusChipCell/statusChipCell";
 import {
   type ComponentConfig,
   type ListConfig,
   SORT_DIRECTION,
 } from "@databiosphere/findable-ui/lib/config/entities";
 import { EXPLORE_MODE } from "@databiosphere/findable-ui/lib/hooks/useExploreMode/types";
-import { Chip } from "@mui/material";
 import { FavoriteCell } from "@repo/shared/components/Favorites/components/FavoriteCell/favoriteCell";
 import { AnalyzeGenome } from "@repo/shared/components/Table/components/TableCell/components/AnalyzeGenome/analyzeGenome";
 import { LevelCell } from "@repo/shared/components/Table/components/TableCell/components/LevelCell/levelCell";
@@ -50,6 +50,7 @@ import {
 } from "@site-config/brc-analytics/category";
 import { type ComponentProps } from "react";
 import { CATEGORY_GROUPS } from "./common/category/categories";
+import * as CATEGORY_CONFIGS from "./common/category/configs";
 import { COLUMN_REGISTRY } from "./common/column/columnRegistry";
 
 /**
@@ -75,18 +76,9 @@ export const genomeEntityConfig: AppEntityConfig<BRCDataCatalogGenome> = {
             key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_SPECIES,
             label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_SPECIES,
           },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_STRAIN,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_STRAIN,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_SEROTYPE,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_SEROTYPE,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_ISOLATE,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_ISOLATE,
-          },
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_STRAIN,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_SEROTYPE,
+          CATEGORY_CONFIGS.ISOLATE_NAME,
           {
             key: BRC_DATA_CATALOG_CATEGORY_KEY.OTHER_NAMES,
             label: BRC_DATA_CATALOG_CATEGORY_LABEL.OTHER_NAMES,
@@ -100,38 +92,14 @@ export const genomeEntityConfig: AppEntityConfig<BRCDataCatalogGenome> = {
       },
       {
         categoryConfigs: [
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_GENUS,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_GENUS,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_FAMILY,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_FAMILY,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_ORDER,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_ORDER,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_CLASS,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_CLASS,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_PHYLUM,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_PHYLUM,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_KINGDOM,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_KINGDOM,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_REALM,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_REALM,
-          },
-          {
-            key: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_DOMAIN,
-            label: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_DOMAIN,
-          },
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_GENUS,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_FAMILY,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_ORDER,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_CLASS,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_PHYLUM,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_KINGDOM,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_REALM,
+          CATEGORY_CONFIGS.TAXONOMIC_LEVEL_DOMAIN,
         ],
         label: "Taxonomic Lineage",
       },
@@ -334,8 +302,8 @@ export const genomeEntityConfig: AppEntityConfig<BRCDataCatalogGenome> = {
           viewBuilder: V.buildGenomeTaxonomicLevelIsolate,
         } as ComponentConfig<typeof BasicCell, BRCDataCatalogGenome>,
         enableHiding: false,
-        header: BRC_DATA_CATALOG_CATEGORY_LABEL.TAXONOMIC_LEVEL_ISOLATE,
-        id: BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_ISOLATE,
+        header: BRC_DATA_CATALOG_CATEGORY_LABEL.ISOLATE_NAME,
+        id: BRC_DATA_CATALOG_CATEGORY_KEY.ISOLATE_NAME,
         width: { max: "0.5fr", min: "160px" },
       },
       {
@@ -371,9 +339,9 @@ export const genomeEntityConfig: AppEntityConfig<BRCDataCatalogGenome> = {
         componentConfig: {
           children: [
             {
-              component: Chip,
+              component: AppStatusChip,
               viewBuilder: V.buildPriorityPathogen,
-            } as ComponentConfig<typeof Chip, BRCDataCatalogGenome>,
+            } as ComponentConfig<typeof AppStatusChip, BRCDataCatalogGenome>,
           ],
           component: Tooltip,
           viewBuilder: V.buildPriorityPathogenTooltip,
@@ -384,9 +352,9 @@ export const genomeEntityConfig: AppEntityConfig<BRCDataCatalogGenome> = {
       },
       {
         componentConfig: {
-          component: ChipCell,
+          component: StatusChipCell,
           viewBuilder: buildIsRef,
-        } as ComponentConfig<typeof ChipCell, BRCDataCatalogGenome>,
+        } as ComponentConfig<typeof StatusChipCell, BRCDataCatalogGenome>,
         header: BRC_DATA_CATALOG_CATEGORY_LABEL.IS_REF,
         id: BRC_DATA_CATALOG_CATEGORY_KEY.IS_REF,
         width: { max: "0.5fr", min: "100px" },
@@ -482,7 +450,7 @@ export const genomeEntityConfig: AppEntityConfig<BRCDataCatalogGenome> = {
           [BRC_DATA_CATALOG_CATEGORY_KEY.PRIORITY]: false,
           [BRC_DATA_CATALOG_CATEGORY_KEY.PRIORITY_PATHOGEN_NAME]: false,
           [BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_GROUP]: false,
-          [BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_ISOLATE]: false,
+          [BRC_DATA_CATALOG_CATEGORY_KEY.ISOLATE_NAME]: false,
           [BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_SEROTYPE]: false,
           [BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMIC_LEVEL_STRAIN]: false,
           [BRC_DATA_CATALOG_CATEGORY_KEY.TAXONOMY_ID]: false,

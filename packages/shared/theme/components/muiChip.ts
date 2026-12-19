@@ -1,10 +1,11 @@
+import { CHIP_PROPS as DX_CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/mui/Chip/constants";
+import { CHIP_VARIANTS } from "@databiosphere/findable-ui/lib/contracts/mui/Chip/theme";
 import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
-import { CHIP_PROPS as DX_CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
-import { type Components } from "@mui/material";
-import { CHIP_PROPS } from "@repo/shared/styles/mui/muiChip";
+import { type Components, type Theme } from "@mui/material";
+import { PRIORITY_CHIP_COLOR } from "@repo/shared/components/PriorityChip/constants";
 
 export const VARIANT_COLOR_ALERT = {
-  props: { color: CHIP_PROPS.COLOR.ALERT },
+  props: { color: PRIORITY_CHIP_COLOR.ALERT },
   style: {
     backgroundColor: PALETTE.ALERT_LIGHT,
     color: PALETTE.WARNING_MAIN,
@@ -21,7 +22,7 @@ export const VARIANT_COLOR_DEFAULT = {
 };
 
 export const VARIANT_COLOR_NONE = {
-  props: { color: CHIP_PROPS.COLOR.NONE },
+  props: { color: PRIORITY_CHIP_COLOR.NONE },
   style: {
     backgroundColor: "transparent",
     color: PALETTE.INK_MAIN,
@@ -37,10 +38,11 @@ export const VARIANT_COLOR_WARNING = {
   },
 };
 
-export const MuiChip: Components["MuiChip"] = {
+export const MuiChip: Components<Theme>["MuiChip"] = {
   styleOverrides: {
     root: {
       variants: [
+        ...CHIP_VARIANTS,
         VARIANT_COLOR_ALERT,
         VARIANT_COLOR_DEFAULT,
         VARIANT_COLOR_NONE,

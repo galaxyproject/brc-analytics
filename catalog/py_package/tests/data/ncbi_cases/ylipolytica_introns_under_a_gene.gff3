@@ -1,0 +1,22 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM252v1
+#!genome-build-accession NCBI_Assembly:GCF_000002525.2
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_000002525.2_ASM252v1_genomic.gff.gz
+NC_002659.1	RefSeq	gene	6408	8465	.	+	.	ID=gene-YalifMp02;Dbxref=GeneID:802607;Name=nd1;gbkey=Gene;gene=nd1;gene_biotype=protein_coding;locus_tag=YalifMp02
+NC_002659.1	RefSeq	mRNA	6408	8465	.	+	.	ID=rna-YalifMp02;Parent=gene-YalifMp02;Dbxref=GeneID:802607;gbkey=mRNA;gene=nd1;locus_tag=YalifMp02
+NC_002659.1	RefSeq	exon	6408	6536	.	+	.	ID=exon-YalifMp02-1;Parent=rna-YalifMp02;Dbxref=GeneID:802607;gbkey=mRNA;gene=nd1;locus_tag=YalifMp02
+NC_002659.1	RefSeq	exon	7569	8465	.	+	.	ID=exon-YalifMp02-2;Parent=rna-YalifMp02;Dbxref=GeneID:802607;gbkey=mRNA;gene=nd1;locus_tag=YalifMp02
+NC_002659.1	RefSeq	CDS	6408	6536	.	+	0	ID=cds-NP_075424.2;Parent=rna-YalifMp02;Dbxref=GenBank:NP_075424.2,GeneID:802607;Name=NP_075424.2;Note=subunit ND1 of proton translocating NADH:ubiquinone oxidoreductase;gbkey=CDS;gene=nd1;locus_tag=YalifMp02;product=ND1 protein;protein_id=NP_075424.2;transl_table=4
+NC_002659.1	RefSeq	CDS	7569	8465	.	+	0	ID=cds-NP_075424.2;Parent=rna-YalifMp02;Dbxref=GenBank:NP_075424.2,GeneID:802607;Name=NP_075424.2;Note=subunit ND1 of proton translocating NADH:ubiquinone oxidoreductase;gbkey=CDS;gene=nd1;locus_tag=YalifMp02;product=ND1 protein;protein_id=NP_075424.2;transl_table=4
+NC_002659.1	RefSeq	exon	6408	6536	.	+	.	ID=id-YalifMp02-1;Parent=gene-YalifMp02;Dbxref=GeneID:802607;exon_number=1;gbkey=exon;gene=nd1;locus_tag=YalifMp02;number=1
+NC_002659.1	RefSeq	exon	7569	8465	.	+	.	ID=id-YalifMp02-2;Parent=gene-YalifMp02;Dbxref=GeneID:802607;exon_number=2;gbkey=exon;gene=nd1;locus_tag=YalifMp02;number=2
+NC_002659.1	RefSeq	intron	6537	7568	.	+	.	ID=id-YalifMp02;Parent=gene-YalifMp02;Dbxref=GeneID:802607;exon_number=1;gbkey=intron;gene=nd1;locus_tag=YalifMp02;number=1
+NC_002659.1	RefSeq	pseudogene	13151	25182	.	+	.	ID=gene-YalifMp04;Dbxref=GeneID:1498570;Name=cox1-i9;gbkey=Gene;gene=cox1-i9;gene_biotype=pseudogene;gene_synonym=cox1,cox1-i5,cox1-i7;locus_tag=YalifMp04;pseudo=true
+NC_002659.1	RefSeq	exon	23567	23584	.	+	.	ID=id-YalifMp04-8;Parent=gene-YalifMp04;Dbxref=GeneID:1498570;exon_number=8;gbkey=exon;gene=cox1-i9;locus_tag=YalifMp04;number=8;pseudo=true
+NC_002659.1	RefSeq	exon	23833	25182	.	+	.	ID=id-YalifMp04-9;Parent=gene-YalifMp04;Dbxref=GeneID:1498570;exon_number=9;gbkey=exon;gene=cox1-i9;locus_tag=YalifMp04;number=9;pseudo=true
+NC_002659.1	RefSeq	exon	23833	24003	.	+	.	ID=id-YalifMp04-9-2;Parent=gene-YalifMp04;Dbxref=GeneID:1498570;exon_number=9;gbkey=exon;gene=cox1-i9;locus_tag=YalifMp04;number=9;pseudo=true
+NC_002659.1	RefSeq	intron	22340	23566	.	+	.	ID=id-YalifMp04;Parent=gene-YalifMp04;Dbxref=GeneID:1498570;exon_number=7;gbkey=intron;gene=cox1-i9;locus_tag=YalifMp04;number=7;pseudo=true
+NC_002659.1	RefSeq	intron	23585	23832	.	+	.	ID=id-YalifMp04-2;Parent=gene-YalifMp04;Dbxref=GeneID:1498570;exon_number=8;gbkey=intron;gene=cox1-i9;locus_tag=YalifMp04;number=8;pseudo=true

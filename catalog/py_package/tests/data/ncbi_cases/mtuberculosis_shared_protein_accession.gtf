@@ -1,0 +1,14 @@
+#gtf-version 2.2
+#!genome-build MtbRf
+#!genome-build-accession NCBI_Assembly:GCF_963525475.1
+#!annotation-date 02/22/2026 12:05:25
+#!annotation-source NCBI RefSeq GCF_963525475.1-RS_2026_02_22
+# Rows copied verbatim from GCF_963525475.1_MtbRf_genomic.gtf.gz
+NZ_OY741334.1	RefSeq	gene	911632	911934	.	-	.	gene_id "R2K14_RS04325"; transcript_id ""; gbkey "Gene"; gene_biotype "protein_coding"; locus_tag "R2K14_RS04325"; old_locus_tag "SNGC_PGAPTMP_000865"; 
+NZ_OY741334.1	Protein Homology	CDS	911635	911934	.	-	0	gene_id "R2K14_RS04325"; transcript_id "unassigned_transcript_866"; db_xref "GenBank:WP_003404278.1"; gbkey "CDS"; inference "COORDINATES: similar to AA sequence:RefSeq:NP_215329.1"; locus_tag "R2K14_RS04325"; product "DUF1416 domain-containing protein"; protein_id "WP_003404278.1"; transl_table "11"; exon_number "1"; 
+NZ_OY741334.1	Protein Homology	start_codon	911932	911934	.	-	0	gene_id "R2K14_RS04325"; transcript_id "unassigned_transcript_866"; db_xref "GenBank:WP_003404278.1"; gbkey "CDS"; inference "COORDINATES: similar to AA sequence:RefSeq:NP_215329.1"; locus_tag "R2K14_RS04325"; product "DUF1416 domain-containing protein"; protein_id "WP_003404278.1"; transl_table "11"; exon_number "1"; 
+NZ_OY741334.1	Protein Homology	stop_codon	911632	911634	.	-	0	gene_id "R2K14_RS04325"; transcript_id "unassigned_transcript_866"; db_xref "GenBank:WP_003404278.1"; gbkey "CDS"; inference "COORDINATES: similar to AA sequence:RefSeq:NP_215329.1"; locus_tag "R2K14_RS04325"; product "DUF1416 domain-containing protein"; protein_id "WP_003404278.1"; transl_table "11"; exon_number "1"; 
+NZ_OY741334.1	RefSeq	gene	3525533	3525835	.	+	.	gene_id "R2K14_RS16700"; transcript_id ""; gbkey "Gene"; gene_biotype "protein_coding"; locus_tag "R2K14_RS16700"; old_locus_tag "SNGC_PGAPTMP_003333"; 
+NZ_OY741334.1	Protein Homology	CDS	3525533	3525832	.	+	0	gene_id "R2K14_RS16700"; transcript_id "unassigned_transcript_3346"; db_xref "GenBank:WP_003404278.1"; gbkey "CDS"; inference "COORDINATES: similar to AA sequence:RefSeq:NP_215329.1"; locus_tag "R2K14_RS16700"; product "DUF1416 domain-containing protein"; protein_id "WP_003404278.1"; transl_table "11"; exon_number "1"; 
+NZ_OY741334.1	Protein Homology	start_codon	3525533	3525535	.	+	0	gene_id "R2K14_RS16700"; transcript_id "unassigned_transcript_3346"; db_xref "GenBank:WP_003404278.1"; gbkey "CDS"; inference "COORDINATES: similar to AA sequence:RefSeq:NP_215329.1"; locus_tag "R2K14_RS16700"; product "DUF1416 domain-containing protein"; protein_id "WP_003404278.1"; transl_table "11"; exon_number "1"; 
+NZ_OY741334.1	Protein Homology	stop_codon	3525833	3525835	.	+	0	gene_id "R2K14_RS16700"; transcript_id "unassigned_transcript_3346"; db_xref "GenBank:WP_003404278.1"; gbkey "CDS"; inference "COORDINATES: similar to AA sequence:RefSeq:NP_215329.1"; locus_tag "R2K14_RS16700"; product "DUF1416 domain-containing protein"; protein_id "WP_003404278.1"; transl_table "11"; exon_number "1"; 

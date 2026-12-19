@@ -1,6 +1,6 @@
 import { LABEL } from "@databiosphere/findable-ui/lib/apis/azul/common/entities";
 import type { AssemblyContract } from "@repo/shared/apis/types";
-import { getGenomeStrainText } from "@repo/shared/viewModelBuilders/viewModelBuilders";
+import { getAssemblyLabel } from "@repo/shared/viewModelBuilders/viewModelBuilders";
 import { type ConfiguredInput } from "@repo/shared/views/WorkflowInputsView/hooks/UseConfigureInputs/types";
 import { type ReferenceOption } from "./types";
 
@@ -48,7 +48,7 @@ export function getReferenceOptions(
 ): ReferenceOption[] {
   return getReferenceCandidates(assemblies, fastaCollection).map(
     (assembly) => ({
-      description: getGenomeStrainText(assembly, LABEL.UNSPECIFIED),
+      description: getAssemblyLabel(assembly, LABEL.UNSPECIFIED),
       value: assembly.accession,
     })
   );

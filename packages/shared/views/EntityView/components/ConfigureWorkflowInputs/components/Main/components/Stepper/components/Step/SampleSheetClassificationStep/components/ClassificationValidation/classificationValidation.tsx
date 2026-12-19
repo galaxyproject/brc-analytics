@@ -1,4 +1,4 @@
-import { ErrorIcon } from "@databiosphere/findable-ui/lib/components/common/CustomIcon/components/ErrorIcon/errorIcon";
+import { ErrorIcon } from "@databiosphere/findable-ui/lib/contracts/cc/icons/ErrorIcon/errorIcon";
 import { SVG_ICON_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/svgIcon";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import { CheckCircleRounded } from "@mui/icons-material";
@@ -18,9 +18,9 @@ export const ClassificationValidation = ({
       <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_LARGE_500}>
         Validation Status
       </Typography>
-      <Stack gap={3} useFlexGap>
+      <Stack spacing={3} useFlexGap>
         {mapValidation(classifications).map(([isValid, label]) => (
-          <Stack key={label} direction="row" gap={1} useFlexGap>
+          <Stack key={label} direction="row" spacing={1} useFlexGap>
             {isValid ? (
               <CheckCircleRounded
                 color={SVG_ICON_PROPS.COLOR.SUCCESS}

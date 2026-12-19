@@ -1,0 +1,17 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build GCA_900093555
+#!genome-build-accession NCBI_Assembly:GCA_900093555.2
+# Rows copied verbatim from GCA_900093555.2_GCA_900093555_genomic.gff.gz
+LT635612.2	EMBL	gene	4988	6673	.	+	.	ID=gene-PVP01_0100200;Name=PVP01_0100200;gbkey=Gene;gene_biotype=protein_coding;locus_tag=PVP01_0100200
+LT635612.2	EMBL	CDS	4988	5837	.	+	0	ID=cds-VUZ93023.1;Parent=gene-PVP01_0100200;Dbxref=NCBI_GP:VUZ93023.1;Name=VUZ93023.1;gbkey=CDS;locus_tag=PVP01_0100200;product=PIR protein;protein_id=VUZ93023.1
+LT635612.2	EMBL	CDS	5911	6428	.	+	2	ID=cds-VUZ93023.1;Parent=gene-PVP01_0100200;Dbxref=NCBI_GP:VUZ93023.1;Name=VUZ93023.1;gbkey=CDS;locus_tag=PVP01_0100200;product=PIR protein;protein_id=VUZ93023.1
+LT635612.2	EMBL	CDS	6521	6673	.	+	0	ID=cds-VUZ93023.1;Parent=gene-PVP01_0100200;Dbxref=NCBI_GP:VUZ93023.1;Name=VUZ93023.1;gbkey=CDS;locus_tag=PVP01_0100200;product=PIR protein;protein_id=VUZ93023.1
+LT635615.1	EMBL	gene	636087	644264	.	-	.	ID=gene-PVP01_0415800;Name=PVP01_0415800;gbkey=Gene;gene_biotype=protein_coding;locus_tag=PVP01_0415800
+LT635615.1	EMBL	CDS	636087	644264	.	-	0	ID=cds-VUZ93809.1;Parent=gene-PVP01_0415800;Dbxref=NCBI_GP:VUZ93809.1;Name=VUZ93809.1;gbkey=CDS;locus_tag=PVP01_0415800;product=6-cysteine protein P230%2C putative;protein_id=VUZ93809.1
+LT635623.1	EMBL	pseudogene	42551	44050	.	+	.	ID=gene-PVP01_1201100;Name=PVP01_1201100;gbkey=Gene;gene_biotype=pseudogene;locus_tag=PVP01_1201100;pseudo=true;pseudogene=unknown
+LT635623.1	EMBL	CDS	42551	43801	.	+	0	ID=cds-PVP01_1201100;Parent=gene-PVP01_1201100;Note=VIR protein%2C pseudogene;gbkey=CDS;locus_tag=PVP01_1201100;product=PIR protein%2C pseudogene;pseudo=true;pseudogene=unknown
+LT635623.1	EMBL	CDS	43895	44050	.	+	0	ID=cds-PVP01_1201100;Parent=gene-PVP01_1201100;Note=VIR protein%2C pseudogene;gbkey=CDS;locus_tag=PVP01_1201100;product=PIR protein%2C pseudogene;pseudo=true;pseudogene=unknown
+FLZR02000016.1	EMBL	pseudogene	216	992	.	+	.	ID=gene-PVP01_0005470;Name=PVP01_0005470;gbkey=Gene;gene_biotype=pseudogene;locus_tag=PVP01_0005470;pseudo=true;pseudogene=unknown
+FLZR02000016.1	EMBL	CDS	216	992	.	+	0	ID=cds-PVP01_0005470;Parent=gene-PVP01_0005470;Note=Plasmodium exported protein%2C unknown function%2C pseudogene;gbkey=CDS;locus_tag=PVP01_0005470;pseudo=true;pseudogene=unknown

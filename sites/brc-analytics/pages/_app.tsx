@@ -9,11 +9,7 @@ import {
 import { FEATURE_FLAGS } from "@repo/shared/config/featureFlags";
 import { type JSX } from "react";
 
-setFeatureFlags([
-  FEATURE_FLAGS.ASSISTANT_UI,
-  FEATURE_FLAGS.DEMO,
-  FEATURE_FLAGS.LOGAN_FILTERS,
-]);
+setFeatureFlags([FEATURE_FLAGS.DEMO, FEATURE_FLAGS.LOGAN_FILTERS]);
 
 function MyApp(props: AppPropsWithComponent): JSX.Element {
   const appConfig = useAppConfig();

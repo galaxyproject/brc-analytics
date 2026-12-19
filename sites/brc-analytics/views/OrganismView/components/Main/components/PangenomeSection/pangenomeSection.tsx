@@ -1,20 +1,14 @@
 import { useShowPangenome } from "@brc/views/OrganismView/hooks/UseShowPangenome/hook";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
+import { STATUS_CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/constants";
+import { StatusChip } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/statusChip";
 import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import {
-  Chip,
-  List,
-  ListItem,
-  Stack,
-  Toolbar,
-  Typography,
-} from "@mui/material";
+import { List, ListItem, Stack, Toolbar, Typography } from "@mui/material";
 import { Table } from "@repo/shared/components/Table/table";
 import { StyledSectionTitle } from "@repo/shared/views/OrganismView/components/Main/main.styles";
 import { useTable } from "@repo/shared/views/OrganismView/components/Main/table/hooks/UseTable/hook";
 import { type JSX } from "react";
-import { StyledFluidPaper } from "./pangenomeSection.styles";
+import { StyledFluidPaper, StyledStack } from "./pangenomeSection.styles";
 import { COLUMNS } from "./table/columns";
 import { type Props } from "./types";
 import { getTrackTypes } from "./utils";
@@ -40,12 +34,7 @@ export const PangenomeSection = ({
 
   return (
     <Stack spacing={4} useFlexGap>
-      <Stack
-        alignItems={STACK_PROPS.ALIGN_ITEMS.CENTER}
-        direction={STACK_PROPS.DIRECTION.ROW}
-        spacing={2}
-        useFlexGap
-      >
+      <StyledStack direction={STACK_PROPS.DIRECTION.ROW} spacing={2} useFlexGap>
         <StyledSectionTitle
           component="h2"
           id="pangenome"
@@ -53,12 +42,11 @@ export const PangenomeSection = ({
         >
           Pangenome
         </StyledSectionTitle>
-        <Chip
+        <StatusChip
+          color={STATUS_CHIP_PROPS.COLOR.DEFAULT}
           label={`${pangenome.bundleId} · ${pangenome.version}`}
-          size={CHIP_PROPS.SIZE.SMALL}
-          variant={CHIP_PROPS.VARIANT.STATUS}
         />
-      </Stack>
+      </StyledStack>
       <StyledFluidPaper elevation={0}>
         <Toolbar>
           <div>

@@ -288,6 +288,6 @@ def build(
                 evaluators=evaluators,
             )
         )
-    dataset = Dataset(cases=cases)
+    dataset = Dataset(name="structured_channel", cases=cases)
     task = make_structured_channel_task(deps, entry)
     return dataset, task, ExtractSuccessRate.__name__

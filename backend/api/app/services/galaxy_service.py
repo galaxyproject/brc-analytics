@@ -41,16 +41,16 @@ from app.models.galaxy import (
     GalaxyJobSubmission,
     KmindexHit,
     KmindexOrder,
-    KmindexQuerySubmission,
     KmindexQueueHistory,
     KmindexQueueHistoryRow,
     KmindexQueueStatus,
     KmindexResults,
+    KmindexSearch,
     KmindexSort,
     KmindexSummary,
     SraRunMetadata,
 )
-from app.services import kmindex_filters
+from app.services import kmindex_filters, kmindex_submissions
 from app.services.kmindex_filters import KmindexFilters
 from app.services.kmindex_indexes import FALLBACK_INDEX_NAMES
 from app.services.logan_stats import KMER_SIZE, correct_score
@@ -131,6 +131,11 @@ class KmindexExportEmpty(KmindexFiltersUnavailable):
     A normal outcome, not a fault, and as permanent as too-large: a download
     should say so rather than read like a missing job.
     """
+
+
+class GalaxyNotAnswering(Exception):
+    """A read failed because Galaxy wasn't there to answer: down, unreachable or
+    too slow, rather than answering with an error."""
 
 
 class GalaxyReadOnlyError(Exception):
@@ -284,6 +289,27 @@ def is_galaxy_outage(e: BaseException) -> bool:
         unconfirmed = unconfirmed or isinstance(current, ToolRequestUnconfirmed)
         current = current.__cause__ or current.__context__
     return unconfirmed
+
+
+def outage_cause(e: BaseException) -> str:
+    """A one-line name for an outage, for its warning."""
+    # Not str(e): a proxy's maintenance page comes through as the error's
+    # body, and an outage logs a warning per poll.
+    cause = e
+    seen = {id(e)}
+    # The innermost cause is what failed; the wrappers only restate it.
+    while cause.__cause__ is not None and id(cause.__cause__) not in seen:
+        cause = cause.__cause__
+        seen.add(id(cause))
+    status = getattr(cause, "status_code", None)
+    name = type(cause).__name__
+    return f"{name} (HTTP {status})" if status else name
+
+
+def _read_not_answered(e: BaseException) -> bool:
+    # Unlike a submit, where a timeout may still have landed a job, a read that
+    # times out has simply gone unanswered.
+    return isinstance(e, asyncio.TimeoutError) or is_galaxy_outage(e)
 
 
 def _never_connected(e: BaseException) -> bool:
@@ -622,9 +648,10 @@ KMINDEX_QUERY_INPUT = "fastx"
 # job, and a job's inputs and parameters never change once it exists -- a
 # month is only there so Redis eventually lets go.
 KMINDEX_QUERY_PREFIX = "galaxy:kmindex_query:v1"
-# The most of a query dataset we read back. Our form caps a query at 5,000
-# bases, but any kmindex job the caller's credential can read is served, and
-# the record is cached for a month and written into the export's footer.
+# The most of a query dataset we read back. Our form caps a pasted query at
+# 5,000 bases, and the longest gene so far is 34,386, but any kmindex job the
+# caller's credential can read is served, and the record is cached for a month
+# and written into the export's footer.
 KMINDEX_QUERY_MAX_BYTES = 64 * 1024
 
 # The footer keys a search's provenance is written under in its export parquet.
@@ -1419,7 +1446,7 @@ class GalaxyService:
 
     async def submit_kmindex_query(
         self,
-        submission: KmindexQuerySubmission,
+        submission: KmindexSearch,
         wait: Optional[float] = None,
     ) -> GalaxyJobResponse:
         """
@@ -1504,7 +1531,12 @@ class GalaxyService:
                 )
                 if is_unlinked_account_error(e):
                     raise GalaxyAccountNotLinkedError(self.galaxy_login_url()) from e
-            logger.error(f"Failed to submit kmindex query: {str(e)}")
+            # Galaxy not answering is expected; the callers decide what to
+            # tell the user, and an error here is a Sentry event per attempt.
+            if is_galaxy_outage(e):
+                logger.warning(f"Failed to submit kmindex query: {outage_cause(e)}")
+            else:
+                logger.error(f"Failed to submit kmindex query: {str(e)}")
             if isinstance(e, GalaxySubmitNotStarted):
                 raise
             # A request Galaxy answered with an error queued nothing; one whose
@@ -1516,7 +1548,7 @@ class GalaxyService:
             raise Exception(f"kmindex query submission failed: {str(e)}") from e
 
     async def _request_kmindex_job(
-        self, submission: KmindexQuerySubmission, history_id: str
+        self, submission: KmindexSearch, history_id: str
     ) -> str:
         """
         Ask Galaxy to run kmindex_query, returning the tool request's id.
@@ -2159,7 +2191,8 @@ class GalaxyService:
         A job-cache copy answers with its original's, the job its results and
         export are built from; the query is the same either way, since that is
         what made it a copy. Never aggregates, so the most this costs is a
-        status read, a show_job and a download of at most a few kilobytes.
+        status read, a show_job and a download of the query, a few kilobytes
+        or, for a long gene, tens of them.
 
         @param job_id: the kmindex job.
         @returns: query_fasta, indexes, threshold, zvalue, kmer_size, tool_id,
@@ -3314,16 +3347,25 @@ class GalaxyService:
             last_good_key = self._index_cache_key(KMINDEX_QUEUE_LAST_GOOD_PREFIX)
             cooldown_key = self._index_cache_key(KMINDEX_QUEUE_COOLDOWN_PREFIX)
             # A read that just failed isn't retried by every caller in turn --
-            # each would wait out its own timeout behind the lock.
-            if not await self.cache.get(cooldown_key):
+            # each would wait out its own timeout behind the lock. The cooldown
+            # keeps why, so the callers it turns away hear the same answer.
+            failure = await self.cache.get(cooldown_key)
+            if not failure:
                 try:
                     status = await asyncio.wait_for(
                         self._read_kmindex_queue(), KMINDEX_QUEUE_READ_TIMEOUT
                     )
                 except Exception as e:
-                    logger.error(f"kmindex queue read failed: {e}")
+                    if _read_not_answered(e):
+                        failure = "outage"
+                        logger.warning(
+                            f"kmindex queue read unanswered: {outage_cause(e)}"
+                        )
+                    else:
+                        failure = "error"
+                        logger.error(f"kmindex queue read failed: {e}")
                     await self.cache.set(
-                        cooldown_key, True, KMINDEX_QUEUE_COOLDOWN_SECONDS
+                        cooldown_key, failure, KMINDEX_QUEUE_COOLDOWN_SECONDS
                     )
                 else:
                     snapshot = status.model_dump()
@@ -3337,6 +3379,8 @@ class GalaxyService:
             last_good = await self.cache.get(last_good_key)
             if last_good:
                 return KmindexQueueStatus(**last_good)
+            if failure == "outage":
+                raise GalaxyNotAnswering("Galaxy did not answer for the kmindex queue")
             raise Exception("Galaxy did not answer for the kmindex queue")
 
     async def _service_user_id(self) -> str:
@@ -3505,8 +3549,9 @@ class GalaxyService:
     async def get_kmindex_queue_history(self, hours: int = 24) -> KmindexQueueHistory:
         """Every search submitted in the last `hours`, with how long it waited.
 
-        Timestamps and durations only -- no job ids or queries -- because the
-        page that shows this is public, just unlisted. Cached for five minutes.
+        Timestamps, durations and query sizes -- no job ids or query content --
+        because the page that shows this is public, just unlisted. Cached for
+        five minutes.
         """
         if not self.is_available():
             raise Exception("Galaxy service not available")
@@ -3526,9 +3571,16 @@ class GalaxyService:
             cached = await self.cache.get(key)
             if cached:
                 return KmindexQueueHistory(**cached)
-            history = await asyncio.wait_for(
-                self._read_kmindex_history(hours), KMINDEX_HISTORY_READ_TIMEOUT
-            )
+            try:
+                history = await asyncio.wait_for(
+                    self._read_kmindex_history(hours), KMINDEX_HISTORY_READ_TIMEOUT
+                )
+            except Exception as e:
+                if _read_not_answered(e):
+                    raise GalaxyNotAnswering(
+                        "Galaxy did not answer for the kmindex history"
+                    ) from e
+                raise
             await self.cache.set(key, history.model_dump(), KMINDEX_HISTORY_TTL)
             return history
 
@@ -3599,6 +3651,7 @@ class GalaxyService:
         def minutes(seconds: Optional[float]) -> Optional[float]:
             return None if seconds is None else round(seconds / 60, 1)
 
+        sizes = await kmindex_submissions.query_bases_for(j["id"] for j in jobs)
         rows: List[KmindexQueueHistoryRow] = []
         for job in jobs:
             state = job.get("state", "")
@@ -3625,6 +3678,7 @@ class GalaxyService:
                     still_waiting=waiting,
                     submitted=created.isoformat(timespec="seconds"),
                     wait_minutes=minutes(wait),
+                    query_bases=sizes.get(job["id"]) if sizes else None,
                 )
             )
 
@@ -3638,6 +3692,11 @@ class GalaxyService:
             as_of=now.isoformat(timespec="seconds"),
             cache_hits=sum(1 for r in rows if r.cached),
             hours=hours,
+            query_bases_total=(
+                None
+                if sizes is None
+                else sum(r.query_bases for r in rows if r.query_bases is not None)
+            ),
             rows=rows,
             run_p50_minutes=_percentile(runs, 0.5) if runs else None,
             searches=len(rows),
@@ -3723,13 +3782,19 @@ class GalaxyService:
 
             return status
 
-        except BioblendConnectionError as e:
-            if is_missing_job_error(e):
-                raise job_not_found(job_id, e) from e
-            logger.error("BioBLEND error getting job status for %s: %s", job_id, e)
-            raise Exception(f"Failed to get job status using BioBLEND: {str(e)}") from e
         except Exception as e:
-            logger.error("BioBLEND error getting job status for %s: %s", job_id, e)
+            if isinstance(e, BioblendConnectionError) and is_missing_job_error(e):
+                raise job_not_found(job_id, e) from e
+            # Every open search polls this, so an outage would otherwise be a
+            # Sentry event per poll; the routes answer it with a 503.
+            if _read_not_answered(e):
+                logger.warning(
+                    "Galaxy isn't answering a job status read for %s: %s",
+                    job_id,
+                    outage_cause(e),
+                )
+            else:
+                logger.error("BioBLEND error getting job status for %s: %s", job_id, e)
             raise Exception(f"Failed to get job status using BioBLEND: {str(e)}") from e
 
     async def _report_paused_job(self, job_id: str, job_data: dict) -> None:

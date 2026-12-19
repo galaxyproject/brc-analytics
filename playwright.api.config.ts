@@ -32,7 +32,8 @@ export default defineConfig({
       url: "http://localhost:3000",
     },
     {
-      command: "docker compose -f backend/docker-compose.yml up",
+      // The helper sets the frontend image's Node version from .nvmrc
+      command: "./backend/docker-build.sh up",
       reuseExistingServer: !process.env.CI,
       timeout: 120 * 1000,
       url: "http://localhost:8000/api/v1/health",

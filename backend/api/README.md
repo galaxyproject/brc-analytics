@@ -24,14 +24,13 @@ API documentation: http://localhost:8000/api/docs
 
 ### Gene data (local)
 
-The gene endpoints read a gene snapshot, a DuckDB file. The servers download the one pinned in `app/data/genes/snapshot-pin.json`, but its bucket only accepts the servers, so on a laptop you build a snapshot from NCBI's public files and point the API at it. From `catalog/py_package`, with `catalog/build/py/requirements.txt` installed on Python 3.12:
+The gene endpoints read a gene snapshot, a DuckDB file. The servers download the one pinned in `app/data/genes/snapshot-pin.json`, but its bucket only accepts the servers, so on a laptop you build a snapshot from NCBI's public files and point the API at it. From the repository root, with [uv](https://docs.astral.sh/uv/) installed:
 
 ```bash
-python -m catalog_build.genes.build_gene_snapshot \
-  --assembly GCF_000002765.6 \
-  --gff3 https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/002/765/GCF_000002765.6_GCA_000002765/GCF_000002765.6_GCA_000002765_genomic.gff.gz \
-  --out ~/genes-3d7.duckdb
+uv run python -m catalog_build.genes.build_gene_snapshot --out ~/genes.duckdb
 ```
+
+It builds every assembly listed in `catalog/source/gene-sources.yml`. To build others, pass your own list with `--sources`.
 
 Then set `GENE_SNAPSHOT_PATH` to the file's absolute path in `backend/api/.env` and start the API as above. `GET /api/v1/health` shows `"genes": {"status": "ready", "source": "local", …}`. Without it, gene requests return 503 "Gene data is unavailable". See [the gene snapshot release design](../../catalog/docs/gene-catalog/gene-snapshot-release-design.md) for how the servers get theirs.
 
@@ -58,8 +57,8 @@ curl http://localhost:8080/api/v1/health
 # View logs
 docker compose logs -f backend
 
-# Rebuild after code changes
-docker compose up -d --build
+# Rebuild after code changes (the script sets the Node version from .nvmrc)
+./docker-build.sh
 
 # Stop all services
 docker compose down
@@ -84,7 +83,7 @@ Services:
 
 Read from the gene snapshot (see [Gene data (local)](#gene-data-local)); 503 while it is unavailable.
 
-- `GET /api/v1/genes/search?q=&assembly=&limit=` - Genes found by the start of their locus tag, name, symbol, old locus tag, NCBI Gene ID, transcript ID or protein accession (accessions with or without their version), or of a word of their transcripts' products. Case-insensitive, and surrounding punctuation is ignored; with several words, each must match, the last as a prefix, except stop words and words of 1 or 2 characters, which are left out. Best match first, each gene once, with what it matched on; `limit` is 10 by default and at most 50, and `truncated` says there were more.
+- `GET /api/v1/genes/search?q=&assembly=&limit=` - Genes found by the start of their locus tag, name, symbol, old locus tag, NCBI Gene ID, transcript ID or protein accession (accessions with or without their version), or of a word of the products of their transcripts or coding sequences. Case-insensitive, and surrounding punctuation is ignored; with several words, each must match, the last as a prefix, except stop words and words of 1 or 2 characters, which are left out. Best match first, each gene once, with what it matched on; `limit` is 10 by default and at most 50, and `truncated` says there were more.
 - `GET /api/v1/genes/{gene_uid}` - One gene
 - `GET /api/v1/genes/{gene_uid}/bionym` - The claims in a gene's BioNym graph
 
@@ -104,6 +103,13 @@ The three file routes answer HEAD too.
 
 - `GET /api/docs` - Interactive Swagger UI
 - `GET /api/redoc` - ReDoc API documentation
+
+### Logan search submission
+
+- `POST /api/v1/galaxy/kmindex/submit` - search for a sequence, up to 5,000 bases
+- `POST /api/v1/galaxy/kmindex/submit-gene` - search for a gene, by its
+  `gene_uid`. Its longest coding sequence is read from the gene snapshot and
+  sent whole, whatever its length; 404 when the gene has none.
 
 ### Logan search downloads
 

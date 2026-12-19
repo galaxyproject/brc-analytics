@@ -1,11 +1,13 @@
 import { RoundedPaper } from "@databiosphere/findable-ui/lib/components/common/Paper/components/RoundedPaper/roundedPaper";
 import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
-import { bpDownMd } from "@databiosphere/findable-ui/lib/styles/common/mixins/breakpoints";
 import styled from "@emotion/styled";
 import { Stack } from "@mui/material";
-import type { StyledStackProps } from "./types";
+import type { StyledRoundedPaperProps } from "./types";
 
-export const StyledRoundedPaper = styled(RoundedPaper)`
+// While the user types their own answer, the suggested ones dim.
+export const StyledRoundedPaper = styled(RoundedPaper, {
+  shouldForwardProp: (prop) => prop !== "isDimmed",
+})<StyledRoundedPaperProps>`
   .MuiListItem-root + .MuiListItem-root {
     border-top: 1px solid ${PALETTE.SMOKE_MAIN};
   }
@@ -20,17 +22,13 @@ export const StyledRoundedPaper = styled(RoundedPaper)`
     &:hover {
       background-color: ${PALETTE.SMOKE_LIGHTEST};
     }
+
+    > * {
+      opacity: ${({ isDimmed }) => (isDimmed ? 0.4 : 1)};
+    }
   }
 `;
 
-// On narrow screens, once the setup is complete, the chat offers the handoff
-// instead, so the suggestions step aside.
-export const StyledStack = styled(Stack, {
-  shouldForwardProp: (prop) => prop !== "isSetupComplete",
-})<StyledStackProps>`
+export const StyledStack = styled(Stack)`
   gap: 8px;
-
-  ${bpDownMd} {
-    display: ${({ isSetupComplete }) => (isSetupComplete ? "none" : "flex")};
-  }
 `;

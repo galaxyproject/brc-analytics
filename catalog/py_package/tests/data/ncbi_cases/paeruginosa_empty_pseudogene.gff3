@@ -1,0 +1,7 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM676v1
+#!genome-build-accession NCBI_Assembly:GCF_000006765.1
+# Rows copied verbatim from GCF_000006765.1_ASM676v1_genomic.gff.gz
+NC_002516.2	RefSeq	pseudogene	3918796	3919760	.	-	.	ID=gene-PA3503;Dbxref=GeneID:879168;Name=PA3503;gbkey=Gene;gene_biotype=pseudogene;locus_tag=PA3503;pseudo=true;pseudogene=unknown

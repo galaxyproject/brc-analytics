@@ -1,6 +1,6 @@
 import { BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
-import { ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
 import { NTagCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/NTagCell/nTagCell";
+import { StatusChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/StatusChipCell/statusChipCell";
 import {
   type ColumnConfig,
   type ComponentConfig,
@@ -107,9 +107,9 @@ export const GC_PERCENT: ColumnConfig<GA2AssemblyEntity> = {
 
 export const IS_REF: ColumnConfig<GA2AssemblyEntity> = {
   componentConfig: {
-    component: ChipCell,
+    component: StatusChipCell,
     viewBuilder: buildIsRef,
-  } as ComponentConfig<typeof ChipCell, GA2AssemblyEntity>,
+  } as ComponentConfig<typeof StatusChipCell, GA2AssemblyEntity>,
   header: GA2_CATEGORY_LABEL.IS_REF,
   id: GA2_CATEGORY_KEY.IS_REF,
   width: { max: "0.5fr", min: "100px" },

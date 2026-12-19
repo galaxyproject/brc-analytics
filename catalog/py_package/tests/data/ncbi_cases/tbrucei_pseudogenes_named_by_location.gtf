@@ -1,0 +1,27 @@
+#gtf-version 2.2
+#!genome-build ASM244v1
+#!genome-build-accession NCBI_Assembly:GCF_000002445.2
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_000002445.2_ASM244v1_genomic.gtf.gz
+NC_008409.1	RefSeq	transcript	50428	52205	.	-	.	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_1"; gbkey "mRNA"; transcript_biotype "mRNA"; 
+NC_008409.1	RefSeq	exon	50428	52205	.	-	.	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_1"; transcript_biotype "mRNA"; exon_number "1"; 
+NC_008409.1	RefSeq	CDS	50431	52205	.	-	0	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_1"; gbkey "CDS"; product "retrotransposon hot spot protein (RHS, pseudogene), putative"; pseudo "true"; exon_number "1"; 
+NC_008409.1	RefSeq	start_codon	52203	52205	.	-	0	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_1"; gbkey "CDS"; product "retrotransposon hot spot protein (RHS, pseudogene), putative"; pseudo "true"; exon_number "1"; 
+NC_008409.1	RefSeq	stop_codon	50428	50430	.	-	0	gene_id "unassigned_gene_1"; transcript_id "unassigned_transcript_1"; gbkey "CDS"; product "retrotransposon hot spot protein (RHS, pseudogene), putative"; pseudo "true"; exon_number "1"; 
+NC_008409.1	RefSeq	transcript	1058269	1059325	.	-	.	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "mRNA"; transcript_biotype "mRNA"; 
+NC_008409.1	RefSeq	exon	1059194	1059325	.	-	.	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; transcript_biotype "mRNA"; exon_number "1"; 
+NC_008409.1	RefSeq	exon	1059061	1059192	.	-	.	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; transcript_biotype "mRNA"; exon_number "2"; 
+NC_008409.1	RefSeq	exon	1059005	1059058	.	-	.	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; transcript_biotype "mRNA"; exon_number "3"; 
+NC_008409.1	RefSeq	exon	1058944	1059003	.	-	.	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; transcript_biotype "mRNA"; exon_number "4"; 
+NC_008409.1	RefSeq	exon	1058730	1058942	.	-	.	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; transcript_biotype "mRNA"; exon_number "5"; 
+NC_008409.1	RefSeq	exon	1058558	1058728	.	-	.	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; transcript_biotype "mRNA"; exon_number "6"; 
+NC_008409.1	RefSeq	exon	1058269	1058556	.	-	.	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; transcript_biotype "mRNA"; exon_number "7"; 
+NC_008409.1	RefSeq	CDS	1059194	1059325	.	-	0	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "CDS"; product "expression site-associated gene (ESAG, pseudogene), putative; expression site-associated gene 3 (ESAG3), pseudogene"; pseudo "true"; exon_number "1"; 
+NC_008409.1	RefSeq	CDS	1059061	1059192	.	-	0	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "CDS"; product "expression site-associated gene (ESAG, pseudogene), putative; expression site-associated gene 3 (ESAG3), pseudogene"; pseudo "true"; exon_number "2"; 
+NC_008409.1	RefSeq	CDS	1059005	1059058	.	-	0	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "CDS"; product "expression site-associated gene (ESAG, pseudogene), putative; expression site-associated gene 3 (ESAG3), pseudogene"; pseudo "true"; exon_number "3"; 
+NC_008409.1	RefSeq	CDS	1058944	1059003	.	-	0	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "CDS"; product "expression site-associated gene (ESAG, pseudogene), putative; expression site-associated gene 3 (ESAG3), pseudogene"; pseudo "true"; exon_number "4"; 
+NC_008409.1	RefSeq	CDS	1058730	1058942	.	-	0	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "CDS"; product "expression site-associated gene (ESAG, pseudogene), putative; expression site-associated gene 3 (ESAG3), pseudogene"; pseudo "true"; exon_number "5"; 
+NC_008409.1	RefSeq	CDS	1058558	1058728	.	-	0	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "CDS"; product "expression site-associated gene (ESAG, pseudogene), putative; expression site-associated gene 3 (ESAG3), pseudogene"; pseudo "true"; exon_number "6"; 
+NC_008409.1	RefSeq	CDS	1058272	1058556	.	-	0	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "CDS"; product "expression site-associated gene (ESAG, pseudogene), putative; expression site-associated gene 3 (ESAG3), pseudogene"; pseudo "true"; exon_number "7"; 
+NC_008409.1	RefSeq	start_codon	1059323	1059325	.	-	0	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "CDS"; product "expression site-associated gene (ESAG, pseudogene), putative; expression site-associated gene 3 (ESAG3), pseudogene"; pseudo "true"; exon_number "1"; 
+NC_008409.1	RefSeq	stop_codon	1058269	1058271	.	-	0	gene_id "unassigned_gene_11"; transcript_id "unassigned_transcript_11"; gbkey "CDS"; product "expression site-associated gene (ESAG, pseudogene), putative; expression site-associated gene 3 (ESAG3), pseudogene"; pseudo "true"; exon_number "7"; 

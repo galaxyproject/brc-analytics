@@ -4,6 +4,8 @@ import { createTheme, ThemeProvider } from "@mui/material";
 import {
   type BionymClaims,
   type Gene,
+  type GeneCodingSequence,
+  type GeneProteinPiece,
 } from "@repo/shared/services/genes/types";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { type JSX } from "react";
@@ -95,6 +97,9 @@ const GENE: Gene = {
   ],
   assemblyAccession: "GCF_000002765.6",
   biotype: "protein_coding",
+  codingDnaBases: 1869,
+  codingSequences: [],
+  frameshiftNote: null,
   geneUid: "d9049485-ed74-5455-98c2-5dc13eef544a",
   location: {
     end: 1296696,
@@ -122,8 +127,31 @@ const GENE: Gene = {
   },
   status: "current",
   symbol: "AMA1",
-  transcripts: [],
+  transcripts: [
+    {
+      gff3RowId: "rna-XM_001347979.2",
+      location: {
+        end: 1296696,
+        seqName: "NC_037282.1",
+        start: 1292966,
+        strand: "+",
+      },
+      proteinAccession: "XP_001348015.1",
+      proteinPieces: [],
+      proteinProduct: "apical membrane antigen 1",
+      transcriptId: "XM_001347979.2",
+      transcriptProduct: "apical membrane antigen 1",
+    },
+  ],
   ucscBrowserUrl: "https://genome.ucsc.edu/h/GCF_000002765.6",
+};
+
+// P. vivax P01's Pvs230.
+const CODING_SEQUENCE: GeneCodingSequence = {
+  gff3RowId: "cds-VUZ93809.1",
+  proteinAccession: "VUZ93809.1",
+  proteinPieces: [],
+  proteinProduct: "6-cysteine protein P230, putative",
 };
 
 const LOCATION_TEXT = "NC_037282.1:1,292,966-1,296,696 (+)";
@@ -169,7 +197,7 @@ const BIONYM: BionymClaims = {
 
 /**
  * The value of one of the gene page's fields.
- * @param label - Field label, e.g. "Gene ID".
+ * @param label - Field label, e.g. "Location".
  * @returns The value element.
  */
 function getFieldValue(label: string): HTMLElement {
@@ -204,21 +232,6 @@ describe("GeneDetailView", () => {
     expect(link).not.toHaveAttribute("target");
   });
 
-  it("links the gene ID to its NCBI Gene page, in a new tab", () => {
-    renderGene(GENE);
-    const link = screen.getByRole("link", { name: /PF3D7_1133400/ });
-    expect(link).toHaveAttribute(
-      "href",
-      "https://www.ncbi.nlm.nih.gov/gene/810891"
-    );
-    expect(link).toHaveAttribute("target", "_blank");
-    expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    expect(link).toHaveTextContent("PF3D7_1133400");
-    expect(
-      within(link).getByRole("img", { name: "opens in a new tab" })
-    ).toBeInTheDocument();
-  });
-
   it("shows a protein-coding gene's type by its display name", () => {
     renderGene(GENE);
     expect(getFieldValue("Gene type")).toHaveTextContent(/^Protein-coding$/);
@@ -234,9 +247,9 @@ describe("GeneDetailView", () => {
     expect(getFieldValue("Gene type")).toHaveTextContent(/^new_biotype$/);
   });
 
-  it("shows a dash when the gene has no type", () => {
+  it("leaves out the gene type when the gene has none", () => {
     renderGene({ ...GENE, biotype: null });
-    expect(getFieldValue("Gene type")).toHaveTextContent(/^—$/);
+    expect(screen.queryByText("Gene type")).not.toBeInTheDocument();
   });
 
   it("links the NCBI GeneID to its NCBI Gene page, in a new tab", () => {
@@ -249,7 +262,30 @@ describe("GeneDetailView", () => {
       "https://www.ncbi.nlm.nih.gov/gene/810891"
     );
     expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(link).toHaveTextContent("810891");
+    expect(
+      within(link).getByRole("img", { name: "opens in a new tab" })
+    ).toBeInTheDocument();
+  });
+
+  it("leaves out the NCBI GeneID when the gene has none", () => {
+    renderGene({ ...GENE, aliases: [] });
+    expect(screen.queryByText("NCBI GeneID")).not.toBeInTheDocument();
+  });
+
+  it("lists the details without repeating the title's ID and symbol", () => {
+    renderGene(GENE);
+    expect(
+      screen.getAllByRole("term").map((term) => term.textContent)
+    ).toStrictEqual([
+      "Organism",
+      "Gene type",
+      "Assembly",
+      "NCBI GeneID",
+      "Location",
+      "Annotation",
+    ]);
   });
 
   it("leaves out previous IDs when the gene has none", () => {
@@ -310,6 +346,23 @@ describe("GeneDetailView", () => {
     );
   });
 
+  it("names an annotation that has no release label by its provider and date", () => {
+    // P. vivax P01's.
+    renderGene({
+      ...GENE,
+      provenance: {
+        ...GENE.provenance,
+        provider: "WTSI",
+        publisher: "NCBI GenBank",
+        releaseDate: "2019-08-01",
+        releaseLabel: null,
+      },
+    });
+    expect(getFieldValue("Annotation")).toHaveTextContent(
+      /^NCBI GenBank \(WTSI, released 2019-08-01\), retrieved 2026-11-03$/
+    );
+  });
+
   it("leaves out the annotation fields it doesn't give", () => {
     renderGene({
       ...GENE,
@@ -337,21 +390,6 @@ describe("GeneDetailView", () => {
     expect(getFieldValue("Annotation")).toHaveTextContent(
       /^NCBI RefSeq, retrieved 2026-11-03$/
     );
-  });
-
-  it("shows the gene ID as plain text when the gene has no NCBI GeneID", () => {
-    renderGene({ ...GENE, aliases: [] });
-    expect(getFieldValue("NCBI GeneID")).toHaveTextContent(/^—$/);
-    // The title and breadcrumb show the ID too, so read the field's value.
-    const value = getFieldValue("Gene ID");
-    expect(value).toHaveTextContent("PF3D7_1133400");
-    expect(
-      screen.queryByRole("link", { name: /PF3D7_1133400/ })
-    ).not.toBeInTheDocument();
-    // No off-site icon beside the unlinked ID.
-    expect(
-      within(value).queryByRole("img", { name: "opens in a new tab" })
-    ).not.toBeInTheDocument();
   });
 
   it("links the location to UCSC at the gene's coordinates, in a new tab", () => {
@@ -385,42 +423,477 @@ describe("GeneDetailView", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("lists each transcript, with a dash for each missing value", () => {
-    const location = GENE.location;
-    renderGene({
-      ...GENE,
+  it("shows the details, what to do with the gene, its proteins, then BioNym's summary and evidence", () => {
+    renderGene(GENE, BIONYM);
+    const section = screen.getByRole("region", { name: "Analyze this gene" });
+    expect(
+      screen.getByText("Annotation").compareDocumentPosition(section) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent)
+    ).toStrictEqual([
+      "Analyze this gene",
+      "Proteins and transcripts",
+      "Summary by BioNym",
+      "Evidence gathered by BioNym",
+    ]);
+  });
+});
+
+describe("GeneDetailView's protein name", () => {
+  const [TRANSCRIPT] = GENE.transcripts;
+
+  /**
+   * The text under the gene page's title.
+   * @param gene - The fields that differ from AMA1's.
+   * @returns The text, or undefined when there is none.
+   */
+  function getSubTitle(gene: Partial<Gene>): string | undefined {
+    renderGene({ ...GENE, ...gene });
+    return (
+      screen.getByRole("heading", { level: 1 }).nextElementSibling
+        ?.textContent ?? undefined
+    );
+  }
+
+  it.each<[string, Partial<Gene>, string | undefined]>([
+    ["a transcript's protein", {}, "apical membrane antigen 1"],
+    [
+      "a protein with no transcript",
+      { codingSequences: [CODING_SEQUENCE], transcripts: [] },
+      "6-cysteine protein P230, putative",
+    ],
+    [
+      "two proteins with one name",
+      {
+        transcripts: [
+          TRANSCRIPT,
+          { ...TRANSCRIPT, gff3RowId: "rna-2", proteinAccession: "XP_2.1" },
+        ],
+      },
+      "apical membrane antigen 1",
+    ],
+    [
+      "a transcript with no protein beside one that has one",
+      {
+        transcripts: [
+          { ...TRANSCRIPT, gff3RowId: "rna-2", proteinProduct: null },
+          TRANSCRIPT,
+        ],
+      },
+      "apical membrane antigen 1",
+    ],
+    [
+      "two proteins with different names",
+      {
+        transcripts: [
+          TRANSCRIPT,
+          { ...TRANSCRIPT, gff3RowId: "rna-2", proteinProduct: "other" },
+        ],
+      },
+      undefined,
+    ],
+    ["no protein", { transcripts: [] }, undefined],
+  ])("is under the title, for a gene with %s", (_, gene, expected) => {
+    expect(getSubTitle(gene)).toBe(expected);
+  });
+});
+
+describe("GeneDetailView's Analyze this gene section", () => {
+  it("links to Logan Search for the gene", () => {
+    renderGene(GENE);
+    const link = screen.getByRole("link", { name: "Search with Logan" });
+    expect(link).toHaveAttribute("href", `/logan-search?gene=${GENE.geneUid}`);
+    expect(link).not.toHaveAttribute("target");
+  });
+
+  it("says the search uses the whole of the gene's longest coding sequence", () => {
+    renderGene({ ...GENE, codingDnaBases: 8178 });
+    const section = screen.getByRole("region", { name: "Analyze this gene" });
+    expect(section).toHaveTextContent(
+      "Uses the gene's longest coding sequence, 8,178 bases."
+    );
+  });
+
+  it("isn't shown for a gene with no coding DNA", () => {
+    renderGene({ ...GENE, codingDnaBases: null });
+    expect(screen.queryByText("Analyze this gene")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Search with Logan" })
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("GeneDetailView's proteins and transcripts", () => {
+  const NO_TRANSCRIPT = "NCBI's file doesn't list a transcript for this gene.";
+  const NO_PROTEIN =
+    "NCBI's file doesn't list a transcript or a protein for this gene.";
+  const PROTEIN_COLUMNS = ["Protein", "Protein product"];
+  const TRANSCRIPT_COLUMNS = ["Transcript", "Transcript product"];
+
+  /**
+   * Renders the gene page with the given transcripts and coding sequences.
+   * @param gene - The fields that differ from AMA1's.
+   * @returns The section.
+   */
+  function renderSection(gene: Partial<Gene>): HTMLElement {
+    renderGene({ ...GENE, ...gene });
+    return screen.getByRole("region", { name: "Proteins and transcripts" });
+  }
+
+  /**
+   * The text of each cell of the section's table, by row, header first.
+   * @param section - The section.
+   * @returns The rows.
+   */
+  function getTable(section: HTMLElement): (string | null)[][] {
+    return within(section)
+      .getAllByRole("row")
+      .map((row) => Array.from(row.children, (cell) => cell.textContent));
+  }
+
+  it("lists each transcript after its protein, with a dash for each missing value", () => {
+    const section = renderSection({
       transcripts: [
-        {
-          gff3RowId: "rna-XM_001347979.2",
-          location,
-          proteinAccession: "XP_001348015.1",
-          proteinProduct: "apical membrane antigen 1",
-          transcriptId: "XM_001347979.2",
-          transcriptProduct: "apical membrane antigen 1",
-        },
-        // A transcript with no transcript ID or protein, as for a tRNA.
+        ...GENE.transcripts,
+        // Made up: a transcript with no transcript ID or protein.
         {
           gff3RowId: "rna-PF3D7_1133400",
-          location,
+          location: GENE.location,
           proteinAccession: null,
+          proteinPieces: [],
           proteinProduct: null,
           transcriptId: null,
-          transcriptProduct: "tRNA-Ala",
+          transcriptProduct: "a product",
         },
       ],
     });
-    const [, first, second] = screen.getAllByRole("row");
+    expect(getTable(section)).toStrictEqual([
+      [...PROTEIN_COLUMNS, ...TRANSCRIPT_COLUMNS],
+      [
+        "XP_001348015.1",
+        "apical membrane antigen 1",
+        "XM_001347979.2",
+        "apical membrane antigen 1",
+      ],
+      ["—", "—", "—", "a product"],
+    ]);
+    expect(within(section).queryByText(/NCBI's file/)).not.toBeInTheDocument();
+  });
+
+  it("leaves out the protein columns when no transcript has a protein", () => {
+    // 3D7's tRNA gene PF3D7_0203500, whose transcript has no ID.
+    const section = renderSection({
+      transcripts: [
+        {
+          gff3RowId: "rna-PF3D7_0203500",
+          location: GENE.location,
+          proteinAccession: null,
+          proteinPieces: [],
+          proteinProduct: null,
+          transcriptId: null,
+          transcriptProduct: null,
+        },
+      ],
+    });
+    expect(getTable(section)).toStrictEqual([TRANSCRIPT_COLUMNS, ["—", "—"]]);
+    expect(within(section).queryByText(/NCBI's file/)).not.toBeInTheDocument();
+  });
+
+  it("lists only the protein, and says so, when there is no transcript", () => {
+    // P. vivax P01's Pvs230.
+    const section = renderSection({
+      codingSequences: [
+        {
+          gff3RowId: "cds-VUZ93809.1",
+          proteinAccession: "VUZ93809.1",
+          proteinPieces: [],
+          proteinProduct: "6-cysteine protein P230, putative",
+        },
+      ],
+      transcripts: [],
+    });
+    expect(getTable(section)).toStrictEqual([
+      PROTEIN_COLUMNS,
+      ["VUZ93809.1", "6-cysteine protein P230, putative"],
+    ]);
+    expect(within(section).getByText(NO_TRANSCRIPT)).toBeInTheDocument();
+  });
+
+  it("lists each of a gene's proteins, but not a coding sequence that names none", () => {
+    const section = renderSection({
+      codingSequences: [
+        // Human metapneumovirus's M2.
+        {
+          gff3RowId: "cds-YP_009513269.1",
+          proteinAccession: "YP_009513269.1",
+          proteinPieces: [],
+          proteinProduct: "matrix protein 2-1",
+        },
+        {
+          gff3RowId: "cds-YP_009513270.1",
+          proteinAccession: "YP_009513270.1",
+          proteinPieces: [],
+          proteinProduct: "matrix protein 2-2",
+        },
+        // Made up.
+        {
+          gff3RowId: "cds-none",
+          proteinAccession: null,
+          proteinPieces: [],
+          proteinProduct: null,
+        },
+      ],
+      transcripts: [],
+    });
+    expect(getTable(section)).toStrictEqual([
+      PROTEIN_COLUMNS,
+      ["YP_009513269.1", "matrix protein 2-1"],
+      ["YP_009513270.1", "matrix protein 2-2"],
+    ]);
+  });
+
+  it("shows a dash for a protein's missing accession or product", () => {
+    const section = renderSection({
+      codingSequences: [
+        // P. vivax P01's pseudogene PVP01_1201100.
+        {
+          gff3RowId: "cds-PVP01_1201100",
+          proteinAccession: null,
+          proteinPieces: [],
+          proteinProduct: "PIR protein, pseudogene",
+        },
+        // Made up.
+        {
+          gff3RowId: "cds-A.1",
+          proteinAccession: "A.1",
+          proteinPieces: [],
+          proteinProduct: null,
+        },
+      ],
+      transcripts: [],
+    });
+    expect(getTable(section)).toStrictEqual([
+      PROTEIN_COLUMNS,
+      ["—", "PIR protein, pseudogene"],
+      ["A.1", "—"],
+    ]);
+  });
+
+  it.each([
+    [
+      "its coding sequence names no protein",
+      // P. vivax P01's pseudogene PVP01_0005470.
+      [
+        {
+          gff3RowId: "cds-PVP01_0005470",
+          proteinAccession: null,
+          proteinPieces: [],
+          proteinProduct: null,
+        },
+      ],
+    ],
+    // As for P01's centromere PVP01_CEN02.
+    ["it has no coding sequence", []],
+  ])(
+    "says no transcript or protein is listed, with no table, when a gene has no transcript and %s",
+    (_, codingSequences) => {
+      const section = renderSection({ codingSequences, transcripts: [] });
+      expect(within(section).getByText(NO_PROTEIN)).toBeInTheDocument();
+      expect(within(section).queryByRole("table")).not.toBeInTheDocument();
+    }
+  );
+
+  it("adds NCBI's note when a gene with nothing listed has a frameshift", () => {
+    // Cryptosporidium andersoni's cand_004980.
+    const section = renderSection({
+      frameshiftNote: "nonfunctional due to frameshift",
+      transcripts: [],
+    });
     expect(
-      Array.from(first.querySelectorAll("td"), (td) => td.textContent)
+      within(section).getByText(
+        `${NO_PROTEIN} NCBI's note on the gene: “nonfunctional due to frameshift”.`
+      )
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["transcript", {}],
+    [
+      "protein",
+      {
+        codingSequences: [CODING_SEQUENCE],
+        transcripts: [],
+      },
+    ],
+  ])("leaves NCBI's note out when a %s is listed", (_, gene) => {
+    // Made up: the API gives such a gene no note.
+    const section = renderSection({ ...gene, frameshiftNote: "frameshift" });
+    expect(within(section).queryByText(/frameshift/)).not.toBeInTheDocument();
+  });
+});
+
+describe("GeneDetailView's protein pieces", () => {
+  const SEVERAL =
+    "This gene makes more than one long protein that is cut into pieces. NCBI lists the pieces of each one separately, so the same piece can appear more than once, with a different accession.";
+  const COLUMNS = ["Piece", "Product", "NCBI's note"];
+
+  /**
+   * A piece of a protein, as the gene API returns it.
+   * @param piece - Its accession, product and note.
+   * @returns The piece.
+   */
+  function makePiece(
+    piece: Pick<GeneProteinPiece, "note" | "product" | "proteinAccession">
+  ): GeneProteinPiece {
+    return {
+      gff3RowId: `id-${piece.proteinAccession ?? piece.product}`,
+      location: GENE.location,
+      ...piece,
+    };
+  }
+
+  // SARS-CoV-2's ORF1ab: its two proteins, with two and one of their pieces.
+  const LONGER: GeneCodingSequence = {
+    gff3RowId: "cds-YP_009724389.1",
+    proteinAccession: "YP_009724389.1",
+    proteinPieces: [
+      makePiece({
+        note: "nsp1; produced by both pp1a and pp1ab",
+        product: "leader protein",
+        proteinAccession: "YP_009725297.1",
+      }),
+      makePiece({
+        note: null,
+        product: "nsp2",
+        proteinAccession: "YP_009725298.1",
+      }),
+    ],
+    proteinProduct: "ORF1ab polyprotein",
+  };
+  const SHORTER: GeneCodingSequence = {
+    gff3RowId: "cds-YP_009725295.1",
+    proteinAccession: "YP_009725295.1",
+    proteinPieces: [
+      makePiece({
+        note: "nsp1; produced by both pp1a and pp1ab",
+        product: "leader protein",
+        proteinAccession: "YP_009742608.1",
+      }),
+    ],
+    proteinProduct: "ORF1a polyprotein",
+  };
+
+  /**
+   * The section that lists the gene's proteins, and their pieces.
+   * @returns The section.
+   */
+  function getProteinsSection(): HTMLElement {
+    return screen.getByRole("region", { name: "Proteins and transcripts" });
+  }
+
+  /**
+   * The text of each cell of a protein's table of pieces, header first.
+   * @param name - The list's heading.
+   * @returns The rows.
+   */
+  function getPieces(name: string): (string | null)[][] {
+    return within(screen.getByRole("region", { name }))
+      .getAllByRole("row")
+      .map((row) => Array.from(row.children, (cell) => cell.textContent));
+  }
+
+  it("lists each protein's pieces under it, and says why a piece can repeat", () => {
+    renderGene({
+      ...GENE,
+      codingSequences: [LONGER, SHORTER],
+      transcripts: [],
+    });
+    expect(
+      getPieces("Pieces of YP_009724389.1 (ORF1ab polyprotein)")
     ).toStrictEqual([
-      "XM_001347979.2",
-      "apical membrane antigen 1",
-      "XP_001348015.1",
-      "apical membrane antigen 1",
+      COLUMNS,
+      [
+        "YP_009725297.1",
+        "leader protein",
+        "nsp1; produced by both pp1a and pp1ab",
+      ],
+      ["YP_009725298.1", "nsp2", "—"],
     ]);
     expect(
-      Array.from(second.querySelectorAll("td"), (td) => td.textContent)
-    ).toStrictEqual(["—", "tRNA-Ala", "—", "—"]);
+      getPieces("Pieces of YP_009725295.1 (ORF1a polyprotein)")
+    ).toStrictEqual([
+      COLUMNS,
+      [
+        "YP_009742608.1",
+        "leader protein",
+        "nsp1; produced by both pp1a and pp1ab",
+      ],
+    ]);
+    expect(screen.getByText(SEVERAL)).toBeInTheDocument();
+  });
+
+  it("leaves out the sentence on repeated pieces when one protein has pieces", () => {
+    renderGene({
+      ...GENE,
+      codingSequences: [LONGER, { ...SHORTER, proteinPieces: [] }],
+      transcripts: [],
+    });
+    expect(
+      screen.getByRole("region", {
+        name: "Pieces of YP_009724389.1 (ORF1ab polyprotein)",
+      })
+    ).toBeInTheDocument();
+    expect(screen.queryByText(SEVERAL)).not.toBeInTheDocument();
+    expect(
+      within(getProteinsSection()).getAllByRole("heading", { level: 3 })
+    ).toHaveLength(1);
+  });
+
+  it("shows a dash for a piece's missing accession", () => {
+    // As Dengue virus strain 814669's membrane proprotein prM.
+    const piece = makePiece({
+      note: null,
+      product: "membrane proprotein prM",
+      proteinAccession: null,
+    });
+    renderGene({
+      ...GENE,
+      codingSequences: [{ ...LONGER, proteinPieces: [piece] }],
+      transcripts: [],
+    });
+    expect(
+      getPieces("Pieces of YP_009724389.1 (ORF1ab polyprotein)")
+    ).toStrictEqual([COLUMNS, ["—", "membrane proprotein prM", "—"]]);
+  });
+
+  it("lists the pieces of a transcript's protein", () => {
+    // Made up, after feline calicivirus, whose polyprotein's CDS is under an mRNA.
+    const piece = makePiece({
+      note: null,
+      product: "a piece",
+      proteinAccession: "P.1",
+    });
+    const [transcript] = GENE.transcripts;
+    renderGene({
+      ...GENE,
+      transcripts: [{ ...transcript, proteinPieces: [piece] }],
+    });
+    expect(
+      getPieces("Pieces of XP_001348015.1 (apical membrane antigen 1)")
+    ).toStrictEqual([COLUMNS, ["P.1", "a piece", "—"]]);
+  });
+
+  it("shows nothing about pieces for a gene with none", () => {
+    renderGene(GENE);
+    expect(
+      within(getProteinsSection()).queryByRole("heading", { level: 3 })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Pieces of/)).not.toBeInTheDocument();
+    expect(screen.queryByText(SEVERAL)).not.toBeInTheDocument();
   });
 });
 

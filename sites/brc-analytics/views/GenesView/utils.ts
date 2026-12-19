@@ -1,5 +1,9 @@
-import { type GeneSearchMatch } from "@repo/shared/services/genes/types";
-import { MATCH_TYPE_NAMES } from "./constants";
+import { GENE_SEARCH_LIMIT_RANK } from "@repo/shared/services/genes/constants";
+import {
+  type GeneSearchLimit,
+  type GeneSearchMatch,
+} from "@repo/shared/services/genes/types";
+import { LIMIT_RANK_LABEL, MATCH_TYPE_NAMES } from "./constants";
 
 /**
  * What a search result matched on, as the results list says it.
@@ -14,4 +18,80 @@ export function describeMatch({ type, value }: GeneSearchMatch): string {
   // A product (transcript_product, protein_product) is quoted.
   const shown = type.endsWith("_product") ? `"${value}"` : value;
   return `Matched ${name} ${shown}`;
+}
+
+/**
+ * A count with its noun, e.g. "1 assembly" or "16,364 genes".
+ * @param count - The count.
+ * @param singular - The noun for one.
+ * @param plural - The noun for any other count.
+ * @returns The count, with thousands separated, and the noun.
+ */
+export function formatCount(
+  count: number,
+  singular: string,
+  plural: string
+): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? singular : plural}`;
+}
+
+/**
+ * A search limit as the page names it.
+ * @param limit - The limit.
+ * @param limit.name - The genus or species.
+ * @param limit.rank - Genus or species.
+ * @returns E.g. "Genus: Plasmodium".
+ */
+export function describeLimit({ name, rank }: GeneSearchLimit): string {
+  return `${LIMIT_RANK_LABEL[rank]}: ${name}`;
+}
+
+/**
+ * The genes page's URL query for a search and its limit.
+ * @param q - The search; empty for none.
+ * @param limit - The genus or species it is limited to; null for none.
+ * @returns E.g. { genus: "Plasmodium", q: "kinase" }.
+ */
+export function buildGenesQuery(
+  q: string,
+  limit: GeneSearchLimit | null
+): Record<string, string> {
+  return {
+    ...(q ? { q } : {}),
+    ...(limit ? { [limit.rank]: limit.name } : {}),
+  };
+}
+
+/**
+ * The search limit in the genes page's URL query.
+ * @param query - The URL query.
+ * @returns The genus, else the species, it names; null for neither.
+ */
+export function parseGenesLimit(
+  query: Record<string, string | string[] | undefined>
+): GeneSearchLimit | null {
+  for (const rank of Object.values(GENE_SEARCH_LIMIT_RANK)) {
+    const name = query[rank];
+    if (typeof name === "string" && name.trim())
+      return { name: name.trim(), rank };
+  }
+  return null;
+}
+
+/**
+ * How many genes a search matched, and where.
+ * @param total - The genes matched.
+ * @param assemblyCount - The assemblies they are in.
+ * @param limit - The genus or species the search is limited to; null for none.
+ * @returns E.g. "264 genes in 2 assemblies of Plasmodium."
+ */
+export function describeTotals(
+  total: number,
+  assemblyCount: number,
+  limit: GeneSearchLimit | null
+): string {
+  const genes = formatCount(total, "gene", "genes");
+  const assemblies = formatCount(assemblyCount, "assembly", "assemblies");
+  const where = limit ? `${assemblies} of ${limit.name}` : assemblies;
+  return `${genes} in ${where}.`;
 }

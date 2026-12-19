@@ -1,7 +1,7 @@
 {
-  "build_id": "temp-GCF_000002765.6-2026-11-18T052137Z",
-  "url": "https://cc-brc-gene-snapshots-dev.s3.us-east-1.amazonaws.com/snapshots/temp-GCF_000002765.6-2026-11-18T052137Z.duckdb",
-  "sha256": "c22c3ec3372a250107aa15b074a825c9452756374abf65a481f2c515ecbc1cd3",
-  "size": 17051648,
-  "schema_version": 2
+  "build_id": "temp-2026-12-18T002910Z",
+  "url": "https://cc-brc-gene-snapshots-dev.s3.us-east-1.amazonaws.com/snapshots/temp-2026-12-18T002910Z.duckdb",
+  "sha256": "9f0dd9e60c68d9111a1deb3397bd476308b3cf8c6578cddd581630758602bdc6",
+  "size": 48246784,
+  "schema_version": 6
 }

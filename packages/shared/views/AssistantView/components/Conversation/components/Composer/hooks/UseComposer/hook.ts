@@ -5,20 +5,20 @@ import type { UseComposer } from "./types";
 import { canSendMessage, onComposerKeyDown } from "./utils";
 
 /**
- * Holds the composer's text and sends it, trimmed, when its form is submitted,
- * then clears it and returns focus to the field, since the send button it may
- * have been sent from is disabled once the field is empty. Enter submits the
- * form; Shift+Enter starts a new line. Does nothing while the assistant is
- * busy or the composer holds only whitespace.
+ * Holds a field's text and sends it, trimmed, when its form is submitted,
+ * then clears it and moves focus on: the composer returns it to its field,
+ * since the send button it may have been sent from is disabled once the field
+ * is empty. Enter submits the form; Shift+Enter starts a new line. Does
+ * nothing while the assistant is busy or the field holds only whitespace.
  * @param onSend - Sends a message to the assistant.
  * @param disabled - Whether the assistant is busy, so nothing can be sent.
- * @param inputRef - Ref to the composer's field.
+ * @param onSent - Moves focus on once the message is sent.
  * @returns Composer value, whether it can be sent, and its handlers.
  */
 export const useComposer = (
   onSend: ComposerProps["onSend"],
   disabled: boolean,
-  inputRef: ComposerProps["inputRef"]
+  onSent: () => void
 ): UseComposer => {
   const [value, setValue] = useState("");
   const canSend = canSendMessage(value, disabled);
@@ -33,9 +33,9 @@ export const useComposer = (
       if (!canSend) return;
       onSend(value.trim());
       setValue("");
-      inputRef.current?.focus();
+      onSent();
     },
-    [canSend, inputRef, onSend, value]
+    [canSend, onSend, onSent, value]
   );
 
   return {

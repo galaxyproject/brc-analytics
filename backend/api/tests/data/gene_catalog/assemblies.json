@@ -1,0 +1,22 @@
+[
+  {
+    "accession": "GCF_000002765.6",
+    "taxonomicLevelGenus": "Plasmodium",
+    "taxonomicLevelSpecies": "Plasmodium falciparum"
+  },
+  {
+    "accession": "GCA_TEST_PF.1",
+    "taxonomicLevelGenus": "Plasmodium",
+    "taxonomicLevelSpecies": "Plasmodium falciparum"
+  },
+  {
+    "accession": "GCA_900093555.2",
+    "taxonomicLevelGenus": "Plasmodium",
+    "taxonomicLevelSpecies": "Plasmodium vivax"
+  },
+  {
+    "accession": "GCF_009858895.2",
+    "taxonomicLevelGenus": "Betacoronavirus",
+    "taxonomicLevelSpecies": "Betacoronavirus pandemicum"
+  }
+]

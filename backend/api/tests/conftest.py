@@ -13,9 +13,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import duckdb
 import pytest
+import sentry_sdk
 from fastapi.testclient import TestClient
+from sentry_sdk.transport import Transport
 
 from app.core.config import get_settings
+from app.core.dependencies import reset_all_services
+from app.core.sentry import sentry_init_options
 from app.core.session_signing import browser_cookie_name, sign_browser_id
 from app.models.assistant import (
     AnalysisSchema,
@@ -51,6 +55,24 @@ def gene_service(gene_snapshot_path):
     )
     yield service
     service.close()
+
+
+@pytest.fixture
+def four_assembly(tmp_path, gene_snapshot_path):
+    """A gene service over the test snapshot with FOUR_ASSEMBLIES_SQL applied."""
+    from tests.genes_helpers import FOUR_ASSEMBLIES_SQL, altered_snapshot
+
+    service = altered_snapshot(tmp_path, gene_snapshot_path, FOUR_ASSEMBLIES_SQL)
+    yield service
+    service.close()
+
+
+@pytest.fixture
+def four_assembly_client(four_assembly):
+    """A client for the gene routes over four_assembly."""
+    from tests.genes_helpers import make_client
+
+    return make_client(four_assembly)
 
 
 @pytest.fixture
@@ -242,3 +264,78 @@ def scope_split_workflows(shared_workflows):
     ORGANISM-scope, so only the later Variant Calling copy is servable."""
     shared_workflows[0]["workflows"][-1]["scope"] = "ORGANISM"
     return shared_workflows
+
+
+# -- Sentry --------------------------------------------------------------------
+
+_TEST_DSN = "https://examplePublicKey@example.ingest.sentry.io/1"
+
+
+class SentryRecorder(Transport):
+    """Keeps every envelope item, whatever its type, so data reaching Sentry
+    through a new item type still shows up."""
+
+    def __init__(self, options=None):
+        super().__init__(options)
+        self.items: list[tuple[str, object]] = []
+        self.events: list[dict] = []
+
+    def capture_envelope(self, envelope):
+        for item in envelope.items:
+            self.items.append((item.type, item.payload.json))
+            if item.type == "event":
+                self.events.append(item.payload.json)
+
+    @property
+    def kinds(self) -> set[str]:
+        return {kind for kind, _ in self.items}
+
+    @property
+    def spans(self) -> list[dict]:
+        return [
+            span
+            for kind, payload in self.items
+            if kind == "span"
+            for span in payload["items"]
+        ]
+
+    def dumped(self) -> str:
+        return json.dumps([payload for _, payload in self.items], default=str)
+
+
+@pytest.fixture(autouse=True)
+def _offline_sentry(monkeypatch):
+    """init() falls back to SENTRY_DSN, so a DSN in the environment would let
+    create_app(), or the reset after a Sentry test, open a live client."""
+    monkeypatch.setenv("SENTRY_DSN", "")
+
+
+@pytest.fixture()
+def sentry_capture():
+    """Sentry set up as the app sets it up, delivering to memory. Flush before
+    reading the recorder."""
+    recorder = SentryRecorder()
+    sentry_sdk.init(dsn=_TEST_DSN, transport=recorder, **sentry_init_options())
+    yield recorder
+    sentry_sdk.get_client().close()
+    sentry_sdk.init()
+
+
+@pytest.fixture()
+def sentry_app_capture(monkeypatch):
+    """A DSN for create_app() to find, with its client delivering to memory."""
+    recorder = SentryRecorder()
+    real_init = sentry_sdk.init
+    monkeypatch.setattr(
+        sentry_sdk,
+        "init",
+        lambda *args, **kwargs: real_init(*args, transport=recorder, **kwargs),
+    )
+    monkeypatch.setenv("SENTRY_DSN", _TEST_DSN)
+    get_settings.cache_clear()
+    reset_all_services()
+    yield recorder
+    sentry_sdk.get_client().close()
+    monkeypatch.setenv("SENTRY_DSN", "")
+    get_settings.cache_clear()
+    real_init()

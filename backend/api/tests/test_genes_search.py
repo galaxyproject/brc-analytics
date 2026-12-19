@@ -1,5 +1,5 @@
 """Tests for gene search (/api/v1/genes/search), against the test gene
-snapshot (conftest.py): 16 of 3D7's genes, chosen in
+snapshot (conftest.py): 16 of 3D7's genes and SARS-CoV-2's ORF1ab, chosen in
 scripts/export_test_gene_snapshot.py."""
 
 import os
@@ -49,6 +49,8 @@ def test_a_symbol_prefix_finds_the_gene(gene_client, gene_service):
             }
         ],
         "truncated": False,
+        "total": 1,
+        "assemblyCount": 1,
     }
 
 
@@ -72,6 +74,23 @@ def test_each_kind_of_term_finds_the_gene(gene_client, q, matched_on):
     assert [(r["geneUid"], tuple(r["matchedOn"].values())) for r in body["results"]][
         :1
     ] == [(AMA1, matched_on)]
+
+
+@pytest.mark.parametrize(
+    "q, matched_on",
+    [
+        ("YP_009725307.1", ("protein_accession", "YP_009725307.1")),
+        ("polymerase", ("protein_product", "RNA-dependent RNA polymerase")),
+    ],
+)
+def test_a_protein_piece_finds_its_gene(gene_client, q, matched_on):
+    # SARS-CoV-2's ORF1ab, by its polymerase, a piece of one of its proteins.
+    assert matches(search(gene_client, q)) == [("GU280_gp01", *matched_on)]
+
+
+def test_a_protein_piece_s_note_isn_t_searched(gene_client):
+    # The polymerase's note begins "nsp12".
+    assert search(gene_client, "nsp12")["results"] == []
 
 
 def test_an_old_locus_tag_finds_its_gene(gene_client):
@@ -261,7 +280,8 @@ def test_a_gene_in_an_older_annotation_set_version_is_listed_once(
     sql = """
         INSERT INTO annotation_set_version
             SELECT * REPLACE ('older' AS asv_id, 0 AS version, false AS latest)
-            FROM annotation_set_version;
+            FROM annotation_set_version
+            WHERE assembly_accession = 'GCF_000002765.6';
         INSERT INTO gene
             SELECT * REPLACE ('older' AS asv_id, false AS latest, 'OLD' AS name)
             FROM gene WHERE locus_tag = 'PF3D7_1133400';
@@ -308,6 +328,8 @@ def test_nothing_found(gene_client):
         "query": "nosuchgene",
         "results": [],
         "truncated": False,
+        "total": 0,
+        "assemblyCount": 0,
     }
 
 
@@ -337,8 +359,9 @@ def test_search_is_503_without_gene_data(tmp_path):
     assert response.status_code == 503
 
 
-# The issue's examples (#1905), against 3D7's whole snapshot. Run when
-# GENE_SNAPSHOT_3D7_PATH names one built by build_gene_snapshot.
+# The issue's examples (#1905), against the whole of 3D7. Run when
+# GENE_SNAPSHOT_3D7_PATH names a snapshot that has it, built by
+# build_gene_snapshot.
 FULL_3D7 = os.environ.get("GENE_SNAPSHOT_3D7_PATH", "")
 
 
@@ -352,10 +375,9 @@ def test_whole_3d7_snapshot():
             assert [r["locusTag"] for r in search(client, q)["results"]] == [
                 "PF3D7_1133400"
             ]
-        assert [
-            r["locusTag"]
-            for r in search(client, "apical membrane antigen 1")["results"]
-        ] == ["PF3D7_1133400"]
+        # P. vivax P01 has one too.
+        body = search(client, "apical membrane antigen 1", assembly="GCF_000002765.6")
+        assert [r["locusTag"] for r in body["results"]] == ["PF3D7_1133400"]
         apical = [r["locusTag"] for r in search(client, "apical memb")["results"]]
         assert apical[0] == "PF3D7_1133400"
         assert "PF3D7_1218000" in apical
@@ -372,3 +394,73 @@ def test_whole_3d7_snapshot():
         ]
     finally:
         service.close()
+
+
+def locus_tags(body):
+    return [r["locusTag"] for r in body["results"]]
+
+
+def test_equal_matches_take_turns_between_assemblies(four_assembly_client):
+    body = search(four_assembly_client, "turnword")
+    assert locus_tags(body) == [
+        "PF3D7_1130400",
+        "PVP01_01",
+        "PF3D7_1133400",
+        "PVP01_02",
+    ]
+    assert (body["total"], body["assemblyCount"]) == (4, 2)
+
+
+def test_a_better_match_comes_before_a_weaker_one_in_another_assembly(
+    four_assembly_client,
+):
+    # P01's second exact match takes its second turn, still before 3D7's
+    # first, weaker one.
+    body = search(four_assembly_client, "bettername")
+    assert locus_tags(body) == ["PVP01_01", "PVP01_02", "PF3D7_1133400"]
+
+
+def assemblies_found(body):
+    return sorted({r["assemblyAccession"] for r in body["results"]})
+
+
+def test_a_genus_limits_the_search_to_its_assemblies(four_assembly_client):
+    body = search(four_assembly_client, "taxonword", genus="Plasmodium")
+    assert assemblies_found(body) == [
+        "GCA_900093555.2",
+        "GCA_TEST_PF.1",
+        "GCF_000002765.6",
+    ]
+
+
+def test_a_species_limits_the_search_to_its_assemblies(four_assembly_client):
+    body = search(four_assembly_client, "taxonword", species="Plasmodium falciparum")
+    assert assemblies_found(body) == ["GCA_TEST_PF.1", "GCF_000002765.6"]
+
+
+def test_an_unknown_genus_finds_nothing(four_assembly_client):
+    body = search(four_assembly_client, "taxonword", genus="Toxoplasma")
+    assert body["results"] == []
+    assert (body["total"], body["assemblyCount"]) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"genus": "Plasmodium", "species": "Plasmodium falciparum"},
+        {"genus": "Plasmodium", "assembly": "GCF_000002765.6"},
+        {"species": "Plasmodium vivax", "assembly": "GCF_000002765.6"},
+    ],
+)
+def test_more_than_one_limit_is_rejected(four_assembly_client, limits):
+    response = four_assembly_client.get(
+        "/api/v1/genes/search", params={"q": "taxonword", **limits}
+    )
+    assert response.status_code == 422
+
+
+def test_the_totals_count_every_match_not_just_the_page(four_assembly_client):
+    body = search(four_assembly_client, "taxonword", limit=2)
+    assert len(body["results"]) == 2
+    assert body["truncated"] is True
+    assert (body["total"], body["assemblyCount"]) == (4, 4)

@@ -12,7 +12,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
-import { getGenomeStrainText } from "@repo/shared/viewModelBuilders/viewModelBuilders";
+import { getAssemblyLabel } from "@repo/shared/viewModelBuilders/viewModelBuilders";
 import {
   StyledRoundedPaper,
   StyledStack,
@@ -55,7 +55,7 @@ export const AssembliesSummary = ({
           <TableHead>
             <TableRow>
               <TableCell variant="head">Accession</TableCell>
-              <TableCell variant="head">Strain</TableCell>
+              <TableCell variant="head">Name</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -63,7 +63,7 @@ export const AssembliesSummary = ({
               <TableRow key={assembly.accession}>
                 <TableCell>{assembly.accession}</TableCell>
                 <TableCell>
-                  {getGenomeStrainText(assembly, LABEL.UNSPECIFIED)}
+                  {getAssemblyLabel(assembly, LABEL.UNSPECIFIED)}
                 </TableCell>
               </TableRow>
             ))}

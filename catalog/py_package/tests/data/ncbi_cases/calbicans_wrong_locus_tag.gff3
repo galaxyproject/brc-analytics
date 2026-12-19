@@ -1,0 +1,14 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build Cand_albi_P76067_V1
+#!genome-build-accession NCBI_Assembly:GCA_000784495.1
+# Rows copied verbatim from GCA_000784495.1_Cand_albi_P76067_V1_genomic.gff.gz
+AJJE01000035.1	Genbank	gene	251869	252615	.	+	.	ID=gene-MGQ_05265;Name=MGQ_05265;end_range=252615,.;gbkey=Gene;gene_biotype=protein_coding;locus_tag=MGQ_05265;partial=true;start_range=.,251869
+AJJE01000035.1	Genbank	mRNA	251869	252615	.	+	.	ID=rna-mrna_MGQ_05265T0;Parent=gene-MGQ_05265;end_range=252615,.;gbkey=mRNA;locus_tag=MGQ_05265;orig_protein_id=gnl|WGS:AJJE|MGQ_05265T0;orig_transcript_id=gnl|WGS:AJJE|mrna_MGQ_05265T0;partial=true;product=hypothetical protein;start_range=.,251869
+AJJE01000035.1	Genbank	exon	251869	252615	.	+	.	ID=exon-mrna_MGQ_05265T0-1;Parent=rna-mrna_MGQ_05265T0;end_range=252615,.;gbkey=mRNA;locus_tag=MGQ_05265;orig_protein_id=gnl|WGS:AJJE|MGQ_05265T0;orig_transcript_id=gnl|WGS:AJJE|mrna_MGQ_05265T0;partial=true;product=hypothetical protein;start_range=.,251869
+AJJE01000035.1	Genbank	CDS	251869	252615	.	+	0	ID=cds-KHC30672.1;Parent=rna-mrna_MGQ_05265T0;Dbxref=NCBI_GP:KHC30672.1;Name=KHC30672.1;gbkey=CDS;locus_tag=MGQ_05265;orig_transcript_id=gnl|WGS:AJJE|mrna_MGQ_05265T0;partial=true;product=hypothetical protein;protein_id=KHC30672.1;start_range=.,251869;transl_table=12
+AJJE01000035.1	Genbank	gene	252256	253483	.	+	.	ID=gene-MGQ_05266;Name=MGQ_05266;gbkey=Gene;gene_biotype=protein_coding;locus_tag=MGQ_05266
+AJJE01000035.1	Genbank	mRNA	252256	253483	.	+	.	ID=rna-mrna_MGQ_05266T0;Parent=gene-MGQ_05266;gbkey=mRNA;locus_tag=MGQ_05266;orig_protein_id=gnl|WGS:AJJE|MGQ_05266T0;orig_transcript_id=gnl|WGS:AJJE|mrna_MGQ_05266T0;product=hypothetical protein
+AJJE01000035.1	Genbank	exon	252256	253483	.	+	.	ID=exon-mrna_MGQ_05266T0-1;Parent=rna-mrna_MGQ_05266T0;gbkey=mRNA;locus_tag=MGQ_05266;orig_protein_id=gnl|WGS:AJJE|MGQ_05266T0;orig_transcript_id=gnl|WGS:AJJE|mrna_MGQ_05266T0;product=hypothetical protein
+AJJE01000035.1	Genbank	CDS	252304	252615	.	+	0	ID=cds-KHC30673.1;Parent=rna-mrna_MGQ_05266T0;Dbxref=NCBI_GP:KHC30673.1;Name=KHC30673.1;Note=CAL0006069 hypothetical protein;gbkey=CDS;locus_tag=MGQ_05266;orig_transcript_id=gnl|WGS:AJJE|mrna_MGQ_05266T0;product=hypothetical protein;protein_id=KHC30673.1;transl_table=12

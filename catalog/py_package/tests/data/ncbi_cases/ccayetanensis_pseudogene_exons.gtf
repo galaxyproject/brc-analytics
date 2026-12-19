@@ -1,0 +1,6 @@
+#gtf-version 2.2
+#!genome-build CcayRef3
+#!genome-build-accession NCBI_Assembly:GCF_002999335.1
+#!annotation-source NCBI Cyclospora cayetanensis Annotation Release 100
+# Rows copied verbatim from GCF_002999335.1_CcayRef3_genomic.gtf.gz
+NW_020312036.1	Gnomon	gene	186439	188769	.	-	.	gene_id "LOC113147065"; transcript_id ""; db_xref "GeneID:113147065"; gbkey "Gene"; gene "LOC113147065"; gene_biotype "pseudogene"; pseudo "true"; 

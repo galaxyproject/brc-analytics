@@ -55,7 +55,7 @@ export const PrimaryContrastsStep = ({
         {entryLabel}
       </StepLabel>
       <StyledStepContent>
-        <StyledStack gap={1} useFlexGap>
+        <StyledStack spacing={1} useFlexGap>
           <RadioGroup {...radioGroup} disabled={factorValues.length < 2} />
           <CompareBaseline
             {...baselineContrasts}

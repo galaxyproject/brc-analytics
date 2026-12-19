@@ -1,5 +1,5 @@
 import type { LinkProps } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
-import type { ChipProps } from "@mui/material";
+import type { PriorityChipColor } from "@repo/shared/components/PriorityChip/types";
 
 export interface Props {
   ncbiTaxonomyId?: string;
@@ -8,7 +8,7 @@ export interface Props {
 }
 
 export interface SpeciesTag {
-  color?: ChipProps["color"];
+  color?: PriorityChipColor;
   label: string;
   tooltip?: string;
   value: string;

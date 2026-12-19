@@ -37,7 +37,7 @@ from app.core.dependencies import (
     reset_all_services,
 )
 from app.core.mcp_rate_limit import MCPRateLimitMiddleware
-from app.core.sentry import before_send, before_send_transaction
+from app.core.sentry import sentry_init_options
 from app.db.session import close_db, init_db
 from app.services import kmindex_notifier, turn_log
 from app.services.galaxy_service import cancel_kmindex_index_refreshes
@@ -89,6 +89,37 @@ class MCPPathNormalizeMiddleware:
         await self.app(scope, receive, send)
 
 
+class MCPSegmentNameMiddleware:
+    """Name every MCP request after the mount in Sentry.
+
+    A mounted app has no route for Sentry to name the request after, so it
+    falls back to the full URL: host included, and a different name with and
+    without the trailing slash. The tool or method is on the MCP span below.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        # Before, for errors reported during the request, and again after:
+        # Sentry's Starlette hook names a request from the path below the
+        # mount, so a GET to it matches the app's root route and becomes "/".
+        self._name()
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self._name()
+
+    @staticmethod
+    def _name() -> None:
+        sentry_sdk.get_current_scope().set_transaction_name(
+            MCP_MOUNT_PATH, source="route"
+        )
+
+
 def create_app() -> FastAPI:
     """Build and return the fully configured FastAPI application.
 
@@ -102,13 +133,7 @@ def create_app() -> FastAPI:
             dsn=settings.SENTRY_DSN,
             environment=settings.ENVIRONMENT,
             release=settings.APP_VERSION,
-            traces_sample_rate=1.0,
-            before_send=before_send,
-            before_send_transaction=before_send_transaction,
-            # Search queries are users' sequences, some unpublished, and they
-            # sit in frame locals and request bodies; keep both out of events.
-            include_local_variables=False,
-            max_request_body_size="never",
+            **sentry_init_options(),
         )
 
     mcp = create_mcp_server(
@@ -223,7 +248,7 @@ def create_app() -> FastAPI:
         tags=["workflow_runs"],
     )
 
-    app.mount(MCP_MOUNT_PATH, MCPRateLimitMiddleware(mcp_app))
+    app.mount(MCP_MOUNT_PATH, MCPSegmentNameMiddleware(MCPRateLimitMiddleware(mcp_app)))
 
     @app.get("/")
     async def root():

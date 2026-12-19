@@ -13,3 +13,9 @@ export const GENE_SEARCH_LIMIT = 50;
 // The gene API's limits on a search query.
 export const GENE_SEARCH_MAX_LENGTH = 200;
 export const GENE_SEARCH_MAX_WORDS = 10;
+
+// The ranks a gene search can be limited to, as the gene API's parameters.
+export const GENE_SEARCH_LIMIT_RANK = {
+  GENUS: "genus",
+  SPECIES: "species",
+} as const;

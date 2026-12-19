@@ -1,8 +1,9 @@
 import type { PangenomeMember } from "@brc/apis/pangenome";
-import { CHIP_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/chip";
+import { STATUS_CHIP_PROPS } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/constants";
+import { StatusChip } from "@databiosphere/findable-ui/lib/contracts/cc/StatusChip/statusChip";
 import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
-import { Chip, Stack, Typography } from "@mui/material";
+import { Stack, Typography } from "@mui/material";
 import { type CellContext } from "@tanstack/react-table";
 import { type JSX } from "react";
 
@@ -26,12 +27,7 @@ export const AssemblyCell = ({
           {name}
         </Typography>
         {isAnchor && (
-          <Chip
-            color={CHIP_PROPS.COLOR.INFO}
-            label="Anchor"
-            size={CHIP_PROPS.SIZE.SMALL}
-            variant={CHIP_PROPS.VARIANT.STATUS}
-          />
+          <StatusChip color={STATUS_CHIP_PROPS.COLOR.INFO} label="Anchor" />
         )}
       </Stack>
       <Typography

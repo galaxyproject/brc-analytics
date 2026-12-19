@@ -1,7 +1,9 @@
 import { type BRCDataCatalogGenome } from "@brc/apis/assembly";
 import { config } from "@brc/config/config";
 import { AssemblyJsonLd } from "@brc/views/EntityView/assembly/components/AssemblyJsonLd/assemblyJsonLd";
+import { GenomeBrowser } from "@brc/views/EntityView/assembly/components/GenomeBrowser/genomeBrowser";
 import { Side as BRCSide } from "@brc/views/EntityView/assembly/components/Side/brc/side";
+import { Synteny } from "@brc/views/EntityView/assembly/components/Synteny/synteny";
 import { buildAssemblyPageMeta } from "@repo/shared/meta/assembly/utils";
 import { makeEntityStaticPaths } from "@repo/shared/services/staticGeneration/entity/staticPaths";
 import { makeEntityStaticProps } from "@repo/shared/services/staticGeneration/entity/staticProps";
@@ -33,6 +35,12 @@ const Page = ({
         SideComponent={BRCSide}
         assembly={data}
         entityId={entityId}
+        mainContent={
+          <>
+            <GenomeBrowser accession={data.accession} />
+            <Synteny accession={data.accession} />
+          </>
+        }
       />
     </>
   );

@@ -7,6 +7,7 @@ prefixes:
 
 imports:
   - ./assemblies
+  - ./gene-sources
   - ./organisms
   - ./outbreaks
   - ./pangenomes

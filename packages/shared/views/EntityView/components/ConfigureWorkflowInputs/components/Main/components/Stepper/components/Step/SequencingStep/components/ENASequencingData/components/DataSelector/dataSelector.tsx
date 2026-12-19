@@ -7,8 +7,8 @@ import { ScientificName } from "@repo/shared/components/ScientificName/scientifi
 import { useWorkflowEntity } from "@repo/shared/views/EntityView/components/ConfigureWorkflowInputs/providers/WorkflowEntity/hook";
 import { Fragment, type JSX } from "react";
 import { Alert } from "./components/Alert/alert";
-import { GRID_PROPS, PAPER_PROPS } from "./constants";
-import { StyledGrid, StyledPaper } from "./dataSelector.styles";
+import { PAPER_PROPS } from "./constants";
+import { StyledGrid, StyledPaper, StyledStack } from "./dataSelector.styles";
 import { type Props } from "./types";
 
 export const DataSelector = ({
@@ -45,10 +45,10 @@ export const DataSelector = ({
             fontSize={SVG_ICON_PROPS.FONT_SIZE.SMALL}
           />
         ) : (
-          <StyledGrid {...GRID_PROPS}>
+          <StyledGrid container>
             {enaTaxonomyId.isSuccess && (
               <Fragment>
-                <Stack alignItems="center" spacing={1}>
+                <StyledStack spacing={1}>
                   <Button
                     {...BUTTON_PRESETS.PRIMARY_CONTAINED}
                     onClick={onContinue}
@@ -58,14 +58,14 @@ export const DataSelector = ({
                   <Typography
                     color={TYPOGRAPHY_PROPS.COLOR.INK_LIGHT}
                     noWrap
-                    maxWidth={200}
+                    sx={{ maxWidth: 200 }}
                     variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}
                   >
                     {taxonomicLevelSpecies && (
                       <ScientificName>{taxonomicLevelSpecies}</ScientificName>
                     )}
                   </Typography>
-                </Stack>
+                </StyledStack>
                 <Divider flexItem orientation="vertical">
                   <Typography
                     component="div"
@@ -77,7 +77,7 @@ export const DataSelector = ({
                 </Divider>
               </Fragment>
             )}
-            <Stack alignItems="center" spacing={1}>
+            <StyledStack spacing={1}>
               <Button {...BUTTON_PRESETS.PRIMARY_CONTAINED} onClick={onOpen}>
                 Enter Accession(s)
               </Button>
@@ -87,7 +87,7 @@ export const DataSelector = ({
               >
                 Any organism
               </Typography>
-            </Stack>
+            </StyledStack>
           </StyledGrid>
         )}
       </StyledPaper>

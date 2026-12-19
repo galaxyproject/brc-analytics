@@ -1,0 +1,25 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM244v1
+#!genome-build-accession NCBI_Assembly:GCF_000002445.2
+#!annotation-source INSDC submitter 
+# Rows copied verbatim from GCF_000002445.2_ASM244v1_genomic.gff.gz
+NC_008409.1	RefSeq	mRNA	50428	52205	.	-	.	ID=rna-NC_008409.1:50428..52205;gbkey=mRNA
+NC_008409.1	RefSeq	exon	50428	52205	.	-	.	ID=exon-NC_008409.1:50428..52205-1;Parent=rna-NC_008409.1:50428..52205;gbkey=mRNA
+NC_008409.1	RefSeq	CDS	50428	52205	.	-	0	ID=cds-NC_008409.1:50428..52205;Parent=rna-NC_008409.1:50428..52205;gbkey=CDS;product=retrotransposon hot spot protein (RHS%2C pseudogene)%2C putative;pseudo=true
+NC_008409.1	RefSeq	mRNA	1058269	1059325	.	-	.	ID=rna-NC_008409.1:1058269..1059325;gbkey=mRNA
+NC_008409.1	RefSeq	exon	1059194	1059325	.	-	.	ID=exon-NC_008409.1:1058269..1059325-1;Parent=rna-NC_008409.1:1058269..1059325;gbkey=mRNA
+NC_008409.1	RefSeq	exon	1059061	1059192	.	-	.	ID=exon-NC_008409.1:1058269..1059325-2;Parent=rna-NC_008409.1:1058269..1059325;gbkey=mRNA
+NC_008409.1	RefSeq	exon	1059005	1059058	.	-	.	ID=exon-NC_008409.1:1058269..1059325-3;Parent=rna-NC_008409.1:1058269..1059325;gbkey=mRNA
+NC_008409.1	RefSeq	exon	1058944	1059003	.	-	.	ID=exon-NC_008409.1:1058269..1059325-4;Parent=rna-NC_008409.1:1058269..1059325;gbkey=mRNA
+NC_008409.1	RefSeq	exon	1058730	1058942	.	-	.	ID=exon-NC_008409.1:1058269..1059325-5;Parent=rna-NC_008409.1:1058269..1059325;gbkey=mRNA
+NC_008409.1	RefSeq	exon	1058558	1058728	.	-	.	ID=exon-NC_008409.1:1058269..1059325-6;Parent=rna-NC_008409.1:1058269..1059325;gbkey=mRNA
+NC_008409.1	RefSeq	exon	1058269	1058556	.	-	.	ID=exon-NC_008409.1:1058269..1059325-7;Parent=rna-NC_008409.1:1058269..1059325;gbkey=mRNA
+NC_008409.1	RefSeq	CDS	1059194	1059325	.	-	0	ID=cds-NC_008409.1:1058269..1059325;Parent=rna-NC_008409.1:1058269..1059325;gbkey=CDS;product=expression site-associated gene (ESAG%2C pseudogene)%2C putative%3B expression site-associated gene 3 (ESAG3)%2C pseudogene;pseudo=true
+NC_008409.1	RefSeq	CDS	1059061	1059192	.	-	0	ID=cds-NC_008409.1:1058269..1059325;Parent=rna-NC_008409.1:1058269..1059325;gbkey=CDS;product=expression site-associated gene (ESAG%2C pseudogene)%2C putative%3B expression site-associated gene 3 (ESAG3)%2C pseudogene;pseudo=true
+NC_008409.1	RefSeq	CDS	1059005	1059058	.	-	0	ID=cds-NC_008409.1:1058269..1059325;Parent=rna-NC_008409.1:1058269..1059325;gbkey=CDS;product=expression site-associated gene (ESAG%2C pseudogene)%2C putative%3B expression site-associated gene 3 (ESAG3)%2C pseudogene;pseudo=true
+NC_008409.1	RefSeq	CDS	1058944	1059003	.	-	0	ID=cds-NC_008409.1:1058269..1059325;Parent=rna-NC_008409.1:1058269..1059325;gbkey=CDS;product=expression site-associated gene (ESAG%2C pseudogene)%2C putative%3B expression site-associated gene 3 (ESAG3)%2C pseudogene;pseudo=true
+NC_008409.1	RefSeq	CDS	1058730	1058942	.	-	0	ID=cds-NC_008409.1:1058269..1059325;Parent=rna-NC_008409.1:1058269..1059325;gbkey=CDS;product=expression site-associated gene (ESAG%2C pseudogene)%2C putative%3B expression site-associated gene 3 (ESAG3)%2C pseudogene;pseudo=true
+NC_008409.1	RefSeq	CDS	1058558	1058728	.	-	0	ID=cds-NC_008409.1:1058269..1059325;Parent=rna-NC_008409.1:1058269..1059325;gbkey=CDS;product=expression site-associated gene (ESAG%2C pseudogene)%2C putative%3B expression site-associated gene 3 (ESAG3)%2C pseudogene;pseudo=true
+NC_008409.1	RefSeq	CDS	1058269	1058556	.	-	0	ID=cds-NC_008409.1:1058269..1059325;Parent=rna-NC_008409.1:1058269..1059325;gbkey=CDS;product=expression site-associated gene (ESAG%2C pseudogene)%2C putative%3B expression site-associated gene 3 (ESAG3)%2C pseudogene;pseudo=true

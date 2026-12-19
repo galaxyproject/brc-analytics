@@ -16,7 +16,15 @@ import { type JSX } from "react";
 import { StyledCard } from "./main.styles";
 import { type Props } from "./types";
 
-export const Main = ({ entityId }: Props): JSX.Element => {
+/**
+ * Main column of the assembly view: the analysis options, then any
+ * site-specific sections.
+ * @param props - Component props.
+ * @param props.children - Site-specific sections.
+ * @param props.entityId - Assembly entity ID.
+ * @returns The main column.
+ */
+export const Main = ({ children, entityId }: Props): JSX.Element => {
   return (
     <BackPageContentMainColumn>
       <StyledCard component={FluidPaper}>
@@ -71,6 +79,7 @@ export const Main = ({ entityId }: Props): JSX.Element => {
           </CardActions>
         </CardActionArea>
       </StyledCard>
+      {children}
     </BackPageContentMainColumn>
   );
 };

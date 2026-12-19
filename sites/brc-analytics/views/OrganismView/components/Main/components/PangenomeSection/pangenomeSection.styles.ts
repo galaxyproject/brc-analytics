@@ -2,6 +2,7 @@ import { FluidPaper } from "@databiosphere/findable-ui/lib/components/common/Pap
 import { FONT } from "@databiosphere/findable-ui/lib/styles/common/constants/font";
 import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
 import styled from "@emotion/styled";
+import { Stack } from "@mui/material";
 
 export const StyledFluidPaper = styled(FluidPaper)`
   display: grid;
@@ -27,4 +28,8 @@ export const StyledFluidPaper = styled(FluidPaper)`
   .MuiTableContainer-root {
     background-color: ${PALETTE.SMOKE_MAIN};
   }
+`;
+
+export const StyledStack = styled(Stack)`
+  align-items: center;
 `;

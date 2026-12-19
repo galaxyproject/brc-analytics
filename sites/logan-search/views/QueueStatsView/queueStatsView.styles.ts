@@ -1,4 +1,5 @@
 import styled from "@emotion/styled";
+import { Stack } from "@mui/material";
 
 export const StatGrid = styled.div`
   display: grid;
@@ -14,4 +15,11 @@ export const ChartBox = styled.div`
   .vega-embed {
     width: 100%;
   }
+`;
+
+export const StyledStack = styled(Stack)`
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-bottom: 4px;
 `;

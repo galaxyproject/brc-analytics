@@ -1,9 +1,13 @@
 term,type,gene_uid,display,assembly_accession,species_taxonomy_id,type_rank
+2'-o-ribose,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,2'-O-ribose methyltransferase,GCF_009858895.2,3418604,4
 26s,protein_product,04416d00-045d-5747-a24b-67f3d1bbf2e0,putative 26S protease regulatory subunit 6A,GCF_000002765.6,5833,4
 26s,transcript_product,04416d00-045d-5747-a24b-67f3d1bbf2e0,putative 26S protease regulatory subunit 6A,GCF_000002765.6,5833,4
+3'-to-5,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,3'-to-5' exonuclease,GCF_009858895.2,3418604,4
 314888158,ncbi_gene_id,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,314888158,GCF_000002765.6,5833,1
 314888234,ncbi_gene_id,3ff70d8a-9e27-5f1b-9a5b-084542dd8f0f,314888234,GCF_000002765.6,5833,1
 36312532,ncbi_gene_id,2cc320f9-66d6-58ba-a73f-e8b67bf4b03e,36312532,GCF_000002765.6,5833,1
+3c-like,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,3C-like proteinase,GCF_009858895.2,3418604,4
+43740578,ncbi_gene_id,a67a7585-3ee8-509e-ad65-b5f831c5d689,43740578,GCF_009858895.2,3418604,1
 810474,ncbi_gene_id,24a6332d-046c-5378-a4b3-37a7f49793ed,810474,GCF_000002765.6,5833,1
 810858,ncbi_gene_id,797888b4-1368-5202-b4c6-25f3accdbb2c,810858,GCF_000002765.6,5833,1
 810860,ncbi_gene_id,732579b0-5fa8-5b39-8a28-551b54014712,810860,GCF_000002765.6,5833,1
@@ -38,6 +42,7 @@ atp,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RN
 atp-dependent,protein_product,7b3c7733-2509-5585-995f-694be505af1c,putative ATP-dependent RNA helicase,GCF_000002765.6,5833,4
 atp-dependent,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
 dependent,protein_product,7b3c7733-2509-5585-995f-694be505af1c,putative ATP-dependent RNA helicase,GCF_000002765.6,5833,4
+dependent,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,RNA-dependent RNA polymerase,GCF_009858895.2,3418604,4
 dependent,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
 der1,protein_product,24a6332d-046c-5378-a4b3-37a7f49793ed,putative DER1-like protein,GCF_000002765.6,5833,4
 der1,protein_product,f523b703-1c83-5ab0-ab69-b42b2c6f4968,DER1-like protein,GCF_000002765.6,5833,4
@@ -55,17 +60,36 @@ dna,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RN
 dna/rna,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
 el38,protein_product,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,eL38 family ribosomal protein,GCF_000002765.6,5833,4
 el38,transcript_product,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,eL38 family ribosomal protein,GCF_000002765.6,5833,4
+endornase,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,endoRNAse,GCF_009858895.2,3418604,4
 exonemal,protein_product,f09ebfac-9e31-502b-b29a-b251d8207a3e,apical exonemal protein,GCF_000002765.6,5833,4
 exonemal,transcript_product,f09ebfac-9e31-502b-b29a-b251d8207a3e,apical exonemal protein,GCF_000002765.6,5833,4
+exonuclease,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,3'-to-5' exonuclease,GCF_009858895.2,3418604,4
+gu280_gp01,locus_tag,a67a7585-3ee8-509e-ad65-b5f831c5d689,GU280_gp01,GCF_009858895.2,3418604,0
 helicase,protein_product,7b3c7733-2509-5585-995f-694be505af1c,putative ATP-dependent RNA helicase,GCF_000002765.6,5833,4
+helicase,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,helicase,GCF_009858895.2,3418604,4
 helicase,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
+leader,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,leader protein,GCF_009858895.2,3418604,4
 membrane,protein_product,b26f0626-b67d-5782-98be-68fc176971da,thrombospondin-related apical membrane protein,GCF_000002765.6,5833,4
 membrane,protein_product,d9049485-ed74-5455-98c2-5dc13eef544a,apical membrane antigen 1,GCF_000002765.6,5833,4
 membrane,transcript_product,b26f0626-b67d-5782-98be-68fc176971da,thrombospondin-related apical membrane protein,GCF_000002765.6,5833,4
 membrane,transcript_product,d9049485-ed74-5455-98c2-5dc13eef544a,apical membrane antigen 1,GCF_000002765.6,5833,4
+methyltransferase,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,2'-O-ribose methyltransferase,GCF_009858895.2,3418604,4
 mutase,protein_product,797888b4-1368-5202-b4c6-25f3accdbb2c,putative phosphoacetylglucosamine mutase,GCF_000002765.6,5833,4
 mutase,transcript_product,797888b4-1368-5202-b4c6-25f3accdbb2c,putative phosphoacetylglucosamine mutase,GCF_000002765.6,5833,4
 ncrna,transcript_product,2cc320f9-66d6-58ba-a73f-e8b67bf4b03e,uncharacterized ncRNA,GCF_000002765.6,5833,4
+nsp10,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,nsp10,GCF_009858895.2,3418604,4
+nsp11,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,nsp11,GCF_009858895.2,3418604,4
+nsp2,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,nsp2,GCF_009858895.2,3418604,4
+nsp3,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,nsp3,GCF_009858895.2,3418604,4
+nsp4,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,nsp4,GCF_009858895.2,3418604,4
+nsp6,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,nsp6,GCF_009858895.2,3418604,4
+nsp7,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,nsp7,GCF_009858895.2,3418604,4
+nsp8,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,nsp8,GCF_009858895.2,3418604,4
+nsp9,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,nsp9,GCF_009858895.2,3418604,4
+orf1a,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,ORF1a polyprotein,GCF_009858895.2,3418604,4
+orf1ab,name,a67a7585-3ee8-509e-ad65-b5f831c5d689,ORF1ab,GCF_009858895.2,3418604,0
+orf1ab,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,ORF1ab polyprotein,GCF_009858895.2,3418604,4
+orf1ab,symbol,a67a7585-3ee8-509e-ad65-b5f831c5d689,ORF1ab,GCF_009858895.2,3418604,1
 pagm,name,797888b4-1368-5202-b4c6-25f3accdbb2c,PAGM,GCF_000002765.6,5833,0
 pagm,symbol,797888b4-1368-5202-b4c6-25f3accdbb2c,PAGM,GCF_000002765.6,5833,1
 pbgs,name,3ff70d8a-9e27-5f1b-9a5b-084542dd8f0f,PBGS,GCF_000002765.6,5833,0
@@ -100,12 +124,15 @@ pfp0,symbol,732579b0-5fa8-5b39-8a28-551b54014712,PfP0,GCF_000002765.6,5833,1
 phosphoacetylglucosamine,protein_product,797888b4-1368-5202-b4c6-25f3accdbb2c,putative phosphoacetylglucosamine mutase,GCF_000002765.6,5833,4
 phosphoacetylglucosamine,transcript_product,797888b4-1368-5202-b4c6-25f3accdbb2c,putative phosphoacetylglucosamine mutase,GCF_000002765.6,5833,4
 polar,transcript_product,864bdd95-e8c3-55bb-9e3e-af28803f4e14,putative apical polar ring protein APR1,GCF_000002765.6,5833,4
+polymerase,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,RNA-dependent RNA polymerase,GCF_009858895.2,3418604,4
+polyprotein,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,ORF1ab polyprotein,GCF_009858895.2,3418604,4
 porphobilinogen,protein_product,3ff70d8a-9e27-5f1b-9a5b-084542dd8f0f,porphobilinogen synthase,GCF_000002765.6,5833,4
 porphobilinogen,transcript_product,3ff70d8a-9e27-5f1b-9a5b-084542dd8f0f,porphobilinogen synthase,GCF_000002765.6,5833,4
 processing,protein_product,b954f71c-0b4f-5ded-8ff6-a8a8ed136f7c,putative stromal-processing peptidase,GCF_000002765.6,5833,4
 processing,transcript_product,b954f71c-0b4f-5ded-8ff6-a8a8ed136f7c,putative stromal-processing peptidase,GCF_000002765.6,5833,4
 protease,protein_product,04416d00-045d-5747-a24b-67f3d1bbf2e0,putative 26S protease regulatory subunit 6A,GCF_000002765.6,5833,4
 protease,transcript_product,04416d00-045d-5747-a24b-67f3d1bbf2e0,putative 26S protease regulatory subunit 6A,GCF_000002765.6,5833,4
+proteinase,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,3C-like proteinase,GCF_009858895.2,3418604,4
 psh1,name,7b3c7733-2509-5585-995f-694be505af1c,PSH1,GCF_000002765.6,5833,0
 psh1,symbol,7b3c7733-2509-5585-995f-694be505af1c,PSH1,GCF_000002765.6,5833,1
 psh1,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
@@ -113,13 +140,16 @@ regulatory,protein_product,04416d00-045d-5747-a24b-67f3d1bbf2e0,putative 26S pro
 regulatory,transcript_product,04416d00-045d-5747-a24b-67f3d1bbf2e0,putative 26S protease regulatory subunit 6A,GCF_000002765.6,5833,4
 related,protein_product,b26f0626-b67d-5782-98be-68fc176971da,thrombospondin-related apical membrane protein,GCF_000002765.6,5833,4
 related,transcript_product,b26f0626-b67d-5782-98be-68fc176971da,thrombospondin-related apical membrane protein,GCF_000002765.6,5833,4
+ribose,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,2'-O-ribose methyltransferase,GCF_009858895.2,3418604,4
 ribosomal,protein_product,732579b0-5fa8-5b39-8a28-551b54014712,uL10 family ribosomal protein,GCF_000002765.6,5833,4
 ribosomal,protein_product,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,eL38 family ribosomal protein,GCF_000002765.6,5833,4
 ribosomal,transcript_product,732579b0-5fa8-5b39-8a28-551b54014712,uL10 family ribosomal protein,GCF_000002765.6,5833,4
 ribosomal,transcript_product,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,eL38 family ribosomal protein,GCF_000002765.6,5833,4
 ring,transcript_product,864bdd95-e8c3-55bb-9e3e-af28803f4e14,putative apical polar ring protein APR1,GCF_000002765.6,5833,4
 rna,protein_product,7b3c7733-2509-5585-995f-694be505af1c,putative ATP-dependent RNA helicase,GCF_000002765.6,5833,4
+rna,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,RNA-dependent RNA polymerase,GCF_009858895.2,3418604,4
 rna,transcript_product,7b3c7733-2509-5585-995f-694be505af1c,ATP-dependent DNA/RNA helicase PSH1,GCF_000002765.6,5833,4
+rna-dependent,protein_product,a67a7585-3ee8-509e-ad65-b5f831c5d689,RNA-dependent RNA polymerase,GCF_009858895.2,3418604,4
 rpl38,name,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,RPL38,GCF_000002765.6,5833,0
 rpl38,symbol,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,RPL38,GCF_000002765.6,5833,1
 rpt5,name,04416d00-045d-5747-a24b-67f3d1bbf2e0,RPT5,GCF_000002765.6,5833,0
@@ -206,3 +236,59 @@ xp_088452686,protein_accession,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,XP_088452686
 xp_088452686.1,protein_accession,c75d97cb-7e0b-5c86-98df-ff17bd1a743b,XP_088452686.1,GCF_000002765.6,5833,1
 xr_002966645,transcript_id,2cc320f9-66d6-58ba-a73f-e8b67bf4b03e,XR_002966645.1,GCF_000002765.6,5833,1
 xr_002966645.1,transcript_id,2cc320f9-66d6-58ba-a73f-e8b67bf4b03e,XR_002966645.1,GCF_000002765.6,5833,1
+yp_009724389,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009724389.1,GCF_009858895.2,3418604,1
+yp_009724389.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009724389.1,GCF_009858895.2,3418604,1
+yp_009725295,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725295.1,GCF_009858895.2,3418604,1
+yp_009725295.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725295.1,GCF_009858895.2,3418604,1
+yp_009725297,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725297.1,GCF_009858895.2,3418604,1
+yp_009725297.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725297.1,GCF_009858895.2,3418604,1
+yp_009725298,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725298.1,GCF_009858895.2,3418604,1
+yp_009725298.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725298.1,GCF_009858895.2,3418604,1
+yp_009725299,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725299.1,GCF_009858895.2,3418604,1
+yp_009725299.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725299.1,GCF_009858895.2,3418604,1
+yp_009725300,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725300.1,GCF_009858895.2,3418604,1
+yp_009725300.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725300.1,GCF_009858895.2,3418604,1
+yp_009725301,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725301.1,GCF_009858895.2,3418604,1
+yp_009725301.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725301.1,GCF_009858895.2,3418604,1
+yp_009725302,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725302.1,GCF_009858895.2,3418604,1
+yp_009725302.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725302.1,GCF_009858895.2,3418604,1
+yp_009725303,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725303.1,GCF_009858895.2,3418604,1
+yp_009725303.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725303.1,GCF_009858895.2,3418604,1
+yp_009725304,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725304.1,GCF_009858895.2,3418604,1
+yp_009725304.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725304.1,GCF_009858895.2,3418604,1
+yp_009725305,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725305.1,GCF_009858895.2,3418604,1
+yp_009725305.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725305.1,GCF_009858895.2,3418604,1
+yp_009725306,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725306.1,GCF_009858895.2,3418604,1
+yp_009725306.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725306.1,GCF_009858895.2,3418604,1
+yp_009725307,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725307.1,GCF_009858895.2,3418604,1
+yp_009725307.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725307.1,GCF_009858895.2,3418604,1
+yp_009725308,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725308.1,GCF_009858895.2,3418604,1
+yp_009725308.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725308.1,GCF_009858895.2,3418604,1
+yp_009725309,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725309.1,GCF_009858895.2,3418604,1
+yp_009725309.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725309.1,GCF_009858895.2,3418604,1
+yp_009725310,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725310.1,GCF_009858895.2,3418604,1
+yp_009725310.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725310.1,GCF_009858895.2,3418604,1
+yp_009725311,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725311.1,GCF_009858895.2,3418604,1
+yp_009725311.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725311.1,GCF_009858895.2,3418604,1
+yp_009725312,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725312.1,GCF_009858895.2,3418604,1
+yp_009725312.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009725312.1,GCF_009858895.2,3418604,1
+yp_009742608,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742608.1,GCF_009858895.2,3418604,1
+yp_009742608.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742608.1,GCF_009858895.2,3418604,1
+yp_009742609,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742609.1,GCF_009858895.2,3418604,1
+yp_009742609.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742609.1,GCF_009858895.2,3418604,1
+yp_009742610,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742610.1,GCF_009858895.2,3418604,1
+yp_009742610.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742610.1,GCF_009858895.2,3418604,1
+yp_009742611,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742611.1,GCF_009858895.2,3418604,1
+yp_009742611.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742611.1,GCF_009858895.2,3418604,1
+yp_009742612,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742612.1,GCF_009858895.2,3418604,1
+yp_009742612.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742612.1,GCF_009858895.2,3418604,1
+yp_009742613,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742613.1,GCF_009858895.2,3418604,1
+yp_009742613.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742613.1,GCF_009858895.2,3418604,1
+yp_009742614,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742614.1,GCF_009858895.2,3418604,1
+yp_009742614.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742614.1,GCF_009858895.2,3418604,1
+yp_009742615,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742615.1,GCF_009858895.2,3418604,1
+yp_009742615.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742615.1,GCF_009858895.2,3418604,1
+yp_009742616,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742616.1,GCF_009858895.2,3418604,1
+yp_009742616.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742616.1,GCF_009858895.2,3418604,1
+yp_009742617,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742617.1,GCF_009858895.2,3418604,1
+yp_009742617.1,protein_accession,a67a7585-3ee8-509e-ad65-b5f831c5d689,YP_009742617.1,GCF_009858895.2,3418604,1

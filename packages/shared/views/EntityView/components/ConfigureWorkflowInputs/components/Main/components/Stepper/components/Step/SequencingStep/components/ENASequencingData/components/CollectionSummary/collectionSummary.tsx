@@ -20,7 +20,7 @@ export const CollectionSummary = ({
         <Typography variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}>
           {selectedCount} Collection{selectedCount > 1 ? "s" : ""} Selected
         </Typography>
-        <Grid container gap={2}>
+        <Grid container sx={{ gap: 2 }}>
           <Button {...BUTTON_PRESETS.SECONDARY_OUTLINED} onClick={onEdit}>
             Edit list
           </Button>

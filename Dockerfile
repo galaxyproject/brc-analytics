@@ -1,6 +1,8 @@
 # Multi-stage build for Next.js static export
 # Stage 1: Build the application
-FROM node:22.13.0-alpine AS builder
+# NODE_VERSION comes from .nvmrc, passed in by backend/docker-build.sh.
+ARG NODE_VERSION
+FROM node:${NODE_VERSION:?NODE_VERSION_build_argument_is_required}-alpine AS builder
 
 # Install bash and git for build scripts
 RUN apk add --no-cache bash git

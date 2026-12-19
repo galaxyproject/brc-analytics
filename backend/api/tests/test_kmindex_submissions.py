@@ -148,6 +148,80 @@ async def test_a_job_is_counted_once(session_factory):
 
 
 @pytest.mark.asyncio
+async def test_sizes_are_read_back_by_job_id(session_factory):
+    # job3 is recorded but not asked about, so it mustn't come back.
+    for job_id, sequence in [
+        ("job1", SEQUENCE),
+        ("job2", ">r\nACGT\n"),
+        ("job3", SEQUENCE),
+    ]:
+        await kmindex_submissions.record_submission(
+            credential=None,
+            galaxy_job_id=job_id,
+            source="native",
+            submission=_submission().model_copy(update={"sequence": sequence}),
+        )
+
+    sizes = await kmindex_submissions.query_bases_for(["job1", "job2", "unknown"])
+
+    assert sizes == {"job1": 14, "job2": 4}
+
+
+@pytest.mark.asyncio
+async def test_no_database_means_no_sizes(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    get_settings.cache_clear()
+    read = AsyncMock()
+    monkeypatch.setattr(kmindex_submissions, "_read_sizes", read)
+
+    assert await kmindex_submissions.query_bases_for(["job1"]) is None
+    read.assert_not_awaited()
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_size_read_is_cut_off_at_the_timeout(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    get_settings.cache_clear()
+    monkeypatch.setattr(kmindex_submissions, "READ_TIMEOUT_SECONDS", 0.05)
+    events = []
+
+    async def _read_sizes(*_args):
+        events.append("entered")
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            events.append("cancelled")
+            raise
+
+    monkeypatch.setattr(kmindex_submissions, "_read_sizes", _read_sizes)
+
+    started = time.monotonic()
+    sizes = await kmindex_submissions.query_bases_for(["job1"])
+
+    assert sizes is None
+    assert time.monotonic() - started < 1
+    assert events == ["entered", "cancelled"]
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_a_failing_size_read_never_raises(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    get_settings.cache_clear()
+
+    @asynccontextmanager
+    async def broken_session():
+        raise RuntimeError("db down")
+        yield
+
+    monkeypatch.setattr(kmindex_submissions, "db_session", broken_session)
+
+    assert await kmindex_submissions.query_bases_for(["job1"]) is None
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
 async def test_no_database_means_no_write(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     get_settings.cache_clear()

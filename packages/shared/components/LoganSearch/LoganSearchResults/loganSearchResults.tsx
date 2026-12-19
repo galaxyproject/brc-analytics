@@ -211,7 +211,7 @@ function Meta({
 }): JSX.Element {
   if (!value) {
     return (
-      <Typography color="text.disabled" variant="caption">
+      <Typography color="textDisabled" variant="caption">
         –
       </Typography>
     );

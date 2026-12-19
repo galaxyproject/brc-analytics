@@ -44,7 +44,7 @@ from app.db.crud import (
     waiting_holds,
 )
 from app.db.session import db_session
-from app.models.galaxy import GalaxyJobState, KmindexQuerySubmission
+from app.models.galaxy import GalaxyJobState, KmindexSearch
 from app.services import kmindex_pending, notification_mailer
 from app.services.galaxy_service import (
     GalaxyJobAggregating,
@@ -352,7 +352,7 @@ async def send_held_searches(
     sent = 0
     for hold_id, search_key, raw, unconfirmed in holds:
         try:
-            submission = KmindexQuerySubmission.model_validate_json(raw)
+            submission = KmindexSearch.model_validate_json(raw)
         except ValidationError:
             # Kept under rules a deploy has since changed: it can never be
             # sent, and raising here would end every pass before the emails.

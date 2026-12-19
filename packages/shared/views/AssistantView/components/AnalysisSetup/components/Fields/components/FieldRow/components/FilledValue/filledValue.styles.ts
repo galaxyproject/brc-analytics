@@ -10,11 +10,6 @@ export const StyledChip = styled(Chip)`
     padding: 0;
   }
 
-  .MuiChip-deleteIcon {
-    font-size: 16px;
-    margin-left: 2px;
-  }
-
   &.Mui-disabled {
     opacity: 1;
 

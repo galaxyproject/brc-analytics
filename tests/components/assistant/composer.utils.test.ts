@@ -1,10 +1,19 @@
-import { REPLY_PLACEHOLDER } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/constants";
+import { ICON_BUTTON_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/iconButton";
+import {
+  MAX_ROWS,
+  REPLY_PLACEHOLDER,
+  SUGGESTIONS_OPEN_PLACEHOLDER,
+} from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/constants";
 import { IME_PROCESSING_KEY_CODE } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/hooks/UseComposer/constants";
 import {
   canSendMessage,
   onComposerKeyDown,
 } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/hooks/UseComposer/utils";
-import { getPlaceholder } from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/utils";
+import {
+  getMaxRows,
+  getPlaceholder,
+  getSubmitColor,
+} from "@repo/shared/views/AssistantView/components/Conversation/components/Composer/utils";
 import { ASSISTANT_INPUT_PLACEHOLDER } from "@repo/shared/views/AssistantView/constants";
 import type { KeyboardEvent } from "react";
 
@@ -114,12 +123,40 @@ describe("onComposerKeyDown", () => {
   });
 });
 
+describe("getMaxRows", () => {
+  test("keeps an empty field to one line", () => {
+    expect(getMaxRows("")).toBe(MAX_ROWS.EMPTY);
+  });
+
+  test("lets the field grow once it holds text", () => {
+    expect(getMaxRows("Which assemblies exist?")).toBe(MAX_ROWS.WRITING);
+  });
+
+  test("lets the field grow from a new line alone", () => {
+    expect(getMaxRows("\n")).toBe(MAX_ROWS.WRITING);
+  });
+});
+
 describe("getPlaceholder", () => {
   test("asks the question as the rest of the site does on an empty chat", () => {
-    expect(getPlaceholder(false)).toBe(ASSISTANT_INPUT_PLACEHOLDER);
+    expect(getPlaceholder(false, false)).toBe(ASSISTANT_INPUT_PLACEHOLDER);
   });
 
   test("invites a reply once the conversation has started", () => {
-    expect(getPlaceholder(true)).toBe(REPLY_PLACEHOLDER);
+    expect(getPlaceholder(true, false)).toBe(REPLY_PLACEHOLDER);
+  });
+
+  test("offers a direct reply while the suggestions card is open", () => {
+    expect(getPlaceholder(true, true)).toBe(SUGGESTIONS_OPEN_PLACEHOLDER);
+  });
+});
+
+describe("getSubmitColor", () => {
+  test("uses the secondary send button while the card is closed", () => {
+    expect(getSubmitColor(false)).toBe(ICON_BUTTON_PROPS.COLOR.SECONDARY);
+  });
+
+  test("uses a plain send button while the card is open", () => {
+    expect(getSubmitColor(true)).toBe(ICON_BUTTON_PROPS.COLOR.INK_LIGHT);
   });
 });

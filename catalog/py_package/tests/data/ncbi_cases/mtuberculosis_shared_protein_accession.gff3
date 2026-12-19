@@ -1,0 +1,12 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build MtbRf
+#!genome-build-accession NCBI_Assembly:GCF_963525475.1
+#!annotation-date 02/22/2026 12:05:25
+#!annotation-source NCBI RefSeq GCF_963525475.1-RS_2026_02_22
+# Rows copied verbatim from GCF_963525475.1_MtbRf_genomic.gff.gz
+NZ_OY741334.1	RefSeq	gene	911632	911934	.	-	.	ID=gene-R2K14_RS04325;Name=R2K14_RS04325;gbkey=Gene;gene_biotype=protein_coding;locus_tag=R2K14_RS04325;old_locus_tag=SNGC_PGAPTMP_000865
+NZ_OY741334.1	Protein Homology	CDS	911632	911934	.	-	0	ID=cds-WP_003404278.1;Parent=gene-R2K14_RS04325;Dbxref=GenBank:WP_003404278.1;Name=WP_003404278.1;gbkey=CDS;inference=COORDINATES: similar to AA sequence:RefSeq:NP_215329.1;locus_tag=R2K14_RS04325;product=DUF1416 domain-containing protein;protein_id=WP_003404278.1;transl_table=11
+NZ_OY741334.1	RefSeq	gene	3525533	3525835	.	+	.	ID=gene-R2K14_RS16700;Name=R2K14_RS16700;gbkey=Gene;gene_biotype=protein_coding;locus_tag=R2K14_RS16700;old_locus_tag=SNGC_PGAPTMP_003333
+NZ_OY741334.1	Protein Homology	CDS	3525533	3525835	.	+	0	ID=cds-WP_003404278.1-2;Parent=gene-R2K14_RS16700;Dbxref=GenBank:WP_003404278.1;Name=WP_003404278.1;gbkey=CDS;inference=COORDINATES: similar to AA sequence:RefSeq:NP_215329.1;locus_tag=R2K14_RS16700;product=DUF1416 domain-containing protein;protein_id=WP_003404278.1;transl_table=11

@@ -4,6 +4,7 @@ import type { TopLevelSpec } from "vega-lite";
 // One search, as the backend's /galaxy/kmindex/queue/history reports it.
 export interface QueueHistoryRow {
   cached: boolean;
+  query_bases: number | null;
   run_minutes: number | null;
   state: string;
   still_waiting: boolean;
@@ -15,6 +16,7 @@ export interface QueueHistory {
   as_of: string;
   cache_hits: number;
   hours: number;
+  query_bases_total: number | null;
   rows: QueueHistoryRow[];
   run_p50_minutes: number | null;
   searches: number;

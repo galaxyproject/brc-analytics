@@ -1236,6 +1236,24 @@ describe("polling a job while Galaxy is unreachable", () => {
     expect(result.current.jobStatus?.state).toBe("running");
   });
 
+  it("doesn't double the stop when the backend's message has one", async () => {
+    const statusDown = (): unknown => ({
+      json: (): Promise<unknown> =>
+        Promise.reject(
+          new MockHTTPError(
+            503,
+            "Galaxy isn't answering right now, so the search's status can't be read."
+          )
+        ),
+    });
+    const { result } = await pollingWith([statusDown]);
+
+    await advance(3000 + 6000 + 12000);
+    expect(result.current.pollWarning).toBe(
+      "Galaxy isn't answering right now, so the search's status can't be read -- still trying."
+    );
+  });
+
   it("stops asking about a job Galaxy says does not exist", async () => {
     const { result } = await pollingWith([
       (): unknown => ({

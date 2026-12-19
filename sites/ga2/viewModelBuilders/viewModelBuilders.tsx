@@ -2,7 +2,7 @@ import { type BackPageHero } from "@databiosphere/findable-ui/lib/components/Lay
 import { type Link } from "@databiosphere/findable-ui/lib/components/Links/components/Link/link";
 import { COLUMN_IDENTIFIER } from "@databiosphere/findable-ui/lib/components/Table/common/columnIdentifier";
 import { BasicCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/BasicCell/basicCell";
-import { ChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/ChipCell/chipCell";
+import { StatusChipCell } from "@databiosphere/findable-ui/lib/components/Table/components/TableCell/components/StatusChipCell/statusChipCell";
 import { type GA2AssemblyEntity } from "@ga2/apis/assembly";
 import { type GA2OrganismEntity } from "@ga2/apis/organism";
 import { type OrganismAvatar } from "@ga2/components/OrganismAvatar/organismAvatar";
@@ -214,7 +214,7 @@ function buildOrganismGenomesTableColumns(): ColumnDef<GA2AssemblyEntity>[] {
     },
     {
       accessorKey: GA2_CATEGORY_KEY.IS_REF,
-      cell: ({ row }) => <ChipCell {...buildIsRef(row.original)} />,
+      cell: ({ row }) => <StatusChipCell {...buildIsRef(row.original)} />,
       header: GA2_CATEGORY_LABEL.IS_REF,
       meta: {
         header: GA2_CATEGORY_LABEL.IS_REF,

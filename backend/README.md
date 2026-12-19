@@ -25,11 +25,10 @@ cd backend
 # Create environment file
 cp api/.env.example api/.env
 
-# Build with version from package.json
+# Build and start all services, with the version from package.json and the
+# Node version from .nvmrc. Build through this script: a plain
+# `docker compose build` stops because NODE_VERSION isn't set.
 ./docker-build.sh
-
-# Start all services
-docker compose up -d
 
 # Check health
 curl http://localhost:8080/api/v1/health
@@ -64,7 +63,7 @@ API smoke tests verify the backend endpoints are working correctly.
 # Start services first (if not already running)
 cd backend
 cp api/.env.example api/.env
-docker compose up -d --build
+./docker-build.sh
 
 # Wait for healthy status
 curl http://localhost:8080/api/v1/health

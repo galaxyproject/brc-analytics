@@ -1,3 +1,4 @@
+import { LABEL } from "@databiosphere/findable-ui/lib/apis/azul/common/entities";
 import { type SelectCategoryValue } from "@databiosphere/findable-ui/lib/common/entities";
 
 /**
@@ -15,3 +16,18 @@ export function mapSelectCategoryValue(
     };
   };
 }
+
+/**
+ * Returns the label, or "Unspecified" for the empty label of a missing value.
+ * @param label - Label.
+ * @returns label, or "Unspecified".
+ */
+export function mapUnspecifiedLabel(label: string): string {
+  return label || LABEL.UNSPECIFIED;
+}
+
+/**
+ * Labels a facet's missing value "Unspecified".
+ */
+export const mapUnspecifiedCategoryValue =
+  mapSelectCategoryValue(mapUnspecifiedLabel);

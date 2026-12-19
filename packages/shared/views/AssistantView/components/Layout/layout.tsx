@@ -16,13 +16,12 @@ import { buildTabs, getTabPanelProps } from "./utils";
 
 /**
  * Three-column assistant layout (history, chat, analysis setup) filling the
- * viewport between the header and footer, rendered while the assistant-ui
- * feature flag is on. On narrow screens the columns become tabs, one showing
- * at a time, starting on the chat, and the page scrolls the active one beneath
- * the pinned tabs. Every column stays mounted, so switching tabs keeps any
- * unsent draft. History and setup return to where they were scrolled; the
- * chat returns to its newest message. Content inside a column can switch
- * column through `useSelectTab`.
+ * viewport between the header and footer. On narrow screens the columns
+ * become tabs, one showing at a time, starting on the chat, and the page
+ * scrolls the active one beneath the pinned tabs. Every column stays mounted,
+ * so switching tabs keeps any unsent draft. History and setup return to where
+ * they were scrolled; the chat returns to its newest message. Content inside a
+ * column can switch column through `useSelectTab`.
  * @param props - Layout props.
  * @param props.conversationKey - Key that changes when the user moves to a different conversation, bringing the chat tab back.
  * @param props.slotProps - Content and tab label for each column.

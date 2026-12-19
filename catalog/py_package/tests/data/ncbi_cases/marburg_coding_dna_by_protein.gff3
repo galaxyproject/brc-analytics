@@ -1,0 +1,10 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM3112199v1
+#!genome-build-accession NCBI_Assembly:GCA_031121995.1
+# Rows copied verbatim from GCA_031121995.1_ASM3112199v1_genomic.gff.gz
+EF446132.1	Genbank	gene	4414	5818	.	+	.	ID=gene-VP40;Name=VP40;gbkey=Gene;gene=VP40;gene_biotype=protein_coding
+EF446132.1	Genbank	mRNA	4414	5818	.	+	.	ID=rna-VP40;Parent=gene-VP40;gbkey=mRNA;gene=VP40;product=virion protein 40
+EF446132.1	Genbank	exon	4414	5818	.	+	.	ID=exon-VP40-1;Parent=rna-VP40;gbkey=mRNA;gene=VP40;product=virion protein 40
+EF446132.1	Genbank	CDS	4567	5478	.	+	0	ID=cds-ABS17557.1;Parent=rna-VP40;Dbxref=NCBI_GP:ABS17557.1;Name=ABS17557.1;gbkey=CDS;gene=VP40;product=virion protein 40;protein_id=ABS17557.1

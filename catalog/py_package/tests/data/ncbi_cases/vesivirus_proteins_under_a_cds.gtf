@@ -1,0 +1,8 @@
+#gtf-version 2.2
+#!genome-build ViralProj14704
+#!genome-build-accession NCBI_Assembly:GCF_000847705.1
+# Rows copied verbatim from GCF_000847705.1_ViralProj14704_genomic.gtf.gz
+NC_002551.1	RefSeq	gene	5671	7776	.	+	.	gene_id "VESVgp2"; transcript_id ""; db_xref "GeneID:911832"; gbkey "Gene"; gene_biotype "protein_coding"; locus_tag "VESVgp2"; 
+NC_002551.1	RefSeq	CDS	5671	7773	.	+	0	gene_id "VESVgp2"; transcript_id "unassigned_transcript_2"; db_xref "GenBank:NP_066256.1"; db_xref "GeneID:911832"; gbkey "CDS"; locus_tag "VESVgp2"; product "capsid protein precursor"; protein_id "NP_066256.1"; exon_number "1"; 
+NC_002551.1	RefSeq	start_codon	5671	5673	.	+	0	gene_id "VESVgp2"; transcript_id "unassigned_transcript_2"; db_xref "GenBank:NP_066256.1"; db_xref "GeneID:911832"; gbkey "CDS"; locus_tag "VESVgp2"; product "capsid protein precursor"; protein_id "NP_066256.1"; exon_number "1"; 
+NC_002551.1	RefSeq	stop_codon	7774	7776	.	+	0	gene_id "VESVgp2"; transcript_id "unassigned_transcript_2"; db_xref "GenBank:NP_066256.1"; db_xref "GeneID:911832"; gbkey "CDS"; locus_tag "VESVgp2"; product "capsid protein precursor"; protein_id "NP_066256.1"; exon_number "1"; 

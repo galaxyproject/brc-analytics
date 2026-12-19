@@ -6,6 +6,7 @@ import { BookmarkStarIcon } from "@repo/shared/components/CustomIcon/components/
 import { GalaxyIcon } from "@repo/shared/components/CustomIcon/components/GalaxyIcon/galaxyIcon";
 import { LiveHelpIcon } from "@repo/shared/components/CustomIcon/components/LiveHelpIcon/liveHelpIcon";
 import { RocketLaunchIcon } from "@repo/shared/components/CustomIcon/components/RocketLaunchIcon/rocketLaunchIcon";
+import { SlidesIcon } from "@repo/shared/components/CustomIcon/components/SlidesIcon/slidesIcon";
 import { SmartToyIcon } from "@repo/shared/components/CustomIcon/components/SmartToyIcon/smartToyIcon";
 import { SparkleIcon } from "@repo/shared/components/CustomIcon/components/SparkleIcon/sparkleIcon";
 import { YouTubeIcon } from "@repo/shared/components/CustomIcon/components/YouTubeIcon/youTubeIcon";
@@ -46,6 +47,13 @@ export const CARDS: LearnCard[] = [
     secondaryText:
       "Follow ongoing work in progress: methods, datasets and results as they develop.",
     title: "Blog",
+  },
+  {
+    StartIcon: SlidesIcon,
+    href: "/learn/presentations",
+    secondaryText:
+      "Browse slide decks from webinars, symposia, and conference talks.",
+    title: "Presentations",
   },
   {
     StartIcon: LiveHelpIcon,

@@ -1,7 +1,7 @@
 import styled from "@emotion/styled";
-import { Grid } from "@mui/material";
+import { Stack } from "@mui/material";
 
-export const StyledGrid = styled(Grid)`
+export const StyledStack = styled(Stack)`
   padding: 20px;
 
   .MuiButton-root {

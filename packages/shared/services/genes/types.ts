@@ -1,4 +1,4 @@
-import type { SOURCE_KIND } from "./constants";
+import type { GENE_SEARCH_LIMIT_RANK, SOURCE_KIND } from "./constants";
 
 /**
  * The gene snapshot an answer was read from.
@@ -26,12 +26,28 @@ export interface GeneOrganism {
   taxonomyId: string;
 }
 
+/**
+ * A protein cut from a longer one, as some viruses make them.
+ */
+export interface GeneProteinPiece {
+  // Its GFF3 row ID, unique among the pieces of one protein.
+  gff3RowId: string;
+  location: GeneLocation;
+  // NCBI's note on the piece, as written.
+  note: string | null;
+  // At least one of product and proteinAccession is set.
+  product: string | null;
+  proteinAccession: string | null;
+}
+
 export interface GeneTranscript {
   // The transcript's GFF3 row ID: unique within the gene, and set even when
   // transcriptId isn't.
   gff3RowId: string;
   location: GeneLocation;
   proteinAccession: string | null;
+  // The proteins cut from its protein, by start.
+  proteinPieces: GeneProteinPiece[];
   // The CDS's product: the protein's name.
   proteinProduct: string | null;
   // Null when the annotation gives none, as for tRNAs and pseudogene
@@ -39,6 +55,19 @@ export interface GeneTranscript {
   transcriptId: string | null;
   // The transcript row's product.
   transcriptProduct: string | null;
+}
+
+/**
+ * A CDS the annotation puts straight under a gene, with no transcript.
+ */
+export interface GeneCodingSequence {
+  // The CDS's GFF3 row ID: unique within the gene.
+  gff3RowId: string;
+  // Null when the annotation names none, as for some pseudogenes.
+  proteinAccession: string | null;
+  // The proteins cut from its protein, by start.
+  proteinPieces: GeneProteinPiece[];
+  proteinProduct: string | null;
 }
 
 export interface GeneAlias {
@@ -63,6 +92,13 @@ export interface Gene {
   aliases: GeneAlias[];
   assemblyAccession: string;
   biotype: string | null;
+  // The length of the gene's longest coding sequence; null when it has none.
+  codingDnaBases: number | null;
+  // A gene has transcripts, coding sequences or neither, never both.
+  codingSequences: GeneCodingSequence[];
+  // NCBI's note, "nonfunctional due to frameshift" or "frameshift", when it is
+  // the only one on a gene with no transcripts or coding sequences; else null.
+  frameshiftNote: string | null;
   geneUid: string;
   location: GeneLocation;
   // The GFF3's `locus_tag` and `Name`, as written; at least one is set. Two
@@ -91,7 +127,7 @@ export interface GeneResponse {
 export interface GeneSearchMatch {
   // A search term type, snake_case as the gene API writes it: an alias type
   // (e.g. protein_accession), or transcript_product or protein_product for a
-  // word of one of the gene's transcripts' products.
+  // word of a product of one of the gene's transcripts or coding sequences.
   type: string;
   // The alias as written, or the whole product the word is in.
   value: string;
@@ -109,14 +145,57 @@ export interface GeneSearchResult {
 }
 
 export interface GeneSearchResponse {
+  // The assemblies every gene matched is in, not just those returned.
+  assemblyCount: number;
   // The words searched: the query lowercased, trimmed of punctuation, and
   // without the stop words and 1 or 2 character words of a query of several.
   query: string;
   // Best first; each gene once, at its best match.
   results: GeneSearchResult[];
   snapshot: GeneSnapshotInfo;
+  // Every gene matched, not just those returned.
+  total: number;
   // Whether more genes matched than were returned.
   truncated: boolean;
+}
+
+export type GeneSearchLimitRank =
+  (typeof GENE_SEARCH_LIMIT_RANK)[keyof typeof GENE_SEARCH_LIMIT_RANK];
+
+/**
+ * A genus or species, by name, that a gene search is limited to.
+ */
+export interface GeneSearchLimit {
+  name: string;
+  rank: GeneSearchLimitRank;
+}
+
+export interface GeneCoverageGenus {
+  assemblyCount: number;
+  geneCount: number;
+  name: string;
+  speciesCount: number;
+}
+
+export interface GeneCoverageSpecies {
+  assemblyCount: number;
+  geneCount: number;
+  // Null for a species NCBI places in no genus.
+  genus: string | null;
+  name: string;
+}
+
+/**
+ * What the gene data covers: totals, and each genus and species by name.
+ */
+export interface GeneCoverage {
+  assemblyCount: number;
+  geneCount: number;
+  genera: GeneCoverageGenus[];
+  genusCount: number;
+  snapshot: GeneSnapshotInfo;
+  species: GeneCoverageSpecies[];
+  speciesCount: number;
 }
 
 /**

@@ -15,7 +15,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Response
 from starlette.requests import Request
 
-from app.api.v1.galaxy import serve_kmindex_export, serve_kmindex_query
+from app.api.v1.galaxy import (
+    serve_kmindex_export,
+    serve_kmindex_query,
+    status_unreadable,
+)
 from app.core.cache import CacheService
 from app.core.config import get_settings
 from app.core.dependencies import (
@@ -40,6 +44,7 @@ from app.services.galaxy_service import (
     GalaxyJobNotComplete,
     GalaxyJobNotFound,
     GalaxyService,
+    _read_not_answered,
 )
 from app.services.logan_jobs import (
     RESULTS_RETRY_AFTER,
@@ -163,6 +168,8 @@ async def job_status(
     except GalaxyJobNotFound as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except Exception as e:
+        if _read_not_answered(e):
+            raise status_unreadable(job_id, e) from e
         # Warning, not error: the 502 below already reaches Sentry.
         logger.warning("Partner status for %s failed: %s", job_id, e)
         raise HTTPException(status_code=502, detail="Failed to get job status") from e

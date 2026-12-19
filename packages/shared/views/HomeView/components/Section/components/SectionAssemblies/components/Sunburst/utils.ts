@@ -2,7 +2,7 @@ import { type LinkProps } from "@databiosphere/findable-ui/lib/components/Links/
 import { hcl, hsl, rgb } from "d3-color";
 import { interpolateLab } from "d3-interpolate";
 import { LABEL_COLOR } from "./constants";
-import { type ArcCoords, type TreeNode } from "./types";
+import { type ArcCoords, type TaxonomyNode, type TreeNode } from "./types";
 
 export { LABEL_COLOR };
 
@@ -297,7 +297,6 @@ export function findNodeByName(root: TreeNode, name: string): TreeNode {
 
 /* eslint-disable sort-keys -- Keep these in natural order of hierarchy */
 const RANK_CATEGORY_KEYS: Record<string, string> = {
-  isolate: "taxonomicLevelIsolate",
   serotype: "taxonomicLevelSerotype",
   strain: "taxonomicLevelStrain",
   species: "taxonomicLevelSpecies",
@@ -312,22 +311,27 @@ const RANK_CATEGORY_KEYS: Record<string, string> = {
 };
 /* eslint-enable sort-keys -- re-enable sort keys */
 
+// An isolate node's link filters by its taxonomy ID, not its name: an
+// assembly's isolate name can be NCBI's own ("3D7") rather than the node's
+// ("Plasmodium falciparum 3D7"), so a name filter would miss it.
+const ISOLATE_RANK = "isolate";
+const TAXONOMY_ID_CATEGORY_KEY = "ncbiTaxonomyId";
+
 /**
  * Builds the assemblies-table URL filtered to one taxon.
- * @param rank - Taxonomic rank of the taxon.
- * @param name - Taxon name.
+ * @param taxon - The taxon to filter to.
  * @returns A link URL, or "" when the rank has no matching filter.
  */
-export function createFilterUrl(
-  rank?: string,
-  name?: string
-): LinkProps["url"] {
-  if (!rank || !name) return "";
-  const categoryKey = RANK_CATEGORY_KEYS[rank.toLowerCase()];
-  if (!categoryKey) return "";
-  const filter = [{ categoryKey, value: [name] }];
+export function createFilterUrl(taxon: TaxonomyNode): LinkProps["url"] {
+  const rank = taxon.rank?.toLowerCase();
+  if (!rank) return "";
+  const filter =
+    rank === ISOLATE_RANK
+      ? { categoryKey: TAXONOMY_ID_CATEGORY_KEY, value: [taxon.ncbi_tax_id] }
+      : { categoryKey: RANK_CATEGORY_KEYS[rank], value: [taxon.name] };
+  if (!filter.categoryKey) return "";
   return {
     href: "/data/assemblies",
-    query: encodeURIComponent(JSON.stringify({ filter })),
+    query: encodeURIComponent(JSON.stringify({ filter: [filter] })),
   };
 }

@@ -1,0 +1,11 @@
+#gtf-version 2.2
+#!genome-build ASM281537v1
+#!genome-build-accession NCBI_Assembly:GCF_002815375.1
+# Rows copied verbatim from GCF_002815375.1_ASM281537v1_genomic.gtf.gz
+NC_039199.1	RefSeq	gene	4737	5463	.	+	.	gene_id "D1Y22_gp5"; transcript_id ""; db_xref "GeneID:37626967"; gbkey "Gene"; gene "M2"; gene_biotype "protein_coding"; locus_tag "D1Y22_gp5"; 
+NC_039199.1	RefSeq	CDS	4737	5297	.	+	0	gene_id "D1Y22_gp5"; transcript_id "unassigned_transcript_5"; gbkey "CDS"; gene "M2"; locus_tag "D1Y22_gp5"; product "matrix protein 2-1"; protein_id "YP_009513269.1"; exon_number "1"; 
+NC_039199.1	RefSeq	start_codon	4737	4739	.	+	0	gene_id "D1Y22_gp5"; transcript_id "unassigned_transcript_5"; gbkey "CDS"; gene "M2"; locus_tag "D1Y22_gp5"; product "matrix protein 2-1"; protein_id "YP_009513269.1"; exon_number "1"; 
+NC_039199.1	RefSeq	stop_codon	5298	5300	.	+	0	gene_id "D1Y22_gp5"; transcript_id "unassigned_transcript_5"; gbkey "CDS"; gene "M2"; locus_tag "D1Y22_gp5"; product "matrix protein 2-1"; protein_id "YP_009513269.1"; exon_number "1"; 
+NC_039199.1	RefSeq	CDS	5248	5460	.	+	0	gene_id "D1Y22_gp5"; transcript_id "unassigned_transcript_6"; gbkey "CDS"; gene "M2"; locus_tag "D1Y22_gp5"; product "matrix protein 2-2"; protein_id "YP_009513270.1"; exon_number "1"; 
+NC_039199.1	RefSeq	start_codon	5248	5250	.	+	0	gene_id "D1Y22_gp5"; transcript_id "unassigned_transcript_6"; gbkey "CDS"; gene "M2"; locus_tag "D1Y22_gp5"; product "matrix protein 2-2"; protein_id "YP_009513270.1"; exon_number "1"; 
+NC_039199.1	RefSeq	stop_codon	5461	5463	.	+	0	gene_id "D1Y22_gp5"; transcript_id "unassigned_transcript_6"; gbkey "CDS"; gene "M2"; locus_tag "D1Y22_gp5"; product "matrix protein 2-2"; protein_id "YP_009513270.1"; exon_number "1"; 

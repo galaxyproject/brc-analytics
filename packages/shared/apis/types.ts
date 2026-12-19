@@ -11,10 +11,15 @@ import type { ORGANISM_PLOIDY } from "./schema-types";
 export interface AssemblyContract {
   accession: string;
   annotationStatus: string | null;
+  // assemblyName, collectionLocation and isolateName are absent on the GA2
+  // catalog, whose build does not write them.
+  assemblyName?: string | null;
   chromosomes: number | null;
+  collectionLocation?: string | null;
   coverage: string | null;
   galaxyDatacacheUrl: string | null;
   gcPercent: number | null;
+  isolateName?: string | null;
   isRef: string;
   length: number;
   level: string;
@@ -33,18 +38,18 @@ export interface AssemblyContract {
   speciesTaxonomyId: string;
   strainName: string | null;
   taxonomicGroup: string[];
-  taxonomicLevelClass: string;
-  taxonomicLevelDomain: string;
-  taxonomicLevelFamily: string;
-  taxonomicLevelGenus: string;
-  taxonomicLevelIsolate?: string;
-  taxonomicLevelKingdom: string;
-  taxonomicLevelOrder: string;
-  taxonomicLevelPhylum: string;
-  taxonomicLevelRealm?: string;
-  taxonomicLevelSerotype?: string;
+  taxonomicLevelClass: string | null;
+  taxonomicLevelDomain: string | null;
+  taxonomicLevelFamily: string | null;
+  taxonomicLevelGenus: string | null;
+  taxonomicLevelIsolate?: string | null;
+  taxonomicLevelKingdom: string | null;
+  taxonomicLevelOrder: string | null;
+  taxonomicLevelPhylum: string | null;
+  taxonomicLevelRealm?: string | null;
+  taxonomicLevelSerotype?: string | null;
   taxonomicLevelSpecies: string;
-  taxonomicLevelStrain: string;
+  taxonomicLevelStrain: string | null;
   ucscBrowserUrl: string | null;
 }
 

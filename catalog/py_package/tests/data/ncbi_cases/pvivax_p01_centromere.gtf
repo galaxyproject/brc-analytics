@@ -1,0 +1,5 @@
+#gtf-version 2.2
+#!genome-build GCA_900093555
+#!genome-build-accession NCBI_Assembly:GCA_900093555.2
+# Rows copied verbatim from GCA_900093555.2_GCA_900093555_genomic.gtf.gz
+LT635613.2	EMBL	gene	162348	164087	.	+	.	gene_id "PVP01_CEN02"; transcript_id ""; gbkey "Gene"; gene_biotype "other"; locus_tag "PVP01_CEN02"; 

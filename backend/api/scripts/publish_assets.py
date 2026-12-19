@@ -18,6 +18,15 @@ GALAXY_API_KEY from the environment, and refuse an accession that isn't in
 the BRC assembly catalog, read from CATALOG_PATH (default: the repo's
 catalog/output). An input the producer binds to the assembly, like its
 genome, isn't passed: Galaxy fetches it from the URL the accession names.
+A producer that compares two assemblies also takes --compare-to, the other
+assembly, whose genome is fetched the same way; any other refuses it.
+
+`batch` runs one producer version on every item of a batch file, invoking
+them all before publishing each in turn, and skipping items whose subject
+already has a bundle in the bundles dir, so it can be run again after a
+failure; see app/services/asset_batch.py.
+
+    python -m scripts.publish_assets batch batch.yml [--dry-run]
 
 `check` confirms that every published file, index and RO-Crate can still be
 fetched by anyone at its recorded size (and, with --deep, sha256), and that
@@ -26,15 +35,27 @@ if anything is wrong.
 """
 
 import argparse
+import json
 import logging
 import os
 import sys
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional
+from typing import Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from pydantic import TypeAdapter, ValidationError
 
 from app.models.assets import Accession, GalaxyId
+from app.services.asset_batch import (
+    FAILED,
+    INTERRUPTED,
+    WOULD_RUN,
+    BatchError,
+    load_batch,
+    plan_batch,
+    run_batch,
+    summary_line,
+    summary_report,
+)
 from app.services.asset_check import check_bundles
 from app.services.asset_galaxy import (
     AnonymousClient,
@@ -49,7 +70,7 @@ from app.services.asset_publisher import (
 )
 from app.services.asset_registry import ProducerRegistry, RegistryError, UnknownProducer
 from app.services.asset_store import BUNDLES_DIR
-from app.services.catalog_data import CatalogData
+from app.services.catalog_data import CatalogData, gene_model_url
 
 logger = logging.getLogger("publish_assets")
 
@@ -64,15 +85,12 @@ def _repo_catalog() -> str:
     return str(Path(__file__).resolve().parents[3] / "catalog" / "output")
 
 
-def catalog_assemblies() -> FrozenSet[str]:
-    """The accessions in the BRC assembly catalog, loaded as the backend
-    loads it, from CATALOG_PATH, else the repo's catalog."""
+def catalog_index() -> Tuple[FrozenSet[str], Dict[str, str]]:
+    """The accessions and geneModelUrls in the BRC assembly catalog, loaded as
+    the backend loads it, from CATALOG_PATH, else the repo's catalog."""
     directory = os.environ.get("CATALOG_PATH") or _repo_catalog()
-    accessions = frozenset(
-        str(a["accession"])
-        for a in CatalogData(directory).assemblies
-        if a.get("accession")
-    )
+    rows = CatalogData(directory).assemblies
+    accessions = frozenset(str(a["accession"]) for a in rows if a.get("accession"))
     # CatalogData only logs a missing file; without this every accession
     # would read as unknown.
     if not accessions:
@@ -80,6 +98,18 @@ def catalog_assemblies() -> FrozenSet[str]:
             f"no assemblies in {directory}/assemblies.json; set CATALOG_PATH "
             "to the built catalog"
         )
+    gene_models: Dict[str, str] = {}
+    for row in rows:
+        accession = row.get("accession")
+        url = gene_model_url(row)
+        if accession and url:
+            gene_models[str(accession)] = url
+    return accessions, gene_models
+
+
+def catalog_assemblies() -> FrozenSet[str]:
+    """The accessions in the BRC assembly catalog."""
+    accessions, _ = catalog_index()
     return accessions
 
 
@@ -125,6 +155,13 @@ def build_parser() -> argparse.ArgumentParser:
             "--assembly", required=True, type=_accession, help="assembly accession"
         )
         command.add_argument(
+            "--compare-to",
+            type=_accession,
+            metavar="ACCESSION",
+            help="the assembly to compare with, for a producer that compares "
+            "two (required for one, refused otherwise)",
+        )
+        command.add_argument(
             "--bundles-dir",
             type=Path,
             default=BUNDLES_DIR,
@@ -136,6 +173,19 @@ def build_parser() -> argparse.ArgumentParser:
             help="publish even if this recipe is already published, as a new "
             "bundle beside the old (a run already published is never replaced)",
         )
+        poll_args(command)
+
+    def object_store_args(command: argparse.ArgumentParser) -> None:
+        command.add_argument(
+            "--intermediate-object-store",
+            help="preferred object store for intermediate datasets",
+        )
+        command.add_argument(
+            "--outputs-object-store",
+            help="preferred object store for workflow outputs",
+        )
+
+    def poll_args(command: argparse.ArgumentParser) -> None:
         command.add_argument(
             "--poll-interval", type=float, default=5.0, help="seconds between polls"
         )
@@ -143,7 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--timeout",
             type=float,
             default=24 * 3600.0,
-            help="seconds to wait for the invocation",
+            help="seconds to wait for each invocation",
         )
 
     run = commands.add_parser(
@@ -157,19 +207,41 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="LABEL=PATH_OR_URL",
         help="a workflow input, by label; repeat for each",
     )
-    run.add_argument(
-        "--intermediate-object-store",
-        help="preferred object store for intermediate datasets",
-    )
-    run.add_argument(
-        "--outputs-object-store", help="preferred object store for workflow outputs"
-    )
+    object_store_args(run)
 
     publish = commands.add_parser(
         "publish", help="publish an invocation that already ran"
     )
     producer_args(publish)
     publish.add_argument("--invocation", required=True, type=_galaxy_id)
+
+    batch = commands.add_parser(
+        "batch",
+        help="run a producer on every item of a batch file, skipping what's done",
+    )
+    batch.add_argument("file", type=Path, help="the batch file (YAML)")
+    batch.add_argument(
+        "--bundles-dir",
+        type=Path,
+        default=BUNDLES_DIR,
+        help="where manifests are read and written (default: the shipped bundles)",
+    )
+    batch.add_argument(
+        "--rerun",
+        action="store_true",
+        help="run every item, even one already published; each publishes a "
+        "new bundle beside the old",
+    )
+    batch.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="say what would run and what would be skipped, and do nothing",
+    )
+    batch.add_argument(
+        "--summary", type=Path, metavar="PATH", help="also write the summary as JSON"
+    )
+    poll_args(batch)
+    object_store_args(batch)
 
     check = commands.add_parser(
         "check",
@@ -199,8 +271,11 @@ def _summary(result: PublishResult) -> str:
         path = result.path.relative_to(Path.cwd())
     except ValueError:
         path = result.path
-    lines = [
-        f"bundle:     {manifest.bundle_id}",
+    subject = manifest.subject
+    lines = [f"bundle:     {manifest.bundle_id}"]
+    if subject.compared_to is not None:
+        lines.append(f"compared:   {subject.assembly} vs {subject.compared_to}")
+    lines += [
         f"manifest:   {path}",
         f"invocation: {manifest.galaxy.invocation_id} "
         f"(history {manifest.galaxy.history_id})",
@@ -222,6 +297,88 @@ def check(args: argparse.Namespace) -> int:
     return 0 if report.ok else EXIT_FAILED
 
 
+def _galaxy_settings() -> Tuple[str, str]:
+    """GALAXY_URL, checked, and GALAXY_API_KEY; ValueError if either is
+    missing or the URL is refused."""
+    galaxy_url = os.environ.get("GALAXY_URL")
+    api_key = os.environ.get("GALAXY_API_KEY")
+    if not galaxy_url or not api_key:
+        raise ValueError("set GALAXY_URL and GALAXY_API_KEY")
+    check_galaxy_url(galaxy_url)
+    return galaxy_url, api_key
+
+
+def _publisher(
+    client: GalaxyClient,
+    args: argparse.Namespace,
+    assemblies: FrozenSet[str],
+    gene_models: Mapping[str, str],
+) -> AssetPublisher:
+    return AssetPublisher(
+        client,
+        assemblies,
+        bundles_dir=args.bundles_dir,
+        poll_interval=args.poll_interval,
+        invocation_timeout=args.timeout,
+        gene_models=gene_models,
+    )
+
+
+def batch(args: argparse.Namespace) -> int:
+    """The batch command: one line per item, then a count. Galaxy is only
+    asked anything if an item runs."""
+    try:
+        assemblies, gene_models = catalog_index()
+        loaded = load_batch(
+            args.file, ProducerRegistry.load(), assemblies, gene_models=gene_models
+        )
+    except BatchError as exc:
+        print(f"error: {exc.path}:", file=sys.stderr)
+        for problem in exc.problems:
+            print(f"  {problem}", file=sys.stderr)
+        return EXIT_FAILED
+    except (ValueError, RegistryError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+
+    outcomes = plan_batch(loaded, args.bundles_dir, rerun=args.rerun)
+    if not args.dry_run and any(o.status == WOULD_RUN for o in outcomes):
+        try:
+            settings = _galaxy_settings()
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_FAILED
+        with GalaxyClient(*settings) as client:
+            outcomes = run_batch(
+                _publisher(client, args, assemblies, gene_models),
+                loaded,
+                outcomes,
+                force=args.rerun,
+                intermediate_object_store_id=args.intermediate_object_store,
+                outputs_object_store_id=args.outputs_object_store,
+            )
+
+    for outcome in outcomes:
+        print(outcome.line())
+    print(summary_line(outcomes))
+    status = EXIT_FAILED if any(o.status == FAILED for o in outcomes) else 0
+    if args.summary is not None:
+        report = summary_report(loaded, outcomes, dry_run=args.dry_run)
+        try:
+            args.summary.write_text(
+                json.dumps(report, indent=2) + "\n", encoding="utf-8"
+            )
+        except OSError as exc:
+            # The items' lines are printed by now; only the JSON is lost.
+            print(f"error: can't write the summary: {exc}", file=sys.stderr)
+            status = EXIT_FAILED
+    if any(o.error == INTERRUPTED for o in outcomes):
+        # Reported, so now die of it: a shell loop over batch files stops
+        # only for a process killed by SIGINT, not one that exits 1.
+        raise KeyboardInterrupt
+    return status
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Run the command; the process exit status."""
     args = build_parser().parse_args(argv)
@@ -231,46 +388,39 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "check":
         return check(args)
-
-    galaxy_url = os.environ.get("GALAXY_URL")
-    api_key = os.environ.get("GALAXY_API_KEY")
-    if not galaxy_url or not api_key:
-        print("error: set GALAXY_URL and GALAXY_API_KEY", file=sys.stderr)
-        return EXIT_FAILED
+    if args.command == "batch":
+        return batch(args)
 
     try:
-        check_galaxy_url(galaxy_url)
+        settings = _galaxy_settings()
         inputs = parse_inputs(args.input) if args.command == "run" else {}
         producer = ProducerRegistry.load().get(args.producer, args.version)
-        assemblies = catalog_assemblies()
+        assemblies, gene_models = catalog_index()
     except (ValueError, RegistryError, UnknownProducer) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
 
-    with GalaxyClient(galaxy_url, api_key) as client:
-        publisher = AssetPublisher(
-            client,
-            assemblies,
-            bundles_dir=args.bundles_dir,
-            poll_interval=args.poll_interval,
-            invocation_timeout=args.timeout,
-        )
+    with GalaxyClient(*settings) as client:
+        publisher = _publisher(client, args, assemblies, gene_models)
         try:
             if args.command == "run":
-                started = publisher.run(
+                result = publisher.run_and_publish(
                     producer,
                     args.assembly,
                     inputs,
                     force=args.force,
                     intermediate_object_store_id=args.intermediate_object_store,
                     outputs_object_store_id=args.outputs_object_store,
+                    compared_to=args.compare_to,
                 )
-                invocation_id = started.invocation_id
             else:
-                invocation_id = args.invocation
-            result = publisher.publish(
-                producer, args.assembly, invocation_id, force=args.force
-            )
+                result = publisher.publish(
+                    producer,
+                    args.assembly,
+                    args.invocation,
+                    force=args.force,
+                    compared_to=args.compare_to,
+                )
         except AlreadyPublished as exc:
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_ALREADY_PUBLISHED

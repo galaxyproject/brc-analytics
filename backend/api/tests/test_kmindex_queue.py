@@ -11,11 +11,12 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import requests
 
 from app.api.v1.galaxy import get_queue_galaxy_service
 from app.models.galaxy import KmindexQueueStatus
-from app.services import galaxy_service
-from app.services.galaxy_service import GalaxyService
+from app.services import galaxy_service, kmindex_holds, kmindex_submissions
+from app.services.galaxy_service import GalaxyNotAnswering, GalaxyService
 from tests.test_galaxy_submit_ownership import app_client  # noqa: F401
 
 NOW = datetime.now(timezone.utc)
@@ -217,6 +218,54 @@ async def test_an_unknown_account_never_lists_unscoped(service):
 
 
 @pytest.mark.asyncio
+async def test_an_unreachable_galaxy_says_so_through_the_cooldown(service):
+    service.gi.jobs.get_jobs = MagicMock(
+        side_effect=requests.exceptions.ConnectTimeout("timed out")
+    )
+
+    with pytest.raises(GalaxyNotAnswering):
+        await service.get_kmindex_queue()
+    # The cooldown skips the read but still knows why the last one failed.
+    with pytest.raises(GalaxyNotAnswering):
+        await service.get_kmindex_queue()
+    assert service.gi.jobs.get_jobs.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_our_own_failure_is_not_called_an_outage(service):
+    service.gi.jobs.get_jobs = MagicMock(side_effect=RuntimeError("our bug"))
+
+    with pytest.raises(Exception) as caught:
+        await service.get_kmindex_queue()
+    assert not isinstance(caught.value, GalaxyNotAnswering)
+    with pytest.raises(Exception) as caught:
+        await service.get_kmindex_queue_history(24)
+    assert not isinstance(caught.value, GalaxyNotAnswering)
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_galaxy_fails_the_history_as_an_outage(service):
+    service.gi.jobs.get_jobs = MagicMock(
+        side_effect=requests.exceptions.ConnectionError("refused")
+    )
+
+    with pytest.raises(GalaxyNotAnswering):
+        await service.get_kmindex_queue_history(24)
+
+
+@pytest.mark.asyncio
+async def test_a_history_read_that_hangs_is_an_outage(service, monkeypatch):
+    async def _hang(hours):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(galaxy_service, "KMINDEX_HISTORY_READ_TIMEOUT", 0.01)
+    monkeypatch.setattr(service, "_read_kmindex_history", _hang)
+
+    with pytest.raises(GalaxyNotAnswering):
+        await service.get_kmindex_queue_history(24)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "first", [RuntimeError("down"), {"username": "no id"}, {"id": ""}, None]
 )
@@ -325,6 +374,42 @@ async def test_history_keeps_searches_from_before_a_version_bump(service, monkey
     history = await service.get_kmindex_queue_history(24)
 
     assert history.searches == 2
+
+
+@pytest.mark.asyncio
+async def test_history_rows_carry_the_query_size_we_recorded(service, monkeypatch):
+    asked = []
+
+    async def _sizes(job_ids):
+        asked.append(sorted(job_ids))
+        return {"a": 1200, "b": 300}
+
+    monkeypatch.setattr(kmindex_submissions, "query_bases_for", _sizes)
+    jobs = [
+        _job("a", "ok", created_ago=60, updated_ago=30),
+        _job("b", "queued", created_ago=20),
+        _job("c", "queued", created_ago=10),
+    ]
+    _galaxy_with(service, jobs, {"a": 12})
+
+    history = await service.get_kmindex_queue_history(24)
+
+    assert asked == [["a", "b", "c"]]
+    assert [r.query_bases for r in history.rows] == [1200, 300, None]
+    assert history.query_bases_total == 1500
+
+
+@pytest.mark.asyncio
+async def test_without_recorded_sizes_the_history_says_unknown(service, monkeypatch):
+    monkeypatch.setattr(
+        kmindex_submissions, "query_bases_for", AsyncMock(return_value=None)
+    )
+    _galaxy_with(service, [_job("a", "queued", created_ago=5)], {})
+
+    history = await service.get_kmindex_queue_history(24)
+
+    assert history.rows[0].query_bases is None
+    assert history.query_bases_total is None
 
 
 @pytest.mark.asyncio
@@ -479,6 +564,31 @@ def test_a_failed_read_is_a_502_not_a_500(app_client):  # noqa: F811
 
     assert response.status_code == 502
     assert "galaxy down" not in response.text
+
+
+@pytest.mark.parametrize(
+    "path, method",
+    [
+        ("/api/v1/galaxy/kmindex/queue", "get_kmindex_queue"),
+        ("/api/v1/galaxy/kmindex/queue/history", "get_kmindex_queue_history"),
+    ],
+)
+def test_galaxy_not_answering_is_a_503_that_says_so(
+    app_client,
+    path,
+    method,  # noqa: F811
+):
+    app, client = app_client
+    stub = MagicMock()
+    stub.is_available.return_value = True
+    setattr(stub, method, AsyncMock(side_effect=GalaxyNotAnswering("timed out")))
+    app.dependency_overrides[get_queue_galaxy_service] = lambda: stub
+
+    response = client.get(path)
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == kmindex_holds.QUEUE_DOWN_MESSAGE
+    assert response.headers["Retry-After"] == str(kmindex_holds.RETRY_AFTER_SECONDS)
 
 
 @pytest.mark.asyncio

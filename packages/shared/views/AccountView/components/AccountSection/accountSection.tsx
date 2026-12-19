@@ -5,7 +5,9 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import { StyledLoadingStack } from "@repo/shared/views/AccountView/accountView.styles";
 import { type JSX } from "react";
+import { StyledHeader, StyledSpacer } from "./accountSection.styles";
 import type { Props } from "./types";
 
 /**
@@ -38,9 +40,9 @@ export function AccountSection({
   function renderBody(): JSX.Element {
     if (isLoading) {
       return (
-        <Stack alignItems="center" py={4}>
+        <StyledLoadingStack>
           <CircularProgress aria-label="Loading" size={28} />
-        </Stack>
+        </StyledLoadingStack>
       );
     }
     // An error takes precedence over the empty state: a failed load is not
@@ -62,16 +64,16 @@ export function AccountSection({
 
   return (
     <Stack aria-labelledby={headingId} component="section" id={id} spacing={2}>
-      <Stack alignItems="center" direction="row" spacing={1.5}>
+      <StyledHeader direction="row" spacing={1.5}>
         <Typography component="h2" id={headingId} variant="h5">
           {title}
         </Typography>
         {count !== undefined && count > 0 && (
           <Chip label={String(count)} size="small" />
         )}
-        <Stack flexGrow={1} />
+        <StyledSpacer />
         {action}
-      </Stack>
+      </StyledHeader>
       {renderBody()}
     </Stack>
   );

@@ -5,7 +5,11 @@ import {
 import { renderScientificName } from "@repo/shared/components/Table/components/TableCell/components/ScientificName/utils";
 import { SelectCell } from "@repo/shared/views/EntityView/components/ConfigureWorkflowInputs/components/Main/components/Stepper/components/Step/components/Table/components/TableCell/components/SelectCell/selectCell";
 import type { ColumnDef, SortingColumnDef } from "@tanstack/react-table";
-import { getAssemblyIsolate, getAssemblySerotype } from "./accessorFn";
+import {
+  getAssemblyIsolate,
+  getAssemblySerotype,
+  getAssemblyStrain,
+} from "./accessorFn";
 import { CATEGORY_CONFIGS } from "./categoryConfigs";
 import { type Assembly } from "./types";
 import { renderIsRef, renderNumber, renderPloidy } from "./viewBuilders";
@@ -200,7 +204,7 @@ const TAXONOMIC_LEVEL_SPECIES: ColumnDef<Assembly> = {
 
 const TAXONOMIC_LEVEL_STRAIN: ColumnDef<Assembly> = {
   ...SORTING_COLUMN_DEF,
-  accessorKey: CATEGORY_CONFIGS.TAXONOMIC_LEVEL_STRAIN.key,
+  accessorFn: getAssemblyStrain,
   filterFn: SELECT_FILTER_FN,
   header: CATEGORY_CONFIGS.TAXONOMIC_LEVEL_STRAIN.label,
   id: CATEGORY_CONFIGS.TAXONOMIC_LEVEL_STRAIN.key,

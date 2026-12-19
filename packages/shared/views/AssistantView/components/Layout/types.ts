@@ -10,7 +10,7 @@ export interface ColumnProps extends ChildrenProps, TabPanelProps {
 }
 
 /**
- * Props for the assistant-ui layout.
+ * Props for the assistant layout.
  */
 export interface LayoutProps {
   conversationKey: number;

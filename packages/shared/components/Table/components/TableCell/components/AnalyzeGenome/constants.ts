@@ -1,10 +1,10 @@
 import { type GridProps, type MenuProps } from "@mui/material";
 
 export const GRID_PROPS: Partial<GridProps> = {
-  alignSelf: "flex-start",
   container: true,
   direction: "row",
   spacing: 2,
+  sx: { alignSelf: "flex-start" },
   wrap: "nowrap",
 };
 

@@ -8,15 +8,18 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from pydantic_ai import Agent
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
-    RetryPromptPart,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.models import infer_model
+from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 
 from app.core.config import get_settings
 from app.models.assistant import (
@@ -1582,10 +1585,27 @@ class TestBuildModel:
         self._assert_caching_enabled(model)
         assert model.model_name == "claude-sonnet-4-6"
 
-    def test_non_anthropic_model_left_for_pydantic_ai(self):
-        # A non-Anthropic model with no base URL is passed through untouched.
+    def test_non_anthropic_model_left_for_pydantic_ai(self, monkeypatch):
+        # A non-Anthropic model with no base URL is left for pydantic-ai to
+        # resolve, under any provider prefix but OpenAI's.
+        monkeypatch.setenv("OPENAI_API_KEY", "test")
         agent = self._agent_with_settings(base_url=None)
-        assert agent._build_model("openai:gpt-4o") == "openai:gpt-4o"
+        name = agent._build_model("openai-responses:gpt-4o")
+        assert name == "openai-responses:gpt-4o"
+        assert isinstance(infer_model(name), OpenAIResponsesModel)
+
+    def test_openai_models_stay_on_chat_completions(self, monkeypatch):
+        # pydantic-ai 2 reads "openai:" as the Responses API and rejects a bare
+        # name; both meant Chat Completions before, and the default
+        # AI_PRIMARY_MODEL is a bare name.
+        monkeypatch.setenv("OPENAI_API_KEY", "test")
+        agent = self._agent_with_settings(base_url=None)
+        for configured, built in (
+            ("openai:gpt-4o", "openai-chat:gpt-4o"),
+            ("gpt-4-turbo-preview", "openai-chat:gpt-4-turbo-preview"),
+        ):
+            assert agent._build_model(configured) == built
+            assert isinstance(infer_model(built), OpenAIChatModel)
 
 
 class TestSystemPromptHardening:
@@ -1809,7 +1829,7 @@ async def test_chat_handoff_url_carries_assistant_session_id(agent):
     agent._run_agent_with_retry = AsyncMock(
         return_value=SimpleNamespace(
             output="Ready to go.",
-            usage=lambda: SimpleNamespace(
+            usage=SimpleNamespace(
                 input_tokens=1,
                 output_tokens=1,
                 requests=1,
@@ -1888,7 +1908,7 @@ async def test_chat_passes_session_workflows_to_extractor(agent):
     agent._run_agent_with_retry = AsyncMock(
         return_value=SimpleNamespace(
             output="The haploid workflow fits.",
-            usage=lambda: SimpleNamespace(
+            usage=SimpleNamespace(
                 input_tokens=1,
                 output_tokens=1,
                 requests=1,
@@ -1918,11 +1938,13 @@ async def test_chat_passes_session_workflows_to_extractor(agent):
         }
     ]
 
-    await agent.chat("Which workflow should I use?")
+    response = await agent.chat("Which workflow should I use?")
 
     assert agent._extract_state.await_args.kwargs["workflows"] == [
         {"iwc_id": "varcall-haploid", "name": "Haploid variant calling"}
     ]
+    # Read from result.usage, a property since pydantic-ai 2.
+    assert response.token_usage.total_tokens == 2
 
 
 @pytest.mark.asyncio
@@ -1959,7 +1981,7 @@ async def test_chat_commits_a_reworded_workflow_by_its_id(agent):
     agent._run_agent_with_retry = AsyncMock(
         return_value=SimpleNamespace(
             output="RNA-Seq Paired-End it is.",
-            usage=lambda: SimpleNamespace(
+            usage=SimpleNamespace(
                 input_tokens=1,
                 output_tokens=1,
                 requests=1,
@@ -1976,7 +1998,7 @@ async def test_chat_commits_a_reworded_workflow_by_its_id(agent):
             output=AnalysisStateUpdate(
                 workflow="RNA-Seq Paired-End", workflow_iwc_id="rnaseq-pe-main"
             ),
-            usage=lambda: None,
+            usage=None,
         )
     )
     agent.catalog.workflows_by_category = _workflow_catalog()
@@ -2035,7 +2057,7 @@ async def test_chat_keeps_an_old_format_saved_workflow(agent, update, label):
     agent._run_agent_with_retry = AsyncMock(
         return_value=SimpleNamespace(
             output="Pick your reads.",
-            usage=lambda: SimpleNamespace(
+            usage=SimpleNamespace(
                 input_tokens=1,
                 output_tokens=1,
                 requests=1,
@@ -2048,7 +2070,7 @@ async def test_chat_keeps_an_old_format_saved_workflow(agent, update, label):
     )
     agent.extract_agent = object()
     agent._run_agent_once = AsyncMock(
-        return_value=SimpleNamespace(output=update, usage=lambda: None)
+        return_value=SimpleNamespace(output=update, usage=None)
     )
     agent.catalog.workflows_by_category = _workflow_catalog()
 
@@ -2306,13 +2328,14 @@ class TestCatalogFilterRetry:
             return ModelResponse(parts=[ToolCallPart("query_catalog", args)])
 
         def model_fn(messages, info):
-            parts = messages[-1].parts
-            if any(isinstance(part, ToolReturnPart) for part in parts):
+            parts = [p for p in messages[-1].parts if isinstance(p, ToolReturnPart)]
+            # pydantic-ai 2 sends a tool retry as a tool return marked retried.
+            retries = [p for p in parts if p.outcome == "retried"]
+            if parts and not retries:
                 return ModelResponse(parts=[TextPart("done")])
-            retries = [part for part in parts if isinstance(part, RetryPromptPart)]
             if not retries:
                 return query("contains_any")
-            prompts.append(retries[0].model_response())
+            prompts.append(retries[0].model_response_str())
             # A model told only what was wrong repeats the call; one told what
             # works takes the suggestion.
             return query("in" if "use in" in prompts[-1] else "contains_any")
@@ -2486,7 +2509,7 @@ class TestExtractStateCopyForward:
         agent._run_agent_once = AsyncMock(
             return_value=SimpleNamespace(
                 output=AnalysisStateUpdate(analysis_type="Transcriptomics"),
-                usage=lambda: None,
+                usage=None,
             )
         )
         prior = AnalysisSchema()
@@ -2501,9 +2524,7 @@ class TestExtractStateCopyForward:
         # the whole committed tracker carries forward, no wipe.
         agent.extract_agent = object()
         agent._run_agent_once = AsyncMock(
-            return_value=SimpleNamespace(
-                output=AnalysisStateUpdate(), usage=lambda: None
-            )
+            return_value=SimpleNamespace(output=AnalysisStateUpdate(), usage=None)
         )
         prior = AnalysisSchema()
         prior.organism = SchemaField(value="yeast", status=FieldStatus.FILLED)
@@ -2529,7 +2550,7 @@ class TestExtractStateCopyForward:
                     workflow=None,
                     data_source=None,
                 ),
-                usage=lambda: None,
+                usage=None,
             )
         )
         prior = AnalysisSchema()
@@ -2556,7 +2577,7 @@ class TestExtractStateCopyForward:
                     workflow=None,
                     data_source=None,
                 ),
-                usage=lambda: None,
+                usage=None,
             )
         )
         prior = AnalysisSchema()
@@ -2571,9 +2592,7 @@ class TestExtractStateCopyForward:
         # no-op (the guard only protects a committed tracker).
         agent.extract_agent = object()
         agent._run_agent_once = AsyncMock(
-            return_value=SimpleNamespace(
-                output=AnalysisStateUpdate(), usage=lambda: None
-            )
+            return_value=SimpleNamespace(output=AnalysisStateUpdate(), usage=None)
         )
         updates, _ = await agent._extract_state(AnalysisSchema(), "hi", "reply")
         assert updates == {}
@@ -2589,7 +2608,7 @@ class TestExtractStateCopyForward:
                 output=AnalysisStateUpdate(
                     organism=None, analysis_type="Transcriptomics"
                 ),
-                usage=lambda: None,
+                usage=None,
             )
         )
         prior = AnalysisSchema()
@@ -2610,7 +2629,7 @@ class TestExtractStateCopyForward:
         agent._run_agent_once = AsyncMock(
             return_value=SimpleNamespace(
                 output=AnalysisStateUpdate(organism=None),
-                usage=lambda: None,
+                usage=None,
             )
         )
         prior = AnalysisSchema()
@@ -3412,7 +3431,7 @@ def _filled_session(agent, extracted=None):
     agent._run_agent_with_retry = AsyncMock(
         return_value=SimpleNamespace(
             output="Which organism would you like instead?",
-            usage=lambda: SimpleNamespace(
+            usage=SimpleNamespace(
                 input_tokens=1,
                 output_tokens=1,
                 requests=1,
@@ -4023,6 +4042,40 @@ class TestSessionWorkflows:
         messages = _tool_turn("get_workflow_details", {"iwc_id": guess}, not_found)
         assert agent._session_workflows(messages) == []
 
+    def test_id_only_in_a_rejected_call_is_not_a_candidate(self, agent):
+        # pydantic-ai 2 returns a call that failed validation as a tool-return
+        # marked "retried", and its text repeats the arguments.
+        agent.catalog.workflows_by_category = _workflow_catalog()
+        calls = []
+
+        def model(messages, info):
+            calls.append(1)
+            if len(calls) == 1:
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            "get_assembly_details", {"iwc_id": "rnaseq-pe-main"}, "c1"
+                        )
+                    ]
+                )
+            return ModelResponse(parts=[TextPart("done")])
+
+        probe = Agent(FunctionModel(model))
+
+        @probe.tool_plain
+        def get_assembly_details(accession: str) -> str:
+            return accession
+
+        messages = probe.run_sync("hi").all_messages()
+        retried = [
+            p
+            for m in messages
+            for p in m.parts
+            if p.part_kind == "tool-return" and p.outcome == "retried"
+        ]
+        assert "rnaseq-pe-main" in retried[0].model_response_str()
+        assert agent._session_workflows(messages) == []
+
     def test_id_in_check_compatibility_result(self, agent):
         # The #1808 repro's only lookup: a compatible result names the id.
         agent.catalog.workflows_by_category = _workflow_catalog()
@@ -4125,7 +4178,7 @@ class TestExtractorLeftWorkflowOut:
     def _extracted(agent, output):
         agent.extract_agent = object()
         agent._run_agent_once = AsyncMock(
-            return_value=SimpleNamespace(output=output, usage=lambda: None)
+            return_value=SimpleNamespace(output=output, usage=None)
         )
 
     @pytest.mark.asyncio

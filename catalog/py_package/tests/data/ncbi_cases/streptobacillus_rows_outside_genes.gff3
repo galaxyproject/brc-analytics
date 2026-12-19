@@ -1,0 +1,14 @@
+##gff-version 3
+#!gff-spec-version 1.21
+#!processor NCBI annotwriter
+#!genome-build ASM2456v1
+#!genome-build-accession NCBI_Assembly:GCF_000024565.1
+# Rows copied verbatim from GCF_000024565.1_ASM2456v1_genomic.gff.gz
+NC_013515.1	RefSeq	gene	550464	551798	.	-	.	ID=gene-SMON_RS02415;Dbxref=GeneID:29672781;Name=SMON_RS02415;gbkey=Gene;gene_biotype=protein_coding;locus_tag=SMON_RS02415;old_locus_tag=Smon_0474
+NC_013515.1	Protein Homology	CDS	550464	551798	.	-	0	ID=cds-WP_012858511.1;Parent=gene-SMON_RS02415;Dbxref=GenBank:WP_012858511.1,GeneID:29672781;Name=WP_012858511.1;Ontology_term=GO:0015851,GO:0015205,GO:0005886;gbkey=CDS;go_component=plasma membrane|0005886||IEA;go_function=nucleobase transmembrane transporter activity|0015205||IEA;go_process=nucleobase transport|0015851||IEA;inference=COORDINATES: similar to AA sequence:RefSeq:WP_012858511.1;locus_tag=SMON_RS02415;product=NCS2 family permease;protein_id=WP_012858511.1;transl_table=11
+NC_013515.1	cmsearch	riboswitch	551860	551959	.	-	.	ID=id-NC_013515.1:551860..551959;Dbxref=RFAM:RF00167;Note=purine riboswitch;bound_moiety=guanine and/or adenine;gbkey=regulatory;inference=COORDINATES: profile:INFERNAL:1.1.5;regulatory_class=riboswitch
+NC_013515.1	RefSeq	gene	552082	552978	.	+	.	ID=gene-SMON_RS02420;Dbxref=GeneID:29674132;Name=SMON_RS02420;gbkey=Gene;gene_biotype=protein_coding;locus_tag=SMON_RS02420;old_locus_tag=Smon_0475
+NC_013515.1	Protein Homology	CDS	552082	552978	.	+	0	ID=cds-WP_012858512.1;Parent=gene-SMON_RS02420;Dbxref=GenBank:WP_012858512.1,GeneID:29674132;Name=WP_012858512.1;Ontology_term=GO:0006355,GO:0003677,GO:0003700;gbkey=CDS;go_function=DNA binding|0003677||IEA,DNA-binding transcription factor activity|0003700||IEA;go_process=regulation of DNA-templated transcription|0006355||IEA;inference=COORDINATES: similar to AA sequence:RefSeq:WP_012858512.1;locus_tag=SMON_RS02420;product=LysR family transcriptional regulator;protein_id=WP_012858512.1;transl_table=11
+NC_013515.1	cmsearch	riboswitch	552975	553065	.	+	.	ID=id-NC_013515.1:552975..553065;Dbxref=RFAM:RF00059;Note=TPP riboswitch;bound_moiety=thiamine pyrophosphate;gbkey=regulatory;inference=COORDINATES: profile:INFERNAL:1.1.5;regulatory_class=riboswitch
+NC_013515.1	RefSeq	gene	553101	553850	.	+	.	ID=gene-SMON_RS02425;Dbxref=GeneID:29672967;Name=SMON_RS02425;gbkey=Gene;gene_biotype=protein_coding;locus_tag=SMON_RS02425;old_locus_tag=Smon_0476
+NC_013515.1	Protein Homology	CDS	553101	553850	.	+	0	ID=cds-WP_012858513.1;Parent=gene-SMON_RS02425;Dbxref=GenBank:WP_012858513.1,GeneID:29672967;Name=WP_012858513.1;Ontology_term=GO:0005524,GO:0022857;gbkey=CDS;go_function=ATP binding|0005524||IEA,transmembrane transporter activity|0022857||IEA;inference=COORDINATES: similar to AA sequence:RefSeq:WP_012858513.1;locus_tag=SMON_RS02425;product=ABC transporter permease;protein_id=WP_012858513.1;transl_table=11

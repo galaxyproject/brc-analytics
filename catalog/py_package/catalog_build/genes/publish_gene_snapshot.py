@@ -1,10 +1,10 @@
 """Publish a gene snapshot: upload it to the gene data store and write the pin
 that releases it with the code.
 
-    python -m catalog_build.genes.publish_gene_snapshot \\
+    uv run python -m catalog_build.genes.publish_gene_snapshot \\
         --snapshot genes.duckdb --bucket <bucket>
 
-(run from catalog/py_package, with AWS credentials that can write to the
+(run from the repository root, with AWS credentials that can write to the
 bucket, e.g. AWS_PROFILE=<profile>). The snapshot goes to snapshots/<build_id>.duckdb, which is never
 overwritten, and the pin is written to the backend, ready to commit: merging
 it releases the snapshot with the code, to dev and then production. The

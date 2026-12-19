@@ -1,0 +1,5 @@
+#gtf-version 2.2
+#!genome-build LINF
+#!genome-build-accession NCBI_Assembly:GCA_900500625.2
+# Rows copied verbatim from GCA_900500625.2_LINF_genomic.gtf.gz
+LR812958.1	EMBL	gene	214326	215828	.	-	.	gene_id "LINF_250011600"; transcript_id ""; gbkey "Gene"; gene_biotype "other"; locus_tag "LINF_250011600"; 

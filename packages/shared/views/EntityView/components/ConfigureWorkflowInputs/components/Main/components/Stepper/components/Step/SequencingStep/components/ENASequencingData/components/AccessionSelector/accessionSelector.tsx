@@ -1,5 +1,5 @@
-import { ErrorIcon } from "@databiosphere/findable-ui/lib/components/common/CustomIcon/components/ErrorIcon/errorIcon";
 import { DialogTitle } from "@databiosphere/findable-ui/lib/components/common/Dialog/components/DialogTitle/dialogTitle";
+import { ErrorIcon } from "@databiosphere/findable-ui/lib/contracts/cc/icons/ErrorIcon/errorIcon";
 import { BUTTON_PRESETS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/presets";
 import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
 import {
@@ -68,7 +68,11 @@ export const AccessionSelector = ({
               spaces.
             </Typography>
             {status.errors?.accession && (
-              <Grid alignItems="center" columnGap={1} container direction="row">
+              <Grid
+                container
+                direction="row"
+                sx={{ alignItems: "center", columnGap: 1 }}
+              >
                 <ErrorIcon fontSize="xxsmall" />
                 {status.errors?.accession}
               </Grid>
