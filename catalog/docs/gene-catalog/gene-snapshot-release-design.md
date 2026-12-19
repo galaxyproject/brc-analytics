@@ -120,10 +120,12 @@ Measured on 2026-12-18, on a laptop, for builds of 100 and 200 assemblies (today
 | Gene search, median                           | 34 ms          | 63 ms          | grows with the snapshot (#2011)         |
 | Gene search, slowest ("hypothetical protein") | 0.5 s          | 0.9 s          | grows with the snapshot (#2011)         |
 | API's peak memory                             | 1.1 GB         | 1.9 GB         | not yet known                           |
-| Build time, files already downloaded          | about 5 min    | 10.6 min       | about 2 hours                           |
+| Build time, files already downloaded          | about 5 min    | 10.6 min       | about 2 hours, if it grows with genes   |
 | Build's peak memory                           | 4.0 GB         | 5.9 GB         | grows with the build; not yet known why |
 
 **What to ask the servers' owners for:** disk for two snapshots, since a new release's container downloads its snapshot while the old one may still hold its own (about 2.5 GB for 200 assemblies, about 25 GB for all readable ones), and memory for the API's peak above, which grows with the snapshot.
+
+The machine that builds the snapshot needs disk for the staging file, which keeps its keys, beside the snapshot and the kept downloads: about 6 GB for 200 assemblies (3.2 GB, 1.2 GB and 1.6 GB), and by the same scaling about 60 GB for all readable ones.
 
 ## The gene data store
 
