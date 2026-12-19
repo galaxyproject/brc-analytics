@@ -99,6 +99,34 @@ The service then checks the `schema_version` and runs each of its queries once, 
 
 The endpoint is public, so it gives only this; the reasons are in the log. It is how to check a deploy without logging in to the server.
 
+## Layout and size
+
+The build checks every table's primary and foreign keys while it writes, in a staging file, then copies the tables, sorted, into the snapshot without keys (`PUBLISHED_SCHEMA` in `build_gene_snapshot.py`). Nothing writes to a snapshot once it is built, and the API proves it has the published file by its size and SHA-256, so the snapshot needs no keys. Their indexes would be most of its size: 3,228 MB with keys against 1,234 MB without, for 200 assemblies.
+
+The API doesn't use them either. `EXPLAIN ANALYZE` on each of its 12 gene queries (a gene, its transcripts, coding sequences, protein pieces, coding DNA and aliases; the coverage counts; the snapshot row; and searches with and without a limit) showed one index in use, on the gene page's join to `assembly`, a table of one row per assembly. The tables are sorted by gene UID (search terms by term), so a lookup reads only the blocks whose range holds the gene. Plain `EXPLAIN` shows a sequential scan even where DuckDB then uses an index; only `EXPLAIN ANALYZE` shows the choice.
+
+Measured on 2026-12-18, on a laptop, for builds of 100 and 200 assemblies (today's 4, the rest spread by gene count across those the gene reader passes, and 5 viruses), and scaled by genes to the 14.7 million genes of the 2,183 assemblies the reader passes:
+
+|                                               | 100 assemblies | 200 assemblies | All readable (scaled)                   |
+| --------------------------------------------- | -------------- | -------------- | --------------------------------------- |
+| Genes                                         | 800,910        | 1,507,858      | ~14.7 million                           |
+| Snapshot, without keys                        | 681 MB         | 1,234 MB       | ~12 GB                                  |
+| — coding DNA                                  | 311 MB         | 586 MB         | ~5.7 GB                                 |
+| — search terms                                | 198 MB         | 333 MB         | ~3.3 GB                                 |
+| Download at 100 MB/s                          | 7 s            | 12 s           | ~2 min (~4 min at 50 MB/s)              |
+| SHA-256 check                                 | 0.33 s         | 0.61 s         | ~6 s                                    |
+| Open, with the startup queries                | 0.04 s         | 0.03 s         | about the same                          |
+| Gene page lookup, median                      | 9 ms           | 10 ms          | about the same                          |
+| Gene search, median                           | 34 ms          | 63 ms          | grows with the snapshot (#2011)         |
+| Gene search, slowest ("hypothetical protein") | 0.5 s          | 0.9 s          | grows with the snapshot (#2011)         |
+| API's peak memory                             | 1.1 GB         | 1.9 GB         | not yet known                           |
+| Build time, files already downloaded          | about 5 min    | 10.6 min       | about 2 hours, if it grows with genes   |
+| Build's peak memory                           | 4.0 GB         | 5.9 GB         | grows with the build; not yet known why |
+
+**What to ask the servers' owners for:** disk for two snapshots, since a new release's container downloads its snapshot while the old one may still hold its own (about 2.5 GB for 200 assemblies, about 25 GB for all readable ones), and memory for the API's peak above, which grows with the snapshot.
+
+The machine that builds the snapshot needs disk for the staging file, which keeps its keys, beside the snapshot and the kept downloads: about 6 GB for 200 assemblies (3.2 GB, 1.2 GB and 1.6 GB), and by the same scaling about 60 GB for all readable ones.
+
 ## The gene data store
 
 The servers read `snapshots/` without credentials, so no key reaches the servers or the deploy playbook. The bucket is set up once, by hand, by whoever holds the account's credentials (no setup script in the repo):
@@ -132,7 +160,7 @@ Then set `GENE_SNAPSHOT_PATH` to the file's absolute path in `backend/api/.env`,
 
 ## Tests
 
-The backend's tests read a small gene snapshot kept as text in `backend/api/tests/data/gene_snapshot/`: sixteen of 3D7's genes and SARS-CoV-2's ORF1ab, exported with DuckDB's `EXPORT DATABASE` and imported into a temporary file when the tests start. It is a copy of the build's output at one point in time, so a change to the snapshot's tables needs it exported again; changing `SCHEMA_VERSION` without doing so fails the backend's tests, which is the reminder. To export it again, build a snapshot (see [Local development](#local-development)) and, from `backend/api`, run `uv run python scripts/export_test_gene_snapshot.py <file>`; the script lists the genes kept and what each is there to test. Gene search's tests also run against the whole of 3D7 when `GENE_SNAPSHOT_3D7_PATH` names a snapshot that has it. The build's own tests are in `catalog/py_package/tests/test_genes_build_gene_snapshot.py`.
+The backend's tests read a small gene snapshot kept as text in `backend/api/tests/data/gene_snapshot/`: sixteen of 3D7's genes and SARS-CoV-2's ORF1ab, exported with DuckDB's `EXPORT DATABASE` and imported into a temporary file when the tests start. It is a copy of the build's output at one point in time, so a change to the snapshot's tables or columns needs it exported again (it still declares the keys that snapshots now leave out, which the API doesn't read); changing `SCHEMA_VERSION` without doing so fails the backend's tests, which is the reminder. To export it again, build a snapshot (see [Local development](#local-development)) and, from `backend/api`, run `uv run python scripts/export_test_gene_snapshot.py <file>`; the script lists the genes kept and what each is there to test. Gene search's tests also run against the whole of 3D7 when `GENE_SNAPSHOT_3D7_PATH` names a snapshot that has it. The build's own tests are in `catalog/py_package/tests/test_genes_build_gene_snapshot.py`.
 
 ## Not yet
 

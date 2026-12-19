@@ -529,14 +529,23 @@ def test_transcripts_without_an_id_have_no_alias(snapshot):
     ).fetchone() == (3,)
 
 
-def test_tables_declare_their_keys(snapshot):
-    con, _ = snapshot
+def key_tables(con):
+    """The tables with primary keys, and those with foreign keys."""
     constraints = con.execute(
         "SELECT table_name, constraint_type FROM duckdb_constraints()"
         " WHERE constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY')"
     ).fetchall()
-    primary = {table for table, kind in constraints if kind == "PRIMARY KEY"}
-    foreign = {table for table, kind in constraints if kind == "FOREIGN KEY"}
+    return (
+        {table for table, kind in constraints if kind == "PRIMARY KEY"},
+        {table for table, kind in constraints if kind == "FOREIGN KEY"},
+    )
+
+
+def test_the_staging_schema_declares_keys_and_the_snapshot_none(snapshot):
+    # The build checks keys in its staging file; the snapshot doesn't need them.
+    with duckdb.connect() as con:
+        con.execute(bgs.SCHEMA)
+        primary, foreign = key_tables(con)
     assert primary == {
         "snapshot",
         "assembly",
@@ -560,6 +569,23 @@ def test_tables_declare_their_keys(snapshot):
         "alt_id",
         "search_term",
     }
+    con, _ = snapshot
+    assert key_tables(con) == (set(), set())
+
+
+def columns(con):
+    return con.execute(
+        "SELECT table_name, column_name, data_type, is_nullable"
+        " FROM duckdb_columns() ORDER BY table_name, column_index"
+    ).fetchall()
+
+
+def test_the_snapshot_keeps_every_column_of_the_schema(snapshot):
+    with duckdb.connect() as con:
+        con.execute(bgs.SCHEMA)
+        declared = columns(con)
+    con, _ = snapshot
+    assert columns(con) == declared
 
 
 def test_the_snapshot_records_how_product_words_were_made(snapshot):

@@ -255,9 +255,9 @@ CREATE TABLE alt_id (
 -- What gene search matches, one row per term, type and gene, from the latest
 -- annotation set versions only: each alias (an accession also without its
 -- version), and each word of the products of the gene's transcripts or coding
--- sequences. Sorted by term, so a prefix is a range of rows. No primary key:
--- search reads ranges, never keys, and the index would be most of the table's
--- size; search_term_rows keeps each row once.
+-- sequences. Sorted by term, so a prefix is a range of rows. No primary key,
+-- even in the staging file where the build checks the others: its index would
+-- be most of the table's size; search_term_rows keeps each row once.
 CREATE TABLE search_term (
     term VARCHAR NOT NULL,
     type VARCHAR NOT NULL,
@@ -271,6 +271,28 @@ CREATE TABLE search_term (
 
 # In the order SCHEMA creates them, so each table's references exist before it.
 TABLES = re.findall(r"CREATE TABLE (\w+)", SCHEMA)
+
+
+def without_keys(schema: str) -> str:
+    """The tables of `schema` with no primary or foreign keys, each key column
+    still NOT NULL."""
+    lines = [
+        line
+        for line in schema.splitlines()
+        if not re.match(r"\s*(PRIMARY|FOREIGN) KEY \(", line)
+    ]
+    kept = "\n".join(
+        re.sub(r" REFERENCES \w+ \(\w+\)", "", line).replace(
+            " PRIMARY KEY", " NOT NULL"
+        )
+        for line in lines
+    )
+    return re.sub(r",(\n\);)", r"\1", kept)
+
+
+# The published snapshot's tables: the build checks keys in its staging file, and
+# nothing writes to the snapshot after, so their indexes would only add size.
+PUBLISHED_SCHEMA = without_keys(SCHEMA)
 
 
 @dataclass
@@ -718,10 +740,11 @@ def _insert_batch(
 
 
 def _copy_in_order(staging: Path, out: Path) -> None:
-    """Copy every table from `staging` to a new file at `out`, each in its order:
-    search terms by term, other tables by gene UID where they have one."""
+    """Copy every table from `staging` to a new file at `out`, without keys
+    (PUBLISHED_SCHEMA), each in its order: search terms by term, other tables
+    by gene UID where they have one."""
     with _connect(out) as con:
-        con.execute(SCHEMA)
+        con.execute(PUBLISHED_SCHEMA)
         con.execute(f"ATTACH '{staging}' AS staging (READ_ONLY)")
         con.execute("BEGIN TRANSACTION")
         for table in TABLES:
@@ -741,8 +764,9 @@ def write_snapshot(
     """Write batches of rows to `out`, one batch at a time, replacing `out` only
     once every row is in.
 
-    The tables declare their keys (but search_term's), so a duplicate key or
-    a reference that doesn't resolve fails the build and leaves `out` as it was.
+    The staging file's tables declare their keys (but search_term's), so a
+    duplicate key or a reference that doesn't resolve fails the build and
+    leaves `out` as it was. `out` is written without keys (PUBLISHED_SCHEMA).
     """
     out.parent.mkdir(parents=True, exist_ok=True)
     staging = out.with_name(out.name + ".staging")
