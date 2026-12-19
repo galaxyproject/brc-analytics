@@ -985,19 +985,27 @@ def test_each_assembly_is_written_before_the_next_is_read(
     ]
 
 
-def test_search_terms_are_in_term_order_across_assemblies(
-    tmp_path, catalog, p01_release
-):
+def test_tables_are_stored_in_order_across_assemblies(tmp_path, catalog, p01_release):
+    # In order, so DuckDB skips the row groups outside a term's or a gene's range.
     out = tmp_path / "genes.duckdb"
     bgs.build_gene_snapshot(both(), out, catalog)
     with duckdb.connect(str(out), read_only=True) as con:
         rows = con.execute(
             "SELECT term, assembly_accession FROM search_term"
         ).fetchall()
+        uids = {
+            table: [
+                str(uid)
+                for (uid,) in con.execute(f"SELECT gene_uid FROM {table}").fetchall()
+            ]
+            for table in ("gene", "transcript", "alt_id", "coding_dna")
+        }
     assert [term for term, _ in rows] == sorted(term for term, _ in rows)
     # The two assemblies' terms interleave, so this isn't one batch after the other.
     switches = sum(a != b for (_, a), (_, b) in itertools.pairwise(rows))
     assert switches > 1
+    for table, table_uids in uids.items():
+        assert table_uids == sorted(table_uids), table
 
 
 def test_files_left_by_a_stopped_build_do_not_stop_the_next(tmp_path, catalog):
@@ -1093,6 +1101,17 @@ def test_a_build_reuses_the_downloads_kept_by_the_last(tmp_path, catalog, ncbi):
         THREE_D7_FILES
     )
     assert tables(second) == tables(first)
+    # NCBI's addresses, not the kept files' paths.
+    with duckdb.connect(str(second), read_only=True) as con:
+        assert sorted(
+            url
+            for (url,) in con.execute(
+                "SELECT url FROM annotation_file_version"
+            ).fetchall()
+        ) == [
+            f"{FTP}/{FOLDER}/pfalciparum_3d7.gff3",
+            f"{FTP}/{FOLDER}/pfalciparum_3d7_cds_from_genomic.fna",
+        ]
 
 
 def test_a_kept_file_was_retrieved_when_it_was_downloaded(tmp_path, catalog, ncbi):
