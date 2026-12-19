@@ -105,27 +105,29 @@ The build checks every table's primary and foreign keys while it writes, in a st
 
 The API doesn't use them either. `EXPLAIN ANALYZE` on each of its 12 gene queries (a gene, its transcripts, coding sequences, protein pieces, coding DNA and aliases; the coverage counts; the snapshot row; and searches with and without a limit) showed one index in use, on the gene page's join to `assembly`, a table of one row per assembly. The tables are sorted by gene UID (search terms by term), so a lookup reads only the blocks whose range holds the gene. Plain `EXPLAIN` shows a sequential scan even where DuckDB then uses an index; only `EXPLAIN ANALYZE` shows the choice.
 
-Measured on 2026-12-18, on a laptop, for builds of 100 and 200 assemblies (today's 4, the rest spread by gene count across those the gene reader passes, and 5 viruses), and scaled by genes to the 14.7 million genes of the 2,183 assemblies the reader passes:
+Measured on 2026-12-18 (the build's peak memory on 2026-12-19), on a laptop, for builds of 100 and 200 assemblies (today's 4, the rest spread by gene count across those the gene reader passes, and 5 viruses), and scaled by genes to the 14.7 million genes of the 2,183 assemblies the reader passes:
 
-|                                               | 100 assemblies | 200 assemblies | All readable (scaled)                   |
-| --------------------------------------------- | -------------- | -------------- | --------------------------------------- |
-| Genes                                         | 800,910        | 1,507,858      | ~14.7 million                           |
-| Snapshot, without keys                        | 681 MB         | 1,234 MB       | ~12 GB                                  |
-| — coding DNA                                  | 311 MB         | 586 MB         | ~5.7 GB                                 |
-| — search terms                                | 198 MB         | 333 MB         | ~3.3 GB                                 |
-| Download at 100 MB/s                          | 7 s            | 12 s           | ~2 min (~4 min at 50 MB/s)              |
-| SHA-256 check                                 | 0.33 s         | 0.61 s         | ~6 s                                    |
-| Open, with the startup queries                | 0.04 s         | 0.03 s         | about the same                          |
-| Gene page lookup, median                      | 9 ms           | 10 ms          | about the same                          |
-| Gene search, median                           | 34 ms          | 63 ms          | grows with the snapshot (#2011)         |
-| Gene search, slowest ("hypothetical protein") | 0.5 s          | 0.9 s          | grows with the snapshot (#2011)         |
-| API's peak memory                             | 1.1 GB         | 1.9 GB         | not yet known                           |
-| Build time, files already downloaded          | about 5 min    | 10.6 min       | about 2 hours, if it grows with genes   |
-| Build's peak memory                           | 4.0 GB         | 5.9 GB         | grows with the build; not yet known why |
+|                                               | 100 assemblies | 200 assemblies | All readable (scaled)                                |
+| --------------------------------------------- | -------------- | -------------- | ---------------------------------------------------- |
+| Genes                                         | 800,910        | 1,507,858      | ~14.7 million                                        |
+| Snapshot, without keys                        | 681 MB         | 1,234 MB       | ~12 GB                                               |
+| — coding DNA                                  | 311 MB         | 586 MB         | ~5.7 GB                                              |
+| — search terms                                | 198 MB         | 333 MB         | ~3.3 GB                                              |
+| Download at 100 MB/s                          | 7 s            | 12 s           | ~2 min (~4 min at 50 MB/s)                           |
+| SHA-256 check                                 | 0.33 s         | 0.61 s         | ~6 s                                                 |
+| Open, with the startup queries                | 0.04 s         | 0.03 s         | about the same                                       |
+| Gene page lookup, median                      | 9 ms           | 10 ms          | about the same                                       |
+| Gene search, median                           | 34 ms          | 63 ms          | grows with the snapshot (#2011)                      |
+| Gene search, slowest ("hypothetical protein") | 0.5 s          | 0.9 s          | grows with the snapshot (#2011)                      |
+| API's peak memory                             | 1.1 GB         | 1.9 GB         | not yet known                                        |
+| Build time, files already downloaded          | about 5 min    | 10.6 min       | about 2 hours, if it grows with genes                |
+| Build's peak memory                           | 3.6 GB         | 3.9 GB         | not yet known; ~11 GB if it grows as from 100 to 200 |
 
 **What to ask the servers' owners for:** disk for two snapshots, since a new release's container downloads its snapshot while the old one may still hold its own (about 2.5 GB for 200 assemblies, about 25 GB for all readable ones), and memory for the API's peak above, which grows with the snapshot.
 
-The machine that builds the snapshot needs disk for the staging file, which keeps its keys, beside the snapshot and the kept downloads: about 6 GB for 200 assemblies (3.2 GB, 1.2 GB and 1.6 GB), and by the same scaling about 60 GB for all readable ones.
+The build limits the memory DuckDB manages to 2 GB (`MEMORY_LIMIT`); the process uses more, for Python and for memory DuckDB doesn't count against the limit. Without the limit, DuckDB sorted each table in memory as it copied it into the snapshot, and the build's peak was 4.0 GB for 100 assemblies and 5.9 GB for 200. With it, DuckDB spills the sort to disk. About 1.6 GB of the peak is Python holding one assembly's rows: reading GCA_000469055.2, the largest in both builds with 133,973 genes, takes that much on its own. The peak still rose by 0.4 GB from 100 assemblies to 200, and we don't yet know why. An assembly whose rows don't fit in the limit stops the build with DuckDB's allocation error.
+
+The machine that builds the snapshot needs disk for its output folder, which holds the staging file (with its keys), the snapshot being written and what DuckDB spills: that folder peaked at 3.0 GB for 100 assemblies and 7.2 GB for 200. With 1.6 GB of kept downloads for 200 assemblies, that's about 8.8 GB, and by the same scaling about 86 GB for all readable ones.
 
 ## The gene data store
 

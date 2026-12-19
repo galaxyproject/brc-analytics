@@ -265,6 +265,13 @@ def test_coding_dna_is_stored_compressed(snapshot):
     ).fetchall() == [("ZSTD",)]
 
 
+def test_the_build_caps_duckdbs_memory(tmp_path):
+    with bgs._connect(tmp_path / "x.duckdb") as con:
+        limit = con.execute("SELECT current_setting('memory_limit')").fetchone()
+    # DuckDB shows 2 GB (2 x 10^9 bytes, 1.86 GiB) as 1.8 GiB.
+    assert limit == ("1.8 GiB",)
+
+
 def test_aliases(snapshot):
     con, _ = snapshot
     rows = con.execute(
@@ -1042,6 +1049,9 @@ def test_files_left_by_a_stopped_build_do_not_stop_the_next(tmp_path, catalog):
         "genes.duckdb.partial",
     ):
         (tmp_path / name).write_bytes(b"left by a stopped build")
+    for name in ("genes.duckdb.staging.tmp", "genes.duckdb.partial.tmp"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "duckdb_temp_storage-0.tmp").write_bytes(b"spilled")
     build("GCF_000002765.6", EXCERPT, out, catalog)
     assert len(tables(out)["gene"]) == 4
     assert_no_build_files_left(tmp_path)

@@ -67,6 +67,10 @@ SCHEMA_VERSION = 6
 # one, the default, it stores the column uncompressed, without an error.
 STORAGE_VERSION = "v1.2.0"
 
+# Past it, DuckDB spills to `<file>.tmp` beside the file it writes. Without it,
+# DuckDB may take 80% of the machine's memory, and sorts each table in memory.
+MEMORY_LIMIT = "2GB"
+
 GENE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://brc-analytics.org/genes")
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -719,7 +723,11 @@ def annotation_rows(
 
 def _connect(path: Path) -> duckdb.DuckDBPyConnection:
     return duckdb.connect(
-        str(path), config={"storage_compatibility_version": STORAGE_VERSION}
+        str(path),
+        config={
+            "storage_compatibility_version": STORAGE_VERSION,
+            "memory_limit": MEMORY_LIMIT,
+        },
     )
 
 
@@ -758,6 +766,15 @@ def _copy_in_order(staging: Path, out: Path) -> None:
         con.execute("CHECKPOINT")
 
 
+def _remove_build_files(*paths: Path) -> None:
+    for path in paths:
+        path.unlink(missing_ok=True)
+        # DuckDB's spill folder, which a killed build leaves behind.
+        spill = path.with_name(path.name + ".tmp")
+        if spill.exists():
+            shutil.rmtree(spill)
+
+
 def write_snapshot(
     batches: Iterable[Dict[str, List[Dict[str, Any]]]], out: Path
 ) -> None:
@@ -773,8 +790,7 @@ def write_snapshot(
     partial = out.with_name(out.name + ".partial")
     try:
         # Left by a run that was stopped.
-        staging.unlink(missing_ok=True)
-        partial.unlink(missing_ok=True)
+        _remove_build_files(staging, partial)
         with _connect(staging) as con:
             con.execute(SCHEMA)
             for batch in batches:
@@ -784,8 +800,7 @@ def write_snapshot(
         _copy_in_order(staging, partial)
         os.replace(partial, out)
     finally:
-        staging.unlink(missing_ok=True)
-        partial.unlink(missing_ok=True)
+        _remove_build_files(staging, partial)
 
 
 def out_path(value: str) -> Path:
