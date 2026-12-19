@@ -67,6 +67,10 @@ SCHEMA_VERSION = 6
 # one, the default, it stores the column uncompressed, without an error.
 STORAGE_VERSION = "v1.2.0"
 
+# Past it, DuckDB spills to `<file>.tmp` beside the file it writes. Without it,
+# DuckDB may take 80% of the machine's memory, and sorts each table in memory.
+MEMORY_LIMIT = "2GB"
+
 GENE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://brc-analytics.org/genes")
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -255,9 +259,9 @@ CREATE TABLE alt_id (
 -- What gene search matches, one row per term, type and gene, from the latest
 -- annotation set versions only: each alias (an accession also without its
 -- version), and each word of the products of the gene's transcripts or coding
--- sequences. Sorted by term, so a prefix is a range of rows. No primary key:
--- search reads ranges, never keys, and the index would be most of the table's
--- size; search_term_rows keeps each row once.
+-- sequences. Sorted by term, so a prefix is a range of rows. No primary key,
+-- even in the staging file where the build checks the others: its index would
+-- be most of the table's size; search_term_rows keeps each row once.
 CREATE TABLE search_term (
     term VARCHAR NOT NULL,
     type VARCHAR NOT NULL,
@@ -271,6 +275,28 @@ CREATE TABLE search_term (
 
 # In the order SCHEMA creates them, so each table's references exist before it.
 TABLES = re.findall(r"CREATE TABLE (\w+)", SCHEMA)
+
+
+def without_keys(schema: str) -> str:
+    """The tables of `schema` with no primary or foreign keys, each key column
+    still NOT NULL."""
+    lines = [
+        line
+        for line in schema.splitlines()
+        if not re.match(r"\s*(PRIMARY|FOREIGN) KEY \(", line)
+    ]
+    kept = "\n".join(
+        re.sub(r" REFERENCES \w+ \(\w+\)", "", line).replace(
+            " PRIMARY KEY", " NOT NULL"
+        )
+        for line in lines
+    )
+    return re.sub(r",(\n\);)", r"\1", kept)
+
+
+# The published snapshot's tables: the build checks keys in its staging file, and
+# nothing writes to the snapshot after, so their indexes would only add size.
+PUBLISHED_SCHEMA = without_keys(SCHEMA)
 
 
 @dataclass
@@ -697,7 +723,11 @@ def annotation_rows(
 
 def _connect(path: Path) -> duckdb.DuckDBPyConnection:
     return duckdb.connect(
-        str(path), config={"storage_compatibility_version": STORAGE_VERSION}
+        str(path),
+        config={
+            "storage_compatibility_version": STORAGE_VERSION,
+            "memory_limit": MEMORY_LIMIT,
+        },
     )
 
 
@@ -718,10 +748,11 @@ def _insert_batch(
 
 
 def _copy_in_order(staging: Path, out: Path) -> None:
-    """Copy every table from `staging` to a new file at `out`, each in its order:
-    search terms by term, other tables by gene UID where they have one."""
+    """Copy every table from `staging` to a new file at `out`, without keys
+    (PUBLISHED_SCHEMA), each in its order: search terms by term, other tables
+    by gene UID where they have one."""
     with _connect(out) as con:
-        con.execute(SCHEMA)
+        con.execute(PUBLISHED_SCHEMA)
         con.execute(f"ATTACH '{staging}' AS staging (READ_ONLY)")
         con.execute("BEGIN TRANSACTION")
         for table in TABLES:
@@ -735,22 +766,31 @@ def _copy_in_order(staging: Path, out: Path) -> None:
         con.execute("CHECKPOINT")
 
 
+def _remove_build_files(*paths: Path) -> None:
+    for path in paths:
+        path.unlink(missing_ok=True)
+        # DuckDB's spill folder, which a killed build leaves behind.
+        spill = path.with_name(path.name + ".tmp")
+        if spill.exists():
+            shutil.rmtree(spill)
+
+
 def write_snapshot(
     batches: Iterable[Dict[str, List[Dict[str, Any]]]], out: Path
 ) -> None:
     """Write batches of rows to `out`, one batch at a time, replacing `out` only
     once every row is in.
 
-    The tables declare their keys (but search_term's), so a duplicate key or
-    a reference that doesn't resolve fails the build and leaves `out` as it was.
+    The staging file's tables declare their keys (but search_term's), so a
+    duplicate key or a reference that doesn't resolve fails the build and
+    leaves `out` as it was. `out` is written without keys (PUBLISHED_SCHEMA).
     """
     out.parent.mkdir(parents=True, exist_ok=True)
     staging = out.with_name(out.name + ".staging")
     partial = out.with_name(out.name + ".partial")
     try:
         # Left by a run that was stopped.
-        staging.unlink(missing_ok=True)
-        partial.unlink(missing_ok=True)
+        _remove_build_files(staging, partial)
         with _connect(staging) as con:
             con.execute(SCHEMA)
             for batch in batches:
@@ -760,8 +800,7 @@ def write_snapshot(
         _copy_in_order(staging, partial)
         os.replace(partial, out)
     finally:
-        staging.unlink(missing_ok=True)
-        partial.unlink(missing_ok=True)
+        _remove_build_files(staging, partial)
 
 
 def out_path(value: str) -> Path:

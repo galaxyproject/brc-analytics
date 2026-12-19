@@ -54,16 +54,22 @@ class NcbiGenome(BaseModel):
     paired_accession: str | None = None
 
 
-def rate_limit_handler(request_call, max_retries=5):
+RATE_LIMITED = frozenset({429})
+# Also NCBI's servers failing for a moment. Not the catalog's batched requests'
+# default: post_ncbi_request answers a 500 by halving its batch.
+SERVER_BUSY = frozenset({429, 500, 502, 503, 504})
+
+
+def rate_limit_handler(request_call, max_retries=5, retry_statuses=RATE_LIMITED):
     response = request_call()
     for attempt in range(max_retries):
-        if response.status_code != 429:
+        if response.status_code not in retry_statuses:
             break
         # Use Retry-After if provided, otherwise use exponential backoff
         retry_after = max(
             int(response.headers.get("Retry-After", 0)), 2 ** (attempt + 1)
         )
-        print(f"Rate limited, waiting {retry_after} seconds")
+        print(f"NCBI replied {response.status_code}, waiting {retry_after} seconds")
         time.sleep(retry_after)
         response = request_call()
     response.raise_for_status()
