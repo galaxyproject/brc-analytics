@@ -1,18 +1,26 @@
 import datetime
 import gzip
 import hashlib
+import io
+import itertools
 import json
+import os
 import re
 import shutil
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
+from typing import List, Set
 
 import duckdb
 import pydantic
 import pytest
+import urllib3
 import yaml
 from catalog_build.genes import build_gene_snapshot as bgs
+from catalog_build.genes import ncbi_release
 from catalog_build.genes.ncbi_release import Release, find_release
 from catalog_build.genes.publish_gene_snapshot import BUILD_ID
 
@@ -119,7 +127,7 @@ def written_case(tmp_path, catalog, name, accession):
     needs a release, which these cases' GFF3s don't give."""
     out = tmp_path / "genes.duckdb"
     gff3 = EXCERPT.with_name(f"{name}.gff3")
-    bgs.write_snapshot(excerpt_rows(tmp_path, catalog, gff3, accession), out)
+    bgs.write_snapshot([excerpt_rows(tmp_path, catalog, gff3, accession)], out)
     with duckdb.connect(str(out), read_only=True) as con:
         yield con
 
@@ -140,6 +148,12 @@ def old_file(tmp_path):
     out.write_bytes(b"the old file")
     yield out
     assert out.read_bytes() == b"the old file"
+
+
+def assert_no_build_files_left(folder):
+    assert not [
+        p.name for p in folder.iterdir() if ".staging" in p.name or ".partial" in p.name
+    ]
 
 
 def test_gene_uids_are_stable():
@@ -685,8 +699,8 @@ def test_duplicate_key_fails_and_keeps_the_old_file(tmp_path, catalog, old_file)
     rows = excerpt_rows(tmp_path, catalog)
     rows["gene"].append(rows["gene"][0])
     with pytest.raises(duckdb.ConstraintException):
-        bgs.write_snapshot(rows, old_file)
-    assert not (tmp_path / "genes.duckdb.partial").exists()
+        bgs.write_snapshot([rows], old_file)
+    assert_no_build_files_left(tmp_path)
 
 
 def copy_with_gtf(gff3, folder, old, new):
@@ -731,7 +745,7 @@ def test_reference_that_does_not_resolve_fails(tmp_path, catalog):
     rows = excerpt_rows(tmp_path, catalog)
     rows["transcript"][0]["gene_uid"] = str(uuid.uuid4())
     with pytest.raises(duckdb.ConstraintException):
-        bgs.write_snapshot(rows, tmp_path / "genes.duckdb")
+        bgs.write_snapshot([rows], tmp_path / "genes.duckdb")
 
 
 def test_assembly_missing_from_the_catalog_fails(tmp_path, catalog):
@@ -884,6 +898,7 @@ def test_one_rejected_assembly_stops_the_build(
     gff3 = copy_with_gtf(P01_GFF3, tmp_path, "PVP01_", "PVP02_")
     with pytest.raises(ValueError, match="GCA_900093555.2 rejected: its GFF3 and"):
         bgs.build_gene_snapshot(both(gff3), old_file, catalog)
+    assert_no_build_files_left(tmp_path)
 
 
 def test_any_error_names_its_assembly(tmp_path, catalog, old_file):
@@ -896,7 +911,9 @@ def test_any_error_names_its_assembly(tmp_path, catalog, old_file):
 
 def test_an_assembly_listed_twice_fails(catalog, old_file):
     source = both()[0]
-    with pytest.raises(duckdb.ConstraintException, match='key "GCF_000002765.6"'):
+    with pytest.raises(
+        duckdb.ConstraintException, match='key "accession: GCF_000002765.6"'
+    ):
         bgs.build_gene_snapshot([source, source], old_file, catalog)
 
 
@@ -933,10 +950,254 @@ def test_an_empty_list_fails(tmp_path, catalog, old_file):
 def test_the_command_builds_the_repos_list_by_default(tmp_path, monkeypatch):
     built = []
 
-    def build_gene_snapshot(sources, out, catalog):
+    def build_gene_snapshot(sources, out, catalog, downloads):
         built.extend(source.accession for source in sources)
         return {}
 
     monkeypatch.setattr(bgs, "build_gene_snapshot", build_gene_snapshot)
     bgs.main(["--out", str(tmp_path / "genes.duckdb")])
     assert {"GCF_000002765.6", "GCA_900093555.2"} <= set(built)
+
+
+def test_each_assembly_is_written_before_the_next_is_read(
+    tmp_path, catalog, p01_release, monkeypatch
+):
+    events = []
+    read, insert = bgs.source_rows, bgs._insert_batch
+
+    def source_rows(source, catalog, downloads):
+        events.append(("read", source.accession))
+        return read(source, catalog, downloads)
+
+    def insert_batch(con, batch):
+        if "assembly" in batch:
+            events.append(("write", batch["assembly"][0]["accession"]))
+        insert(con, batch)
+
+    monkeypatch.setattr(bgs, "source_rows", source_rows)
+    monkeypatch.setattr(bgs, "_insert_batch", insert_batch)
+    bgs.build_gene_snapshot(both(), tmp_path / "genes.duckdb", catalog)
+    assert events == [
+        ("read", "GCF_000002765.6"),
+        ("write", "GCF_000002765.6"),
+        ("read", "GCA_900093555.2"),
+        ("write", "GCA_900093555.2"),
+    ]
+
+
+def test_search_terms_are_in_term_order_across_assemblies(
+    tmp_path, catalog, p01_release
+):
+    out = tmp_path / "genes.duckdb"
+    bgs.build_gene_snapshot(both(), out, catalog)
+    with duckdb.connect(str(out), read_only=True) as con:
+        rows = con.execute(
+            "SELECT term, assembly_accession FROM search_term"
+        ).fetchall()
+    assert [term for term, _ in rows] == sorted(term for term, _ in rows)
+    # The two assemblies' terms interleave, so this isn't one batch after the other.
+    switches = sum(a != b for (_, a), (_, b) in itertools.pairwise(rows))
+    assert switches > 1
+
+
+def test_files_left_by_a_stopped_build_do_not_stop_the_next(tmp_path, catalog):
+    out = tmp_path / "genes.duckdb"
+    for name in (
+        "genes.duckdb.staging",
+        "genes.duckdb.staging.wal",
+        "genes.duckdb.partial",
+    ):
+        (tmp_path / name).write_bytes(b"left by a stopped build")
+    build("GCF_000002765.6", EXCERPT, out, catalog)
+    assert len(tables(out)["gene"]) == 4
+    assert_no_build_files_left(tmp_path)
+
+
+FTP = "https://ftp.ncbi.test/genomes/all"
+FOLDER = "GCF_000002765.6_test"
+
+
+class _DroppedStream(io.BytesIO):
+    """A response body whose connection drops after its first bytes."""
+
+    def read(self, size=-1):
+        if self.tell():
+            raise ConnectionError("The connection dropped")
+        return super().read(100)
+
+
+@dataclass
+class FakeNcbi:
+    """NCBI's FTP site: serves the files in `folder` by name, records the name of
+    each file requested, and drops the connection for each name in `broken`."""
+
+    folder: Path
+    downloads: Path
+    requested: List[str] = field(default_factory=list)
+    broken: Set[str] = field(default_factory=set)
+
+
+@pytest.fixture
+def ncbi(tmp_path, monkeypatch):
+    site = FakeNcbi(folder=tmp_path / "ncbi", downloads=tmp_path / "kept")
+    site.folder.mkdir()
+
+    @contextmanager
+    def get(url, **_):
+        # A urllib3 response, as requests streams it.
+        name = url.rsplit("/", 1)[-1]
+        site.requested.append(name)
+        stream = _DroppedStream if name in site.broken else io.BytesIO
+        body = stream((site.folder / name).read_bytes())
+        yield SimpleNamespace(
+            raise_for_status=lambda: None,
+            raw=urllib3.HTTPResponse(body, preload_content=False),
+        )
+
+    monkeypatch.setattr(bgs.requests, "get", get)
+    return site
+
+
+def served(site, accession, gff3):
+    """A source whose GFF3, GTF and coding DNA NCBI serves, with their
+    md5checksums.txt."""
+    files = [
+        gff3,
+        gff3.with_suffix(".gtf"),
+        gff3.with_name(f"{gff3.stem}_cds_from_genomic.fna"),
+    ]
+    sums = []
+    for path in files:
+        shutil.copy(path, site.folder)
+        sums.append(f"{hashlib.md5(path.read_bytes()).hexdigest()}  ./{path.name}")
+    (site.folder / "md5checksums.txt").write_text("\n".join(sums) + "\n")
+    return bgs.GeneSource(accession=accession, gff3=f"{FTP}/{FOLDER}/{gff3.name}")
+
+
+THREE_D7_FILES = [
+    "pfalciparum_3d7.gff3",
+    "md5checksums.txt",
+    "pfalciparum_3d7.gtf",
+    "pfalciparum_3d7_cds_from_genomic.fna",
+]
+
+
+def test_a_build_reuses_the_downloads_kept_by_the_last(tmp_path, catalog, ncbi):
+    source = served(ncbi, "GCF_000002765.6", EXCERPT)
+    first, second = tmp_path / "first.duckdb", tmp_path / "second.duckdb"
+    bgs.build_gene_snapshot([source], first, catalog, ncbi.downloads)
+    assert sorted(ncbi.requested) == sorted(THREE_D7_FILES)
+    bgs.build_gene_snapshot([source], second, catalog, ncbi.downloads)
+    assert sorted(ncbi.requested) == sorted(THREE_D7_FILES)
+    assert sorted(p.name for p in (ncbi.downloads / FOLDER).iterdir()) == sorted(
+        THREE_D7_FILES
+    )
+    assert tables(second) == tables(first)
+
+
+def test_a_kept_file_was_retrieved_when_it_was_downloaded(tmp_path, catalog, ncbi):
+    source = served(ncbi, "GCF_000002765.6", EXCERPT)
+    bgs.build_gene_snapshot(
+        [source], tmp_path / "first.duckdb", catalog, ncbi.downloads
+    )
+    downloaded = datetime.datetime(2020, 1, 2, 3, 4, 5)
+    for path in (ncbi.downloads / FOLDER).iterdir():
+        stamp = downloaded.replace(tzinfo=datetime.timezone.utc).timestamp()
+        os.utime(path, (stamp, stamp))
+    out = tmp_path / "second.duckdb"
+    bgs.build_gene_snapshot([source], out, catalog, ncbi.downloads)
+    with duckdb.connect(str(out), read_only=True) as con:
+        assert con.execute(
+            "SELECT DISTINCT retrieved_at FROM annotation_file_version"
+        ).fetchall() == [(downloaded,)]
+
+
+def test_a_leftover_partial_download_is_downloaded_again(tmp_path, catalog, ncbi):
+    source = served(ncbi, "GCF_000002765.6", EXCERPT)
+    (ncbi.downloads / FOLDER).mkdir(parents=True)
+    (ncbi.downloads / FOLDER / "pfalciparum_3d7.gff3.partial").write_text("half")
+    out = tmp_path / "genes.duckdb"
+    bgs.build_gene_snapshot([source], out, catalog, ncbi.downloads)
+    assert "pfalciparum_3d7.gff3" in ncbi.requested
+    assert len(tables(out)["gene"]) == 4
+    assert_no_build_files_left(ncbi.downloads / FOLDER)
+
+
+def test_a_download_stopped_partway_is_not_kept(tmp_path, catalog, ncbi):
+    source = served(ncbi, "GCF_000002765.6", EXCERPT)
+    ncbi.broken.add("pfalciparum_3d7.gff3")
+    with pytest.raises(urllib3.exceptions.ProtocolError):
+        bgs.build_gene_snapshot(
+            [source], tmp_path / "first.duckdb", catalog, ncbi.downloads
+        )
+    assert not (ncbi.downloads / FOLDER / "pfalciparum_3d7.gff3").exists()
+    ncbi.broken.clear()
+    out = tmp_path / "second.duckdb"
+    bgs.build_gene_snapshot([source], out, catalog, ncbi.downloads)
+    assert ncbi.requested.count("pfalciparum_3d7.gff3") == 2
+    assert len(tables(out)["gene"]) == 4
+
+
+def test_a_gff3_without_its_release_reuses_its_kept_checksums(
+    tmp_path, catalog, ncbi, monkeypatch
+):
+    # find_release itself runs, so it reads md5checksums.txt beside the GFF3.
+    monkeypatch.setattr(ncbi_release, "fetch_dataset_report", lambda accession: {})
+    monkeypatch.setattr(ncbi_release, "report_release", lambda *args: P01_RELEASE)
+    source = served(ncbi, "GCA_900093555.2", P01_GFF3)
+    bgs.build_gene_snapshot(
+        [source], tmp_path / "first.duckdb", catalog, ncbi.downloads
+    )
+    assert "md5checksums.txt" in ncbi.requested
+    requested = len(ncbi.requested)
+    out = tmp_path / "second.duckdb"
+    bgs.build_gene_snapshot([source], out, catalog, ncbi.downloads)
+    assert len(ncbi.requested) == requested
+    assert len(tables(out)["gene"]) == 4
+
+
+def test_each_download_is_reported_once(tmp_path, catalog, ncbi, capsys):
+    source = served(ncbi, "GCF_000002765.6", EXCERPT)
+    bgs.build_gene_snapshot(
+        [source], tmp_path / "first.duckdb", catalog, ncbi.downloads
+    )
+    reported = [
+        line for line in capsys.readouterr().out.splitlines() if "Downloading" in line
+    ]
+    assert sorted(reported) == sorted(
+        f"Downloading {FTP}/{FOLDER}/{name}" for name in THREE_D7_FILES
+    )
+    bgs.build_gene_snapshot(
+        [source], tmp_path / "second.duckdb", catalog, ncbi.downloads
+    )
+    assert "Downloading" not in capsys.readouterr().out
+
+
+def test_without_kept_downloads_each_build_downloads_again(tmp_path, catalog, ncbi):
+    source = served(ncbi, "GCF_000002765.6", EXCERPT)
+    for name in ("first.duckdb", "second.duckdb"):
+        bgs.build_gene_snapshot([source], tmp_path / name, catalog)
+    files = [name for name in THREE_D7_FILES if name != "md5checksums.txt"]
+    assert sorted(ncbi.requested) == sorted(files * 2)
+
+
+def test_the_command_keeps_downloads(tmp_path, catalog, ncbi):
+    source = served(ncbi, "GCF_000002765.6", EXCERPT)
+    sources = write_sources(tmp_path / "sources.yml", [source])
+    for name in ("first.duckdb", "second.duckdb"):
+        bgs.main(
+            [
+                *("--sources", sources, "--out", str(tmp_path / name)),
+                *("--catalog", str(catalog), "--downloads", str(ncbi.downloads)),
+            ]
+        )
+    assert sorted(ncbi.requested) == sorted(THREE_D7_FILES)
+
+
+def test_the_command_refuses_an_out_path_with_other_characters(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        bgs.main(["--out", str(tmp_path / "Dave's genes.duckdb")])
+    assert "holds ': use only letters" in capsys.readouterr().err
+    assert bgs.out_path("/tmp/my genes/genes-1.duckdb") == Path(
+        "/tmp/my genes/genes-1.duckdb"
+    )

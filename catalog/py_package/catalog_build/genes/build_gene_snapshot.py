@@ -8,7 +8,9 @@ catalog/source/gene-sources.yml, or in the file --sources names.
 Each GFF3 is checked against NCBI's GTF of the same annotation, beside it,
 with check_against_ncbi_gtf, and any difference rejects the assembly. So does
 coding DNA, also beside it, that isn't for the same genes and proteins. If one
-assembly is rejected, nothing is written and the old file stays.
+assembly is rejected, nothing is written and the old file stays. Each assembly
+is written to a staging file as it is read, so only one assembly's rows are
+held in memory. With --downloads, NCBI's files are kept and reused (keep_file).
 
 A stand-in for the real build (#1904): it reads NCBI's GFF3s straight from
 the publisher, not from the provenance database, so the file holds one
@@ -36,9 +38,9 @@ import string
 import subprocess
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import duckdb
 import pandas as pd
@@ -57,7 +59,7 @@ from .check_against_ncbi_gtf import (
 )
 from .ncbi_cds import cds_next_to, longest_coding_dna, read_ncbi_cds
 from .ncbi_gff3 import Annotation, ProteinPiece, read_ncbi_gff3
-from .ncbi_release import Release, find_release
+from .ncbi_release import Release, find_release, md5checksums_next_to
 
 SCHEMA_VERSION = 6
 
@@ -267,6 +269,9 @@ CREATE TABLE search_term (
 );
 """
 
+# In the order SCHEMA creates them, so each table's references exist before it.
+TABLES = re.findall(r"CREATE TABLE (\w+)", SCHEMA)
+
 
 @dataclass
 class FileVersion:
@@ -284,10 +289,12 @@ def gene_uid(assembly_accession: str, gff3_row_id: str) -> uuid.UUID:
     return uuid.uuid5(GENE_UID_NAMESPACE, f"{assembly_accession}:{gff3_row_id}")
 
 
+def _utc_second(time: datetime.datetime) -> datetime.datetime:
+    return time.astimezone(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
+
+
 def _utc_now() -> datetime.datetime:
-    return datetime.datetime.now(datetime.timezone.utc).replace(
-        tzinfo=None, microsecond=0
-    )
+    return _utc_second(datetime.datetime.now(datetime.timezone.utc))
 
 
 def _digests(fh: io.BufferedIOBase) -> Tuple[str, str]:
@@ -311,8 +318,19 @@ def _hash_file(path: Path, url: str) -> FileVersion:
         sha256_uncompressed=sha256_uncompressed,
         md5_uncompressed=md5_uncompressed,
         size=path.stat().st_size,
-        retrieved_at=_utc_now(),
+        # When the file was downloaded: a kept file keeps its first download's.
+        retrieved_at=_utc_second(
+            datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc)
+        ),
     )
+
+
+def _save(url: str, path: Path) -> None:
+    with requests.get(url, stream=True, timeout=120) as response:
+        response.raise_for_status()
+        # The raw bytes, so the file's checksums are the publisher's.
+        with open(path, "wb") as fh:
+            shutil.copyfileobj(response.raw, fh, 1 << 20)
 
 
 def _download(source: str, workdir: Path) -> Path:
@@ -320,12 +338,32 @@ def _download(source: str, workdir: Path) -> Path:
     if not is_url(source):
         return Path(source)
     path = workdir / source.rsplit("/", 1)[-1]
-    with requests.get(source, stream=True, timeout=120) as response:
-        response.raise_for_status()
-        # The raw bytes, so the file's checksums are the publisher's.
-        with open(path, "wb") as fh:
-            shutil.copyfileobj(response.raw, fh, 1 << 20)
+    _save(source, path)
     return path
+
+
+def keep_file(url: str, downloads: Path) -> Path:
+    """The file at an NCBI URL, kept at `downloads/<its folder>/<its name>`,
+    downloaded only if it isn't there yet."""
+    folder, name = url.rsplit("/", 2)[-2:]
+    path = downloads / folder / name
+    if not path.exists():
+        print(f"Downloading {url}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Renamed only once complete, so a stopped download is never reused.
+        partial = path.with_name(name + ".partial")
+        _save(url, partial)
+        os.replace(partial, path)
+    return path
+
+
+def keep_assembly_files(gff3: str, downloads: Path) -> str:
+    """Keep the GFF3 at an NCBI URL, and the files that the build reads beside it
+    (its GTF, coding DNA and md5checksums.txt), as keep_file does; the kept GFF3's
+    path."""
+    for beside in (gtf_next_to(gff3), cds_next_to(gff3), md5checksums_next_to(gff3)):
+        keep_file(beside, downloads)
+    return str(keep_file(gff3, downloads))
 
 
 def fetch_file(source: str, workdir: Path) -> FileVersion:
@@ -657,43 +695,89 @@ def annotation_rows(
     return rows
 
 
-def write_snapshot(rows: Dict[str, List[Dict[str, Any]]], out: Path) -> None:
-    """Write the tables to `out`, replacing it only once every row is in.
-
-    The tables declare their keys (but search_term's), so a duplicate key or
-    a reference that doesn't resolve fails the insert and leaves `out` as it was.
-    """
-    out.parent.mkdir(parents=True, exist_ok=True)
-    partial = out.with_name(out.name + ".partial")
-    partial.unlink(missing_ok=True)
-    con = duckdb.connect(
-        str(partial), config={"storage_compatibility_version": STORAGE_VERSION}
+def _connect(path: Path) -> duckdb.DuckDBPyConnection:
+    return duckdb.connect(
+        str(path), config={"storage_compatibility_version": STORAGE_VERSION}
     )
-    try:
+
+
+def _insert_batch(
+    con: duckdb.DuckDBPyConnection, batch: Dict[str, List[Dict[str, Any]]]
+) -> None:
+    """Insert one batch of rows, in one transaction."""
+    con.execute("BEGIN TRANSACTION")
+    # In order, so each table's references exist before it's filled.
+    for table, table_rows in batch.items():
+        if not table_rows:
+            continue
+        con.register("frame", pd.DataFrame(table_rows))
+        columns = ", ".join(f'"{c}"' for c in table_rows[0])
+        con.execute(f"INSERT INTO {table} ({columns}) SELECT {columns} FROM frame")
+        con.unregister("frame")
+    con.execute("COMMIT")
+
+
+def _copy_in_order(staging: Path, out: Path) -> None:
+    """Copy every table from `staging` to a new file at `out`, each in its order:
+    search terms by term, other tables by gene UID where they have one."""
+    with _connect(out) as con:
         con.execute(SCHEMA)
+        con.execute(f"ATTACH '{staging}' AS staging (READ_ONLY)")
         con.execute("BEGIN TRANSACTION")
-        # In order, so each table's references exist before it's filled.
-        for table, table_rows in rows.items():
-            if not table_rows:
-                continue
-            con.register("frame", pd.DataFrame(table_rows))
-            columns = ", ".join(f'"{c}"' for c in table_rows[0])
+        for table in TABLES:
+            columns = con.table(f"staging.{table}").columns
             order = TABLE_ORDER.get(
-                table, "gene_uid" if "gene_uid" in table_rows[0] else None
+                table, "gene_uid" if "gene_uid" in columns else None
             )
             order_by = f" ORDER BY {order}" if order else ""
-            con.execute(
-                f"INSERT INTO {table} ({columns}) SELECT {columns} FROM frame{order_by}"
-            )
-            con.unregister("frame")
+            con.execute(f"INSERT INTO {table} SELECT * FROM staging.{table}{order_by}")
         con.execute("COMMIT")
         con.execute("CHECKPOINT")
-    except Exception:
-        con.close()
+
+
+def write_snapshot(
+    batches: Iterable[Dict[str, List[Dict[str, Any]]]], out: Path
+) -> None:
+    """Write batches of rows to `out`, one batch at a time, replacing `out` only
+    once every row is in.
+
+    The tables declare their keys (but search_term's), so a duplicate key or
+    a reference that doesn't resolve fails the build and leaves `out` as it was.
+    """
+    out.parent.mkdir(parents=True, exist_ok=True)
+    staging = out.with_name(out.name + ".staging")
+    partial = out.with_name(out.name + ".partial")
+    try:
+        # Left by a run that was stopped.
+        staging.unlink(missing_ok=True)
         partial.unlink(missing_ok=True)
-        raise
-    con.close()
-    os.replace(partial, out)
+        with _connect(staging) as con:
+            con.execute(SCHEMA)
+            for batch in batches:
+                _insert_batch(con, batch)
+                # So the batch isn't held while the next one is read.
+                del batch
+        _copy_in_order(staging, partial)
+        os.replace(partial, out)
+    finally:
+        staging.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
+
+
+def out_path(value: str) -> Path:
+    """The --out path, which the build puts in DuckDB's SQL, so it may hold only
+    letters, digits, spaces and . _ - /.
+
+    Raises:
+        argparse.ArgumentTypeError: It holds anything else.
+    """
+    others = sorted(set(re.sub(r"[\w ./-]", "", value)))
+    if others:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} holds {' '.join(others)}: use only letters, digits, spaces"
+            " and . _ - /"
+        )
+    return Path(value)
 
 
 def read_sources(path: Path) -> List[GeneSource]:
@@ -707,12 +791,21 @@ def read_sources(path: Path) -> List[GeneSource]:
     ).gene_sources
 
 
-def source_rows(source: GeneSource, catalog: Path) -> Dict[str, List[Dict[str, Any]]]:
-    """One assembly's rows of each table but snapshot, from NCBI's files, checked."""
+def source_rows(
+    source: GeneSource, catalog: Path, downloads: Optional[Path] = None
+) -> Dict[str, List[Dict[str, Any]]]:
+    """One assembly's rows of each table but snapshot, from NCBI's files, checked.
+
+    With `downloads`, NCBI's files are read from there (keep_assembly_files).
+    """
     accession, gff3 = source.accession, source.gff3
     assembly = assembly_row(catalog, accession)
+    # The files are read from here; their URLs are recorded as NCBI's.
+    read_from = gff3
+    if downloads is not None and is_url(gff3):
+        read_from = keep_assembly_files(gff3, downloads)
     with tempfile.TemporaryDirectory() as workdir:
-        file_version = fetch_file(gff3, Path(workdir))
+        file_version = replace(fetch_file(read_from, Path(workdir)), url=gff3)
         annotation = read_ncbi_gff3(text_lines(str(file_version.path)))
     stated = annotation.header.genome_build_accession
     if stated is None:
@@ -721,8 +814,8 @@ def source_rows(source: GeneSource, catalog: Path) -> Dict[str, List[Dict[str, A
         )
     if stated != accession:
         raise ValueError(f"The GFF3 is for {stated}, not {accession}")
-    release = find_release(accession, gff3, file_version.md5, annotation)
-    gtf_annotation = read_ncbi_gtf(text_lines(gtf_next_to(gff3)))
+    release = find_release(accession, read_from, file_version.md5, annotation)
+    gtf_annotation = read_ncbi_gtf(text_lines(gtf_next_to(read_from)))
     differences = compare_files(annotation, gtf_annotation)
     if differences:
         raise ValueError(
@@ -732,7 +825,9 @@ def source_rows(source: GeneSource, catalog: Path) -> Dict[str, List[Dict[str, A
     rows = annotation_rows(annotation, release, accession, file_version, assembly)
     asv_id = rows["annotation_set_version"][0]["asv_id"]
     with tempfile.TemporaryDirectory() as workdir:
-        cds_version = fetch_file(cds_next_to(gff3), Path(workdir))
+        cds_version = replace(
+            fetch_file(cds_next_to(read_from), Path(workdir)), url=cds_next_to(gff3)
+        )
         records = read_ncbi_cds(text_lines(str(cds_version.path)))
     rows["annotation_file_version"].append(file_version_row(cds_version, asv_id))
     rows["coding_dna"] = coding_dna_rows(
@@ -741,26 +836,43 @@ def source_rows(source: GeneSource, catalog: Path) -> Dict[str, List[Dict[str, A
     return rows
 
 
+def _batches(
+    sources: List[GeneSource], catalog: Path, downloads: Optional[Path]
+) -> Iterator[Dict[str, List[Dict[str, Any]]]]:
+    """The snapshot row, then each source's rows, read as each is asked for."""
+    yield {"snapshot": [snapshot_row()]}
+    for source in sources:
+        try:
+            batch = source_rows(source, catalog, downloads)
+        except Exception as exc:
+            exc.add_note(f"Nothing was written: {source.accession} can't be built")
+            raise
+        print(f"{source.accession}: {len(batch['gene']):,} genes")
+        yield batch
+        # So the batch isn't held while the next one is read.
+        del batch
+
+
+def table_counts(path: Path) -> Dict[str, int]:
+    """Each table's rows in a snapshot."""
+    with duckdb.connect(str(path), read_only=True) as con:
+        return {table: len(con.table(table)) for table in TABLES}
+
+
 def build_gene_snapshot(
-    sources: List[GeneSource], out: Path, catalog: Path = DEFAULT_CATALOG
+    sources: List[GeneSource],
+    out: Path,
+    catalog: Path = DEFAULT_CATALOG,
+    downloads: Optional[Path] = None,
 ) -> Dict[str, int]:
-    """Build one snapshot of every source's genes, and count each table's rows.
+    """Build one snapshot of every source's genes, one source at a time, and
+    count each table's rows.
 
     An error with one source stops the build, names its assembly in a note, and
     leaves `out` as it was.
     """
-    rows: Dict[str, List[Dict[str, Any]]] = {"snapshot": [snapshot_row()]}
-    for source in sources:
-        try:
-            added = source_rows(source, catalog)
-        except Exception as exc:
-            exc.add_note(f"Nothing was written: {source.accession} can't be built")
-            raise
-        print(f"{source.accession}: {len(added['gene']):,} genes")
-        for table, table_rows in added.items():
-            rows.setdefault(table, []).extend(table_rows)
-    write_snapshot(rows, out)
-    return {table: len(table_rows) for table, table_rows in rows.items()}
+    write_snapshot(_batches(sources, catalog, downloads), out)
+    return table_counts(out)
 
 
 def main(argv: Optional[List[str]] = None) -> None:
@@ -777,15 +889,31 @@ def main(argv: Optional[List[str]] = None) -> None:
         " doesn't give its release needs NCBI's file name,"
         " and NCBI's md5checksums.txt beside it",
     )
-    parser.add_argument("--out", required=True, type=Path, help="DuckDB file to write")
+    parser.add_argument(
+        "--out",
+        required=True,
+        type=out_path,
+        help="DuckDB file to write. Its path may hold only letters, digits, spaces"
+        " and . _ - /",
+    )
     parser.add_argument(
         "--catalog",
         type=Path,
         default=DEFAULT_CATALOG,
         help="The catalog's assemblies.json",
     )
+    parser.add_argument(
+        "--downloads",
+        type=Path,
+        help="A folder to keep NCBI's files in, in a folder per assembly, and to"
+        " reuse them from on the next build. A kept file isn't checked again, so"
+        " if NCBI replaces a file under the same name, the folder holds the older"
+        " one; empty the folder to download afresh",
+    )
     args = parser.parse_args(argv)
-    counts = build_gene_snapshot(read_sources(args.sources), args.out, args.catalog)
+    counts = build_gene_snapshot(
+        read_sources(args.sources), args.out, args.catalog, args.downloads
+    )
     print("In all:")
     for table, count in counts.items():
         print(f"{table}: {count:,}")
