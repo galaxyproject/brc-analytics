@@ -88,6 +88,12 @@ def report_release(
     return Release(provider, label, datetime.date.fromisoformat(date))
 
 
+def md5checksums_next_to(gff3: str) -> str:
+    """Where NCBI lists the md5 of each file in a GFF3's folder."""
+    folder, slash, _ = gff3.rpartition("/")
+    return f"{folder}{slash}md5checksums.txt"
+
+
 def check_md5(md5checksums: str, name: str, md5: str) -> None:
     """Check that an NCBI folder's md5checksums.txt lists a file with this md5.
 
@@ -142,7 +148,6 @@ def find_release(
         header.lines.get("annotation-source"),
         annotation.genes,
     )
-    folder, slash, name = gff3.rpartition("/")
-    with open_source(f"{folder}{slash}md5checksums.txt") as fh:
-        check_md5(fh.read().decode("utf-8"), name, gff3_md5)
+    with open_source(md5checksums_next_to(gff3)) as fh:
+        check_md5(fh.read().decode("utf-8"), gff3.rpartition("/")[2], gff3_md5)
     return release

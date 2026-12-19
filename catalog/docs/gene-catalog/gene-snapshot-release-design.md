@@ -26,7 +26,9 @@ The publish command writes it; nobody edits it by hand. It is inside the backend
 
 ## The assemblies in a snapshot
 
-`catalog/source/gene-sources.yml` lists them: each one's accession, and the address of NCBI's GFF3. NCBI's GTF and coding DNA (`_cds_from_genomic.fna.gz`) must be beside it. `build_gene_snapshot` reads and checks each assembly, and writes them all to one file. If one is rejected, the build stops, names it and writes nothing, so a rejected assembly can't drop out of the site unnoticed.
+`catalog/source/gene-sources.yml` lists them: each one's accession, and the address of NCBI's GFF3. NCBI's GTF and coding DNA (`_cds_from_genomic.fna.gz`) must be beside it. `build_gene_snapshot` reads and checks each assembly, and writes them all to one file. It writes each assembly to a staging file as soon as it has read it, so it holds only one assembly's rows in memory, then copies every table into the snapshot in search order (search terms by term, other tables by gene UID). If one is rejected, the build stops, names it and writes nothing, so a rejected assembly can't drop out of the site unnoticed.
+
+With `--downloads <folder>`, the build keeps NCBI's files in that folder, in a folder per assembly named as NCBI names it, and reuses them on the next build instead of downloading them again. A kept file isn't checked against NCBI again: if NCBI replaces a file under the same name, the folder holds the older one until the folder is emptied. A kept file's retrieval time in the snapshot is when it was downloaded.
 
 To add an assembly that is in the catalog, add it to the list and commit that. Then build a snapshot, so that its `code_commit` names a commit with the new list, [publish](#publishing-a-snapshot) it, and commit the pin in the same pull request.
 
@@ -123,6 +125,8 @@ The gene data store serves only the servers, so a developer builds a snapshot fr
 ```bash
 uv run python -m catalog_build.genes.build_gene_snapshot --out ~/genes.duckdb
 ```
+
+Add `--downloads ~/ncbi-genes` to keep NCBI's files, so the next build doesn't download them again.
 
 Then set `GENE_SNAPSHOT_PATH` to the file's absolute path in `backend/api/.env`, and run the API outside Docker (`uv run uvicorn app.main:create_app --factory`): `docker-compose.yml` doesn't mount the file into the container. The health check shows `"source": "local"`.
 
