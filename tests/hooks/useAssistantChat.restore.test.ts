@@ -90,6 +90,8 @@ describe("useAssistantChat restore", () => {
     await waitFor(() => expect(result.current.state.isRestoring).toBe(false));
     expect(localStorage.getItem(SESSION_KEY)).toBeNull();
     expect(result.current.state.error).toBeNull();
+    // Nothing is left to continue, so a new conversation can start here.
+    expect(result.current.state.isRestoreFailed).toBe(false);
     // The session came from storage, not the URL, so there is no URL to fix.
     expect(mockReplace).not.toHaveBeenCalled();
   });
@@ -159,6 +161,8 @@ describe("useAssistantChat restore", () => {
 
     await waitFor(() => expect(result.current.state.error).not.toBeNull());
     expect(localStorage.getItem(SESSION_KEY)).toBe(STORED_ID);
+    // The next message would continue the session that failed to load.
+    expect(result.current.state.isRestoreFailed).toBe(true);
   });
 
   test("after a 5xx the next message continues the kept session, not a new one", async () => {
