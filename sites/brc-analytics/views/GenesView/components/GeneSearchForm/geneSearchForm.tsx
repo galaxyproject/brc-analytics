@@ -39,6 +39,7 @@ export const GeneSearchForm = ({
   query,
 }: GeneSearchFormProps): JSX.Element => {
   const inputId = useId();
+  const helpId = useId();
   const [value, setValue] = useState(query);
   // The query value was last reset to, so a new one resets it during render
   // rather than after it.
@@ -60,7 +61,10 @@ export const GeneSearchForm = ({
           </InputLabel>
           <OutlinedInput
             id={inputId}
-            inputProps={{ maxLength: GENE_SEARCH_MAX_LENGTH }}
+            inputProps={{
+              "aria-describedby": helpId,
+              maxLength: GENE_SEARCH_MAX_LENGTH,
+            }}
             onChange={(event): void => setValue(event.target.value)}
             placeholder="e.g. AMA1"
             size={INPUT_BASE_PROPS.SIZE.SMALL}
@@ -74,6 +78,7 @@ export const GeneSearchForm = ({
         </Button>
       </StyledForm>
       <Typography
+        id={helpId}
         color={TYPOGRAPHY_PROPS.COLOR.INK_LIGHT}
         variant={TYPOGRAPHY_PROPS.VARIANT.BODY_SMALL_400}
       >
