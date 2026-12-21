@@ -1,12 +1,13 @@
 import { GeneSearchLimit } from "@brc/views/GenesView/components/GeneSearchLimit/geneSearchLimit";
-import { SEARCH_TERMS } from "@brc/views/GenesView/constants";
+import { SEARCH_HELP } from "@brc/views/GenesView/constants";
 import { describeLimit } from "@brc/views/GenesView/utils";
 import { INPUT_LABEL_PROPS } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterRange/constants";
 import { FilterTag } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterTag/filterTag";
 import { BUTTON_PROPS } from "@databiosphere/findable-ui/lib/contracts/mui/Button/constants";
 import { INPUT_BASE_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/inputBase";
 import { STACK_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/stack";
-import { Button, InputLabel, OutlinedInput } from "@mui/material";
+import { TYPOGRAPHY_PROPS } from "@databiosphere/findable-ui/lib/styles/common/mui/typography";
+import { Button, InputLabel, OutlinedInput, Typography } from "@mui/material";
 import { GENE_SEARCH_MAX_LENGTH } from "@repo/shared/services/genes/constants";
 import { type FormEvent, type JSX, useId, useState } from "react";
 import {
@@ -19,8 +20,8 @@ import { type GeneSearchFormProps } from "./types";
 
 /**
  * A text box that searches genes when submitted, beside a box that limits the
- * search to a genus or species, whose choice shows beneath as a tag that
- * removes it. A new query (as on going Back) resets what the text box shows;
+ * search to a genus or species; beneath them, what search matches, and the
+ * genus or species chosen as a tag that removes it. A new query (as on going Back) resets what the text box shows;
  * the form stays mounted, so the box or button that submitted keeps focus.
  * @param props - Component props.
  * @param props.coverage - The gene data's coverage, for the limit box.
@@ -61,7 +62,7 @@ export const GeneSearchForm = ({
             id={inputId}
             inputProps={{ maxLength: GENE_SEARCH_MAX_LENGTH }}
             onChange={(event): void => setValue(event.target.value)}
-            placeholder={`A ${SEARCH_TERMS}, e.g. AMA1`}
+            placeholder="e.g. AMA1"
             size={INPUT_BASE_PROPS.SIZE.SMALL}
             type={INPUT_BASE_PROPS.TYPE.TEXT}
             value={value}
@@ -72,6 +73,12 @@ export const GeneSearchForm = ({
           Search
         </Button>
       </StyledForm>
+      <Typography
+        color={TYPOGRAPHY_PROPS.COLOR.INK_LIGHT}
+        variant={TYPOGRAPHY_PROPS.VARIANT.BODY_SMALL_400}
+      >
+        {SEARCH_HELP}
+      </Typography>
       {limit && (
         <StyledStack
           direction={STACK_PROPS.DIRECTION.ROW}

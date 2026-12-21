@@ -2,7 +2,8 @@ import { StyledFormControl as StyledBaseFormControl } from "@brc/views/GenesView
 import styled from "@emotion/styled";
 import { Stack } from "@mui/material";
 
-// The search controls, with the limit's tag beneath them.
+// The search controls, with what search matches and the limit's tag beneath
+// them.
 export const StyledSearch = styled("div")`
   display: grid;
   gap: 12px;
