@@ -11,7 +11,6 @@ import { type JSX } from "react";
 import { GeneBetaNotice } from "./components/GeneBetaNotice/geneBetaNotice";
 import { GeneDataSummary } from "./components/GeneDataSummary/geneDataSummary";
 import { GeneSearchForm } from "./components/GeneSearchForm/geneSearchForm";
-import { describeLimitCoverage } from "./components/GeneSearchLimit/utils";
 import { GeneSearchResults } from "./components/GeneSearchResults/geneSearchResults";
 import { Message } from "./components/Message/message";
 import { StarterGenes } from "./components/StarterGenes/starterGenes";
@@ -23,6 +22,7 @@ import {
   StyledTitle,
 } from "./genesView.styles";
 import { type GenesViewProps } from "./types";
+import { describeLimitCoverage } from "./utils";
 
 /**
  * The genes page, a beta: what the gene data covers, a search box with a
