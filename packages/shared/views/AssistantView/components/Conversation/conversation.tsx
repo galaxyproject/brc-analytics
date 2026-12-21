@@ -20,9 +20,10 @@ import { useSuggestionsCard } from "./hooks/UseSuggestionsCard/hook";
 import type { ConversationProps } from "./types";
 
 /**
- * Renders the conversation with the assistant: its messages, the handoff once
- * the setup is complete (on narrow screens only), suggested next steps, any
- * error from the last request and the composer. The suggestions and the error
+ * Renders the conversation with the assistant: its messages, any content the
+ * site gives for an empty conversation, the handoff once the setup is complete
+ * (on narrow screens only), suggested next steps, any error from the last
+ * request and the composer. The suggestions and the error
  * sit outside the messages' log, so neither is read out as part of a reply.
  * Signing in to keep the conversation is offered by the sidebar, so it isn't
  * repeated here. The suggestions card shows until the user skips it, and is
@@ -35,18 +36,25 @@ import type { ConversationProps } from "./types";
  * @param props - Component props.
  * @param props.actions - Chat actions: sending a message and retrying a failed request.
  * @param props.introText - Welcome text shown before any messages.
+ * @param props.slots - Site content: `emptyConversation` shows under the
+ * welcome text, and is given `onSend` to start the conversation. It is hidden
+ * after a failed restore, when a send would continue the session that failed
+ * to load rather than start a new one.
  * @param props.state - The conversation on screen: its messages, setup, suggestions and any error, and whether it is busy.
  * @returns The conversation element.
  */
 export const Conversation = ({
   actions,
   introText,
+  slots,
   state,
 }: ConversationProps): JSX.Element => {
   const { onRetry, onSendMessage: onSend } = actions;
+  const EmptyConversation = slots?.emptyConversation;
   const {
     error,
     handoffUrl,
+    isRestoreFailed,
     isRestoring,
     loading,
     messages,
@@ -54,6 +62,7 @@ export const Conversation = ({
     suggestions,
   } = state;
   const disabled = loading || isRestoring;
+  const isEmpty = !isRestoring && messages.length === 0;
   const { inputRef, onFocusComposer } = useComposerFocus();
   const { logRef, onFocusLog } = useLogFocus();
   const { isOpen: isSuggestionsOpen, onSkip } = useSuggestionsCard(
@@ -67,11 +76,15 @@ export const Conversation = ({
     <StyledStack ref={ref}>
       <Messages
         introText={introText}
+        isEmpty={isEmpty}
         isRestoring={isRestoring}
         loading={loading}
         logRef={logRef}
         messages={messages}
       />
+      {EmptyConversation && isEmpty && !isRestoreFailed && (
+        <EmptyConversation onSend={onSend} />
+      )}
       <Completion disabled={disabled} handoffUrl={handoffUrl} schema={schema} />
       <StyledEnd>
         {/* Until the assistant's reply arrives, the suggestions belong to the

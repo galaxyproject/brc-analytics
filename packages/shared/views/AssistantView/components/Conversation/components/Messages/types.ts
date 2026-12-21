@@ -6,5 +6,6 @@ export interface MessagesProps
   extends
     Pick<ConversationProps, "introText">,
     Pick<UseAssistantChatState, "isRestoring" | "loading" | "messages"> {
+  isEmpty: boolean;
   logRef: RefObject<HTMLDivElement | null>;
 }

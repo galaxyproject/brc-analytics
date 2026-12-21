@@ -6,7 +6,6 @@ export const StyledExampleQueries = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  justify-content: center;
 `;
 
 export const StyledChip = styled(Chip)`
@@ -47,9 +46,7 @@ export const StyledChip = styled(Chip)`
   }
 ` as typeof Chip;
 
-/* Items are <button>s, which shrink to their text unlike list items. */
+/* Long questions wrap, rather than widening the menu. */
 export const StyledMenuItem = styled(MenuItem)`
-  text-align: left;
   white-space: normal;
-  width: 100%;
 ` as typeof MenuItem;

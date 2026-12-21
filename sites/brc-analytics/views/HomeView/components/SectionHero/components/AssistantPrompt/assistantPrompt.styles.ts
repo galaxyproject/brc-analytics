@@ -1,3 +1,4 @@
+import { ExampleQueries } from "@brc/components/ExampleQueries/exampleQueries";
 import { MOBILE_COLUMN_MAX_WIDTH } from "@brc/views/HomeView/components/SectionHero/constants";
 import { PALETTE } from "@databiosphere/findable-ui/lib/styles/common/constants/palette";
 import { SHADOWS } from "@databiosphere/findable-ui/lib/styles/common/constants/shadows";
@@ -13,6 +14,11 @@ export const StyledAssistantPrompt = styled.div`
   ${bpDownSm} {
     max-width: ${MOBILE_COLUMN_MAX_WIDTH}px;
   }
+`;
+
+// Centred under the prompt, which the hero centres.
+export const StyledExampleQueries = styled(ExampleQueries)`
+  justify-content: center;
 `;
 
 export const StyledForm = styled.form`

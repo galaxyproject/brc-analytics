@@ -656,6 +656,7 @@ export const useAssistantChat = ({
     state: {
       error,
       handoffUrl,
+      isRestoreFailed,
       isRestoring,
       lastSave,
       loading,

@@ -75,6 +75,11 @@ export interface UseAssistantChatReturn {
 export interface UseAssistantChatState {
   error: string | null;
   handoffUrl: string | null;
+  /**
+   * The last restore failed and can be retried, so later turns would still go
+   * to the session that failed to load.
+   */
+  isRestoreFailed: boolean;
   /** A conversation is being restored, or a saved one opened. */
   isRestoring: boolean;
   lastSave: LastSave | null;
