@@ -1,9 +1,11 @@
 import { GENE_SEARCH_LIMIT_RANK } from "@repo/shared/services/genes/constants";
 import {
+  type GeneCoverage,
   type GeneSearchLimit,
   type GeneSearchMatch,
 } from "@repo/shared/services/genes/types";
-import { LIMIT_RANK_LABEL, MATCH_TYPE_NAMES } from "./constants";
+import { getLimitOptions } from "./components/GeneSearchLimit/utils";
+import { LIMIT_RANK_LABEL, MATCH_TYPE_NAMES, SEARCH_TERMS } from "./constants";
 
 /**
  * What a search result matched on, as the results list says it.
@@ -94,4 +96,25 @@ export function describeTotals(
   const assemblies = formatCount(assemblyCount, "assembly", "assemblies");
   const where = limit ? `${assemblies} of ${limit.name}` : assemblies;
   return `${genes} in ${where}.`;
+}
+
+/**
+ * What the gene data has in a genus or species picked with nothing typed.
+ * @param coverage - The gene data's coverage.
+ * @param limit - The genus or species picked.
+ * @param limit.name - Its name.
+ * @param limit.rank - Genus or species.
+ * @returns E.g. "2 species · 2 assemblies · 12,449 genes in Plasmodium. Search
+ * by gene ID, symbol, accession or protein name term, such as catalase.", or,
+ * for one the gene data doesn't cover, that it has no genes there.
+ */
+export function describeLimitCoverage(
+  coverage: GeneCoverage,
+  { name, rank }: GeneSearchLimit
+): string {
+  const option = getLimitOptions(coverage).find(
+    (o) => o.name === name && o.rank === rank
+  );
+  if (!option) return `The gene data has no genes in ${name}.`;
+  return `${option.counts} in ${name}. Search by ${SEARCH_TERMS}, such as catalase.`;
 }

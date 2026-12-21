@@ -5,16 +5,22 @@ import { useQuery } from "@tanstack/react-query";
 /**
  * Fetch what the gene data covers: its assemblies, species, genera and genes.
  * @param enabled - Whether to fetch; false while the page isn't shown.
- * @returns The coverage; or null while it loads or when the API can't be
- * reached, since the genes page then shows no counts and offers no limits.
+ * @returns The coverage; or null until it has loaded.
+ * @throws The failed request's error, to the page's error boundary, since the
+ * genes page has nothing that works without the API.
  */
 export function useGeneCoverage(enabled: boolean): GeneCoverage | null {
-  const { data } = useQuery({
+  const { data, error } = useQuery({
     enabled,
     queryFn: ({ signal }) => apiClient.getGeneCoverage(signal),
     queryKey: ["gene-coverage"],
     // The gene data only changes at a deploy, so coverage isn't refetched.
     staleTime: Infinity,
   });
+  // Thrown here, not with throwOnError, which stops React Query requesting the
+  // failed query again when the page next opens until React Query's
+  // QueryErrorResetBoundary is reset, which findable-ui's error boundary
+  // never does.
+  if (error) throw error;
   return data ?? null;
 }
