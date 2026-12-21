@@ -5,8 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 /**
  * Fetch what the gene data covers: its assemblies, species, genera and genes.
  * @param enabled - Whether to fetch; false while the page isn't shown.
- * @returns The coverage; or null while it loads or when the API can't be
- * reached, since the genes page then shows no counts and offers no limits.
+ * @returns The coverage; or null until it has loaded. A failed request throws to
+ * the page's error boundary, since the genes page has nothing that works
+ * without the API.
  */
 export function useGeneCoverage(enabled: boolean): GeneCoverage | null {
   const { data } = useQuery({
@@ -15,6 +16,7 @@ export function useGeneCoverage(enabled: boolean): GeneCoverage | null {
     queryKey: ["gene-coverage"],
     // The gene data only changes at a deploy, so coverage isn't refetched.
     staleTime: Infinity,
+    throwOnError: true,
   });
   return data ?? null;
 }

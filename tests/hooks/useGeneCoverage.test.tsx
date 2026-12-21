@@ -1,8 +1,9 @@
 import { useGeneCoverage } from "@repo/shared/hooks/useGeneCoverage";
 import { type GeneCoverage } from "@repo/shared/services/genes/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
-import { type JSX, type ReactNode } from "react";
+import "@testing-library/jest-dom";
+import { renderHook, screen, waitFor } from "@testing-library/react";
+import { Component, type JSX, type ReactNode } from "react";
 
 // The API client is built with ky.create; its get is this stub.
 const mockGet = jest.fn();
@@ -30,7 +31,23 @@ const COVERAGE: GeneCoverage = {
 };
 
 /**
- * Render useGeneCoverage with a query client that doesn't retry.
+ * Shows an error thrown below it, as the site's error boundary catches one.
+ */
+class Boundary extends Component<{ children: ReactNode }, { error: string }> {
+  state = { error: "" };
+
+  static getDerivedStateFromError(error: Error): { error: string } {
+    return { error: error.message };
+  }
+
+  render(): ReactNode {
+    return this.state.error || this.props.children;
+  }
+}
+
+/**
+ * Render useGeneCoverage with a query client that doesn't retry, inside an
+ * error boundary.
  * @param enabled - Whether the hook fetches.
  * @returns The hook's result.
  */
@@ -41,12 +58,15 @@ function renderUseGeneCoverage(enabled = true): {
     defaultOptions: { queries: { retry: false } },
   });
   const wrapper = ({ children }: { children: ReactNode }): JSX.Element => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <Boundary>{children}</Boundary>
+    </QueryClientProvider>
   );
   return renderHook(() => useGeneCoverage(enabled), { wrapper }).result;
 }
 
 beforeEach(() => mockGet.mockReset());
+afterEach(() => jest.restoreAllMocks());
 
 describe("useGeneCoverage", () => {
   it("asks for the gene data's coverage, and returns it", async () => {
@@ -64,12 +84,18 @@ describe("useGeneCoverage", () => {
     expect(mockGet).not.toHaveBeenCalled();
   });
 
-  it("is null when the request fails", async () => {
+  it("is null until the coverage loads", () => {
+    mockGet.mockReturnValue({ json: () => new Promise(() => undefined) });
+    expect(renderUseGeneCoverage().current).toBeNull();
+  });
+
+  it("throws to the error boundary when the request fails", async () => {
+    // React logs the error the boundary catches.
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
     mockGet.mockReturnValue({
       json: () => Promise.reject(new TypeError("Failed to fetch")),
     });
-    const result = renderUseGeneCoverage();
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
-    expect(result.current).toBeNull();
+    renderUseGeneCoverage();
+    expect(await screen.findByText("Failed to fetch")).toBeInTheDocument();
   });
 });

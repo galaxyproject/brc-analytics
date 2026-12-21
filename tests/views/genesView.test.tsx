@@ -9,6 +9,7 @@ import {
 import { STARTER_GENES } from "@brc/views/GenesView/constants";
 import { GenesView } from "@brc/views/GenesView/genesView";
 import { describeMatch } from "@brc/views/GenesView/utils";
+import { LOADING_CLASS_NAME } from "@databiosphere/findable-ui/lib/components/Loading/constants";
 import { setConfig } from "@databiosphere/findable-ui/lib/config/config";
 import { ThemeProvider as EmotionThemeProvider } from "@emotion/react";
 import { createTheme, ThemeProvider } from "@mui/material";
@@ -31,16 +32,34 @@ const theme = createTheme();
 const COVERAGE: GeneCoverage = {
   assemblyCount: 4,
   geneCount: 16364,
-  genera: [],
+  genera: [
+    { assemblyCount: 2, geneCount: 12449, name: "Plasmodium", speciesCount: 2 },
+  ],
   genusCount: 2,
   snapshot: { buildId: "test", update: null },
-  species: [],
+  species: [
+    {
+      assemblyCount: 1,
+      geneCount: 5611,
+      genus: "Plasmodium",
+      name: "Plasmodium falciparum",
+    },
+  ],
   speciesCount: 3,
 };
+
+// What the page asks for under a genus or species picked with nothing typed.
+const SEARCH_BY =
+  "Search by gene ID, symbol, accession or protein name term, such as catalase.";
 
 const PLASMODIUM: GeneSearchLimit = {
   name: "Plasmodium",
   rank: GENE_SEARCH_LIMIT_RANK.GENUS,
+};
+
+const FALCIPARUM: GeneSearchLimit = {
+  name: "Plasmodium falciparum",
+  rank: GENE_SEARCH_LIMIT_RANK.SPECIES,
 };
 
 const ORGANISM = {
@@ -75,16 +94,26 @@ const TRAMP: GeneSearchResult = {
 };
 
 /**
+ * The findable-ui spinner shown over the search card, if any.
+ * @returns The spinner's overlay, or null.
+ */
+function spinner(): Element | null {
+  return document.querySelector(`.${LOADING_CLASS_NAME}`);
+}
+
+/**
  * Render the genes page's view.
  * @param search - The search's state.
  * @param query - The search shown.
  * @param limit - The genus or species the search is limited to.
+ * @param coverage - The gene data's coverage; null while it loads.
  * @returns The onSearch and onLimit mocks.
  */
 function renderView(
   search: GeneSearchState,
   query = "",
-  limit: GeneSearchLimit | null = null
+  limit: GeneSearchLimit | null = null,
+  coverage: GeneCoverage | null = COVERAGE
 ): {
   onLimit: jest.Mock;
   onSearch: jest.Mock;
@@ -96,7 +125,7 @@ function renderView(
     <ThemeProvider theme={theme}>
       <EmotionThemeProvider theme={theme}>
         <GenesView
-          coverage={COVERAGE}
+          coverage={coverage}
           limit={limit}
           onLimit={onLimit}
           onSearch={onSearch}
@@ -187,6 +216,57 @@ describe("GenesView", () => {
         .filter((row) => within(row).queryByText(BIONYM_TAG))
         .map((row) => within(row).getAllByRole("link")[0].textContent)
     ).toEqual(["PF3D7_1133400", "PF3D7_1343700", "PF3D7_0709000"]);
+  });
+
+  it.each<[GeneSearchLimit, string]>([
+    [
+      PLASMODIUM,
+      `2 species · 2 assemblies · 12,449 genes in Plasmodium. ${SEARCH_BY}`,
+    ],
+    [
+      FALCIPARUM,
+      `1 assembly · 5,611 genes in Plasmodium falciparum. ${SEARCH_BY}`,
+    ],
+    [
+      { name: "Aspergillus", rank: GENE_SEARCH_LIMIT_RANK.GENUS },
+      "The gene data has no genes in Aspergillus.",
+    ],
+    // A genus's name picked as a species matches nothing.
+    [
+      { name: "Plasmodium", rank: GENE_SEARCH_LIMIT_RANK.SPECIES },
+      "The gene data has no genes in Plasmodium.",
+    ],
+  ])(
+    "says what the gene data has in a genus or species picked with nothing typed, without the starter genes (%p)",
+    (limit, line) => {
+      renderView({ status: "idle" }, "", limit);
+      expect(screen.getByRole("status")).toHaveTextContent(line);
+      expect(screen.queryByText(BIONYM_INTRO)).not.toBeInTheDocument();
+    }
+  );
+
+  it("shows a spinner, and no starter genes, for a pick until the coverage loads", () => {
+    renderView({ status: "idle" }, "", PLASMODIUM, null);
+    expect(spinner()).toBeInTheDocument();
+    expect(screen.queryByText(BIONYM_INTRO)).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it.each<
+    [string, GeneSearchState, GeneSearchLimit | null, GeneCoverage | null]
+  >([
+    ["nothing picked, coverage loading", { status: "idle" }, null, null],
+    ["a pick, coverage loaded", { status: "idle" }, PLASMODIUM, COVERAGE],
+    ["a search, coverage loading", { status: "loading" }, PLASMODIUM, null],
+  ])("shows no spinner with %s", (_, search, limit, coverage) => {
+    renderView(search, search.status === "idle" ? "" : "ama", limit, coverage);
+    expect(spinner()).toBeNull();
+  });
+
+  it("shows a search's results, not the pick's counts, once searched", () => {
+    renderView(found([AMA1]), "ama", PLASMODIUM);
+    expect(screen.queryByText(SEARCH_BY, { exact: false })).toBeNull();
+    expect(screen.getAllByRole("row")).toHaveLength(2);
   });
 
   it("shows the search's limit as a tag that removes it", () => {

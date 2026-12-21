@@ -1,3 +1,4 @@
+import { Message } from "@brc/views/GenesView/components/Message/message";
 import { GENE_TABLE_GRID_TEMPLATE_COLUMNS } from "@brc/views/GenesView/constants";
 import { describeMatch, describeTotals } from "@brc/views/GenesView/utils";
 import { GridTable } from "@databiosphere/findable-ui/lib/components/Table/table.styles";
@@ -19,7 +20,6 @@ import {
 import { geneLabel, geneSymbol } from "@repo/shared/services/genes/label";
 import Link from "next/link";
 import { type JSX } from "react";
-import { Message } from "./components/Message/message";
 import { StyledGridPaper } from "./geneSearchResults.styles";
 import { type GeneSearchResultsProps } from "./types";
 

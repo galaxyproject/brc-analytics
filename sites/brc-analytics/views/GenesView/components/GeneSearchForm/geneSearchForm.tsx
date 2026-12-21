@@ -1,4 +1,5 @@
 import { GeneSearchLimit } from "@brc/views/GenesView/components/GeneSearchLimit/geneSearchLimit";
+import { SEARCH_TERMS } from "@brc/views/GenesView/constants";
 import { describeLimit } from "@brc/views/GenesView/utils";
 import { INPUT_LABEL_PROPS } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterRange/constants";
 import { FilterTag } from "@databiosphere/findable-ui/lib/components/Filter/components/FilterTag/filterTag";
@@ -60,7 +61,7 @@ export const GeneSearchForm = ({
             id={inputId}
             inputProps={{ maxLength: GENE_SEARCH_MAX_LENGTH }}
             onChange={(event): void => setValue(event.target.value)}
-            placeholder="A gene ID, symbol, accession or product word, e.g. AMA1"
+            placeholder={`A ${SEARCH_TERMS}, e.g. AMA1`}
             size={INPUT_BASE_PROPS.SIZE.SMALL}
             type={INPUT_BASE_PROPS.TYPE.TEXT}
             value={value}

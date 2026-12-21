@@ -81,6 +81,10 @@ export const MATCH_TYPE_NAMES: Record<string, string> = {
   transcript_id: "transcript ID",
 };
 
+// What gene search matches, as the search box and the line under a genus or
+// species picked with nothing typed say it.
+export const SEARCH_TERMS = "gene ID, symbol, accession or protein name term";
+
 // A search limit's rank, as the limit box's group headers and the limit's tag
 // name it.
 export const LIMIT_RANK_LABEL: Record<GeneSearchLimitRank, string> = {
