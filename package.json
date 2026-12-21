@@ -80,7 +80,7 @@
     "ky": "^1.14.3",
     "next": "^16.4.5",
     "next-mdx-remote": "^6",
-    "papaparse": "^5.5.3",
+    "papaparse": "^5.7.1",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "react-gtm-module": "^2",
