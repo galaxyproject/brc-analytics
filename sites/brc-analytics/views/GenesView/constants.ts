@@ -74,16 +74,21 @@ export const STARTER_GENES: StarterGene[] = [
   },
 ];
 
-// How a search result names the kinds of term it matched on whose type, with
-// underscores as spaces, doesn't read right (e.g. "locus tag" does).
-export const MATCH_TYPE_NAMES: Record<string, string> = {
+// How a search result names what it matched on when no column shows it, by
+// the gene API's match type.
+export const OTHER_MATCH_LABEL: Record<string, string> = {
   ncbi_gene_id: "NCBI Gene ID",
-  transcript_id: "transcript ID",
+  old_locus_tag: "Previous gene ID",
+  protein_accession: "Protein accession",
+  // A protein name that isn't the gene's: a protein piece's.
+  protein_product: "Protein piece",
+  transcript_id: "Transcript ID",
+  transcript_product: "Transcript name",
 };
 
 // What gene search matches, each with an example, shown under the search box.
 export const SEARCH_HELP =
-  "Search by gene ID (PF3D7_1133400), old gene ID (PF3D7_0105400.1), NCBI Gene ID (810891), symbol (AMA1), accession (XP_001348015.1) or protein name term (apical).";
+  "Search by gene ID (PF3D7_1133400), previous gene ID (PF3D7_0105400.1), NCBI Gene ID (810891), symbol (AMA1), accession (XP_001348015.1) or protein name term (apical).";
 
 // A search limit's rank, as the limit box's group headers and the limit's tag
 // name it.
@@ -92,8 +97,7 @@ export const LIMIT_RANK_LABEL: Record<GeneSearchLimitRank, string> = {
   [GENE_SEARCH_LIMIT_RANK.SPECIES]: "Species",
 };
 
-// The columns of the starter genes and search results tables: gene ID, symbol,
-// organism, and about or match. On a phone they keep these minimum widths, and
-// the table scrolls sideways.
+// The starter genes table's columns: gene ID, symbol, organism and about. On a
+// phone they keep these minimum widths, and the table scrolls sideways.
 export const GENE_TABLE_GRID_TEMPLATE_COLUMNS =
   "minmax(140px, auto) minmax(80px, auto) minmax(180px, auto) minmax(260px, 1fr)";

@@ -171,6 +171,11 @@ ORDER BY list_position({list(_ALIAS_TYPE_ORDER)}, type) NULLS LAST, type, value
 """
 
 
+# The search's result order; gene_uid last, so it is total.
+_SEARCH_ORDER = """tier, term_length, turn, is_ref DESC, assembly_accession,
+         coalesce(locus_tag, name), gene_uid"""
+
+
 def _search_sql(word_count: int, by_assemblies: bool) -> str:
     """The search for a query of word_count words (see _search_params).
 
@@ -183,7 +188,8 @@ def _search_sql(word_count: int, by_assemblies: bool) -> str:
     puts product words after these); then a shorter matched term. Equal
     matches take turns between assemblies, reference assemblies first, and
     within an assembly go by locus tag (else name). Each row also carries the
-    number of genes and of assemblies matched before the limit.
+    number of genes and of assemblies matched before the limit, and the
+    gene's latest protein names, most common first, then by code point.
     """
     assemblies = (
         " AND assembly_accession IN (SELECT unnest(?::VARCHAR[]))"
@@ -219,6 +225,34 @@ matched AS (
     FROM best b
     JOIN gene g ON g.gene_uid = b.gene_uid AND g.latest
     JOIN assembly a ON a.accession = g.assembly_accession
+),
+page AS (
+    SELECT *,
+           count(*) OVER () AS total,
+           count(DISTINCT assembly_accession) OVER () AS assembly_count
+    FROM matched
+    ORDER BY {_SEARCH_ORDER}
+    LIMIT ?
+),
+protein AS (
+    SELECT gene_uid, protein_product
+    FROM (
+        SELECT gene_uid, protein_product, latest FROM transcript
+        UNION ALL
+        SELECT gene_uid, protein_product, latest FROM coding_sequence
+    )
+    WHERE latest AND protein_product IS NOT NULL
+      AND gene_uid IN (SELECT gene_uid FROM page)
+),
+protein_names AS (
+    SELECT gene_uid,
+           list(protein_product ORDER BY n DESC, protein_product) AS names
+    FROM (
+        SELECT gene_uid, protein_product, count(*) AS n
+        FROM protein
+        GROUP BY gene_uid, protein_product
+    )
+    GROUP BY gene_uid
 )
 SELECT struct_pack(type, value := display) AS matched_on,
        gene_uid, locus_tag, name, symbol, assembly_accession,
@@ -227,12 +261,11 @@ SELECT struct_pack(type, value := display) AS matched_on,
            species_taxonomy_id := species_taxonomy_id,
            taxonomy_id := taxonomy_id
        ) AS organism,
-       count(*) OVER () AS total,
-       count(DISTINCT assembly_accession) OVER () AS assembly_count
-FROM matched
-ORDER BY tier, term_length, turn, is_ref DESC, assembly_accession,
-         coalesce(locus_tag, name), gene_uid
-LIMIT ?
+       coalesce(p.names, []::VARCHAR[]) AS protein_names,
+       total, assembly_count
+FROM page
+LEFT JOIN protein_names p USING (gene_uid)
+ORDER BY {_SEARCH_ORDER}
 """
 
 

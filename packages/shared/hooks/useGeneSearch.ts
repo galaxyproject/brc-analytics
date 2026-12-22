@@ -22,6 +22,8 @@ export type GeneSearchState =
       status: "found";
       total: number;
       truncated: boolean;
+      // The words searched, as the API normalized them, space-separated.
+      searched: string;
     };
 
 /**
@@ -59,8 +61,15 @@ export function useGeneSearch(
   if (q === "") return { status: "idle" };
   if (!enabled) return { status: "invalid" };
   if (data) {
-    const { assemblyCount, results, total, truncated } = data;
-    return { assemblyCount, results, status: "found", total, truncated };
+    const { assemblyCount, query, results, total, truncated } = data;
+    return {
+      assemblyCount,
+      results,
+      searched: query,
+      status: "found",
+      total,
+      truncated,
+    };
   }
   // A retry of a failed search is loading until it answers: refetching a
   // query with no data puts it back to pending, so isError is false.

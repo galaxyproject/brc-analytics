@@ -35,7 +35,7 @@ function found(truncated = false): { json: () => Promise<unknown> } {
     json: () =>
       Promise.resolve({
         assemblyCount: 2,
-        query: "ama",
+        query: "apical membrane",
         results: [RESULT],
         snapshot: {},
         total: 264,
@@ -93,13 +93,14 @@ describe("useGeneSearch", () => {
     expect(mockGet).not.toHaveBeenCalled();
   });
 
-  it("asks for up to 50 genes, and returns them", async () => {
+  it("asks for up to 50 genes, and returns them with the words the API searched", async () => {
     mockGet.mockReturnValue(found(true));
-    const result = renderUseGeneSearch("ama");
+    const result = renderUseGeneSearch("Apical, membrane of");
     await waitFor(() =>
       expect(result.current).toEqual({
         assemblyCount: 2,
         results: [RESULT],
+        searched: "apical membrane",
         status: "found",
         total: 264,
         truncated: true,
@@ -107,7 +108,9 @@ describe("useGeneSearch", () => {
     );
     expect(mockGet).toHaveBeenCalledWith(
       "genes/search",
-      expect.objectContaining({ searchParams: { limit: 50, q: "ama" } })
+      expect.objectContaining({
+        searchParams: { limit: 50, q: "Apical, membrane of" },
+      })
     );
   });
 
