@@ -22,7 +22,7 @@ const mockConfig = buildConfig();
  */
 function buildConfig(): AppSiteConfig {
   return {
-    layout: { header: { navigation: headerNavigation(true) } },
+    layout: { header: { navigation: headerNavigation() } },
   } as AppSiteConfig;
 }
 
@@ -77,7 +77,7 @@ describe("getAppConfig", () => {
     const genesLinks = headerLinks(appConfig).filter(
       ({ url }) => url === ROUTES.GENES
     );
-    // Genes appears in the primary links and in the "More" menu.
+    // Genes appears in the "Data" menu and in its copy inside "More".
     expect(genesLinks).toHaveLength(2);
   });
 
