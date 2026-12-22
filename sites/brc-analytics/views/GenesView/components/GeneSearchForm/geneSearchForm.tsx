@@ -21,8 +21,9 @@ import { type GeneSearchFormProps } from "./types";
 /**
  * A text box that searches genes when submitted, beside a box that limits the
  * search to a genus or species; beneath them, what search matches, and the
- * genus or species chosen as a tag that removes it. A new query (as on going Back) resets what the text box shows;
- * the form stays mounted, so the box or button that submitted keeps focus.
+ * genus or species chosen as a tag that removes it. A new query (as on going
+ * Back) resets what the text box shows; the form stays mounted, so the box or
+ * button that submitted keeps focus.
  * @param props - Component props.
  * @param props.coverage - The gene data's coverage, for the limit box.
  * @param props.limit - The genus or species the search is limited to.

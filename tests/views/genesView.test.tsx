@@ -230,7 +230,7 @@ describe("GenesView", () => {
     "says what the gene data has in a genus or species picked with nothing typed, without the starter genes (%p)",
     (limit, line) => {
       renderView({ status: "idle" }, "", limit);
-      expect(screen.getByRole("status")).toHaveTextContent(line);
+      expect(screen.getByRole("status").textContent).toBe(line);
       expect(screen.queryByText(BIONYM_INTRO)).not.toBeInTheDocument();
     }
   );
