@@ -25,8 +25,8 @@ import type { MessagesProps } from "./types";
  * screen readers, since the sender is otherwise told apart only by styling.
  * @param props - Component props.
  * @param props.introText - Welcome text shown before any messages.
- * @param props.isEmpty - Whether the conversation has no messages and isn't
- * being restored, so the welcome text shows.
+ * @param props.isEmpty - Whether the conversation has no messages, isn't
+ * being restored, and nothing is about to load, so the welcome text shows.
  * @param props.isRestoring - Whether a conversation is being restored or opened.
  * @param props.loading - Whether a reply to the last message is in flight.
  * @param props.logRef - Ref to the list, so focus can be moved to it.

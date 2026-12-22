@@ -1,6 +1,7 @@
 import { apiClient } from "@repo/shared/services/api-client/api-client";
 import { assistantAPIClient } from "@repo/shared/services/assistant-api-client";
 import { useAssistantChat } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/hook";
+import type { UseAssistantChatState } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 
 jest.mock("@repo/shared/services/assistant-api-client", () => ({
@@ -69,6 +70,16 @@ function httpError(status: number): Error & { response: { status: number } } {
   return Object.assign(new Error(`${status}`), { response: { status } });
 }
 
+/**
+ * Whether the conversation would show as empty: the welcome text and the
+ * empty-conversation content.
+ * @param state - The hook's state in one render.
+ * @returns True if that render shows the empty state.
+ */
+function isShownEmpty(state: UseAssistantChatState): boolean {
+  return !state.isPending && !state.isRestoring && state.messages.length === 0;
+}
+
 describe("useAssistantChat restore", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -77,6 +88,43 @@ describe("useAssistantChat restore", () => {
     localStorage.clear();
     mockQuery = {};
     mockIsReady = true;
+  });
+
+  test("a visit with nothing to load is pending until the router settles, then empty", () => {
+    // The page is a static export: until the router settles nothing has looked
+    // for a conversation to load, so it can't yet say the conversation is empty.
+    mockIsReady = false;
+    const { rerender, result } = renderHook(() =>
+      useAssistantChat({ sessionKey: SESSION_KEY })
+    );
+    expect(result.current.state.isPending).toBe(true);
+
+    mockIsReady = true;
+    rerender();
+
+    expect(result.current.state.isPending).toBe(false);
+    expect(result.current.state.isRestoring).toBe(false);
+    expect(result.current.state.messages).toEqual([]);
+  });
+
+  test("a stored session never shows as an empty conversation on the way in", async () => {
+    mockIsReady = false;
+    localStorage.setItem(SESSION_KEY, STORED_ID);
+    mockClient.assistantRestore.mockResolvedValue(
+      restoredConversation(STORED_ID, "stored reply")
+    );
+    const renders: UseAssistantChatState[] = [];
+    const { rerender, result } = renderHook(() => {
+      const chat = useAssistantChat({ sessionKey: SESSION_KEY });
+      renders.push(chat.state);
+      return chat;
+    });
+
+    mockIsReady = true;
+    rerender();
+
+    await waitFor(() => expect(result.current.state.messages).toHaveLength(2));
+    expect(renders.filter(isShownEmpty)).toEqual([]);
   });
 
   test("a 404 on a stored session clears the pointer without alarming the user", async () => {

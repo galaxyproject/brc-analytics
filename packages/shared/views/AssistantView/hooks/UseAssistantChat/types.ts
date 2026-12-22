@@ -76,6 +76,11 @@ export interface UseAssistantChatState {
   error: string | null;
   handoffUrl: string | null;
   /**
+   * The page hasn't yet read the URL and stored session, so it can't tell
+   * whether a conversation will load.
+   */
+  isPending: boolean;
+  /**
    * The last restore failed and can be retried, so later turns would still go
    * to the session that failed to load.
    */

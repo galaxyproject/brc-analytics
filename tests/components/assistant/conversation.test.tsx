@@ -116,6 +116,15 @@ describe("Conversation empty-conversation slot", () => {
     ).not.toBeInTheDocument();
   });
 
+  test("is hidden, with the welcome text, until the page knows nothing is about to load", () => {
+    renderConversation({ isPending: true });
+
+    expect(
+      screen.queryByRole("button", { name: SLOT_LABEL })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Welcome")).not.toBeInTheDocument();
+  });
+
   test("is hidden after a failed restore, when a send would continue the session that failed", () => {
     renderConversation({
       error: "Couldn't load that conversation.",
