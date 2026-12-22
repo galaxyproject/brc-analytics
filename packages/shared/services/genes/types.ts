@@ -133,6 +133,12 @@ export interface GeneSearchMatch {
   value: string;
 }
 
+// The protein names a gene page shows, and how many more the gene has.
+export interface ShownProteinNames {
+  more: number;
+  shown: string[];
+}
+
 export interface GeneSearchResult {
   assemblyAccession: string;
   geneUid: string;
@@ -141,6 +147,8 @@ export interface GeneSearchResult {
   name: string | null;
   organism: GeneOrganism;
   pageUrl: string;
+  // The gene's protein names, most common first.
+  proteinNames: string[];
   symbol: string | null;
 }
 

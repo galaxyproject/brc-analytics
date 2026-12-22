@@ -7,6 +7,9 @@ export const SOURCE_KIND = {
 // What the gene pages show for an empty value.
 export const EMPTY_VALUE = "—";
 
+// How many of a gene's protein names the gene pages show before "and N more".
+export const PROTEIN_NAMES_SHOWN = 3;
+
 // The most genes a search returns, and the gene API's limit.
 export const GENE_SEARCH_LIMIT = 50;
 

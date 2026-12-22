@@ -487,14 +487,36 @@ describe("GeneDetailView's protein name", () => {
       "apical membrane antigen 1",
     ],
     [
-      "two proteins with different names",
+      "two proteins with different names, in code-point order",
       {
+        transcripts: [
+          { ...TRANSCRIPT, gff3RowId: "rna-2", proteinProduct: "other" },
+          TRANSCRIPT,
+        ],
+      },
+      "apical membrane antigen 1 · other",
+    ],
+    [
+      "proteins with different names, the one given most often first",
+      {
+        codingSequences: [{ ...CODING_SEQUENCE, proteinProduct: "other" }],
         transcripts: [
           TRANSCRIPT,
           { ...TRANSCRIPT, gff3RowId: "rna-2", proteinProduct: "other" },
         ],
       },
-      undefined,
+      "other · apical membrane antigen 1",
+    ],
+    [
+      "five proteins with different names, the first 3",
+      {
+        transcripts: ["p1", "p2", "p3", "p4", "p5"].map((proteinProduct) => ({
+          ...TRANSCRIPT,
+          gff3RowId: `rna-${proteinProduct}`,
+          proteinProduct,
+        })),
+      },
+      "p1 · p2 · p3 and 2 more",
     ],
     ["no protein", { transcripts: [] }, undefined],
   ])("is under the title, for a gene with %s", (_, gene, expected) => {

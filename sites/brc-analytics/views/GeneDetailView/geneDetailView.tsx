@@ -24,13 +24,14 @@ import {
 } from "./geneDetailView.styles";
 import { type GeneDetailViewProps, type GeneStatusViewProps } from "./types";
 import {
+  describeProteinNames,
   formatAnnotation,
   formatLocation,
   getGeneTypeName,
   getNcbiGeneId,
   getNcbiGeneUrl,
   getPreviousIds,
-  getProteinName,
+  getProteinNames,
   getUcscPositionUrl,
 } from "./utils";
 
@@ -56,7 +57,7 @@ export const GeneDetailView = ({
             ...GENE_BREADCRUMBS,
             { path: "", text: geneLabel(gene) },
           ]}
-          subTitle={getProteinName(gene)}
+          subTitle={describeProteinNames(getProteinNames(gene))}
           title={geneTitle(gene)}
         />
       </BackPageHeroLayout>

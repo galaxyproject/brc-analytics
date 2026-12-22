@@ -1,4 +1,5 @@
-import { type Gene } from "./types";
+import { PROTEIN_NAMES_SHOWN } from "./constants";
+import { type Gene, type ShownProteinNames } from "./types";
 
 /**
  * What a gene is called: its locus tag, else its name.
@@ -31,4 +32,17 @@ export function geneTitle(
 ): string {
   const symbol = geneSymbol(gene);
   return symbol ? `${geneLabel(gene)} (${symbol})` : geneLabel(gene);
+}
+
+/**
+ * The first PROTEIN_NAMES_SHOWN of a gene's protein names, and how many more
+ * it has.
+ * @param names - The names, in the order to show them.
+ * @returns The names shown, and the count of the rest.
+ */
+export function shownProteinNames(names: string[]): ShownProteinNames {
+  return {
+    more: Math.max(names.length - PROTEIN_NAMES_SHOWN, 0),
+    shown: names.slice(0, PROTEIN_NAMES_SHOWN),
+  };
 }

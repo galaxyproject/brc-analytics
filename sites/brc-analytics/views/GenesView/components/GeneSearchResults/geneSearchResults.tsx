@@ -1,31 +1,21 @@
 import { Message } from "@brc/views/GenesView/components/Message/message";
-import { GENE_TABLE_GRID_TEMPLATE_COLUMNS } from "@brc/views/GenesView/constants";
-import { describeMatch, describeTotals } from "@brc/views/GenesView/utils";
-import { GridTable } from "@databiosphere/findable-ui/lib/components/Table/table.styles";
+import { describeTotals } from "@brc/views/GenesView/utils";
+import { Stack } from "@mui/material";
 import {
-  Stack,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-} from "@mui/material";
-import { ROUTES } from "@repo/shared/routes/constants";
-import {
-  EMPTY_VALUE,
   GENE_SEARCH_LIMIT,
   GENE_SEARCH_MAX_LENGTH,
   GENE_SEARCH_MAX_WORDS,
 } from "@repo/shared/services/genes/constants";
-import { geneLabel, geneSymbol } from "@repo/shared/services/genes/label";
-import Link from "next/link";
 import { type JSX } from "react";
+import { GeneResultsTable } from "./components/GeneResultsTable/geneResultsTable";
 import { StyledGridPaper } from "./geneSearchResults.styles";
 import { type GeneSearchResultsProps } from "./types";
 
 /**
- * A gene search's results, each with what it matched on, after how many
- * genes in how many assemblies matched; or why there are none.
+ * A gene search's results, after how many genes in how many assemblies
+ * matched; or why there are none. Each result shows the gene's ID, symbol,
+ * protein name and organism, with the searched words marked, and beneath the
+ * ID what else it matched on when no column shows it.
  * @param props - Component props.
  * @param props.limit - The genus or species the search is limited to.
  * @param props.query - The search, as typed.
@@ -54,7 +44,7 @@ export const GeneSearchResults = ({
         </Message>
       );
   }
-  const { assemblyCount, results, total, truncated } = search;
+  const { assemblyCount, results, searched, total, truncated } = search;
   if (results.length === 0)
     return (
       <Message>
@@ -70,32 +60,7 @@ export const GeneSearchResults = ({
           ` Showing the first ${GENE_SEARCH_LIMIT}; refine your search${limit ? "" : ", or limit it to a genus or species"}.`}
       </Message>
       <StyledGridPaper>
-        <TableContainer>
-          <GridTable gridTemplateColumns={GENE_TABLE_GRID_TEMPLATE_COLUMNS}>
-            <TableHead>
-              <TableRow>
-                <TableCell>Gene ID</TableCell>
-                <TableCell>Symbol</TableCell>
-                <TableCell>Organism</TableCell>
-                <TableCell>Match</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {results.map((result) => (
-                <TableRow key={result.geneUid}>
-                  <TableCell>
-                    <Link href={`${ROUTES.GENE_DETAIL}?uid=${result.geneUid}`}>
-                      {geneLabel(result)}
-                    </Link>
-                  </TableCell>
-                  <TableCell>{geneSymbol(result) ?? EMPTY_VALUE}</TableCell>
-                  <TableCell>{result.organism.name}</TableCell>
-                  <TableCell>{describeMatch(result.matchedOn)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </GridTable>
-        </TableContainer>
+        <GeneResultsTable results={results} searched={searched} />
       </StyledGridPaper>
     </Stack>
   );

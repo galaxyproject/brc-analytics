@@ -1,3 +1,4 @@
+import { shownProteinNames } from "@repo/shared/services/genes/label";
 import {
   type Gene,
   type GeneAlias,
@@ -113,20 +114,40 @@ export function getPreviousIds(aliases: GeneAlias[]): string[] {
 }
 
 /**
- * The name of a gene's protein.
+ * The names of a gene's proteins, as gene search lists them: most often given
+ * by its transcripts and coding sequences first, then in code-point order.
  * @param gene - The gene's transcripts and coding sequences.
- * @returns E.g. "apical membrane antigen 1"; undefined when the gene has no
- * named protein, or has proteins with different names.
+ * @returns E.g. ["ORF1a polyprotein", "ORF1ab polyprotein"]; empty when the
+ * gene has no named protein.
  */
-export function getProteinName(
+export function getProteinNames(
   gene: Pick<Gene, "codingSequences" | "transcripts">
-): string | undefined {
-  const names = new Set(
-    [...gene.transcripts, ...gene.codingSequences]
-      .map(({ proteinProduct }) => proteinProduct)
-      .filter((name) => name !== null)
-  );
-  return names.size === 1 ? [...names][0] : undefined;
+): string[] {
+  const counts = new Map<string, number>();
+  for (const { proteinProduct } of [
+    ...gene.transcripts,
+    ...gene.codingSequences,
+  ]) {
+    if (proteinProduct !== null)
+      counts.set(proteinProduct, (counts.get(proteinProduct) ?? 0) + 1);
+  }
+  // The gene API's order: most common first, then by code point, as DuckDB
+  // compares strings.
+  return [...counts]
+    .sort(([a, aCount], [b, bCount]) => bCount - aCount || (a < b ? -1 : 1))
+    .map(([name]) => name);
+}
+
+/**
+ * A gene's protein names, as its page's title shows them.
+ * @param names - The names, most common first.
+ * @returns E.g. "a · b · c and 2 more"; undefined for none.
+ */
+export function describeProteinNames(names: string[]): string | undefined {
+  if (names.length === 0) return undefined;
+  const { more, shown } = shownProteinNames(names);
+  const list = shown.join(" · ");
+  return more ? `${list} and ${more} more` : list;
 }
 
 /**

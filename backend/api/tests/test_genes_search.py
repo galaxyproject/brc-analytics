@@ -46,6 +46,7 @@ def test_a_symbol_prefix_finds_the_gene(gene_client, gene_service):
                     "taxonomyId": "36329",
                 },
                 "pageUrl": f"https://brc-analytics.org/data/genes/detail?uid={AMA1}",
+                "proteinNames": ["apical membrane antigen 1"],
             }
         ],
         "truncated": False,
@@ -104,6 +105,68 @@ def test_a_transcript_product_word(gene_client):
     # RNA helicase").
     assert matches(search(gene_client, "dna")) == [
         ("PF3D7_0103600", "transcript_product", "ATP-dependent DNA/RNA helicase PSH1")
+    ]
+
+
+def protein_names(body):
+    """Each result's locus tag and protein names."""
+    return [(r["locusTag"], r["proteinNames"]) for r in body["results"]]
+
+
+@pytest.mark.parametrize(
+    "q, names",
+    [
+        # The protein name matched.
+        ("antigen", ["apical membrane antigen 1"]),
+        # A symbol: the gene's protein name.
+        ("ama1", ["apical membrane antigen 1"]),
+        # APR1's transcript name ("putative apical polar ring protein APR1"):
+        # its protein's name, not the transcript's.
+        ("polar", ["uncharacterized protein"]),
+        # ORF1ab's two protein names, one coding sequence each, alphabetically;
+        # whether matched on one of them or on a piece of one.
+        ("orf1ab", ["ORF1a polyprotein", "ORF1ab polyprotein"]),
+        ("polymerase", ["ORF1a polyprotein", "ORF1ab polyprotein"]),
+        # A tRNA and a snoRNA: no protein.
+        ("PF3D7_0203500", []),
+        ("ncrna", []),
+    ],
+)
+def test_each_result_has_its_genes_protein_names(gene_client, q, names):
+    [(_, result_names)] = protein_names(search(gene_client, q))
+    assert result_names == names
+
+
+def test_protein_names_are_the_genes_latest_ones_most_common_first(
+    tmp_path, gene_snapshot_path
+):
+    # A second latest ORF1ab polyprotein makes it the most common, though it
+    # sorts after ORF1a polyprotein; two ORF1a polyproteins in an older
+    # annotation set version would put ORF1a first if they counted.
+    sql = """
+        INSERT INTO coding_sequence
+            SELECT * REPLACE ('cds-second' AS gff3_row_id)
+            FROM coding_sequence WHERE protein_product = 'ORF1ab polyprotein';
+        INSERT INTO annotation_set_version
+            SELECT * REPLACE ('older' AS asv_id, 0 AS version, false AS latest)
+            FROM annotation_set_version
+            WHERE assembly_accession = 'GCF_009858895.2';
+        INSERT INTO gene
+            SELECT * REPLACE ('older' AS asv_id, false AS latest)
+            FROM gene WHERE locus_tag = 'GU280_gp01';
+        INSERT INTO coding_sequence
+            SELECT c.* REPLACE ('older' AS asv_id, 'cds-old-' || n AS gff3_row_id,
+                                false AS latest)
+            FROM coding_sequence c, range(2) AS r(n)
+            WHERE protein_product = 'ORF1a polyprotein';
+    """
+    service = altered_snapshot(tmp_path, gene_snapshot_path, sql)
+    try:
+        body = search(make_client(service), "orf1ab")
+    finally:
+        service.close()
+    assert protein_names(body) == [
+        ("GU280_gp01", ["ORF1ab polyprotein", "ORF1a polyprotein"])
     ]
 
 

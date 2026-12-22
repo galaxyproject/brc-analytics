@@ -6,3 +6,9 @@ export interface GeneSearchResultsProps {
   query: string;
   search: Exclude<GeneSearchState, { status: "idle" }>;
 }
+
+// What a result matched on, when no column shows it.
+export interface OtherMatch {
+  label: string;
+  value: string;
+}

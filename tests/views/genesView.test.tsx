@@ -2,19 +2,22 @@ import {
   BETA_NOTICE,
   REQUEST_LABEL,
 } from "@brc/views/GenesView/components/GeneBetaNotice/constants";
+import { getOtherMatch } from "@brc/views/GenesView/components/GeneSearchResults/utils";
 import {
   BIONYM_INTRO,
   BIONYM_TAG,
 } from "@brc/views/GenesView/components/StarterGenes/constants";
 import { STARTER_GENES } from "@brc/views/GenesView/constants";
 import { GenesView } from "@brc/views/GenesView/genesView";
-import { describeMatch } from "@brc/views/GenesView/utils";
 import { LOADING_CLASS_NAME } from "@databiosphere/findable-ui/lib/components/Loading/constants";
 import { setConfig } from "@databiosphere/findable-ui/lib/config/config";
 import { ThemeProvider as EmotionThemeProvider } from "@emotion/react";
 import { createTheme, ThemeProvider } from "@mui/material";
 import { type GeneSearchState } from "@repo/shared/hooks/useGeneSearch";
-import { GENE_SEARCH_LIMIT_RANK } from "@repo/shared/services/genes/constants";
+import {
+  EMPTY_VALUE,
+  GENE_SEARCH_LIMIT_RANK,
+} from "@repo/shared/services/genes/constants";
 import {
   type GeneCoverage,
   type GeneSearchLimit,
@@ -74,6 +77,7 @@ const AMA1: GeneSearchResult = {
   name: "AMA1",
   organism: ORGANISM,
   pageUrl: "",
+  proteinNames: ["apical membrane antigen 1"],
   symbol: "AMA1",
 };
 
@@ -86,6 +90,7 @@ const TRAMP: GeneSearchResult = {
     value: "thrombospondin-related apical membrane protein",
   },
   name: "TRAMP",
+  proteinNames: ["thrombospondin-related apical membrane protein"],
   symbol: null,
 };
 
@@ -141,25 +146,52 @@ function renderView(
  * @param truncated - Whether more genes matched.
  * @param total - Every gene matched.
  * @param assemblyCount - The assemblies they are in.
- * @returns The state.
+ * @returns The state, for "ama".
  */
 function found(
   results: GeneSearchResult[],
   truncated = false,
   total = results.length,
   assemblyCount = 1
-): GeneSearchState {
-  return { assemblyCount, results, status: "found", total, truncated };
+): Extract<GeneSearchState, { status: "found" }> {
+  return {
+    assemblyCount,
+    results,
+    searched: "ama",
+    status: "found",
+    total,
+    truncated,
+  };
+}
+
+/**
+ * The text each cell of a results row marks.
+ * @param row - The row.
+ * @returns Each cell's marked text, in column order.
+ */
+function marks(row: HTMLElement): string[][] {
+  return within(row)
+    .getAllByRole("cell")
+    .map((cell) =>
+      Array.from(cell.querySelectorAll("mark"), (mark) => mark.textContent)
+    );
 }
 
 // jsdom has no ResizeObserver; the limit's filter tag observes its label's
-// width with one, to show a tooltip when it is cut off.
+// width with one, to show a tooltip when it is cut off. Nor CSS.supports, which
+// findable-ui's table calls to choose how its rows scroll; and its elements
+// have no size, so the table, which draws only the rows that fit, draws none.
 beforeAll(() => {
+  jest
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockReturnValue(1000);
+  jest.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
   global.ResizeObserver ??= class {
     disconnect(): void {}
     observe(): void {}
     unobserve(): void {}
   };
+  Object.assign(CSS, { supports: (): boolean => false });
 });
 
 beforeEach(() => {
@@ -330,18 +362,108 @@ describe("GenesView", () => {
     expect(screen.getByRole("textbox")).toHaveValue("ama");
   });
 
-  it("lists each result with what it matched on", () => {
+  it("lists each result's gene ID, what else it matched on, symbol, protein name and organism", () => {
     renderView(found([AMA1, TRAMP]));
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows.map((row) => row.textContent)).toEqual([
-      "PF3D7_1133400AMA1Plasmodium falciparum 3D7Matched protein accession XP_001348015.1",
-      'PF3D7_1218000—Plasmodium falciparum 3D7Matched protein product "thrombospondin-related apical membrane protein"',
+      "PF3D7_1133400Protein accession XP_001348015.1AMA1apical membrane antigen 1Plasmodium falciparum 3D7",
+      "PF3D7_1218000—thrombospondin-related apical membrane proteinPlasmodium falciparum 3D7",
     ]);
     expect(
       within(rows[1]).getByRole("link", { name: "PF3D7_1218000" })
     ).toHaveAttribute("href", `/data/genes/detail?uid=${TRAMP.geneUid}`);
+    expect(
+      screen.queryByRole("columnheader", { name: "Match" })
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/refine your search/)).not.toBeInTheDocument();
     expect(screen.queryByText(BIONYM_INTRO)).not.toBeInTheDocument();
+  });
+
+  it("marks the searched words in the gene ID, symbol and protein name, not the organism", () => {
+    renderView({ ...found([AMA1]), searched: "pf3d7 ama1 apical plasmodium" });
+    expect(marks(screen.getAllByRole("row")[1])).toEqual([
+      ["PF3D7"],
+      ["AMA1"],
+      ["apical"],
+      [],
+    ]);
+  });
+
+  it("marks what a gene matched on beneath its ID when no column shows it", () => {
+    const byGeneId: GeneSearchResult = {
+      ...AMA1,
+      matchedOn: { type: "ncbi_gene_id", value: "810891" },
+    };
+    renderView({ ...found([byGeneId]), searched: "810891" });
+    const [idCell] = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
+    expect(idCell).toHaveTextContent("PF3D7_1133400NCBI Gene ID 810891");
+    expect(marks(screen.getAllByRole("row")[1])[0]).toEqual(["810891"]);
+  });
+
+  it("shows nothing beneath a gene ID when a column shows the match", () => {
+    const bySymbol: GeneSearchResult = {
+      ...AMA1,
+      matchedOn: { type: "name", value: "AMA1" },
+    };
+    renderView(found([bySymbol]));
+    const [idCell] = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
+    expect(idCell).toHaveTextContent(/^PF3D7_1133400$/);
+  });
+
+  it.each<[string, string, string, string[], string[]]>([
+    [
+      "those holding a searched word first",
+      "polymerase",
+      "polymerase X4",
+      ["polymerase X4", "isoform X1", "isoform X2", "and 2 more"],
+      ["polymerase"],
+    ],
+    [
+      "the first 3 of more holding a searched word",
+      "isoform",
+      "isoform X1",
+      ["isoform X1", "isoform X2", "isoform X3", "and 2 more"],
+      ["isoform", "isoform", "isoform"],
+    ],
+    [
+      "the one the search matched first, though others hold a searched word",
+      "isoform X5",
+      "isoform X5",
+      ["isoform X5", "isoform X1", "isoform X2", "and 2 more"],
+      ["isoform", "X5", "isoform", "isoform"],
+    ],
+  ])(
+    "lists 3 protein names, one per line, %s, then how many more",
+    (_, searched, matched, lines, marked) => {
+      const proteinNames = [
+        "isoform X1",
+        "isoform X2",
+        "isoform X3",
+        "polymerase X4",
+        "isoform X5",
+      ];
+      const matchedOn = { type: "protein_product", value: matched };
+      renderView({
+        ...found([{ ...AMA1, matchedOn, proteinNames }]),
+        searched,
+      });
+      const cell = within(screen.getAllByRole("row")[1]).getAllByRole(
+        "cell"
+      )[2];
+      const [names] = cell.children;
+      expect(Array.from(names.children, (line) => line.textContent)).toEqual(
+        lines
+      );
+      expect(
+        Array.from(cell.querySelectorAll("mark"), (mark) => mark.textContent)
+      ).toEqual(marked);
+    }
+  );
+
+  it("shows no protein name for a gene with none", () => {
+    renderView(found([{ ...TRAMP, proteinNames: [] }]));
+    const cells = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
+    expect(cells[2]).toHaveTextContent(EMPTY_VALUE);
   });
 
   it("doesn't suggest a limit when the search already has one", () => {
@@ -380,28 +502,49 @@ describe("GenesView", () => {
   });
 });
 
-describe("describeMatch", () => {
-  it.each([
-    ["locus_tag", "PF3D7_1133400", "Matched locus tag PF3D7_1133400"],
-    ["ncbi_gene_id", "810891", "Matched NCBI Gene ID 810891"],
+describe("getOtherMatch", () => {
+  it.each<[string, GeneSearchResult["matchedOn"]]>([
+    ["its gene ID", { type: "locus_tag", value: "PF3D7_1133400" }],
+    ["its symbol, as a name", { type: "name", value: "AMA1" }],
     [
-      "old_locus_tag",
-      "PF3D7_0105400.1",
-      "Matched old locus tag PF3D7_0105400.1",
+      "its protein name",
+      { type: "protein_product", value: "apical membrane antigen 1" },
     ],
-    ["transcript_id", "XM_001347979.2", "Matched transcript ID XM_001347979.2"],
+    [
+      "a protein name that isn't its first",
+      { type: "protein_product", value: "apical membrane antigen 1, putative" },
+    ],
+    [
+      "a transcript name that is its protein name",
+      { type: "transcript_product", value: "apical membrane antigen 1" },
+    ],
+  ])("is null for a match on %s", (_, matchedOn) => {
+    const result: GeneSearchResult = {
+      ...AMA1,
+      matchedOn,
+      proteinNames: [
+        "apical membrane antigen 1",
+        "apical membrane antigen 1, putative",
+      ],
+    };
+    expect(getOtherMatch(result)).toBeNull();
+  });
+
+  it.each<[string, string, string]>([
+    ["ncbi_gene_id", "810891", "NCBI Gene ID"],
+    ["old_locus_tag", "PF3D7_0105400.1", "Old gene ID"],
+    ["protein_accession", "XP_001348015.1", "Protein accession"],
+    ["protein_product", "RNA-dependent RNA polymerase", "Protein piece"],
+    ["transcript_id", "XM_001347979.2", "Transcript ID"],
     [
       "transcript_product",
-      "apical membrane antigen 1",
-      'Matched transcript product "apical membrane antigen 1"',
+      "putative apical polar ring protein APR1",
+      "Transcript name",
     ],
-    ["symbol", "AMA1", "Matched symbol AMA1"],
-    [
-      "protein_product",
-      "apical membrane antigen 1",
-      'Matched protein product "apical membrane antigen 1"',
-    ],
-  ])("describes a %s match", (type, value, text) => {
-    expect(describeMatch({ type, value })).toBe(text);
+  ])("labels a %s match", (type, value, label) => {
+    expect(getOtherMatch({ ...AMA1, matchedOn: { type, value } })).toEqual({
+      label,
+      value,
+    });
   });
 });

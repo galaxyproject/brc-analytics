@@ -145,6 +145,7 @@ class GeneSearchResult(_CamelModel):
     assembly_accession: str
     organism: GeneOrganism
     page_url: str
+    protein_names: List[str]
 
 
 class GeneSearchResponse(_CamelModel):
