@@ -29,7 +29,7 @@ export const useTable = (
     enableRowPosition: false,
     enableSorting: false,
     // Rank every column with an accessor, not only those whose first row's
-    // value is a string, as a symbol may be null.
+    // value is a string, as a symbol or an other match may be null.
     getColumnCanGlobalFilter: () => true,
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),

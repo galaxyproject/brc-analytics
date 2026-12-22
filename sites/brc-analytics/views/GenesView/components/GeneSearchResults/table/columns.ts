@@ -17,7 +17,6 @@ const GENE_ID: ColumnDef<GeneSearchResult, string> = {
 
 const ORGANISM: ColumnDef<GeneSearchResult, string> = {
   accessorFn: (result) => result.organism.name,
-  enableGlobalFilter: false,
   header: "Organism",
   id: COLUMN_ID.ORGANISM,
   meta: { header: "Organism", width: { max: "auto", min: "180px" } },

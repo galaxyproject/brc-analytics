@@ -123,7 +123,7 @@ def protein_names(body):
         # APR1's transcript name ("putative apical polar ring protein APR1"):
         # its protein's name, not the transcript's.
         ("polar", ["uncharacterized protein"]),
-        # ORF1ab's two protein names, one coding sequence each, alphabetically;
+        # ORF1ab's two protein names, one coding sequence each, by code point;
         # whether matched on one of them or on a piece of one.
         ("orf1ab", ["ORF1a polyprotein", "ORF1ab polyprotein"]),
         ("polymerase", ["ORF1a polyprotein", "ORF1ab polyprotein"]),

@@ -189,7 +189,7 @@ def _search_sql(word_count: int, by_assemblies: bool) -> str:
     matches take turns between assemblies, reference assemblies first, and
     within an assembly go by locus tag (else name). Each row also carries the
     number of genes and of assemblies matched before the limit, and the
-    gene's latest protein names, most common first, then alphabetically.
+    gene's latest protein names, most common first, then by code point.
     """
     assemblies = (
         " AND assembly_accession IN (SELECT unnest(?::VARCHAR[]))"

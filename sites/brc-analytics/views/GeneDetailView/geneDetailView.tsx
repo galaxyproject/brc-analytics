@@ -104,7 +104,7 @@ export const GeneDetailView = ({
           </WideField>
           {previousIds.length > 0 && (
             <WideField>
-              <FieldLabel>Previous IDs</FieldLabel>
+              <FieldLabel>Previous gene IDs</FieldLabel>
               <FieldValue>
                 {previousIds.map((previousId) => (
                   <div key={previousId}>{previousId}</div>

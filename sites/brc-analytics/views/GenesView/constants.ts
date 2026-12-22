@@ -78,7 +78,7 @@ export const STARTER_GENES: StarterGene[] = [
 // the gene API's match type.
 export const OTHER_MATCH_LABEL: Record<string, string> = {
   ncbi_gene_id: "NCBI Gene ID",
-  old_locus_tag: "Old gene ID",
+  old_locus_tag: "Previous gene ID",
   protein_accession: "Protein accession",
   // A protein name that isn't the gene's: a protein piece's.
   protein_product: "Protein piece",
@@ -88,7 +88,7 @@ export const OTHER_MATCH_LABEL: Record<string, string> = {
 
 // What gene search matches, each with an example, shown under the search box.
 export const SEARCH_HELP =
-  "Search by gene ID (PF3D7_1133400), old gene ID (PF3D7_0105400.1), NCBI Gene ID (810891), symbol (AMA1), accession (XP_001348015.1) or protein name term (apical).";
+  "Search by gene ID (PF3D7_1133400), previous gene ID (PF3D7_0105400.1), NCBI Gene ID (810891), symbol (AMA1), accession (XP_001348015.1) or protein name term (apical).";
 
 // A search limit's rank, as the limit box's group headers and the limit's tag
 // name it.

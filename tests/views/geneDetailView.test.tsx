@@ -288,9 +288,9 @@ describe("GeneDetailView", () => {
     ]);
   });
 
-  it("leaves out previous IDs when the gene has none", () => {
+  it("leaves out previous gene IDs when the gene has none", () => {
     renderGene(GENE);
-    expect(screen.queryByText("Previous IDs")).not.toBeInTheDocument();
+    expect(screen.queryByText("Previous gene IDs")).not.toBeInTheDocument();
   });
 
   it("lists each previous ID with its publisher", () => {
@@ -320,7 +320,7 @@ describe("GeneDetailView", () => {
     });
     expect(
       Array.from(
-        getFieldValue("Previous IDs").children,
+        getFieldValue("Previous gene IDs").children,
         (child) => child.textContent
       )
     ).toStrictEqual([

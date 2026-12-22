@@ -410,27 +410,48 @@ describe("GenesView", () => {
     expect(idCell).toHaveTextContent(/^PF3D7_1133400$/);
   });
 
+  it("marks a later row's symbol when the first row has none", () => {
+    renderView({ ...found([TRAMP, AMA1]), searched: "ama1" });
+    expect(marks(screen.getAllByRole("row")[2])[1]).toEqual(["AMA1"]);
+  });
+
+  it("marks a later row's other match when the first row has none", () => {
+    const byGeneId: GeneSearchResult = {
+      ...AMA1,
+      matchedOn: { type: "ncbi_gene_id", value: "810891" },
+    };
+    renderView({ ...found([TRAMP, byGeneId]), searched: "810891" });
+    expect(marks(screen.getAllByRole("row")[2])[0]).toEqual(["810891"]);
+  });
+
   it.each<[string, string, string, string[], string[]]>([
     [
       "those holding a searched word first",
       "polymerase",
       "polymerase X4",
-      ["polymerase X4", "isoform X1", "isoform X2", "and 2 more"],
-      ["polymerase"],
+      ["polymerase X4", "polymerase X5", "isoform X1", "and 3 more"],
+      ["polymerase", "polymerase"],
     ],
     [
       "the first 3 of more holding a searched word",
       "isoform",
       "isoform X1",
-      ["isoform X1", "isoform X2", "isoform X3", "and 2 more"],
+      ["isoform X1", "isoform X2", "isoform X3", "and 3 more"],
       ["isoform", "isoform", "isoform"],
     ],
     [
       "the one the search matched first, though others hold a searched word",
-      "isoform X5",
-      "isoform X5",
-      ["isoform X5", "isoform X1", "isoform X2", "and 2 more"],
-      ["isoform", "X5", "isoform", "isoform"],
+      "isoform X6",
+      "isoform X6",
+      ["isoform X6", "isoform X1", "isoform X2", "and 3 more"],
+      ["isoform", "X6", "isoform", "isoform"],
+    ],
+    [
+      "the one the search matched, then others holding a searched word",
+      "polymerase",
+      "polymerase X5",
+      ["polymerase X5", "polymerase X4", "isoform X1", "and 3 more"],
+      ["polymerase", "polymerase"],
     ],
   ])(
     "lists 3 protein names, one per line, %s, then how many more",
@@ -440,7 +461,8 @@ describe("GenesView", () => {
         "isoform X2",
         "isoform X3",
         "polymerase X4",
-        "isoform X5",
+        "polymerase X5",
+        "isoform X6",
       ];
       const matchedOn = { type: "protein_product", value: matched };
       renderView({
@@ -532,7 +554,7 @@ describe("getOtherMatch", () => {
 
   it.each<[string, string, string]>([
     ["ncbi_gene_id", "810891", "NCBI Gene ID"],
-    ["old_locus_tag", "PF3D7_0105400.1", "Old gene ID"],
+    ["old_locus_tag", "PF3D7_0105400.1", "Previous gene ID"],
     ["protein_accession", "XP_001348015.1", "Protein accession"],
     ["protein_product", "RNA-dependent RNA polymerase", "Protein piece"],
     ["transcript_id", "XM_001347979.2", "Transcript ID"],

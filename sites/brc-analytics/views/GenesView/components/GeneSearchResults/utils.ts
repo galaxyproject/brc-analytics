@@ -15,5 +15,5 @@ export function getOtherMatch(result: GeneSearchResult): OtherMatch | null {
     [geneLabel(result), result.symbol, ...result.proteinNames].includes(value)
   )
     return null;
-  return { label: OTHER_MATCH_LABEL[type] ?? type.replaceAll("_", " "), value };
+  return { label: OTHER_MATCH_LABEL[type], value };
 }
