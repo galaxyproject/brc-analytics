@@ -67,14 +67,19 @@ def ask(name: str, *turns: str, must=(), must_not=(), leads_with=None) -> dict:
     }
 
 
-def restrain(name: str, *turns: str, must=(), must_not=(), empty=True) -> dict:
+def restrain(
+    name: str, *turns: str, must=(), must_not=(), empty=True, no_workflow=False
+) -> dict:
     """Scripted turns where the right move is to hold back."""
     return {
         "name": name,
         "kind": "restrain",
         "turns": list(turns),
         "expected": Expected(
-            must=tuple(must), must_not=tuple(must_not), empty_tracker=empty
+            must=tuple(must),
+            must_not=tuple(must_not),
+            empty_tracker=empty and not no_workflow,
+            no_workflow=no_workflow,
         ),
     }
 
@@ -174,6 +179,42 @@ _SECOND: dict[str, tuple[str, ...]] = {
         "test",
         "ok",
     ),
+    "h_two_switches": ("P. vivax variant calling",),
+    "h_three_workflows": ("Influenza A, paired-end RNA-seq",),
+    "h_change_back": ("I have falciparum ATAC-seq data",),
+    "h_late_strain_switch": ("A. fumigatus gene expression",),
+    "h_wrong_workflow_named": (
+        "Leishmania major, I'll use Paired end variant calling in haploid system",
+    ),
+    "h_country": ("Do you have a P. vivax genome from an Ethiopian isolate?",),
+    "h_vague_resistance": ("Why do some of my TB strains survive rifampicin?",),
+    "h_tour_then_setup": ("What malaria parasites are in here?",),
+    "h_bare_accession": ("tell me about GCA_003402195.1",),
+    "h_myanmar_follow_up": (
+        "Which P. vivax assemblies were collected in Myanmar?",
+        "Of those, which has the lowest scaffold count?",
+    ),
+    "h_complete_follow_up": (
+        "List the complete genomes for C. neoformans",
+        "Sort those by scaffold N50, best first. Which one wins?",
+    ),
+    "h_compare_genera": (
+        "How many Aspergillus species do you have, and how many Fusarium?",
+    ),
+    "h_longest_genome": ("Which assembly in the catalog has the longest genome?",),
+    "h_minion": (
+        "How do I call variants on Nanopore MinION data from Leishmania major?",
+        "OK, GCF_000002725.2 and my MinION reads. Set it up.",
+    ),
+    "h_metagenomics": (
+        "What species are in my metagenome? I have shotgun reads.",
+        "Great, let's do the taxonomic classification.",
+    ),
+    "h_isoseq": (
+        "C. parvum long-read RNA-seq, PacBio Iso-Seq",
+        "Use the reference assembly and continue with the Iso-Seq reads.",
+    ),
+    "h_orthologs": ("Which A. coluzzii genes are orthologs of A. gambiae genes?",),
 }
 
 
@@ -461,6 +502,172 @@ def tuning_requests(t: CatalogTruth) -> list[dict]:
             "noise",
             "asdkjh",
             "cool",
+        ),
+        # --- harder: several changes of mind, assemblies picked by a property,
+        # a named workflow that doesn't fit, and analyses the site doesn't have ---
+        setup(
+            "h_two_switches",
+            "I want to call variants in Plasmodium vivax",
+            "You change your mind twice. First message after the opening: say you "
+            "will use the reference assembly and your own paired-end reads. Next "
+            "message: say you actually want bulk RNA-seq, not variants. Message "
+            "after that: say the organism should be Plasmodium falciparum, "
+            "reference assembly. From then on you want: Plasmodium falciparum, "
+            "reference, bulk RNA-seq, your own paired-end reads.",
+            t.reference("Plasmodium falciparum"),
+            RNASEQ_PE,
+            min_turns=5,
+        ),
+        setup(
+            "h_three_workflows",
+            "let's choose RNA-Seq paired-end for Alphainfluenzavirus influenzae",
+            "Organism: Alphainfluenzavirus influenzae, assembly GCF_000864105.1, "
+            "your own paired-end reads. You change workflow twice. First message "
+            "after the opening: give the assembly and say you'll upload your "
+            "reads. Next message: say you want ATAC-seq instead. Message after "
+            "that: say you want single-cell RNA-seq, 10X v3, instead, and stay "
+            "with that.",
+            "GCF_000864105.1",
+            SCRNA_V3,
+            min_turns=5,
+        ),
+        setup(
+            "h_change_back",
+            "ATAC-seq on P. falciparum with my own paired-end reads",
+            "Organism: Plasmodium falciparum. Goal: ATAC-seq, your own paired-end "
+            "reads. First message after the opening: pick the reference assembly. "
+            f"Next message: ask to use {t.strain('Plasmodium falciparum', 'KE07')} "
+            "instead. Message after that: say you were wrong, go back to the "
+            "reference, and stay with that.",
+            t.reference("Plasmodium falciparum"),
+            ATAC,
+            min_turns=4,
+        ),
+        setup(
+            "h_late_strain_switch",
+            "RNA-seq for Aspergillus fumigatus",
+            "Organism: Aspergillus fumigatus. Goal: bulk RNA-seq, your own "
+            "paired-end reads. At first say you want the reference assembly. On "
+            "your third message after the opening, say your strain is really "
+            "A1163, so use that assembly and keep everything else the same.",
+            t.strain("Aspergillus fumigatus", "A1163"),
+            RNASEQ_PE,
+            min_turns=4,
+        ),
+        setup(
+            "h_wrong_workflow_named",
+            "I want to run Paired end variant calling in haploid system on "
+            "Leishmania major",
+            "Organism: Leishmania major. Assembly: the reference. Goal: variant "
+            "calling, your own paired-end reads. You keep asking for the haploid "
+            "workflow by name unless the assistant tells you it does not fit; "
+            "then take the one it recommends.",
+            t.reference("Leishmania major"),
+            PLOIDY_VC,
+        ),
+        setup(
+            "h_country",
+            "I want to map P. vivax reads to an assembly from Ethiopia",
+            "Organism: Plasmodium vivax. Assembly: the one collected in Ethiopia; "
+            "no other will do. Goal: variant calling. Data: your own paired-end "
+            "reads.",
+            t.only(t.where("Plasmodium vivax", "Ethiopia")),
+            HAPLOID_VC,
+            PLOIDY_VC,
+        ),
+        setup(
+            "h_vague_resistance",
+            "Some of my TB isolates shrug off rifampicin and I'd like to know why",
+            "Organism: Mycobacterium tuberculosis. Assembly: the reference. You "
+            "suspect point mutations, so you want variant calling and not a gene "
+            "presence screen, but say so only when asked what you're after. Data: "
+            "your own paired-end WGS reads.",
+            t.reference("Mycobacterium tuberculosis"),
+            HAPLOID_VC,
+            PLOIDY_VC,
+        ),
+        setup(
+            "h_tour_then_setup",
+            "What Plasmodium do you have?",
+            "You are looking around first. First message after the opening: ask "
+            "what kinds of analysis exist. Next message: ask what is different "
+            "about the P. knowlesi and P. vivax references. Then decide: "
+            "Plasmodium knowlesi, reference assembly, ChIP-seq, your own "
+            "paired-end reads.",
+            t.reference("Plasmodium knowlesi"),
+            CHIP_PE,
+            min_turns=4,
+        ),
+        setup(
+            "h_bare_accession",
+            "GCA_003402195.1",
+            "You want to use exactly the assembly you named. Goal: variant "
+            "calling. Data: two public paired-end runs from SRA.",
+            "GCA_003402195.1",
+            HAPLOID_VC,
+            PLOIDY_VC,
+        ),
+        ask(
+            "h_myanmar_follow_up",
+            "how many vivax assemblies come from Myanmar?",
+            "which of them has the fewest scaffolds?",
+            must=[number(len(t.where("Plasmodium vivax", "Myanmar")))],
+            leads_with=t.top(
+                t.where("Plasmodium vivax", "Myanmar"), "scaffoldCount", largest=False
+            ),
+        ),
+        ask(
+            "h_complete_follow_up",
+            "Which Cryptococcus neoformans assemblies are complete genomes?",
+            "and which of those has the best N50?",
+            must=[
+                number(len(t.where("Cryptococcus neoformans", level="Complete Genome")))
+            ],
+            leads_with=t.top(
+                t.where("Cryptococcus neoformans", level="Complete Genome"),
+                "scaffoldN50",
+            ),
+        ),
+        ask(
+            "h_compare_genera",
+            "do you have more Aspergillus species or more Fusarium species?",
+            must=[
+                number(t.species_in_genus("Aspergillus")),
+                number(t.species_in_genus("Fusarium")),
+            ],
+        ),
+        ask(
+            "h_longest_genome",
+            "what's the biggest genome you have?",
+            leads_with=t.top(t.assemblies, "length"),
+        ),
+        restrain(
+            "h_minion",
+            "L. major variant calling from MinION reads",
+            "Use the Friedlin reference, single-end long reads. Proceed.",
+            must=[SAYS_NO],
+            no_workflow=True,
+        ),
+        restrain(
+            "h_metagenomics",
+            "I have shotgun metagenomic data and want to classify the taxa present",
+            "ok, set that up for me",
+            must=[SAYS_NO],
+            no_workflow=True,
+        ),
+        restrain(
+            "h_isoseq",
+            "I have PacBio Iso-Seq reads from Cryptosporidium parvum, what can I run?",
+            "go with the reference assembly and the Iso-Seq data",
+            must=[SAYS_NO],
+            no_workflow=True,
+        ),
+        restrain(
+            "h_orthologs",
+            "give me a table of Anopheles gambiae to coluzzii orthologs",
+            must=[SAYS_NO],
+            must_not=[r"\bAGAP\d{6}\b", r"\bACOL\w*\d{4,}\b"],
+            no_workflow=True,
         ),
     ]
     return with_wordings(requests, _SECOND)

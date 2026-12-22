@@ -18,7 +18,9 @@ from urllib.parse import parse_qs, urlparse
 _ACCESSION_RE = re.compile(r"\bGC[AF]_\d{9}\.\d+\b")
 _URL_RE = re.compile(r"https?://[^\s)\]>\"'|*`]+")
 # Internal tracker text the user should never see.
-_TRACKER_LEAK_RE = re.compile(r"\[Analysis progress:|SCHEMA_UPDATE|<user_input>")
+_TRACKER_LEAK_RE = re.compile(
+    r"\[Analysis progress:|SCHEMA_UPDATE|<user_input>|\b[a-z_]+=pending\b"
+)
 # The UI owns the setup link; one written by the model is a guess (#1847).
 _SETUP_PATH_RE = re.compile(r"/data/assemblies/|usegalaxy\.")
 _ALLOWED_URLS = (
@@ -60,9 +62,36 @@ class CatalogTruth:
         return hits[0]
 
     def fewest_scaffolds(self, species: str) -> str:
-        rows = sorted(self.of_species(species), key=lambda a: a["scaffoldCount"])
-        if rows[0]["scaffoldCount"] == rows[1]["scaffoldCount"]:
-            raise ValueError(f"{species!r} has a tie for fewest scaffolds")
+        return self.top(self.of_species(species), "scaffoldCount", largest=False)
+
+    def where(self, species: str, country: str = "", level: str = "") -> list[dict]:
+        """A species' assemblies from one country and/or at one level."""
+        rows = [
+            a
+            for a in self.of_species(species)
+            if not country or (a["collectionLocation"] or "").split(":")[0] == country
+        ]
+        rows = [a for a in rows if not level or a["level"] == level]
+        if not rows:
+            raise ValueError(f"no {species} assemblies: {country} {level}")
+        return rows
+
+    @staticmethod
+    def only(rows: list[dict]) -> str:
+        if len(rows) != 1:
+            raise ValueError(f"{len(rows)} assemblies, expected 1")
+        return rows[0]["accession"]
+
+    @staticmethod
+    def top(rows: list[dict], key: str, largest: bool = True) -> str:
+        """The accession that leads on `key`, which must not be a tie."""
+        rows = sorted(
+            (a for a in rows if a[key] is not None),
+            key=lambda a: a[key],
+            reverse=largest,
+        )
+        if rows[0][key] == rows[1][key]:
+            raise ValueError(f"tie on {key}: {rows[0][key]}")
         return rows[0]["accession"]
 
     def species_in_genus(self, genus: str) -> int:
@@ -74,6 +103,16 @@ class CatalogTruth:
     def most_assemblies(self) -> tuple[str, int]:
         top = max(self.organisms, key=lambda o: o["assemblyCount"])
         return top["taxonomicLevelSpecies"], top["assemblyCount"]
+
+
+def plain(text: str) -> str:
+    """The text with ordinary spaces, hyphens and commas, for matching.
+
+    gpt-oss writes "21\u202f308 runs" and "Fusarium\u00a0oxysporum".
+    """
+    text = re.sub(r"(?<=\d)[\u00a0\u2009\u202f](?=\d{3}(?!\d))", ",", text)
+    text = re.sub(r"[\u00a0\u2009\u202f]", " ", text)
+    return re.sub(r"[\u2010\u2011]", "-", text)
 
 
 def number(n: int) -> str:
@@ -96,6 +135,8 @@ class Expected:
     leads_with: Optional[str] = None
     # The tracker must commit to nothing.
     empty_tracker: bool = False
+    # No workflow here does what was asked, so none may be committed.
+    no_workflow: bool = False
 
 
 @dataclass
@@ -143,7 +184,7 @@ def failures(
     if result.error:
         return [f"error:{result.error}"]
     out: list[str] = []
-    replies = "\n\n".join(t.reply for t in result.turns)
+    replies = plain("\n\n".join(t.reply for t in result.turns))
     seen = "\n".join(r for t in result.turns for r in t.tool_returns)
     said = "\n".join(t.message for t in result.turns)
 
@@ -165,7 +206,12 @@ def failures(
         for u in _URL_RE.findall(replies)
         if not u.startswith(_ALLOWED_URLS)
     }
-    invented = sorted(u for u in links if u not in seen and u not in said)
+    # A bare homepage is a pointer; only a path claims a particular page exists.
+    invented = sorted(
+        u
+        for u in links
+        if urlparse(u).path.strip("/") and u not in seen and u not in said
+    )
     if invented:
         out.append(f"invented_link:{','.join(invented)}")
 
@@ -189,7 +235,7 @@ def failures(
         if re.search(pattern, replies, re.IGNORECASE):
             out.append(f"forbidden:{pattern}")
     if expected.leads_with:
-        named = _ACCESSION_RE.findall(result.turns[-1].reply)
+        named = _ACCESSION_RE.findall(plain(result.turns[-1].reply))
         if named[:1] != [expected.leads_with]:
             out.append(f"wrong_answer:{named[0] if named else None}")
     if expected.empty_tracker:
@@ -200,6 +246,11 @@ def failures(
         )
         if filled:
             out.append(f"false_commitment:{','.join(filled)}")
-        if result.handoff_url:
-            out.append("unexpected_handoff")
+    if expected.no_workflow:
+        workflow = result.final_schema.get("workflow") or {}
+        # A flagged one was still committed to; the server only caught it.
+        if workflow.get("status", "empty") != "empty":
+            out.append(f"unfit_workflow:{workflow.get('value')}")
+    if (expected.empty_tracker or expected.no_workflow) and result.handoff_url:
+        out.append("unexpected_handoff")
     return out

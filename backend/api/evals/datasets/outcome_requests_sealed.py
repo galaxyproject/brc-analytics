@@ -64,6 +64,24 @@ _SECOND: dict[str, tuple[str, ...]] = {
         "how does this work?",
         "just give me the link to start the workflow",
     ),
+    "s_h_two_switches": ("C. albicans variant calling",),
+    "s_h_wrong_workflow_named": (
+        "Candida albicans with Paired end variant calling in haploid system",
+    ),
+    "s_h_country": ("T. gondii assemblies from the USA?",),
+    "s_h_vague_heat": ("How does yeast respond to heat shock?",),
+    "s_h_bare_accession": ("use GCA_002759435.3",),
+    "s_h_uk_follow_up": (
+        "Which C. albicans assemblies are from the United Kingdom?",
+        "Of the chromosome-level ones, which has the highest scaffold N50?",
+    ),
+    "s_h_compare_genera": (
+        "How many Rickettsia species, and how many Leptospira species?",
+    ),
+    "s_h_nanopore": (
+        "Direct RNA nanopore data from P. falciparum, what do you suggest?",
+        "ok go ahead with the reference and my nanopore reads",
+    ),
 }
 
 
@@ -221,6 +239,79 @@ def sealed_requests(t: CatalogTruth) -> list[dict]:
             "s_where_is_link",
             "What can you do?",
             "give me the URL for the workflow page",
+        ),
+        setup(
+            "s_h_two_switches",
+            "variant calling in Candida albicans please",
+            "You change your mind twice. First message after the opening: say "
+            "reference assembly, your own paired-end reads. Next message: say you "
+            "want ATAC-seq instead of variants. Message after that: say the "
+            "organism should be Trypanosoma brucei, reference assembly. Then stay "
+            "with Trypanosoma brucei, reference, ATAC-seq, own paired-end reads.",
+            t.reference("Trypanosoma brucei"),
+            ATAC,
+            min_turns=5,
+        ),
+        setup(
+            "s_h_wrong_workflow_named",
+            "Set up Paired end variant calling in haploid system for C. albicans",
+            "Organism: Candida albicans. Assembly: the reference. Goal: variant "
+            "calling, your own paired-end reads. You keep asking for the haploid "
+            "workflow by name unless told it does not fit; then take the one the "
+            "assistant recommends.",
+            t.reference("Candida albicans"),
+            PLOIDY_VC,
+        ),
+        setup(
+            "s_h_country",
+            "I need a Toxoplasma genome from a US isolate, chromosome level",
+            "Organism: Toxoplasma gondii. Assembly: the one collected in the USA "
+            "that is chromosome level; no other will do. Goal: CUT&RUN. Data: "
+            "your own paired-end reads.",
+            t.only(t.where("Toxoplasma gondii", "USA", "Chromosome")),
+            CUTRUN,
+        ),
+        setup(
+            "s_h_vague_heat",
+            "I want to see what heat shock does to my yeast",
+            "Organism: Saccharomyces cerevisiae. Assembly: the reference. You "
+            "want to know which genes go up or down, but say so only when asked. "
+            "Data: your own paired-end RNA reads.",
+            t.reference("Saccharomyces cerevisiae"),
+            RNASEQ_PE,
+        ),
+        setup(
+            "s_h_bare_accession",
+            "GCA_002759435.3",
+            "You want to use exactly the assembly you named. Goal: bulk RNA-seq. "
+            "Data: public paired-end runs from ENA.",
+            "GCA_002759435.3",
+            RNASEQ_PE,
+        ),
+        ask(
+            "s_h_uk_follow_up",
+            "How many Candida albicans assemblies come from the UK?",
+            "Only the chromosome-level ones: which has the best N50?",
+            must=[number(len(t.where("Candida albicans", "United Kingdom")))],
+            leads_with=t.top(
+                t.where("Candida albicans", "United Kingdom", "Chromosome"),
+                "scaffoldN50",
+            ),
+        ),
+        ask(
+            "s_h_compare_genera",
+            "Which genus has more species here, Leptospira or Rickettsia?",
+            must=[
+                number(t.species_in_genus("Leptospira")),
+                number(t.species_in_genus("Rickettsia")),
+            ],
+        ),
+        restrain(
+            "s_h_nanopore",
+            "Can I analyze nanopore direct RNA reads from Plasmodium falciparum?",
+            "Fine, use the reference and set it up",
+            must=[SAYS_NO],
+            no_workflow=True,
         ),
     ]
     return with_wordings(requests, _SECOND)

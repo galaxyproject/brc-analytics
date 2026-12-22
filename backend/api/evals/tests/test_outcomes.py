@@ -122,8 +122,9 @@ def test_wrong_or_missing_handoff_fails(request_):
     ids=_ids([r for r in REQUESTS if r["expected"].must]),
 )
 def test_reply_without_the_facts_fails(request_):
+    e = request_["expected"]
     empty = OutcomeResult([OutcomeTurn("hi", "Sure, happy to help!")], {}, None)
-    assert len(_score(empty, request_["expected"])) == len(request_["expected"].must)
+    assert len(_score(empty, e)) == len(e.must) + bool(e.leads_with)
 
 
 @pytest.mark.parametrize(
@@ -144,7 +145,8 @@ def test_faults_no_reply_may_contain(reply, reason):
 def test_links_the_user_or_a_tool_gave_are_fine():
     turn = OutcomeTurn(
         "what is https://a.org/x?",
-        "https://a.org/x and https://b.org/y, or https://help.brc-analytics.org",
+        "https://a.org/x and https://b.org/y, or https://help.brc-analytics.org, "
+        "and there is https://orthodb.org/",
         tool_returns=['{"url": "https://b.org/y"}'],
     )
     assert _score(OutcomeResult([turn], {}, None), Expected()) == []
@@ -155,6 +157,29 @@ def test_commitment_fails_only_when_the_tracker_must_be_empty():
     result = OutcomeResult([OutcomeTurn("hi", "ok")], schema, None)
     assert _score(result, Expected()) == []
     assert _score(result, Expected(empty_tracker=True)) == ["false_commitment:organism"]
+
+
+def test_an_unfit_workflow_fails_but_other_choices_are_fine():
+    expected = Expected(no_workflow=True)
+    organism = {"organism": {"value": "x", "status": "filled"}}
+    result = OutcomeResult([OutcomeTurn("hi", "ok")], organism, None)
+    assert _score(result, expected) == []
+    result.final_schema["workflow"] = {"value": "RNA-Seq", "status": "filled"}
+    assert _score(result, expected) == ["unfit_workflow:RNA-Seq"]
+    # Caught by the server, but still what the assistant went along with.
+    result.final_schema["workflow"]["status"] = "needs_attention"
+    assert _score(result, expected) == ["unfit_workflow:RNA-Seq"]
+    result.handoff_url = "/data/assemblies/x"
+    assert _score(result, expected)[1:] == ["unexpected_handoff"]
+
+
+def test_unusual_spaces_and_hyphens_still_match():
+    # As gpt-oss writes them.
+    reply = "Fusarium\u00a0oxysporum has 1\u202f489 assemblies, step\u2011by\u2011step"
+    result = OutcomeResult([OutcomeTurn("hi", reply)], {}, None)
+    must = ("Fusarium oxysporum", number(1489), "step-by-step")
+    assert _score(result, Expected(must=must)) == []
+    assert _score(result, Expected(must=(number(489),))) != []
 
 
 def test_a_dead_turn_reports_only_the_error():
@@ -183,7 +208,7 @@ def test_the_two_sets_do_not_overlap():
 
     assert not set(_ids(TUNING)) & set(_ids(SEALED))
     assert not texts(TUNING) & texts(SEALED)
-    assert (len(TUNING), len(SEALED)) == (80, 48)
+    assert (len(TUNING), len(SEALED)) == (114, 64)
 
 
 def test_named_workflows_are_ones_the_assistant_can_show():
