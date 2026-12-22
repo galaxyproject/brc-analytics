@@ -16,6 +16,8 @@ const EXAMPLE_QUESTION = "What assemblies do you have for Plasmodium vivax?";
 
 const REPLY = "Here are the Plasmodium vivax assemblies.";
 
+const WELCOME_TEXT = "Welcome! I can help";
+
 const EMPTY: SchemaFieldState = { detail: null, status: "empty", value: null };
 
 const EMPTY_SCHEMA: AnalysisSchema = {
@@ -89,6 +91,25 @@ test.describe("BRC Analytics - Assistant, example questions", () => {
     const log = page.getByRole("log");
     await expect(log.getByText(EXAMPLE_QUESTION)).toBeVisible();
     await expect(log.getByText(REPLY)).toBeVisible();
+    for (const category of CATEGORIES) {
+      await expect(page.getByRole("button", { name: category })).toHaveCount(0);
+    }
+  });
+});
+
+test.describe("BRC Analytics - Assistant, before its JavaScript runs", () => {
+  // What a visitor sees first, before the page can know whether a stored
+  // session, a handed-over question or a Logan job is about to load.
+  test.use({ javaScriptEnabled: false });
+
+  test("shows no welcome text or example question dropdowns", async ({
+    page,
+  }) => {
+    await page.goto(ASSISTANT_URL);
+
+    // The page has loaded: the composer is part of the static HTML.
+    await expect(page.getByRole("textbox")).toBeVisible();
+    await expect(page.getByText(WELCOME_TEXT)).toHaveCount(0);
     for (const category of CATEGORIES) {
       await expect(page.getByRole("button", { name: category })).toHaveCount(0);
     }

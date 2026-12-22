@@ -78,6 +78,9 @@ export const useAssistantChat = ({
   const [handoffUrl, setHandoffUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
+  // Until the first pass after the query settles, a conversation may be about
+  // to load, so the page can't yet show it as empty.
+  const [isPending, setIsPending] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastFailedRequest, setLastFailedRequest] =
     useState<TurnRequest | null>(null);
@@ -260,6 +263,10 @@ export const useAssistantChat = ({
     // restoring on that first pass would race the question to the message list.
     if (!router.isReady || hasHydratedRef.current) return;
     hasHydratedRef.current = true;
+    // Cleared before the early returns, so it clears for every arrival. A
+    // restore, question or Logan session starts in this same commit, and its
+    // state lands in the same render, so nothing shows as empty in between.
+    setIsPending(false);
     // A Logan job opens its own session below and outranks both sources.
     if (initialLoganJobId) return;
     // A question handed over from elsewhere on the site opens a conversation of
@@ -656,6 +663,7 @@ export const useAssistantChat = ({
     state: {
       error,
       handoffUrl,
+      isPending,
       isRestoreFailed,
       isRestoring,
       lastSave,

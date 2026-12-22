@@ -1,5 +1,7 @@
 import { assistantAPIClient } from "@repo/shared/services/assistant-api-client";
+import { isConversationEmpty } from "@repo/shared/views/AssistantView/components/Conversation/utils";
 import { useAssistantChat } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/hook";
+import type { UseAssistantChatState } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/types";
 import { renderHook, waitFor } from "@testing-library/react";
 
 jest.mock("@repo/shared/services/assistant-api-client", () => ({
@@ -153,6 +155,39 @@ describe("useAssistantChat initial message", () => {
       })
     );
     expect(mockClient.assistantRestore).not.toHaveBeenCalled();
+  });
+
+  test("never shows as an empty conversation before the question is asked", async () => {
+    // On a cold load the query is empty until the router settles; the question
+    // must land in the same render that stops the conversation being pending.
+    mockIsReady = false;
+    mockQuery = {};
+    const renders: UseAssistantChatState[] = [];
+    const { rerender, result } = renderHook(
+      ({ initialMessage }: { initialMessage?: string }) => {
+        const chat = useAssistantChat({
+          initialMessage,
+          sessionKey: SESSION_KEY,
+        });
+        renders.push(chat.state);
+        return chat;
+      },
+      { initialProps: { initialMessage: undefined as string | undefined } }
+    );
+
+    mockIsReady = true;
+    mockQuery = { q: QUESTION };
+    rerender({ initialMessage: QUESTION });
+
+    await waitFor(() => expect(result.current.state.messages).toHaveLength(2));
+    expect(result.current.state.messages[0]).toEqual({
+      content: QUESTION,
+      role: "user",
+    });
+    // Still pending here would hide the empty state for good, New analysis
+    // included.
+    expect(result.current.state.isPending).toBe(false);
+    expect(renders.filter(isConversationEmpty)).toEqual([]);
   });
 
   test("waits for the router before restoring, so it can see the question", async () => {

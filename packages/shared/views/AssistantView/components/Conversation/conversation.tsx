@@ -18,6 +18,7 @@ import { useLogFocus } from "./hooks/UseLogFocus/hook";
 import { useRevealLatest } from "./hooks/UseRevealLatest/hook";
 import { useSuggestionsCard } from "./hooks/UseSuggestionsCard/hook";
 import type { ConversationProps } from "./types";
+import { isConversationEmpty } from "./utils";
 
 /**
  * Renders the conversation with the assistant: its messages, any content the
@@ -35,7 +36,8 @@ import type { ConversationProps } from "./types";
  * on narrow screens the whole chat tab scrolls, composer included.
  * @param props - Component props.
  * @param props.actions - Chat actions: sending a message and retrying a failed request.
- * @param props.introText - Welcome text shown before any messages.
+ * @param props.introText - Welcome text shown before any messages, once the
+ * page knows no conversation is about to load.
  * @param props.slots - Site content: `emptyConversation` shows under the
  * welcome text, and is given `onSend` to start the conversation. It is hidden
  * after a failed restore, when a send would continue the session that failed
@@ -62,7 +64,7 @@ export const Conversation = ({
     suggestions,
   } = state;
   const disabled = loading || isRestoring;
-  const isEmpty = !isRestoring && messages.length === 0;
+  const isEmpty = isConversationEmpty(state);
   const { inputRef, onFocusComposer } = useComposerFocus();
   const { logRef, onFocusLog } = useLogFocus();
   const { isOpen: isSuggestionsOpen, onSkip } = useSuggestionsCard(
