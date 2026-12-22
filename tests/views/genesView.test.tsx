@@ -48,10 +48,6 @@ const COVERAGE: GeneCoverage = {
   speciesCount: 3,
 };
 
-// What the page asks for under a genus or species picked with nothing typed.
-const SEARCH_BY =
-  "Search by gene ID, symbol, accession or protein name term, such as catalase.";
-
 const PLASMODIUM: GeneSearchLimit = {
   name: "Plasmodium",
   rank: GENE_SEARCH_LIMIT_RANK.GENUS,
@@ -219,14 +215,8 @@ describe("GenesView", () => {
   });
 
   it.each<[GeneSearchLimit, string]>([
-    [
-      PLASMODIUM,
-      `2 species · 2 assemblies · 12,449 genes in Plasmodium. ${SEARCH_BY}`,
-    ],
-    [
-      FALCIPARUM,
-      `1 assembly · 5,611 genes in Plasmodium falciparum. ${SEARCH_BY}`,
-    ],
+    [PLASMODIUM, "2 species · 2 assemblies · 12,449 genes in Plasmodium."],
+    [FALCIPARUM, "1 assembly · 5,611 genes in Plasmodium falciparum."],
     [
       { name: "Aspergillus", rank: GENE_SEARCH_LIMIT_RANK.GENUS },
       "The gene data has no genes in Aspergillus.",
@@ -240,7 +230,7 @@ describe("GenesView", () => {
     "says what the gene data has in a genus or species picked with nothing typed, without the starter genes (%p)",
     (limit, line) => {
       renderView({ status: "idle" }, "", limit);
-      expect(screen.getByRole("status")).toHaveTextContent(line);
+      expect(screen.getByRole("status").textContent).toBe(line);
       expect(screen.queryByText(BIONYM_INTRO)).not.toBeInTheDocument();
     }
   );
@@ -265,7 +255,9 @@ describe("GenesView", () => {
 
   it("shows a search's results, not the pick's counts, once searched", () => {
     renderView(found([AMA1]), "ama", PLASMODIUM);
-    expect(screen.queryByText(SEARCH_BY, { exact: false })).toBeNull();
+    expect(
+      screen.queryByText("2 species · 2 assemblies", { exact: false })
+    ).toBeNull();
     expect(screen.getAllByRole("row")).toHaveLength(2);
   });
 

@@ -81,9 +81,9 @@ export const MATCH_TYPE_NAMES: Record<string, string> = {
   transcript_id: "transcript ID",
 };
 
-// What gene search matches, as the search box and the line under a genus or
-// species picked with nothing typed say it.
-export const SEARCH_TERMS = "gene ID, symbol, accession or protein name term";
+// What gene search matches, each with an example, shown under the search box.
+export const SEARCH_HELP =
+  "Search by gene ID (PF3D7_1133400), old gene ID (PF3D7_0105400.1), NCBI Gene ID (810891), symbol (AMA1), accession (XP_001348015.1) or protein name term (apical).";
 
 // A search limit's rank, as the limit box's group headers and the limit's tag
 // name it.
