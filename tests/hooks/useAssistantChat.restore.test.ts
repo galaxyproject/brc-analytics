@@ -1,5 +1,6 @@
 import { apiClient } from "@repo/shared/services/api-client/api-client";
 import { assistantAPIClient } from "@repo/shared/services/assistant-api-client";
+import { isConversationEmpty } from "@repo/shared/views/AssistantView/components/Conversation/utils";
 import { useAssistantChat } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/hook";
 import type { UseAssistantChatState } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/types";
 import { act, renderHook, waitFor } from "@testing-library/react";
@@ -70,16 +71,6 @@ function httpError(status: number): Error & { response: { status: number } } {
   return Object.assign(new Error(`${status}`), { response: { status } });
 }
 
-/**
- * Whether the conversation would show as empty: the welcome text and the
- * empty-conversation content.
- * @param state - The hook's state in one render.
- * @returns True if that render shows the empty state.
- */
-function isShownEmpty(state: UseAssistantChatState): boolean {
-  return !state.isPending && !state.isRestoring && state.messages.length === 0;
-}
-
 describe("useAssistantChat restore", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -124,7 +115,7 @@ describe("useAssistantChat restore", () => {
     rerender();
 
     await waitFor(() => expect(result.current.state.messages).toHaveLength(2));
-    expect(renders.filter(isShownEmpty)).toEqual([]);
+    expect(renders.filter(isConversationEmpty)).toEqual([]);
   });
 
   test("a 404 on a stored session clears the pointer without alarming the user", async () => {

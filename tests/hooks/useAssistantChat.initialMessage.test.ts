@@ -1,4 +1,5 @@
 import { assistantAPIClient } from "@repo/shared/services/assistant-api-client";
+import { isConversationEmpty } from "@repo/shared/views/AssistantView/components/Conversation/utils";
 import { useAssistantChat } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/hook";
 import type { UseAssistantChatState } from "@repo/shared/views/AssistantView/hooks/UseAssistantChat/types";
 import { renderHook, waitFor } from "@testing-library/react";
@@ -37,16 +38,6 @@ const mockClient = assistantAPIClient as jest.Mocked<typeof assistantAPIClient>;
 const SESSION_KEY = "brc-assistant-session-id";
 const STORED_ID = "stored1111222233334444555566667777";
 const QUESTION = "Which assemblies exist for P. falciparum?";
-
-/**
- * Whether the conversation would show as empty: the welcome text and the
- * empty-conversation content.
- * @param state - The hook's state in one render.
- * @returns True if that render shows the empty state.
- */
-function isShownEmpty(state: UseAssistantChatState): boolean {
-  return !state.isPending && !state.isRestoring && state.messages.length === 0;
-}
 
 describe("useAssistantChat initial message", () => {
   beforeEach(() => {
@@ -196,7 +187,7 @@ describe("useAssistantChat initial message", () => {
     // Still pending here would hide the empty state for good, New analysis
     // included.
     expect(result.current.state.isPending).toBe(false);
-    expect(renders.filter(isShownEmpty)).toEqual([]);
+    expect(renders.filter(isConversationEmpty)).toEqual([]);
   });
 
   test("waits for the router before restoring, so it can see the question", async () => {

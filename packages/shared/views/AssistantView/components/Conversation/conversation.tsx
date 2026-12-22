@@ -18,6 +18,7 @@ import { useLogFocus } from "./hooks/UseLogFocus/hook";
 import { useRevealLatest } from "./hooks/UseRevealLatest/hook";
 import { useSuggestionsCard } from "./hooks/UseSuggestionsCard/hook";
 import type { ConversationProps } from "./types";
+import { isConversationEmpty } from "./utils";
 
 /**
  * Renders the conversation with the assistant: its messages, any content the
@@ -55,7 +56,6 @@ export const Conversation = ({
   const {
     error,
     handoffUrl,
-    isPending,
     isRestoreFailed,
     isRestoring,
     loading,
@@ -64,7 +64,7 @@ export const Conversation = ({
     suggestions,
   } = state;
   const disabled = loading || isRestoring;
-  const isEmpty = !isPending && !isRestoring && messages.length === 0;
+  const isEmpty = isConversationEmpty(state);
   const { inputRef, onFocusComposer } = useComposerFocus();
   const { logRef, onFocusLog } = useLogFocus();
   const { isOpen: isSuggestionsOpen, onSkip } = useSuggestionsCard(
