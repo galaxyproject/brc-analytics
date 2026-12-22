@@ -14,7 +14,8 @@ import { getAssistantHref, getAssistantUrl, getInputValue } from "./utils";
 /**
  * Opens the assistant with the submitted question, and tracks whether there is
  * a question to submit at all.
- * @returns Whether the field is empty, and the form's event handlers.
+ * @returns Whether the field is empty, the form's event handlers, and `onSend`
+ * to open the assistant with a given question.
  */
 export const useAssistantPrompt = (): UseAssistantPrompt => {
   const router = useRouter();
@@ -40,15 +41,11 @@ export const useAssistantPrompt = (): UseAssistantPrompt => {
     []
   );
 
-  const onSubmit = useCallback(
-    (event: FormEvent<HTMLFormElement>): void => {
-      event.preventDefault();
-      const { query } = getPayload(event);
-      if (!query) return;
-      // The submit is already prevented, so a client-side navigation that
-      // rejects -- a chunk that won't load, most likely -- would leave the
-      // question on a page that looks like it did nothing. Ask for the page
-      // itself instead.
+  const onSend = useCallback(
+    (query: string): void => {
+      // A client-side navigation that rejects -- a chunk that won't load, most
+      // likely -- would leave the question on a page that looks like it did
+      // nothing. Ask for the page itself instead.
       router.push(getAssistantUrl(query)).catch(() => {
         window.location.assign(getAssistantHref(query));
       });
@@ -56,5 +53,15 @@ export const useAssistantPrompt = (): UseAssistantPrompt => {
     [router]
   );
 
-  return { isEmpty, onInput, onKeyDown, onSubmit };
+  const onSubmit = useCallback(
+    (event: FormEvent<HTMLFormElement>): void => {
+      event.preventDefault();
+      const { query } = getPayload(event);
+      if (!query) return;
+      onSend(query);
+    },
+    [onSend]
+  );
+
+  return { isEmpty, onInput, onKeyDown, onSend, onSubmit };
 };

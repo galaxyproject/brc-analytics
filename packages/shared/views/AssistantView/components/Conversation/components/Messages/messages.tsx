@@ -25,6 +25,8 @@ import type { MessagesProps } from "./types";
  * screen readers, since the sender is otherwise told apart only by styling.
  * @param props - Component props.
  * @param props.introText - Welcome text shown before any messages.
+ * @param props.isEmpty - Whether the conversation has no messages and isn't
+ * being restored, so the welcome text shows.
  * @param props.isRestoring - Whether a conversation is being restored or opened.
  * @param props.loading - Whether a reply to the last message is in flight.
  * @param props.logRef - Ref to the list, so focus can be moved to it.
@@ -33,6 +35,7 @@ import type { MessagesProps } from "./types";
  */
 export const Messages = ({
   introText,
+  isEmpty,
   isRestoring,
   loading,
   logRef,
@@ -46,7 +49,7 @@ export const Messages = ({
       role="log"
       tabIndex={isNarrow ? -1 : 0}
     >
-      {!isRestoring && messages.length === 0 && (
+      {isEmpty && (
         <Typography
           color={TYPOGRAPHY_PROPS.COLOR.INK_MAIN}
           variant={TYPOGRAPHY_PROPS.VARIANT.BODY_400}

@@ -78,6 +78,7 @@ function renderMessages(
     <ThemeProvider theme={createAppTheme()}>
       <Messages
         introText="Welcome"
+        isEmpty={!isRestoring && messages.length === 0}
         isRestoring={isRestoring}
         loading={loading}
         logRef={createRef()}

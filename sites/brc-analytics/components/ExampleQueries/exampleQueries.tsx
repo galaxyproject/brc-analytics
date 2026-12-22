@@ -14,18 +14,19 @@ import {
   StyledMenuItem,
 } from "./exampleQueries.styles";
 import type { Props } from "./types";
+import { getOnSelect } from "./utils";
 
 /**
- * Example questions under the hero prompt. The menus render in a portal, outside the
- * prompt form, so each question is a submit button tied to the form by `form={formId}`;
- * the form reads the question from the submitter's `data-query`.
+ * Example questions, as chips that each open a menu of questions on a topic.
+ * Choosing a question closes its menu and sends it.
  * @param props - Component props.
- * @param props.formId - Id of the prompt form the questions submit.
+ * @param props.className - Class name, for the caller to lay out the chips.
+ * @param props.onSend - Sends the chosen question.
  * @returns The example question chips and their menus.
  */
-export const ExampleQueries = ({ formId }: Props): JSX.Element => {
+export const ExampleQueries = ({ className, onSend }: Props): JSX.Element => {
   return (
-    <StyledExampleQueries>
+    <StyledExampleQueries className={className}>
       {EXAMPLE_CATEGORIES.map(({ label, queries }) => (
         <DropdownMenu
           {...MENU_PROPS}
@@ -35,12 +36,8 @@ export const ExampleQueries = ({ formId }: Props): JSX.Element => {
           {({ closeMenu }): JSX.Element[] =>
             queries.map((query) => (
               <StyledMenuItem
-                component="button"
-                data-query={query}
-                form={formId}
                 key={query}
-                onClick={closeMenu}
-                type="submit"
+                onClick={getOnSelect(query, onSend, closeMenu)}
               >
                 {query}
               </StyledMenuItem>

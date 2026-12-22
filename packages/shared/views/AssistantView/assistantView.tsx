@@ -18,6 +18,7 @@ export const AssistantView = ({
   initialSessionId,
   introText,
   sessionKey,
+  slots,
 }: Props): JSX.Element => {
   const { actions, state } = useAssistantChat({
     initialLoganJobId,
@@ -74,6 +75,7 @@ export const AssistantView = ({
               key={conversationKey}
               actions={actions}
               introText={introText}
+              slots={slots}
               state={state}
             />
           ),

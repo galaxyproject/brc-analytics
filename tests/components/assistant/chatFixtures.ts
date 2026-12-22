@@ -31,6 +31,7 @@ export function chatState(
   return {
     error: null,
     handoffUrl: null,
+    isRestoreFailed: false,
     isRestoring: false,
     lastSave: null,
     loading: false,

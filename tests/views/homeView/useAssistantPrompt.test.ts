@@ -1,4 +1,5 @@
 import { useAssistantPrompt } from "@brc/views/HomeView/components/SectionHero/components/AssistantPrompt/hooks/UseAssistantPrompt/hook";
+import { getAssistantUrl } from "@brc/views/HomeView/components/SectionHero/components/AssistantPrompt/hooks/UseAssistantPrompt/utils";
 import { FIELD_NAME } from "@databiosphere/findable-ui/lib/views/ResearchView/assistant/components/Form/constants";
 import { act, renderHook } from "@testing-library/react";
 import type { FormEvent, KeyboardEvent } from "react";
@@ -137,5 +138,16 @@ describe("useAssistantPrompt", () => {
       expect(requestSubmit).not.toHaveBeenCalled();
       expect(event.preventDefault).not.toHaveBeenCalled();
     }
+  });
+
+  test("opens the assistant with a question sent directly, as an example question is", () => {
+    const { result } = renderHook(() => useAssistantPrompt());
+
+    act(() => result.current.onSend("Which assemblies exist?"));
+
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith(
+      getAssistantUrl("Which assemblies exist?")
+    );
   });
 });
