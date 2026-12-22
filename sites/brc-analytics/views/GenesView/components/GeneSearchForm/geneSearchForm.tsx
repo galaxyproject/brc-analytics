@@ -30,7 +30,7 @@ import { type GeneSearchFormProps } from "./types";
  * @param props.onLimit - Called with a new limit; null to remove it.
  * @param props.onSearch - Called with the text when the form is submitted.
  * @param props.query - The search being shown.
- * @returns The form, and the limit's tag.
+ * @returns The form, what search matches, and the limit's tag.
  */
 export const GeneSearchForm = ({
   coverage,
