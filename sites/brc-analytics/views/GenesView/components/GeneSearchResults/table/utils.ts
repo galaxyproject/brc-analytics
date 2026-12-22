@@ -13,7 +13,7 @@ import {
 
 /**
  * A global filter that keeps every result, as the gene API has searched them,
- * and records each searchable cell that contains a searched word, so that
+ * and records each cell that contains a searched word, so that
  * findable-ui's RankedCell marks the words in it.
  * @param row - Row.
  * @param _columnId - The column TanStack filters first; every column is ranked.
@@ -27,7 +27,6 @@ export const markSearchedWords: FilterFn<GeneSearchResult> = (
 ) => {
   const terms = parseSearchTerms(value);
   for (const { column } of row.getAllCells()) {
-    if (!column.getCanGlobalFilter()) continue;
     row.columnFiltersMeta[column.id] = {
       passed: terms.some((term) => rankColumnValue(row, column.id, [term])),
     };
