@@ -13,6 +13,7 @@ from evals.datasets import (
     catalog_query,
     logan_assistant,
     logan_narrowing,
+    outcomes,
     sra_assistant_multiturn,
     sra_tool_selection,
     structured_channel,
@@ -29,4 +30,6 @@ SPECS: dict[str, Callable] = {
     "logan_grounding": logan_assistant.build_grounding,
     "logan_multiturn": logan_assistant.build_multiturn,
     "logan_narrowing": logan_narrowing.build,
+    "outcomes_tuning": outcomes.build_tuning,
+    "outcomes_sealed": outcomes.build_sealed,
 }

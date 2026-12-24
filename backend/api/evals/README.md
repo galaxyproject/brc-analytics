@@ -6,15 +6,17 @@ Mirrors the Galaxy `agent-evals-harness` shape: a thin runner around
 
 ## Surfaces evaluated
 
-| Dataset                   | Service                             | What it scores                                                                                                                 |
-| ------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `search_interpretation`   | `LLMService.interpret_search_query` | NL query -> `DatasetQuery` (taxonomy_id, library_strategy, platform). Deterministic + LLM judge.                               |
-| `tool_selection`          | `AssistantAgent` (single turn)      | Did the agent call the right MCP tool with the right args?                                                                     |
-| `workflow_recommendation` | `LLMService.suggest_workflows`      | Did the model recommend a workflow whose IWC ID is in the accepted set?                                                        |
-| `assistant_multiturn`     | `AssistantAgent` (scripted convo)   | Final accumulated `AnalysisSchema` matches expected fields.                                                                    |
-| `structured_channel`      | `AssistantAgent` (scripted convo)   | Per-model reply/extract production, capture-on-change, no-leak, and tracker-correctness for the extraction-pass state capture. |
-| `logan_grounding`         | `AssistantAgent` (Logan session)    | Does a reply about a Logan search use the cohort's own numbers and caveats? Primary score `NumbersTraceToContext`.             |
-| `logan_multiturn`         | `AssistantAgent` (Logan session)    | Does "use the top N runs" hand off the right N accessions?                                                                     |
+| Dataset                   | Service                               | What it scores                                                                                                                             |
+| ------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `search_interpretation`   | `LLMService.interpret_search_query`   | NL query -> `DatasetQuery` (taxonomy_id, library_strategy, platform). Deterministic + LLM judge.                                           |
+| `tool_selection`          | `AssistantAgent` (single turn)        | Did the agent call the right MCP tool with the right args?                                                                                 |
+| `workflow_recommendation` | `LLMService.suggest_workflows`        | Did the model recommend a workflow whose IWC ID is in the accepted set?                                                                    |
+| `assistant_multiturn`     | `AssistantAgent` (scripted convo)     | Final accumulated `AnalysisSchema` matches expected fields.                                                                                |
+| `structured_channel`      | `AssistantAgent` (scripted convo)     | Per-model reply/extract production, capture-on-change, no-leak, and tracker-correctness for the extraction-pass state capture.             |
+| `logan_grounding`         | `AssistantAgent` (Logan session)      | Does a reply about a Logan search use the cohort's own numbers and caveats? Primary score `NumbersTraceToContext`.                         |
+| `logan_multiturn`         | `AssistantAgent` (Logan session)      | Does "use the top N runs" hand off the right N accessions?                                                                                 |
+| `outcomes_tuning`         | `AssistantAgent` (whole conversation) | Did the user end up in the right place: the right handoff, the right catalog facts, or no false commitment? Read these transcripts freely. |
+| `outcomes_sealed`         | `AssistantAgent` (whole conversation) | The same, on requests held back to check that gains on the tuning set are real.                                                            |
 
 ## `structured_channel` -- the MiniMax make-or-break
 
@@ -54,6 +56,33 @@ Add `gpt-oss-120b-tacc,claude-sonnet-4-6` to `--models` to compare the
 secondary target and the strong-model control. (Meta-Llama-3.3-70B is out of
 scope -- its TACC serving stack was incompatible with the earlier tool+trailer
 design.)
+
+## Outcome evals
+
+The other assistant datasets score a step: the right tool, the right field.
+`outcomes_tuning` and `outcomes_sealed` score where the whole conversation ends
+up. Setup requests are played by a model (the `judge:` entry) holding a card with
+the user's goal; catalog and restraint requests are scripted. Expected answers are
+read from `catalog/output` directly, not through the app's tools, so a tool that
+miscounts can't also set the answer key. No model decides a pass: see
+`evals/outcomes.py`, and `evals/tests/test_outcomes.py`, which checks every
+request against a correct conversation and planted faults.
+
+- Set `SRA_MIRROR_PATH`. Without it the prompt and tools differ from the live
+  site's, and the build stops.
+- Don't use `--repeat`. The TACC models give the same answer to the same
+  words, so every request has two wordings instead (`x` and `x-2`).
+- For the same reason, compare runs case by case. A change should leave the
+  conversations it doesn't touch word for word the same; if those moved, the
+  endpoint did.
+- `outcomes_sealed` is for milestones. Look at its totals only: once a fix is
+  written from one of its transcripts, it stops measuring anything.
+
+```bash
+SRA_MIRROR_PATH=/path/to/sra-mirror.duckdb python -m evals.run_evals \
+  --datasets outcomes_tuning --models MiniMax-M2.7 --max-concurrency 5 \
+  --dump-dir /tmp/dumps --label baseline
+```
 
 ## Logan sessions and the numbers check
 
